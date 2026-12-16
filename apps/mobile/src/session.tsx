@@ -1,0 +1,48 @@
+import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
+import type { Me } from '@zia/shared';
+import { api, HttpError, tokenStore } from './api';
+
+type Session = {
+  me: Me | null | undefined; // undefined while loading
+  refresh: () => Promise<void>;
+  signedIn: (token?: string) => Promise<void>;
+  signOut: () => Promise<void>;
+};
+
+const Ctx = createContext<Session | null>(null);
+
+export function SessionProvider({ children }: { children: ReactNode }) {
+  const [me, setMe] = useState<Me | null | undefined>(undefined);
+
+  const refresh = useCallback(async () => {
+    try {
+      setMe(await api<Me>('/me'));
+    } catch (e) {
+      if (e instanceof HttpError && e.status === 401) {
+        await tokenStore.clear();
+        setMe(null);
+      } else setMe((m) => (m === undefined ? null : m));
+    }
+  }, []);
+
+  useEffect(() => void refresh(), [refresh]);
+
+  const signedIn = useCallback(async (token?: string) => {
+    if (token) await tokenStore.set(token);
+    await refresh();
+  }, [refresh]);
+
+  const signOut = useCallback(async () => {
+    await api('/auth/sign-out', { body: {} }).catch(() => undefined);
+    await tokenStore.clear();
+    setMe(null);
+  }, []);
+
+  return <Ctx.Provider value={{ me, refresh, signedIn, signOut }}>{children}</Ctx.Provider>;
+}
+
+export function useSession() {
+  const s = useContext(Ctx);
+  if (!s) throw new Error('useSession outside SessionProvider');
+  return s;
+}
