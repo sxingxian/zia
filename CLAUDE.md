@@ -6,6 +6,6 @@
 - Migrations: add a new `db/migrations/NNNN_name.sql`. Never edit an applied file (migrate.mjs refuses). Workers Builds runs them on `main` only.
 - Codes and tokens are stored only as hashes (HMAC with AUTH_PEPPER for short codes, SHA-256 for session tokens).
 - Location: on by default with consent at join; adults may pause up to 8 hours (visible, auto-resumes); guardians can lock pause for children; SOS always shares.
-- Brand: one Zia mark (pin with a lit home) defined in `packages/shared/src/brand.ts`; regenerate every icon with `node brand/build-icons.mjs`, never hand-edit icon PNGs.
+- Brand: the Zia mark is a 3D glass beacon (family under a home roof) rendered in Blender (`brand/blender/`). Masters live in `brand/renders/`; rebuild every icon with `python3 brand/build_icons.py`, never hand-edit icon files. The app icon sits on an aurora background; the in-app logo and landing logo have no background.
 - Design: Homelight tokens in `packages/shared/src/tokens.ts`, Plus Jakarta Sans, light and dark. Avatars are animal pals, hobby stickers or a photo, never drawn human faces.
 - Keep changes small; run `pnpm typecheck && pnpm db:test && pnpm test` before a PR.

@@ -1,8 +1,6 @@
 import type { ReactNode, Ref } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type TextInputInstance, type TextInputProps } from 'react-native';
+import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type TextInputInstance, type TextInputProps } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import Svg, { Defs, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
-import { mark } from '@zia/shared';
 import { useTheme } from './theme';
 
 export function Screen({ children }: { children: ReactNode }) {
@@ -16,23 +14,9 @@ export function Screen({ children }: { children: ReactNode }) {
   );
 }
 
-// the Zia mark (packages/shared/src/brand.ts), on its app-icon tile so it matches the phone icon
+// the Zia mark: the glass beacon (brand/renders/zia-mark.png), no background
 export function HomeMark({ size = 56 }: { size?: number }) {
-  const { scheme } = useTheme();
-  const [top, bottom] = mark.colors.tile[scheme];
-  return (
-    <Svg width={size} height={size} viewBox="0 0 1024 1024" accessibilityLabel="Zia" role="img">
-      <Defs>
-        <LinearGradient id="zia-tile" x1="0" y1="0" x2="0" y2="1">
-          <Stop offset="0" stopColor={top} />
-          <Stop offset="1" stopColor={bottom} />
-        </LinearGradient>
-      </Defs>
-      <Rect width="1024" height="1024" rx="230" fill="url(#zia-tile)" />
-      <Path d={mark.pin} fill={mark.colors.pin} />
-      <Path d={mark.home} fill={mark.colors.home} stroke={mark.colors.home} strokeWidth={mark.homeStroke} strokeLinejoin="round" />
-    </Svg>
-  );
+  return <Image source={require('../assets/mark.png')} style={{ width: size, height: size }} accessibilityLabel="Zia" accessibilityRole="image" />;
 }
 
 export function Title({ children }: { children: ReactNode }) {
