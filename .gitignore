@@ -1,0 +1,15 @@
+node_modules/
+dist/
+.turbo/
+.wrangler/
+.expo/
+.astro/
+web-build/
+*.log
+.env
+.env.*
+!.env.example
+.dev.vars
+.DS_Store
+ios/
+android/
