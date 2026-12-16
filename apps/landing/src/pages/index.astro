@@ -1,0 +1,45 @@
+---
+import '@fontsource/plus-jakarta-sans/latin-400.css';
+import '@fontsource/plus-jakarta-sans/latin-500.css';
+import '@fontsource/plus-jakarta-sans/latin-600.css';
+import '@fontsource/plus-jakarta-sans/latin-700.css';
+import '@fontsource/plus-jakarta-sans/latin-800.css';
+import '../styles/landing.css';
+import body from '../landing/body.html?raw';
+
+const title = 'Zia: your family, close and safe';
+const description =
+  'Zia is a private family app: see that everyone got home, share plans, photos and notes, and send an SOS that always reaches your people. No ads, no selling data.';
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <link rel="canonical" href={Astro.site} />
+    <meta name="theme-color" content="#F7F5F1" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0C0D16" media="(prefers-color-scheme: dark)" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:url" content={Astro.site} />
+    <meta property="og:image" content={new URL('/map/dusk.webp', Astro.site)} />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <script is:inline src="/theme.js"></script>
+  </head>
+  <body>
+    <Fragment set:html={body} />
+    <script>
+      import Lenis from 'lenis';
+      import 'lenis/dist/lenis.css';
+      import '../scripts/landing.js';
+
+      // smooth scrolling, off for people who ask for less motion
+      if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        new Lenis({ autoRaf: true, anchors: true });
+      }
+    </script>
+  </body>
+</html>
