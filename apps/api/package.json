@@ -1,0 +1,24 @@
+{
+  "name": "@zia/api",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev --env dev",
+    "deploy": "wrangler deploy",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@neondatabase/serverless": "^1.2.2",
+    "@zia/shared": "workspace:*",
+    "hono": "^5.0.3",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261214.1",
+    "@electric-sql/pglite": "^0.6.3",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.174.0"
+  }
+}

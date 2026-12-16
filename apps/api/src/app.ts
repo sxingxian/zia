@@ -1,0 +1,204 @@
+import { Hono, type Context } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
+import { secureHeaders } from 'hono/secure-headers';
+import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
+import { z } from 'zod';
+import * as s from '@zia/shared';
+import { hex, type Db } from './db';
+import { hmac, newEmailCode, newInviteCode, newSessionToken, sha256 } from './crypto';
+import type { Mailer } from './email';
+
+export type Deps = { db: Db; mail: Mailer; pepper: string };
+type Env = { Variables: { deps: Deps; userId: string; tokenHash: string } };
+
+export const SESSION_COOKIE = '__Host-zia_session';
+const MAX_AGE = 30 * 24 * 3600;
+const uuid = z.uuid();
+
+class ApiError extends Error {
+  constructor(readonly status: 400 | 401 | 402 | 403 | 404 | 409 | 429, readonly code: string, message: string) {
+    super(message);
+  }
+}
+
+// exceptions raised inside the database functions, by message
+const DB_ERRORS: Record<string, [ApiError['status'], string]> = {
+  not_signed_in: [401, 'Please sign in again.'],
+  forbidden: [403, 'You cannot do that in this space.'],
+  plan_required: [402, 'Owning another space needs Zia Plus.'],
+  too_many_invites: [409, 'This space already has 10 open invites.'],
+  rate_limited: [429, 'Too many tries. Wait a while and try again.'],
+};
+
+async function body<T extends z.ZodType>(c: Context, schema: T): Promise<z.infer<T>> {
+  const json = await c.req.json().catch(() => {
+    throw new ApiError(400, 'bad_json', 'The request body must be JSON.');
+  });
+  const r = schema.safeParse(json);
+  if (!r.success) throw new ApiError(400, 'invalid', r.error.issues[0]?.message ?? 'Invalid request.');
+  return r.data;
+}
+
+const isNative = (c: Context) => c.req.header('x-zia-client') === 'native';
+
+export function createApp(getDeps: (env: unknown) => Deps) {
+  const app = new Hono<Env>().basePath('/api/v1');
+
+  app.use(secureHeaders({ contentSecurityPolicy: { defaultSrc: ["'none'"], frameAncestors: ["'none'"] } }));
+  app.use(bodyLimit({ maxSize: 16 * 1024, onError: (c) => c.json({ error: { code: 'too_large', message: 'Request too large.' } }, 413) }));
+  app.use(async (c, next) => {
+    c.set('deps', getDeps(c.env));
+    c.header('cache-control', 'no-store');
+    // CSRF: browsers cannot send a custom header cross-site without a CORS preflight, and we allow none
+    if (c.req.method !== 'GET' && c.req.method !== 'HEAD' && c.req.header('x-zia-csrf') !== '1') {
+      throw new ApiError(403, 'csrf', 'Missing x-zia-csrf header.');
+    }
+    await next();
+  });
+
+  // ---------- sign-in ----------
+  app.post('/auth/start', async (c) => {
+    const { db, mail, pepper } = c.get('deps');
+    const { email } = await body(c, s.startSignIn);
+    const code = newEmailCode();
+    const ip = c.req.header('cf-connecting-ip');
+    const [r] = await db.run<{ status: string }>(null, `select app.auth_issue_code($1, decode($2, 'hex'), decode($3, 'hex')) as status`, [
+      email,
+      hex(await hmac(pepper, `email:${email}:${code}`)),
+      ip ? hex(await hmac(pepper, `ip:${ip}`)) : null,
+    ]);
+    if (r?.status === 'rate_limited') throw new ApiError(429, 'rate_limited', DB_ERRORS.rate_limited![1]);
+    await mail(email, code);
+    // same answer whether or not the email has an account
+    return c.json({ ok: true });
+  });
+
+  app.post('/auth/verify', async (c) => {
+    const { db, pepper } = c.get('deps');
+    const { email, code, device } = await body(c, s.verifySignIn);
+    const token = newSessionToken();
+    const [r] = await db.run<{ status: string; user_id: string | null }>(
+      null,
+      `select status, user_id from app.auth_verify_code($1, decode($2, 'hex'), decode($3, 'hex'), $4)`,
+      [email, hex(await hmac(pepper, `email:${email}:${code}`)), hex(await sha256(token)), device ?? null],
+    );
+    if (r?.status === 'expired') throw new ApiError(400, 'expired', 'That code has expired. Ask for a new one.');
+    if (r?.status === 'locked') throw new ApiError(429, 'locked', 'Too many wrong codes. Ask for a new one.');
+    if (r?.status !== 'ok') throw new ApiError(400, 'wrong_code', 'That code is not right.');
+    if (isNative(c)) return c.json({ token });
+    setCookie(c, SESSION_COOKIE, token, { path: '/', secure: true, httpOnly: true, sameSite: 'Strict', maxAge: MAX_AGE });
+    return c.json({ ok: true });
+  });
+
+  // ---------- everything below needs a session ----------
+  app.use('*', async (c, next) => {
+    const auth = c.req.header('authorization');
+    const token = auth?.startsWith('Bearer ') ? auth.slice(7) : getCookie(c, SESSION_COOKIE);
+    if (!token || token.length > 100) throw new ApiError(401, 'signed_out', 'Please sign in.');
+    const tokenHash = hex(await sha256(token));
+    const [r] = await c.get('deps').db.run<{ uid: string | null }>(null, `select app.session_user(decode($1, 'hex')) as uid`, [tokenHash]);
+    if (!r?.uid) throw new ApiError(401, 'signed_out', 'Please sign in.');
+    c.set('userId', r.uid);
+    c.set('tokenHash', tokenHash);
+    await next();
+  });
+
+  const run = <T>(c: Context<Env>, text: string, params: unknown[] = []) => c.get('deps').db.run<T>(c.get('userId'), text, params);
+
+  app.post('/auth/sign-out', async (c) => {
+    await c.get('deps').db.run(null, `select app.auth_sign_out(decode($1, 'hex'))`, [c.get('tokenHash')]);
+    deleteCookie(c, SESSION_COOKIE, { path: '/', secure: true });
+    return c.json({ ok: true });
+  });
+
+  const ME = 'select id, email, display_name as "displayName", avatar from app.users where id = app.uid()';
+  app.get('/me', async (c) => c.json((await run<s.Me>(c, ME))[0]));
+
+  app.patch('/me', async (c) => {
+    const v = await body(c, s.updateMe);
+    const [me] = await run<s.Me>(
+      c,
+      `update app.users set
+         display_name = case when $1 then $2 else display_name end,
+         avatar = case when $3 then $4 else avatar end
+       where id = app.uid()
+       returning id, email, display_name as "displayName", avatar`,
+      [v.displayName !== undefined, v.displayName ?? null, v.avatar !== undefined, v.avatar ?? null],
+    );
+    return c.json(me);
+  });
+
+  // ---------- spaces ----------
+  app.get('/spaces', async (c) =>
+    c.json(
+      await run<s.Space>(
+        c,
+        `select s.id, s.name, m.role,
+                (select count(*)::int from app.space_members x where x.space_id = s.id) as members
+           from app.spaces s join app.space_members m on m.space_id = s.id and m.user_id = app.uid()
+          order by m.joined_at`,
+      ),
+    ),
+  );
+
+  app.post('/spaces', async (c) => {
+    const { name } = await body(c, s.createSpace);
+    const [r] = await run<{ id: string }>(c, 'select app.create_space($1) as id', [name]);
+    return c.json({ id: r!.id, name: name, role: 'owner', members: 1 } satisfies s.Space, 201);
+  });
+
+  const spaceId = (c: Context) => {
+    const r = uuid.safeParse(c.req.param('id'));
+    if (!r.success) throw new ApiError(404, 'not_found', 'No such space.');
+    return r.data;
+  };
+
+  app.get('/spaces/:id/members', async (c) => {
+    const id = spaceId(c);
+    const rows = await run<s.Member>(
+      c,
+      `select u.id, u.display_name as "displayName", u.avatar, m.role
+         from app.space_members m join app.users u on u.id = m.user_id
+        where m.space_id = $1 order by m.joined_at`,
+      [id],
+    );
+    // row-level security returns nothing for a space you are not in
+    if (rows.length === 0) throw new ApiError(404, 'not_found', 'No such space.');
+    return c.json(rows);
+  });
+
+  app.post('/spaces/:id/invites', async (c) => {
+    const id = spaceId(c);
+    const { role, uses } = await body(c, s.createInvite);
+    const code = newInviteCode();
+    const [r] = await run<{ expires_at: string }>(c, `select app.create_invite($1, decode($2, 'hex'), $3, $4) as expires_at`, [
+      id,
+      hex(await hmac(c.get('deps').pepper, `invite:${code}`)),
+      role,
+      uses,
+    ]);
+    // the plain code is shown once and never stored
+    return c.json({ code, expiresAt: r!.expires_at }, 201);
+  });
+
+  app.post('/invites/accept', async (c) => {
+    const { code } = await body(c, s.acceptInvite);
+    const [r] = await run<{ id: string | null }>(c, `select app.accept_invite(decode($1, 'hex')) as id`, [
+      hex(await hmac(c.get('deps').pepper, `invite:${code}`)),
+    ]);
+    if (!r?.id) throw new ApiError(404, 'bad_invite', 'That invite code is wrong, used up or expired.');
+    return c.json({ spaceId: r.id });
+  });
+
+  app.notFound((c) => c.json({ error: { code: 'not_found', message: 'Not found.' } }, 404));
+  app.onError((err, c) => {
+    if (err instanceof ApiError) return c.json({ error: { code: err.code, message: err.message } }, err.status);
+    const known = DB_ERRORS[(err as Error).message];
+    if (known) return c.json({ error: { code: (err as Error).message, message: known[1] } }, known[0]);
+    if ((err as { status?: number }).status === 413) return c.json({ error: { code: 'too_large', message: 'Request too large.' } }, 413);
+    console.error(err);
+    return c.json({ error: { code: 'server', message: 'Something went wrong on our side.' } }, 500);
+  });
+
+  return app;
+}
