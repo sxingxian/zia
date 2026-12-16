@@ -23,14 +23,14 @@
         "foregroundImage": "./assets/adaptive-foreground.png",
         "backgroundImage": "./assets/adaptive-background.png",
         "monochromeImage": "./assets/adaptive-monochrome.png",
-        "backgroundColor": "#1A1440"
+        "backgroundColor": "#F2F3F7"
       }
     },
     "web": {
       "output": "single",
       "bundler": "metro",
       "name": "Zia",
-      "themeColor": "#1A1440",
+      "themeColor": "#F7F5F1",
       "favicon": "./assets/favicon.png"
     },
     "extra": {

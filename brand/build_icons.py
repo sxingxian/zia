@@ -1,9 +1,9 @@
 """Builds every Zia icon from the Blender renders in brand/renders/.
 
-The glass beacon is rendered in Blender (brand/blender/beacon.py, aurora from brand/blender/aurora.py):
+The glass beacon is rendered in Blender (brand/blender/beacon.py, backdrops from brand/blender/backdrop.py):
   zia-mark.png        1024, transparent: the beacon alone (app logo, landing page, splash)
-  zia-icon-light.png  1024, beacon over the light aurora (phone icon)
-  zia-icon-dark.png   1024, beacon over the dark aurora (phone icon, dark mode)
+  zia-icon-light.png  1024, beacon in front of white frosted glass (phone icon)
+  zia-icon-dark.png   1024, beacon in front of night frosted glass (phone icon, dark mode)
 Run from the repo root: python3 brand/build_icons.py   (needs Pillow; dev-only)
 """
 from pathlib import Path
@@ -39,9 +39,9 @@ MOBILE.mkdir(parents=True, exist_ok=True)
 # iOS: opaque full-bleed squares (the system rounds them); tinted = greyscale beacon the system colours
 light.save(MOBILE / 'icon.png'); dark.save(MOBILE / 'icon-dark.png')
 grey = on_canvas(mark, 1024, 0.8); g = ImageOps.grayscale(grey.convert('RGB')); grey = Image.merge('RGBA', (g, g, g, grey.getchannel('A'))); grey.save(MOBILE / 'icon-tinted.png')
-# Android adaptive: beacon inside the 66/108 safe circle over the aurora; themed icon = one-colour silhouette
+# Android adaptive: beacon inside the 66/108 safe circle over the white glass backdrop; themed icon = one-colour silhouette
 on_canvas(mark, 1024, 0.6).save(MOBILE / 'adaptive-foreground.png')
-Image.open(R / 'aurora-light.png').convert('RGB').save(MOBILE / 'adaptive-background.png')
+Image.open(R / 'glass-light.png').convert('RGB').save(MOBILE / 'adaptive-background.png')
 a = on_canvas(mark, 1024, 0.6).getchannel('A').point(lambda v: 255 if v > 60 else 0)
 Image.merge('RGBA', (Image.new('L', a.size, 0),) * 3 + (a,)).save(MOBILE / 'adaptive-monochrome.png')
 # splash and in-app logo: the beacon alone, no background

@@ -1,5 +1,8 @@
-# Glass map pin with a candy heart (or glowing home) inside, rendered in Cycles.
-# usage: python pin.py <bg.png> <out.png> <inner: heart|home> <heart hex> [size] [samples]
+# Zia glass beacon, rendered in Cycles (Blender as a Python module: pip install bpy).
+# usage: python beacon.py <backdrop.png> <out.png> heart '#FF4D7A' [size] [samples] [transparent]
+# The final mark uses env: NEW=roof PK=1.8 PZ=-0.03 PY=-0.07 RS=0.31 RZ=0.35 RY=-0.04
+#   in-app / landing mark: add "transparent";  phone icons: GLASSBG=frosted over brand/renders/glass-*.png
+#   (dark icon also WORLD=0.2)
 import bpy, bmesh, math, sys, os
 from mathutils import Vector
 a = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else sys.argv[1:]
@@ -216,6 +219,30 @@ elif INNER == 'home':  # glowing home
     hb.inputs['Emission Color'].default_value = lin(rgb(HEX)); hb.inputs['Emission Strength'].default_value = 1.6
     me.materials.append(hm)
 
+GB = os.environ.get('GLASSBG')
+if GB:
+    gm = bpy.data.materials.new('panel'); gm.use_nodes = True; gb = gm.node_tree.nodes['Principled BSDF']
+    gb.inputs['Base Color'].default_value = (0.97, 0.97, 1.0, 1); gb.inputs['Transmission Weight'].default_value = 1.0
+    gb.inputs['IOR'].default_value = 1.45; gb.inputs['Coat Weight'].default_value = 0.3
+    if GB == 'frosted':
+        bpy.ops.mesh.primitive_cube_add(location=(0, 0.75, 0)); p = bpy.context.object; p.scale = (1.3, 0.04, 1.3)
+        gb.inputs['Roughness'].default_value = float(os.environ.get('FROST', '0.45'))
+        # fine frosted grain so it reads as glass, not just blur
+        nt = gm.node_tree; nz = nt.nodes.new('ShaderNodeTexNoise'); nz.inputs['Scale'].default_value = 900
+        bp = nt.nodes.new('ShaderNodeBump'); bp.inputs['Strength'].default_value = 0.08
+        nt.links.new(nz.outputs[0], bp.inputs['Height']); nt.links.new(bp.outputs[0], gb.inputs['Normal'])
+        bev = p.modifiers.new('b', 'BEVEL'); bev.width = 0.03; bev.segments = 4
+        p.data.materials.append(gm)
+        pass
+    elif GB == 'fluted':
+        gb.inputs['Roughness'].default_value = 0.12
+        n = int(os.environ.get('RIBS', '28')); w = 2.4 / n
+        for i in range(n):
+            bpy.ops.mesh.primitive_cylinder_add(vertices=32, radius=w / 2, depth=2.6, location=(-1.2 + w * (i + 0.5), 0.75, 0))
+            c = bpy.context.object; c.scale = (1, 0.6, 1)
+            for pp in c.data.polygons: pp.use_smooth = True
+            c.data.materials.append(gm)
+
 # lights: soft key from top-left, rim from right, small sparkle
 def area(name, loc, size, power, color=(1, 1, 1)):
     l = bpy.data.lights.new(name, 'AREA'); l.size = size; l.energy = power; l.color = color
@@ -225,7 +252,7 @@ area('key', (-2.5, -2.5, 4), 2.0, 900)
 area('rim', (3, -1, 1), 1.5, 350, (1, 0.8, 0.95))
 area('fill', (-3, -3, -1.5), 2, 120, (0.7, 0.85, 1))
 w = bpy.data.worlds.new('w'); sc.world = w; w.use_nodes = True
-w.node_tree.nodes['Background'].inputs[0].default_value = (0.35, 0.3, 0.55, 1); w.node_tree.nodes['Background'].inputs[1].default_value = 0.6
+w.node_tree.nodes['Background'].inputs[0].default_value = (0.35, 0.3, 0.55, 1); w.node_tree.nodes['Background'].inputs[1].default_value = float(os.environ.get('WORLD', '0.6'))
 
 sc.render.filepath = OUT
 bpy.ops.render.render(write_still=True)
