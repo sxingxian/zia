@@ -1,0 +1,4 @@
+# copy to .dev.vars (git-ignored) for `pnpm --filter @zia/api dev`
+# use a Neon branch made for development, never production
+DATABASE_URL=postgres://zia_api:...@...neon.tech/zia?sslmode=require
+AUTH_PEPPER=change-me-to-64-random-hex-characters-from-openssl-rand-hex-32

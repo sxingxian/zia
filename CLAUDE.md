@@ -1,0 +1,10 @@
+# Zia: rules for agents
+
+- **Never edit, modify or delete the Zyra repository (sxingxian/zyra).** It is read-only reference. All Zia work happens here.
+- Security comes first. Never commit secrets (.env, .dev.vars, connection strings, keys). Secrets live in Cloudflare (Worker secrets and Workers Builds variables).
+- Database: every API query runs through `Db.run(userId, ...)` as role `app_user`, so row-level security applies. Never connect the API with the owner role. Writes that need checks go in SECURITY DEFINER functions in a migration.
+- Migrations: add a new `db/migrations/NNNN_name.sql`. Never edit an applied file (migrate.mjs refuses). Workers Builds runs them on `main` only.
+- Codes and tokens are stored only as hashes (HMAC with AUTH_PEPPER for short codes, SHA-256 for session tokens).
+- Location: on by default with consent at join; adults may pause up to 8 hours (visible, auto-resumes); guardians can lock pause for children; SOS always shares.
+- Design: Homelight tokens in `packages/shared/src/tokens.ts`, Plus Jakarta Sans, light and dark. Avatars are animal pals, hobby stickers or a photo, never drawn human faces.
+- Keep changes small; run `pnpm typecheck && pnpm db:test && pnpm test` before a PR.
