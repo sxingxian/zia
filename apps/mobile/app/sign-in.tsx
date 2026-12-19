@@ -1,0 +1,73 @@
+import { useRef, useState } from 'react';
+import { Platform, type TextInputInstance } from 'react-native';
+import { router } from 'expo-router';
+import { email as emailSchema, emailCode } from '@zia/shared';
+import { api, HttpError } from '../src/api';
+import { useSession } from '../src/session';
+import { Body, Button, ErrorText, Field, HomeMark, Screen, Title } from '../src/ui';
+
+export default function SignIn() {
+  const { signedIn } = useSession();
+  const [step, setStep] = useState<'email' | 'code'>('email');
+  const [email, setEmail] = useState('');
+  const [code, setCode] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const codeRef = useRef<TextInputInstance>(null);
+
+  async function send() {
+    const v = emailSchema.safeParse(email);
+    if (!v.success) return setError('Enter a valid email address.');
+    setBusy(true); setError(null);
+    try {
+      await api('/auth/start', { body: { email: v.data } });
+      setStep('code');
+      setTimeout(() => codeRef.current?.focus(), 50);
+    } catch (e) {
+      setError(e instanceof HttpError ? e.message : 'Something went wrong.');
+    } finally { setBusy(false); }
+  }
+
+  async function verify() {
+    if (!emailCode.safeParse(code).success) return setError('Enter the 6-digit code.');
+    setBusy(true); setError(null);
+    try {
+      const r = await api<{ token?: string }>('/auth/verify', { body: { email, code, device: Platform.OS } });
+      await signedIn(r.token);
+      router.replace('/home');
+    } catch (e) {
+      setError(e instanceof HttpError ? e.message : 'Something went wrong.');
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Screen>
+      <HomeMark />
+      <Title>{step === 'email' ? 'Welcome home.' : 'Check your email.'}</Title>
+      <Body mute>
+        {step === 'email'
+          ? 'Sign in or join with your email. We’ll send you a 6-digit code, no password needed.'
+          : `We sent a code to ${email}. It works for 10 minutes.`}
+      </Body>
+      {step === 'email' ? (
+        <>
+          <Field label="Email" value={email} onChangeText={setEmail} autoFocus autoCapitalize="none" autoCorrect={false}
+            keyboardType="email-address" autoComplete="email" textContentType="emailAddress" inputMode="email"
+            placeholder="you@family.com" onSubmitEditing={send} returnKeyType="send" />
+          <ErrorText>{error}</ErrorText>
+          <Button title="Send my code" onPress={send} busy={busy} />
+        </>
+      ) : (
+        <>
+          <Field ref={codeRef} label="6-digit code" value={code} onChangeText={(t) => setCode(t.replace(/\D/g, '').slice(0, 6))}
+            keyboardType="number-pad" inputMode="numeric" autoComplete="one-time-code" textContentType="oneTimeCode"
+            maxLength={6} placeholder="000000" onSubmitEditing={verify} style={{ fontSize: 26, letterSpacing: 8 }} />
+          <ErrorText>{error}</ErrorText>
+          <Button title="Sign in" onPress={verify} busy={busy} disabled={code.length !== 6} />
+          <Button ghost title="Use a different email" onPress={() => { setStep('email'); setCode(''); setError(null); }} />
+        </>
+      )}
+    </Screen>
+  );
+}

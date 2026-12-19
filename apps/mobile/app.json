@@ -1,0 +1,62 @@
+{
+  "expo": {
+    "name": "Zia",
+    "slug": "zia",
+    "scheme": "zia",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "backgroundColor": "#F7F5F1",
+    "ios": {
+      "bundleIdentifier": "studio.midnightpoetry.zia",
+      "supportsTablet": false,
+      "icon": {
+        "light": "./assets/icon.png",
+        "dark": "./assets/icon-dark.png",
+        "tinted": "./assets/icon-tinted.png"
+      }
+    },
+    "android": {
+      "package": "studio.midnightpoetry.zia",
+      "edgeToEdgeEnabled": true,
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-foreground.png",
+        "backgroundImage": "./assets/adaptive-background.png",
+        "monochromeImage": "./assets/adaptive-monochrome.png",
+        "backgroundColor": "#F2F3F7"
+      }
+    },
+    "web": {
+      "output": "single",
+      "bundler": "metro",
+      "name": "Zia",
+      "themeColor": "#F7F5F1",
+      "favicon": "./assets/favicon.png"
+    },
+    "extra": {
+      "apiUrl": "https://ziaapp.midnightpoetry.studio"
+    },
+    "experiments": {
+      "typedRoutes": false
+    },
+    "plugins": [
+      "expo-router",
+      "expo-secure-store",
+      "expo-font",
+      "expo-status-bar",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 140,
+          "backgroundColor": "#F7F5F1",
+          "dark": {
+            "image": "./assets/splash-icon.png",
+            "backgroundColor": "#0C0D16"
+          }
+        }
+      ]
+    ],
+    "icon": "./assets/icon.png"
+  }
+}

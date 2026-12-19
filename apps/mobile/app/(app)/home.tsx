@@ -1,0 +1,80 @@
+import { useCallback, useEffect, useState } from 'react';
+import { Text, View } from 'react-native';
+import { router } from 'expo-router';
+import { acceptInvite, spaceName, type Space } from '@zia/shared';
+import { api, HttpError } from '../../src/api';
+import { useSession } from '../../src/session';
+import { useTheme } from '../../src/theme';
+import { Body, Button, Card, ErrorText, Field, Label, Screen, Title } from '../../src/ui';
+
+const ROLE: Record<Space['role'], string> = { owner: 'Owner', guardian: 'Guardian', adult: 'Adult', child: 'Child' };
+const msg = (e: unknown) => (e instanceof HttpError ? e.message : 'Something went wrong.');
+
+export default function Home() {
+  const { me, signOut } = useSession();
+  const { c, fonts } = useTheme();
+  const [spaces, setSpaces] = useState<Space[] | null>(null);
+  const [name, setName] = useState('');
+  const [code, setCode] = useState('');
+  const [busy, setBusy] = useState<'create' | 'join' | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    try { setSpaces(await api<Space[]>('/spaces')); } catch (e) { setError(msg(e)); }
+  }, []);
+  useEffect(() => void load(), [load]);
+
+  async function create() {
+    const v = spaceName.safeParse(name);
+    if (!v.success) return setError('Give your space a name (up to 40 letters).');
+    setBusy('create'); setError(null);
+    try { await api('/spaces', { body: { name: v.data } }); setName(''); await load(); }
+    catch (e) { setError(msg(e)); } finally { setBusy(null); }
+  }
+
+  async function join() {
+    const v = acceptInvite.safeParse({ code });
+    if (!v.success) return setError('Invite codes are 10 letters and numbers.');
+    setBusy('join'); setError(null);
+    try { await api('/invites/accept', { body: v.data }); setCode(''); await load(); }
+    catch (e) { setError(msg(e)); } finally { setBusy(null); }
+  }
+
+  const ownsOne = spaces?.some((s) => s.role === 'owner');
+
+  return (
+    <Screen>
+      <Label>Zia</Label>
+      <Title>{me?.displayName ? `Hi, ${me.displayName}.` : 'Hi there.'}</Title>
+      <Body mute>Spaces are where your family shares places, plans and moments.</Body>
+      <ErrorText>{error}</ErrorText>
+
+      {spaces?.map((s) => (
+        <Card key={s.id}>
+          <Text style={{ color: c.ink, fontFamily: fonts.bold, fontSize: 20 }}>{s.name}</Text>
+          <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+            <View style={{ backgroundColor: c.accent, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4 }}>
+              <Text style={{ color: c.accentInk, fontFamily: fonts.bold, fontSize: 12 }}>{ROLE[s.role]}</Text>
+            </View>
+            <Text style={{ color: c.mute, fontFamily: fonts.medium }}>{s.members} {s.members === 1 ? 'member' : 'members'}</Text>
+          </View>
+        </Card>
+      ))}
+
+      {spaces && !ownsOne && (
+        <Card>
+          <Field label="Start a space" value={name} onChangeText={setName} placeholder="The Tan family" maxLength={40} onSubmitEditing={create} />
+          <Button title="Create space" onPress={create} busy={busy === 'create'} />
+        </Card>
+      )}
+
+      <Card>
+        <Field label="Join with an invite code" value={code} onChangeText={setCode} placeholder="ABCD-23XYZ9"
+          autoCapitalize="characters" autoCorrect={false} maxLength={12} onSubmitEditing={join} />
+        <Button ghost title="Join space" onPress={join} busy={busy === 'join'} />
+      </Card>
+
+      <Button ghost title="Sign out" onPress={async () => { await signOut(); router.replace('/sign-in'); }} />
+    </Screen>
+  );
+}

@@ -1,0 +1,20 @@
+// ziaapp.midnightpoetry.studio: the Expo web build as static assets, and the API under /api/v1.
+// Secrets (set with `wrangler secret put`, never committed): DATABASE_URL, AUTH_PEPPER, RESEND_API_KEY
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "zia-app",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "routes": [{ "pattern": "ziaapp.midnightpoetry.studio", "custom_domain": true }],
+  "assets": {
+    "directory": "../mobile/dist",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+  "vars": { "ENVIRONMENT": "production", "EMAIL_FROM": "Zia <hello@midnightpoetry.studio>" },
+  "observability": { "enabled": true },
+  "env": {
+    "dev": { "vars": { "ENVIRONMENT": "development", "EMAIL_FROM": "Zia <dev@localhost>" } }
+  }
+}

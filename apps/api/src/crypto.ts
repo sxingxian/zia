@@ -1,0 +1,33 @@
+import { INVITE_ALPHABET } from '@zia/shared';
+
+const enc = new TextEncoder();
+
+export async function sha256(s: string) {
+  return new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(s)));
+}
+
+// keyed hash: a leaked database alone cannot be brute-forced for 6-digit codes
+export async function hmac(pepper: string, s: string) {
+  const key = await crypto.subtle.importKey('raw', enc.encode(pepper), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return new Uint8Array(await crypto.subtle.sign('HMAC', key, enc.encode(s)));
+}
+
+// uniform pick from an alphabet (rejection sampling, no modulo bias)
+function pick(alphabet: string, n: number) {
+  const limit = 256 - (256 % alphabet.length);
+  let out = '';
+  while (out.length < n) {
+    for (const b of crypto.getRandomValues(new Uint8Array(n * 2))) {
+      if (b < limit && out.length < n) out += alphabet[b % alphabet.length];
+    }
+  }
+  return out;
+}
+
+export const newEmailCode = () => pick('0123456789', 6);
+export const newInviteCode = () => pick(INVITE_ALPHABET, 10);
+
+export function newSessionToken() {
+  const b = crypto.getRandomValues(new Uint8Array(32));
+  return btoa(String.fromCharCode(...b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}

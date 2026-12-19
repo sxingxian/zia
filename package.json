@@ -1,0 +1,22 @@
+{
+  "name": "zia",
+  "private": true,
+  "packageManager": "pnpm@10.28.0",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "build": "turbo run build",
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test",
+    "db:migrate": "node db/migrate.mjs",
+    "db:test": "vitest run --root db"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.3",
+    "turbo": "^2.11.16",
+    "typescript": "~5.9.3",
+    "vitest": "^5.1.2"
+  },
+  "dependencies": {
+    "pg": "^8.23.1"
+  }
+}
