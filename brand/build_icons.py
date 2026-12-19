@@ -1,50 +1,57 @@
 """Builds every Zia icon from the Blender renders in brand/renders/.
 
-The glass beacon is rendered in Blender (brand/blender/beacon.py, backdrops from brand/blender/backdrop.py):
-  zia-mark.png        1024, transparent: the beacon alone (app logo, landing page, splash)
-  zia-icon-light.png  1024, beacon in front of white frosted glass (phone icon)
-  zia-icon-dark.png   1024, beacon in front of night frosted glass (phone icon, dark mode)
+The mark is three stacked stones (a trail cairn), rendered in Cycles by brand/blender/marks.py:
+  stones-light.png / stones-dark.png  1024, transparent, lit for light and dark backgrounds
+  glass-light.png / glass-dark.png    app icon backdrops (brand/blender/backdrop.py): white and night frosted glass
+  map-beacon.png                      the map marker (marks.py beacon), not an app icon
+Render:  python brand/blender/marks.py cairn light brand/renders/stones-light.png 1024 96   (and dark)
 Run from the repo root: python3 brand/build_icons.py   (needs Pillow; dev-only)
 """
 from pathlib import Path
-from PIL import Image, ImageDraw, ImageOps
+from PIL import Image, ImageDraw, ImageOps, ImageFilter, ImageChops
 
 R = Path('brand/renders')
 MOBILE, LANDING = Path('apps/mobile/assets'), Path('apps/landing/public')
-mark = Image.open(R / 'zia-mark.png').convert('RGBA')
-light = Image.open(R / 'zia-icon-light.png').convert('RGB')
-dark = Image.open(R / 'zia-icon-dark.png').convert('RGB')
 
-def trimmed(im, pad=0.04):
-    """The beacon cropped to a square around it, with a little breathing room."""
-    x0, y0, x1, y1 = im.getchannel('A').point(lambda a: 255 if a > 8 else 0).getbbox()
-    side = int(max(x1 - x0, y1 - y0) * (1 + 2 * pad)); cx, cy = (x0 + x1) // 2, (y0 + y1) // 2
-    canvas = Image.new('RGBA', (side, side), (0, 0, 0, 0))
-    canvas.alpha_composite(im, (side // 2 - cx, side // 2 - cy))
-    return canvas
+def trimmed(im):
+    """The stones cropped with breathing room; the ground shadow fades out before the crop edge."""
+    x0, y0, x1, y1 = im.getchannel('A').point(lambda a: 255 if a > 230 else 0).getbbox(); p = int((x1 - x0) * 0.12)
+    c = im.crop((x0 - p, y0 - p, x1 + p, y1 + p)); w, h = c.size
+    f = Image.new('L', (w, h), 0); ImageDraw.Draw(f).rounded_rectangle([p * 0.5, p * 0.5, w - p * 0.5, h - p * 0.5], p, fill=255)
+    c.putalpha(ImageChops.multiply(c.getchannel('A'), f.filter(ImageFilter.GaussianBlur(p * 0.35))))
+    side = max(w, h); sq = Image.new('RGBA', (side, side), (0, 0, 0, 0)); sq.alpha_composite(c, ((side - w) // 2, (side - h) // 2))
+    return sq
+
+mark = trimmed(Image.open(R / 'stones-light.png').convert('RGBA'))
+mark_dark = trimmed(Image.open(R / 'stones-dark.png').convert('RGBA'))
 
 def on_canvas(im, size, fill):
-    """im scaled so its longest side is `fill` of a transparent square canvas."""
-    t = trimmed(im, 0); k = size * fill / max(t.size)
-    t = t.resize((max(1, int(t.width * k)), max(1, int(t.height * k))), Image.LANCZOS)
-    c = Image.new('RGBA', (size, size), (0, 0, 0, 0)); c.alpha_composite(t, ((size - t.width) // 2, (size - t.height) // 2)); return c
+    """im scaled to `fill` of a transparent square canvas."""
+    t = im.resize((int(size * fill),) * 2, Image.LANCZOS)
+    c = Image.new('RGBA', (size, size), (0, 0, 0, 0)); c.alpha_composite(t, ((size - t.width) // 2,) * 2); return c
+
+def icon(m, backdrop):
+    bg = Image.open(R / backdrop).convert('RGBA').resize((1024, 1024), Image.LANCZOS)
+    bg.alpha_composite(on_canvas(m, 1024, 0.74)); return bg.convert('RGB')
+
+light, dark = icon(mark, 'glass-light.png'), icon(mark_dark, 'glass-dark.png')
 
 def rounded(im, size):
     im = im.resize((size, size), Image.LANCZOS).convert('RGBA')
     m = Image.new('L', (size * 4, size * 4), 0); ImageDraw.Draw(m).rounded_rectangle([0, 0, size * 4 - 1, size * 4 - 1], size * 4 * 0.225, fill=255)
     im.putalpha(m.resize((size, size), Image.LANCZOS)); return im
 
-logo = trimmed(mark)
+logo = mark
 MOBILE.mkdir(parents=True, exist_ok=True)
-# iOS: opaque full-bleed squares (the system rounds them); tinted = greyscale beacon the system colours
+# iOS: opaque full-bleed squares (the system rounds them); tinted = greyscale stones the system colours
 light.save(MOBILE / 'icon.png'); dark.save(MOBILE / 'icon-dark.png')
 grey = on_canvas(mark, 1024, 0.8); g = ImageOps.grayscale(grey.convert('RGB')); grey = Image.merge('RGBA', (g, g, g, grey.getchannel('A'))); grey.save(MOBILE / 'icon-tinted.png')
-# Android adaptive: beacon inside the 66/108 safe circle over the white glass backdrop; themed icon = one-colour silhouette
+# Android adaptive: stones inside the 66/108 safe circle over the white glass backdrop; themed icon = one-colour silhouette
 on_canvas(mark, 1024, 0.6).save(MOBILE / 'adaptive-foreground.png')
 Image.open(R / 'glass-light.png').convert('RGB').save(MOBILE / 'adaptive-background.png')
 a = on_canvas(mark, 1024, 0.6).getchannel('A').point(lambda v: 255 if v > 60 else 0)
 Image.merge('RGBA', (Image.new('L', a.size, 0),) * 3 + (a,)).save(MOBILE / 'adaptive-monochrome.png')
-# splash and in-app logo: the beacon alone, no background
+# splash and in-app logo: the stones alone, no background
 on_canvas(mark, 512, 0.9).save(MOBILE / 'splash-icon.png')
 logo.resize((256, 256), Image.LANCZOS).save(MOBILE / 'mark.png')
 rounded(light, 96).save(MOBILE / 'favicon.png')
