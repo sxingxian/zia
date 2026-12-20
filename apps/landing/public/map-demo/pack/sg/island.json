@@ -1,0 +1,16 @@
+{
+ "lod": "island",
+ "origin": [
+  103.82,
+  1.35
+ ],
+ "tiles": [
+  {
+   "file": "island.glb",
+   "bytes": 232424,
+   "sha256": "16a8cd9cb971f7a9c74b7b8a1f778123973bd4e9dd63c8d373bcc2463d9f66db",
+   "lod": "island"
+  }
+ ],
+ "instances": {}
+}
