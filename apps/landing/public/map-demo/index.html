@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Zia 3D map prototype</title>
+<meta name="robots" content="noindex,nofollow">
+<style>@font-face{font-family:'Plus Jakarta Sans';font-style:normal;font-weight:400;font-display:swap;src:url(fonts/plus-jakarta-sans-latin-400-normal.woff2) format('woff2')}@font-face{font-family:'Plus Jakarta Sans';font-style:normal;font-weight:500;font-display:swap;src:url(fonts/plus-jakarta-sans-latin-500-normal.woff2) format('woff2')}@font-face{font-family:'Plus Jakarta Sans';font-style:normal;font-weight:600;font-display:swap;src:url(fonts/plus-jakarta-sans-latin-600-normal.woff2) format('woff2')}@font-face{font-family:'Plus Jakarta Sans';font-style:normal;font-weight:700;font-display:swap;src:url(fonts/plus-jakarta-sans-latin-700-normal.woff2) format('woff2')}@font-face{font-family:'Plus Jakarta Sans';font-style:normal;font-weight:800;font-display:swap;src:url(fonts/plus-jakarta-sans-latin-800-normal.woff2) format('woff2')}</style>
+<style>
+:root{--bg:#F7F5F1;--ink:#15161D;--mute:#5B5E6B;--card:#FFFFFF;--line:#E6E2DA;--acc:#0E8F79;--accInk:#FFFFFF;--glass:rgba(255,255,255,.92);--sos:#FF3B3F;--out:#E9E5DE;color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#0C0D16;--ink:#F4F2EF;--mute:#A4A7B7;--card:#161827;--line:#262A3E;--acc:#5EE6C8;--accInk:#062019;--glass:rgba(22,24,39,.9);--out:#05060B;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#0C0D16;--ink:#F4F2EF;--mute:#A4A7B7;--card:#161827;--line:#262A3E;--acc:#5EE6C8;--accInk:#062019;--glass:rgba(22,24,39,.9);--out:#05060B;color-scheme:dark}
+*{box-sizing:border-box;margin:0;min-width:0}
+[hidden]{display:none!important}
+html,body{height:100%}
+body{background:var(--out);color:var(--ink);font:15px/1.4 "Plus Jakarta Sans",system-ui,-apple-system,"Segoe UI",sans-serif;overflow:hidden;display:grid;place-items:center}
+button{font:inherit;color:inherit}
+.phone{position:relative;width:100%;height:100%;background:var(--bg);overflow:hidden}
+@media (min-width:560px){.phone{width:390px;height:844px;zoom:var(--z,1);border-radius:44px;box-shadow:0 0 0 10px #111,0 30px 80px -20px rgba(0,0,0,.6)}}
+.scr{position:absolute;inset:0}
+.hdr{position:absolute;top:max(44px,env(safe-area-inset-top));left:18px;right:18px;display:flex;justify-content:space-between;align-items:flex-start;gap:8px;z-index:5}
+.hdr small{display:block;font-size:13px;font-weight:600;color:var(--mute)}
+.hdr h1{font-size:26px;line-height:1.1;font-weight:800;margin-top:2px}
+.pill{height:40px;padding:0 14px;border-radius:999px;border:1px solid var(--line);background:var(--card);font-weight:700;font-size:13px;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
+.ib{width:40px;padding:0;justify-content:center}
+.body{position:absolute;top:116px;left:18px;right:18px;bottom:0;overflow:auto;padding-bottom:24px}
+.lead{font-size:14px;color:var(--mute);line-height:1.45}
+.lbl{font-size:12px;font-weight:700;color:var(--mute);margin-top:16px}
+.row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:13px 14px;border-radius:16px;background:var(--card);border:1px solid var(--line);margin-top:8px;width:100%;text-align:left;cursor:pointer}
+.row b{font-size:15px}.row span.s{display:block;font-size:12px;color:var(--mute);margin-top:2px}
+.row[aria-checked=true]{border:2px solid var(--acc);padding:12px 13px}
+.row[aria-disabled=true]{opacity:.5;cursor:default}
+.chk{width:24px;height:24px;border-radius:8px;flex:none;border:2px solid var(--line);display:grid;place-items:center}
+[aria-checked=true] .chk{background:var(--acc);border-color:var(--acc);color:var(--accInk)}
+.sw{width:46px;height:28px;border-radius:14px;background:var(--line);position:relative;flex:none;border:0;cursor:pointer}
+.sw::after{content:"";position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:#fff;transition:left .2s}
+.sw[aria-checked=true]{background:var(--acc)}.sw[aria-checked=true]::after{left:21px}
+.line{display:flex;align-items:center;justify-content:space-between;margin-top:14px;font-size:14px;font-weight:600}
+.cta{margin-top:16px;width:100%;height:52px;border:0;border-radius:16px;background:var(--acc);color:var(--accInk);font-weight:800;font-size:15px;cursor:pointer}
+.ghost{height:50px;border-radius:16px;border:1px solid var(--line);background:transparent;font-weight:700;font-size:15px;cursor:pointer}
+.fine{font-size:11px;color:var(--mute);margin-top:8px;text-align:center}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.ring{position:relative;width:310px;height:310px;margin:0 auto;display:grid;place-items:center}
+.globe{width:282px;height:282px;border-radius:50%;background:#03040c;display:block;box-shadow:inset 0 0 0 1px rgba(255,255,255,.06)}
+.ring svg{position:absolute;inset:0}
+.pct{font-size:34px;font-weight:800;text-align:center;font-variant-numeric:tabular-nums;margin-top:6px}
+.parts{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:4px 16px;margin-top:18px}
+.parts div{display:flex;justify-content:space-between;align-items:center;padding:10px 0;font-size:14px}
+.parts div+div{border-top:1px solid var(--line)}
+.parts em{font-style:normal;font-size:12px;font-weight:700;color:var(--mute);font-variant-numeric:tabular-nums}
+.parts em.ok{color:var(--acc)}
+#map{position:absolute;inset:0;background:#1a1d24}
+#map canvas,#map img{position:absolute;inset:0;width:100%;height:100%;display:block;object-fit:cover;touch-action:none;transition:opacity .6s;user-select:none;-webkit-user-drag:none}
+#map{cursor:grab}#map:active{cursor:grabbing}
+.fadeT{position:absolute;left:0;right:0;top:0;height:190px;background:linear-gradient(var(--bg),color-mix(in srgb,var(--bg) 85%,transparent) 40%,transparent);pointer-events:none;z-index:2}
+.fadeB{position:absolute;left:0;right:0;bottom:0;height:260px;background:linear-gradient(transparent,color-mix(in srgb,var(--bg) 80%,transparent));pointer-events:none;z-index:2}
+#rail{position:absolute;top:calc(max(44px,env(safe-area-inset-top)) + 66px);left:18px;display:flex;gap:2px;padding:4px;border-radius:21px;background:var(--glass);border:1px solid var(--line);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);z-index:5}
+#rail button{border:0;background:none;height:34px;padding:0 12px;border-radius:17px;font-size:12px;font-weight:700;color:var(--mute);cursor:pointer}
+#rail button[aria-pressed=true]{background:var(--acc);color:var(--accInk);font-weight:800}
+#clock{position:absolute;top:calc(max(44px,env(safe-area-inset-top)) + 112px);left:18px;z-index:5;display:flex;align-items:center;gap:6px;height:32px;padding:0 12px;border-radius:16px;background:var(--glass);border:1px solid var(--line);font-size:12px;font-weight:700;cursor:pointer;font-variant-numeric:tabular-nums}
+#clock svg{width:16px;height:16px}
+#scrub{position:absolute;top:calc(max(44px,env(safe-area-inset-top)) + 150px);left:18px;right:18px;z-index:6;padding:12px 14px;border-radius:18px;background:var(--glass);border:1px solid var(--line);backdrop-filter:blur(16px)}
+#scrub input{width:100%;accent-color:var(--acc)}
+#scrub div{display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--mute);margin-top:4px}
+#pins{position:absolute;inset:0;pointer-events:none;z-index:3}
+#hint{position:absolute;left:50%;top:52%;transform:translate(-50%,-50%);z-index:4;pointer-events:none;padding:10px 16px;border-radius:999px;background:rgba(10,12,20,.72);color:#fff;font-size:14px;font-weight:700;backdrop-filter:blur(10px);animation:nudge 1.6s ease-in-out infinite}
+@keyframes nudge{50%{transform:translate(calc(-50% + 14px),-50%)}}
+@media (prefers-reduced-motion:reduce){#hint{animation:none}}
+.pin{position:absolute;left:0;top:0;width:42px;height:56px;will-change:transform}
+.pin .av{position:absolute;left:0;top:0;width:42px;height:42px;border-radius:50%;background:var(--card) center/36px no-repeat;box-shadow:0 0 0 2.5px var(--c),0 10px 18px -8px rgba(0,0,0,.6)}
+.pin .tail{position:absolute;left:15px;top:39px;border-left:6px solid transparent;border-right:6px solid transparent;border-top:13px solid var(--c)}
+.pin .glow{position:absolute;left:7px;top:51px;width:28px;height:10px;border-radius:50%;background:radial-gradient(color-mix(in srgb,var(--c) 70%,transparent),transparent 70%)}
+.pin .chip{position:absolute;top:6px;left:48px;white-space:nowrap;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:4px 9px;font-size:11px;line-height:1.25;box-shadow:0 8px 18px -12px rgba(0,0,0,.55)}
+.pin.l .chip{left:auto;right:48px}
+.pin .chip b{display:block;font-size:12px}.pin .chip span{color:var(--mute);font-weight:500}
+.clus{position:absolute;left:0;top:0;display:flex;flex-direction:column;align-items:center;will-change:transform}
+.clus>div{display:flex;align-items:center;gap:8px;background:var(--card);border:1px solid var(--line);border-radius:999px;padding:4px 12px 4px 14px;box-shadow:0 10px 22px -12px rgba(0,0,0,.6);font-weight:800;font-size:13px}
+.clus i{width:26px;height:26px;border-radius:50%;margin-left:-10px;background:var(--card) center/24px no-repeat;box-shadow:0 0 0 2px var(--card),0 0 0 4px var(--c)}
+.clus .tail{border-left:6px solid transparent;border-right:6px solid transparent;border-top:12px solid var(--card)}
+.sos{position:absolute;right:18px;bottom:184px;width:64px;height:64px;border-radius:50%;border:0;background:var(--sos);color:#fff;font-weight:800;font-size:16px;box-shadow:0 0 0 7px rgba(255,59,63,.16);z-index:5;cursor:pointer}
+.card{position:absolute;left:14px;right:14px;bottom:100px;background:var(--glass);border:1px solid var(--line);border-radius:22px;padding:12px 14px;backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);display:flex;align-items:center;justify-content:space-between;gap:10px;z-index:5}
+.card b{font-size:16px}.card small{display:block;font-size:12px;color:var(--mute)}
+.stack{display:flex;padding-left:10px;flex:none}.stack i{width:30px;height:30px;border-radius:50%;margin-left:-10px;background:var(--card) center/28px no-repeat;box-shadow:0 0 0 3px var(--card)}
+.dock{position:absolute;left:50%;transform:translateX(-50%);bottom:22px;display:flex;align-items:center;gap:4px;padding:6px;border-radius:30px;background:var(--glass);border:1px solid var(--line);backdrop-filter:blur(20px) saturate(1.4);-webkit-backdrop-filter:blur(20px) saturate(1.4);box-shadow:0 18px 40px -18px rgba(0,0,0,.45);z-index:5}
+.dock a{position:relative;display:grid;place-items:center;width:48px;height:48px;border-radius:24px;color:var(--mute);text-decoration:none}
+.dock a.on{display:flex;gap:8px;width:auto;padding:0 18px 0 14px;background:var(--acc);color:var(--accInk);font-weight:800;font-size:14px}
+.dock a i{position:absolute;top:8px;left:50%;margin-left:6px;width:8px;height:8px;border-radius:50%;background:#FF3B3F}
+.dock svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+.homebar{position:absolute;left:50%;bottom:8px;width:134px;height:5px;margin-left:-67px;border-radius:3px;background:var(--ink);opacity:.85;z-index:6;pointer-events:none}
+#status{position:absolute;left:50%;transform:translateX(-50%);top:calc(max(44px,env(safe-area-inset-top)) + 152px);z-index:6;padding:7px 12px;border-radius:999px;background:var(--glass);border:1px solid var(--line);font-size:12px;font-weight:700;white-space:nowrap}
+#toast{position:absolute;left:18px;right:18px;bottom:180px;z-index:8;padding:10px 14px;border-radius:14px;background:var(--ink);color:var(--bg);font-size:13px;font-weight:600}
+#sheet{position:absolute;inset:0;z-index:9;background:var(--bg)}
+@media (prefers-reduced-motion:reduce){.sw::after{transition:none}}
+</style>
+</head>
+<body>
+<div class="phone" id="app">
+
+<section class="scr" id="sSetup" hidden aria-labelledby="h1">
+  <div class="hdr"><div><small>Step 3 of 4 · Set up</small><h1 id="h1">Your home map</h1></div><span class="pill">The Tans ▾</span></div>
+  <div class="body">
+    <p class="lead">Zia keeps a 3D map of your country on this phone, so the map opens instantly and works offline. Pick where your family lives.</p>
+    <div class="lbl">Home country</div>
+    <button class="row" role="checkbox" aria-checked="true" id="cSG"><span><b>Singapore</b><span class="s">Sample pack · <span id="sgSize">…</span> · never removed</span></span><span class="chk" aria-hidden="true">✓</span></button>
+    <div class="lbl">Also download (optional)</div>
+    <div class="row" role="checkbox" aria-checked="false" aria-disabled="true"><span><b>Malaysia</b><span class="s">Not in this sample</span></span><span class="chk"></span></div>
+    <div class="row" role="checkbox" aria-checked="false" aria-disabled="true"><span><b>Indonesia</b><span class="s">Not in this sample</span></span><span class="chk"></span></div>
+    <div class="line">Download on Wi-Fi only <button class="sw" role="switch" aria-checked="true" aria-label="Download on Wi-Fi only" id="wifi"></button></div>
+    <button class="cta" id="go">Download Singapore</button>
+    <p class="fine">Countries you don't open for 45 days are removed to save space. Your home country stays.</p>
+  </div>
+</section>
+
+<section class="scr" id="sDl" hidden aria-labelledby="h2">
+  <div class="hdr"><div><small>Downloading over Wi-Fi</small><h1 id="h2">Building your map</h1></div><span class="pill">The Tans ▾</span></div>
+  <div style="position:absolute;top:108px;left:18px;right:18px">
+    <div class="ring"><canvas class="globe" id="globe" role="img" aria-label="Earth turning while the map downloads, lit by the real sun and moon"></canvas>
+      <svg viewBox="0 0 310 310" aria-hidden="true"><circle cx="155" cy="155" r="148" fill="none" stroke="var(--line)" stroke-width="8"/><circle id="arc" cx="155" cy="155" r="148" fill="none" stroke="var(--acc)" stroke-width="8" stroke-linecap="round" stroke-dasharray="0 930" transform="rotate(-90 155 155)"/></svg></div>
+    <div class="pct" id="pct">0%</div>
+    <div class="lead" style="text-align:center" role="status" id="dlTxt">Starting…</div>
+    <div class="parts" id="parts"></div>
+  </div>
+  <div style="position:absolute;left:18px;right:18px;bottom:34px;display:flex;gap:10px"><button class="ghost" style="flex:1" id="pause">Pause</button><button class="cta" style="flex:2;margin:0;height:50px" id="chatBtn">Open chat meanwhile</button></div>
+</section>
+
+<section class="scr" id="sHome" hidden aria-label="Home map">
+  <div id="map"></div>
+  <div class="fadeT"></div><div class="fadeB"></div>
+  <div id="hint" hidden aria-hidden="true">↔ Drag to turn</div>
+<div id="pins" aria-hidden="true"></div>
+  <div class="hdr"><div><small id="when"></small><h1 id="greet"></h1></div><div style="display:flex;gap:8px"><button class="pill ib" id="mapsBtn" aria-label="Maps on this phone"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 9 5-9 5-9-5 9-5z"/><path d="m3 13 9 5 9-5"/></svg></button><span class="pill">The Tans ▾</span></div></div>
+  <nav id="rail" aria-label="Zoom level"><button data-l="street" aria-pressed="true">Street</button><button data-l="area" aria-pressed="false">Area</button><button data-l="island" aria-pressed="false">Island</button><button data-l="world" aria-pressed="false">World</button></nav>
+  <button id="clock" aria-expanded="false" aria-controls="scrub"></button>
+  <div id="scrub" hidden><label for="tR" style="font-size:12px;font-weight:700">Preview another time today</label><input id="tR" type="range" min="0" max="23.98" step="0.05"><div><span id="tLab"></span><button class="pill" style="height:30px" id="live">Back to now</button></div></div>
+  <div id="status" hidden role="status"></div>
+  <button class="sos" aria-label="Hold for SOS">SOS</button>
+  <div class="card" id="card"><div><b id="cT"></b><small id="cS"></small></div><div class="stack" id="cStack"></div></div>
+  <nav class="dock" aria-label="Main">
+    <a href="#home" class="on" aria-current="page"><svg viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></svg>Home</a>
+    <a href="#family" aria-label="Family"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><circle cx="17" cy="9" r="2.6"/><path d="M15.5 14.2c3 .2 5.5 2.6 5.5 5.8"/></svg></a>
+    <a href="#moments" aria-label="Moments"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="2"/><path d="m21 16-5-5-9 9"/></svg></a>
+    <a href="#chat" aria-label="Chat"><svg viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20.5l1.4-4.7A8 8 0 1 1 21 12z"/></svg><i></i></a>
+    <a href="#plans" aria-label="Plans"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4M16 3v4M3 10h18"/></svg></a>
+  </nav>
+</section>
+
+<section class="scr" id="sheet" hidden aria-labelledby="h3">
+  <div class="hdr"><div><small>Settings</small><h1 id="h3">Maps on this phone</h1></div><button class="pill" id="sheetDone">Done</button></div>
+  <div class="body" id="sheetBody"></div>
+</section>
+
+<div id="toast" hidden role="status"></div>
+<div class="homebar"></div>
+</div>
+<script type="module" src="main.js"></script>
+</body>
+</html>

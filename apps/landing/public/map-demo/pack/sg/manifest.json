@@ -1,0 +1,176 @@
+{
+ "country": "SG",
+ "name": "Singapore",
+ "version": "2026.12.16-sample",
+ "origin_lonlat": [
+  103.82,
+  1.35
+ ],
+ "home_km": [
+  3.1080000000006436,
+  0.2220000000000002
+ ],
+ "scene_origin_m": [
+  59,
+  59
+ ],
+ "files": [
+  {
+   "file": "island.gltf.json",
+   "bytes": 307089,
+   "sha256": "463ac84856c99f701fd11ce048de10c441847432b7f254bc41eec77af9f9175a",
+   "lod": "island"
+  },
+  {
+   "file": "area_0_0.gltf.json",
+   "bytes": 554322,
+   "sha256": "eaff6c60ccd2f6734182150e76320ee60c7fe0c21b7b2cf67489671e4a081f4a",
+   "lod": "area",
+   "x": -1320,
+   "y": -1320,
+   "size": 660
+  },
+  {
+   "file": "area_0_1.gltf.json",
+   "bytes": 639350,
+   "sha256": "3b2aaa71ee6aea3462a5b75084426617d55152a2a638e68bd679fb3f3851b7b4",
+   "lod": "area",
+   "x": -1320,
+   "y": -660,
+   "size": 660
+  },
+  {
+   "file": "area_0_2.gltf.json",
+   "bytes": 740428,
+   "sha256": "aae396c700e9f29bc223a3051c544f32c10bf4aeb39f2c357a42b6b5e0184227",
+   "lod": "area",
+   "x": -1320,
+   "y": 0,
+   "size": 660
+  },
+  {
+   "file": "area_0_3.gltf.json",
+   "bytes": 600661,
+   "sha256": "5aed8cf5946a17bc062b1a7c9a0b4e794cb25f84b27e1fafcc8073d06a12263b",
+   "lod": "area",
+   "x": -1320,
+   "y": 660,
+   "size": 660
+  },
+  {
+   "file": "area_1_0.gltf.json",
+   "bytes": 614586,
+   "sha256": "2aa1b69b10bcb3be73373bb9851db9529e7fc9045a92199e85eb177781247f85",
+   "lod": "area",
+   "x": -660,
+   "y": -1320,
+   "size": 660
+  },
+  {
+   "file": "area_1_1.gltf.json",
+   "bytes": 799038,
+   "sha256": "1de73efd741d0d957a911972bc182d9a1925813edc6b160a2f17b5bbf58a9494",
+   "lod": "area",
+   "x": -660,
+   "y": -660,
+   "size": 660
+  },
+  {
+   "file": "area_1_2.gltf.json",
+   "bytes": 817969,
+   "sha256": "31908ac9da443a17d26a9738e58db9fd2b5839dd5dc7ae61f309b306a8f2e0b2",
+   "lod": "area",
+   "x": -660,
+   "y": 0,
+   "size": 660
+  },
+  {
+   "file": "area_1_3.gltf.json",
+   "bytes": 710494,
+   "sha256": "4368c772304efde0bba0648529102b5b6012bff4d25fedcbe94242ea7f5a2a27",
+   "lod": "area",
+   "x": -660,
+   "y": 660,
+   "size": 660
+  },
+  {
+   "file": "area_2_0.gltf.json",
+   "bytes": 712864,
+   "sha256": "058893dc076c6c412508bce71364a78aaf4bb9d6030e08e8d560b8887945e9a3",
+   "lod": "area",
+   "x": 0,
+   "y": -1320,
+   "size": 660
+  },
+  {
+   "file": "area_2_1.gltf.json",
+   "bytes": 830257,
+   "sha256": "9756d742ceb02a352891372efde9df864877da41c9727ceb092678dbac58ecef",
+   "lod": "area",
+   "x": 0,
+   "y": -660,
+   "size": 660
+  },
+  {
+   "file": "area_2_2.gltf.json",
+   "bytes": 938153,
+   "sha256": "b995c98dae981b660eee39f2c6ec7abf858ca052da388e562dc6f8312199476c",
+   "lod": "area",
+   "x": 0,
+   "y": 0,
+   "size": 660
+  },
+  {
+   "file": "area_2_3.gltf.json",
+   "bytes": 712162,
+   "sha256": "988ecbd810a9bb16ad71a9c7bf5b8db52b216955bb0af5d5f2f9249280a595d7",
+   "lod": "area",
+   "x": 0,
+   "y": 660,
+   "size": 660
+  },
+  {
+   "file": "area_3_0.gltf.json",
+   "bytes": 569312,
+   "sha256": "771d91b565343805cb4c6218b8d1bd34d94a8ff0554c0ecac739b48e4f49d9fb",
+   "lod": "area",
+   "x": 660,
+   "y": -1320,
+   "size": 660
+  },
+  {
+   "file": "area_3_1.gltf.json",
+   "bytes": 701741,
+   "sha256": "8f6cc0c06377dee3ed469da28125527b242ffd308fdf34c7d07fb4f8b202ed35",
+   "lod": "area",
+   "x": 660,
+   "y": -660,
+   "size": 660
+  },
+  {
+   "file": "area_3_2.gltf.json",
+   "bytes": 751669,
+   "sha256": "1383b59bc0a44b028dbfc4e0dc8907e0b0b9cd6ff3dad280df1c53a4dfef0732",
+   "lod": "area",
+   "x": 660,
+   "y": 0,
+   "size": 660
+  },
+  {
+   "file": "area_3_3.gltf.json",
+   "bytes": 559466,
+   "sha256": "fb623e9214a91294a2f8c431cf634848f8d6c5e95ea5f59e9bfe2f5c3d9f87d4",
+   "lod": "area",
+   "x": 660,
+   "y": 660,
+   "size": 660
+  },
+  {
+   "file": "street.gltf.json",
+   "bytes": 398343,
+   "sha256": "89e5b7303016dfa50bbd6896da3483a13760194c220a4f58f3a965dd32a627b1",
+   "lod": "street"
+  }
+ ],
+ "total_bytes": 11957904
+}
