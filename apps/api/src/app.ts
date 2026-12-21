@@ -203,7 +203,7 @@ export function createApp(getDeps: (env: unknown) => Deps) {
   });
 
   // ---------- 3D map packs (see maps.ts) ----------
-  type PackRow = { version: string; checked_at: string; bytes: string };
+  type PackRow = { version: string; checked_at: string };
   const maps = (c: Context<Env>) => {
     const m = c.get('deps').maps;
     if (!m) throw new ApiError(503, 'maps_off', 'Maps are not set up on this server yet.');
@@ -245,13 +245,14 @@ export function createApp(getDeps: (env: unknown) => Deps) {
     if (row?.version !== version) throw new ApiError(404, 'old_version', 'This map has been updated. Check for the newest version.');
     const k = key(cc, version, file);
     let f = await m.store.get(k);
-    if (!f) {
+    if (f) {
+      await run(c, 'select app.map_file_touch($1, $2, $3)', [cc, version, file]);
+    } else {
       const src = await m.source.download(cc, version, file);
       if (!src) throw new ApiError(404, 'not_found', 'No such map file.');
       await m.store.put(k, src);
-      // shortcut: two phones missing the same file at once count its bytes twice; that only evicts a little early
-      await run(c, 'select app.map_pack_add_bytes($1, $2, $3)', [cc, version, src.size]);
-      await later(c, evict(c, cc));
+      await run(c, 'select app.map_file_add($1, $2, $3, $4)', [cc, version, file, src.size]);
+      await later(c, evict(c, cc, version, file));
       f = await m.store.get(k);
       if (!f) throw new Error('map file vanished after copy');
     }
@@ -261,10 +262,13 @@ export function createApp(getDeps: (env: unknown) => Deps) {
     return c.body(f.body);
   });
 
-  async function evict(c: Context<Env>, keep: string) {
+  // drop the least recently served files, any country, to keep R2 under the limit
+  async function evict(c: Context<Env>, cc: string, version: string, file: string) {
     const m = maps(c);
-    const gone = await run<{ country: string; version: string }>(c, 'select * from app.map_pack_evict($1, $2)', [m.limitBytes, keep]);
-    for (const g of gone) await m.store.deletePrefix(key(g.country, g.version));
+    const gone = await run<{ country: string; version: string; file: string }>(c, 'select * from app.map_file_evict($1, $2, $3, $4)', [
+      m.limitBytes, cc, version, file,
+    ]);
+    for (let i = 0; i < gone.length; i += 1000) await m.store.delete(gone.slice(i, i + 1000).map((g) => key(g.country, g.version, g.file)));
   }
 
   app.notFound((c) => c.json({ error: { code: 'not_found', message: 'Not found.' } }, 404));

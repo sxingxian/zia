@@ -11,7 +11,7 @@ export type Bindings = {
   ENVIRONMENT: 'production' | 'development';
   MAPS?: R2Bucket; // 3D map pack cache
   MAPS_REPO: string; // GitHub repo whose releases hold the packs
-  MAPS_GITHUB_TOKEN?: string; // read-only token, needed while that repo is private
+  MAPS_GITHUB_TOKEN?: string; // optional: raises the GitHub API limit for the version check
   MAPS_CACHE_LIMIT_BYTES: string;
 };
 
