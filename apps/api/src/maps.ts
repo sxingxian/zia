@@ -4,7 +4,7 @@
 // GET /maps/:country/:version/:file -> manifest.json, manifest.sig or a tile archive
 //
 // Files are served from R2. On a miss the Worker copies the file from the GitHub Release
-// into R2 first, then serves it. Least-used countries are dropped to keep R2 under the limit.
+// into R2 first, then serves it. The least recently served files are dropped to keep R2 under the limit.
 // The phone checks manifest.sig with the public key it ships with, then every file's SHA-256.
 
 export type MapFile = { body: ReadableStream; size: number };
@@ -12,6 +12,7 @@ export type MapFile = { body: ReadableStream; size: number };
 export type MapStore = {
   get(key: string): Promise<MapFile | null>;
   put(key: string, file: MapFile): Promise<void>;
+  delete(keys: string[]): Promise<void>; // at most 1,000
   deletePrefix(prefix: string): Promise<void>;
 };
 
@@ -45,6 +46,9 @@ export function r2Store(b: R2Bucket): MapStore {
       // R2 needs the length up front when given a stream
       const { readable, writable } = new FixedLengthStream(f.size);
       await Promise.all([f.body.pipeTo(writable), b.put(k, readable)]);
+    },
+    async delete(keys) {
+      if (keys.length) await b.delete(keys);
     },
     async deletePrefix(prefix) {
       let cursor: string | undefined;
