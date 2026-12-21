@@ -1,6 +1,7 @@
 import { createApp, type Deps } from './app';
 import { neonDb } from './db';
 import { resendMailer, type Mailer } from './email';
+import { githubSource, r2Store } from './maps';
 
 export type Bindings = {
   DATABASE_URL: string; // zia_api role: row-level security applies
@@ -8,6 +9,10 @@ export type Bindings = {
   RESEND_API_KEY?: string;
   EMAIL_FROM: string;
   ENVIRONMENT: 'production' | 'development';
+  MAPS?: R2Bucket; // 3D map pack cache
+  MAPS_REPO: string; // GitHub repo whose releases hold the packs
+  MAPS_GITHUB_TOKEN?: string; // read-only token, needed while that repo is private
+  MAPS_CACHE_LIMIT_BYTES: string;
 };
 
 let cached: { env: Bindings; deps: Deps } | undefined;
@@ -19,7 +24,10 @@ function deps(env: Bindings): Deps {
   if (env.RESEND_API_KEY) mail = resendMailer(env.RESEND_API_KEY, env.EMAIL_FROM);
   else if (env.ENVIRONMENT === 'development') mail = async (to, code) => console.log(`[dev] sign-in code for ${to}: ${code}`);
   else throw new Error('RESEND_API_KEY missing');
-  cached = { env, deps: { db: neonDb(env.DATABASE_URL), mail, pepper: env.AUTH_PEPPER } };
+  const maps = env.MAPS
+    ? { store: r2Store(env.MAPS), source: githubSource(env.MAPS_REPO, env.MAPS_GITHUB_TOKEN), limitBytes: Number(env.MAPS_CACHE_LIMIT_BYTES) }
+    : undefined;
+  cached = { env, deps: { db: neonDb(env.DATABASE_URL), mail, pepper: env.AUTH_PEPPER, maps } };
   return cached.deps;
 }
 
