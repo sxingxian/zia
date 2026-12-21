@@ -3,7 +3,7 @@ import type { PGlite } from '@electric-sql/pglite';
 import { freshDb, signIn as dbSignIn } from '../../../db/test/helpers';
 import { createApp, type Maps } from '../src/app';
 import type { Db } from '../src/db';
-import { FILE, githubSource, type MapFile } from '../src/maps';
+import { FILE, archiveIndex, githubSource, type MapFile } from '../src/maps';
 
 const testDb = (pg: PGlite): Db => ({
   run: (userId, text, params = []) =>
@@ -13,6 +13,17 @@ const testDb = (pg: PGlite): Db => ({
       return (await tx.query(text, params)).rows as never;
     }),
 });
+
+// A release as zia-maps writes it: the archives laid end to end in one pack, and a manifest saying where.
+function release(cc: string, archives: Record<string, string>, extra: Record<string, string> = {}) {
+  let pack = '';
+  const list = Object.entries(archives).map(([name, body]) => {
+    const a = { file: name, pack: `${cc}_1.pack`, offset: pack.length, bytes: body.length };
+    pack += body;
+    return a;
+  });
+  return { 'manifest.json': JSON.stringify({ format: 4, archives: list }), [`${cc}_1.pack`]: pack, ...extra };
+}
 
 const file = (s: string): MapFile => ({ body: new Response(s).body!, size: new TextEncoder().encode(s).length });
 
@@ -44,10 +55,10 @@ function fakes(limitBytes = 1000) {
         const vs = Object.keys(releases).filter((k) => k.startsWith(cc + '@')).map((k) => k.split('@')[1]!);
         return vs.sort().at(-1) ?? null;
       },
-      async download(cc, v, name) {
+      async download(cc, v, name, range) {
         calls.download++;
         const s = releases[`${cc}@${v}`]?.[name];
-        return s === undefined ? null : file(s);
+        return s === undefined ? null : file(range ? s.slice(range.offset, range.offset + range.bytes) : s);
       },
     },
   };
@@ -86,21 +97,21 @@ describe('map packs', () => {
   });
 
   it('finds the newest version, copies a file into R2 once, then serves it from R2', async () => {
-    f.releases['SG@2026.12.03-7'] = { 'manifest.json': '{"a":1}', 'sg_street_8_0_0_r1.zip': 'ZIPDATA' };
+    f.releases['SG@2026.12.03-7'] = release('sg', { 'sg_street_8_0_0.zip': 'ZIPDATA', 'sg_street_8_1_0.zip': 'OTHER' });
     const v = await call('/maps/SG');
     expect(v.body).toEqual({ country: 'SG', version: '2026.12.03-7' });
 
-    const a = await call('/maps/SG/2026.12.03-7/sg_street_8_0_0_r1.zip');
+    const a = await call('/maps/SG/2026.12.03-7/sg_street_8_0_0.zip');
     expect(a.status).toBe(200);
     expect(a.body).toBe('ZIPDATA');
     expect(a.res.headers.get('content-type')).toBe('application/zip');
     expect(a.res.headers.get('cache-control')).toContain('immutable');
-    expect(f.r2.get('packs/SG/2026.12.03-7/sg_street_8_0_0_r1.zip')).toBe('ZIPDATA');
+    expect(f.r2.get('packs/SG/2026.12.03-7/sg_street_8_0_0.zip')).toBe('ZIPDATA');
 
-    await call('/maps/SG/2026.12.03-7/sg_street_8_0_0_r1.zip');
-    expect(f.calls.download).toBe(1); // second time straight from R2
+    await call('/maps/SG/2026.12.03-7/sg_street_8_0_0.zip');
+    expect(f.calls.download).toBe(2); // the manifest (to find the archive) and the archive; second time straight from R2
     const rows = await pg.query<{ file: string; bytes: string }>(`select file, bytes from app.map_files`).then((r) => r.rows);
-    expect(rows.map((r) => [r.file, Number(r.bytes)])).toEqual([['sg_street_8_0_0_r1.zip', 7]]);
+    expect(rows.map((r) => [r.file, Number(r.bytes)])).toEqual([['sg_street_8_0_0.zip', 7]]);
   });
 
   it('asks GitHub at most every 6 hours', async () => {
@@ -125,32 +136,32 @@ describe('map packs', () => {
   it('drops the least recently served files, from any country, when R2 is over the limit', async () => {
     f = fakes(20);
     app = createApp(() => ({ db: testDb(pg), pepper: 'p'.repeat(32), mail: async () => {}, maps: f.maps }));
-    f.releases['MY@2026.12.03-1'] = { 'my_area_8_0_0_r1.zip': '12345678' };
-    f.releases['SG@2026.12.03-1'] = { 'sg_area_8_0_0_r1.zip': 'abcdefgh', 'sg_area_8_1_0_r1.zip': 'ijklmnop' };
+    f.releases['MY@2026.12.03-1'] = release('my', { 'my_area_8_0_0.zip': '12345678' });
+    f.releases['SG@2026.12.03-1'] = release('sg', { 'sg_area_8_0_0.zip': 'abcdefgh', 'sg_area_8_1_0.zip': 'ijklmnop' });
     await call('/maps/MY');
     await call('/maps/SG');
-    await call('/maps/SG/2026.12.03-1/sg_area_8_0_0_r1.zip');
-    await call('/maps/MY/2026.12.03-1/my_area_8_0_0_r1.zip');
-    await pg.query(`update app.map_files set last_used = now() - interval '2 days' where file = 'sg_area_8_0_0_r1.zip'`);
-    await pg.query(`update app.map_files set last_used = now() - interval '1 day' where file = 'my_area_8_0_0_r1.zip'`);
+    await call('/maps/SG/2026.12.03-1/sg_area_8_0_0.zip');
+    await call('/maps/MY/2026.12.03-1/my_area_8_0_0.zip');
+    await pg.query(`update app.map_files set last_used = now() - interval '2 days' where file = 'sg_area_8_0_0.zip'`);
+    await pg.query(`update app.map_files set last_used = now() - interval '1 day' where file = 'my_area_8_0_0.zip'`);
     // a hit on the old SG file marks it used again: now MY is the oldest
-    await call('/maps/SG/2026.12.03-1/sg_area_8_0_0_r1.zip');
-    await call('/maps/SG/2026.12.03-1/sg_area_8_1_0_r1.zip'); // 24 bytes > 20: one file must go
-    expect([...f.r2.keys()].sort()).toEqual(['packs/SG/2026.12.03-1/sg_area_8_0_0_r1.zip', 'packs/SG/2026.12.03-1/sg_area_8_1_0_r1.zip']);
+    await call('/maps/SG/2026.12.03-1/sg_area_8_0_0.zip');
+    await call('/maps/SG/2026.12.03-1/sg_area_8_1_0.zip'); // 24 bytes > 20: one file must go
+    expect([...f.r2.keys()].sort()).toEqual(['packs/SG/2026.12.03-1/sg_area_8_0_0.zip', 'packs/SG/2026.12.03-1/sg_area_8_1_0.zip']);
     expect((await pg.query(`select file from app.map_files order by file`)).rows.map((r: any) => r.file)).toEqual([
-      'sg_area_8_0_0_r1.zip', 'sg_area_8_1_0_r1.zip',
+      'sg_area_8_0_0.zip', 'sg_area_8_1_0.zip',
     ]);
     // MY comes back from GitHub when someone needs it again
-    expect((await call('/maps/MY/2026.12.03-1/my_area_8_0_0_r1.zip')).body).toBe('12345678');
+    expect((await call('/maps/MY/2026.12.03-1/my_area_8_0_0.zip')).body).toBe('12345678');
   });
 
   it('never evicts the file it just copied in, even when it alone is over the limit', async () => {
     f = fakes(4);
     app = createApp(() => ({ db: testDb(pg), pepper: 'p'.repeat(32), mail: async () => {}, maps: f.maps }));
-    f.releases['SG@2026.12.03-1'] = { 'sg_area_8_0_0_r1.zip': 'abcdefgh' };
+    f.releases['SG@2026.12.03-1'] = release('sg', { 'sg_area_8_0_0.zip': 'abcdefgh' });
     await call('/maps/SG');
-    expect((await call('/maps/SG/2026.12.03-1/sg_area_8_0_0_r1.zip')).body).toBe('abcdefgh');
-    expect([...f.r2.keys()]).toEqual(['packs/SG/2026.12.03-1/sg_area_8_0_0_r1.zip']);
+    expect((await call('/maps/SG/2026.12.03-1/sg_area_8_0_0.zip')).body).toBe('abcdefgh');
+    expect([...f.r2.keys()]).toEqual(['packs/SG/2026.12.03-1/sg_area_8_0_0.zip']);
   });
 
   it('rejects bad names, old versions and unknown countries', async () => {
@@ -161,7 +172,7 @@ describe('map packs', () => {
     }
     expect((await call('/maps/SG/2026.12.02-9/manifest.json')).body.error.code).toBe('old_version');
     expect((await call('/maps/JP')).body.error.code).toBe('no_map');
-    expect((await call('/maps/SG/2026.12.03-1/sg_area_8_9_9_r1.zip')).status).toBe(404);
+    expect((await call('/maps/SG/2026.12.03-1/sg_area_8_9_9.zip')).status).toBe(404);
   });
 
   it('keeps serving the known version when GitHub is down', async () => {
@@ -196,7 +207,7 @@ describe('map packs', () => {
 });
 
 describe('githubSource', () => {
-  it('picks the newest tag for the country and downloads from the right part release', async () => {
+  it('picks the newest tag for the country and downloads whole files or byte ranges', async () => {
     const seen: { url: string; auth: string | null }[] = [];
     const fake = (async (url: string, init?: RequestInit) => {
       seen.push({ url, auth: new Headers(init?.headers).get('authorization') });
@@ -211,23 +222,43 @@ describe('githubSource', () => {
         ]);
       const files: Record<string, string> = {
         'https://github.com/sxingxian/zia-maps/releases/download/sg-2026.12.03-10/manifest.json': 'abc',
-        'https://github.com/sxingxian/zia-maps/releases/download/sg-2026.12.03-10-r2/sg_street_4_-2_7_r2.zip': 'zipzip',
+        'https://github.com/sxingxian/zia-maps/releases/download/sg-2026.12.03-10/sg_1.pack': 'aaazipzipbbb',
       };
-      return url in files ? new Response(files[url], { headers: { 'content-length': String(files[url]!.length) } }) : new Response('no', { status: 404 });
+      if (!(url in files)) return new Response('no', { status: 404 });
+      const range = new Headers(init?.headers).get('range');
+      if (!range || url.endsWith('/manifest.json')) return new Response(files[url], { headers: { 'content-length': String(files[url]!.length) } });
+      const [, from, to] = /^bytes=(\d+)-(\d+)$/.exec(range)!;
+      const part = files[url]!.slice(Number(from), Number(to) + 1);
+      return new Response(part, { status: 206, headers: { 'content-length': String(part.length) } });
     }) as typeof fetch;
     const g = githubSource('sxingxian/zia-maps', 'tok', fake);
     expect(await g.latestVersion('SG')).toBe('2026.12.03-10');
     const d = await g.download('SG', '2026.12.03-10', 'manifest.json');
     expect([await new Response(d!.body).text(), d!.size]).toEqual(['abc', 3]);
-    const z = await g.download('SG', '2026.12.03-10', 'sg_street_4_-2_7_r2.zip');
-    expect(await new Response(z!.body).text()).toBe('zipzip');
+    const z = await g.download('SG', '2026.12.03-10', 'sg_1.pack', { offset: 3, bytes: 6 });
+    expect([await new Response(z!.body).text(), z!.size]).toEqual(['zipzip', 6]);
+    // a server that ignores Range (200 with the whole file) is refused, not cached
+    await expect(g.download('SG', '2026.12.03-10', 'manifest.json', { offset: 0, bytes: 1 })).rejects.toThrow('github download 200');
     expect(await g.download('SG', '2026.12.03-10', 'nope.zip')).toBeNull();
     // the token goes to the API only, never to the download address
     expect(seen.filter((s) => s.auth).map((s) => s.url)).toEqual(['https://api.github.com/repos/sxingxian/zia-maps/releases?per_page=100']);
   });
 
   it('accepts only archive names the packer writes', () => {
-    for (const ok of ['manifest.json', 'manifest.sig', 'id_street_8_-311_-104_r2.zip', 'sg_island_256_0_0_r1.zip']) expect(FILE.test(ok), ok).toBe(true);
-    for (const bad of ['sg_street_0_0.zip', 'sg_street_8_0_0.zip', 'sg_street_8_0_0_r1.zip.x', '../manifest.json', 'SG_street_8_0_0_r1.zip']) expect(FILE.test(bad), bad).toBe(false);
+    for (const ok of ['manifest.json', 'manifest.sig', 'id_street_8_-311_-104.zip', 'sg_island_256_0_0.zip']) expect(FILE.test(ok), ok).toBe(true);
+    for (const bad of ['sg_street_0_0.zip', 'sg_street_8_0_0_r1.zip', 'sg_street_8_0_0.zip.x', '../manifest.json', 'SG_street_8_0_0.zip', 'sg_1.pack'])
+      expect(FILE.test(bad), bad).toBe(false);
+  });
+
+  it('indexes only well-formed archive entries of a format 4 manifest', () => {
+    const idx = archiveIndex(JSON.stringify({ format: 4, archives: [
+      { file: 'sg_area_8_0_0.zip', pack: 'sg_1.pack', offset: 0, bytes: 10 },
+      { file: 'manifest.json', pack: 'sg_1.pack', offset: 0, bytes: 10 }, // not an archive
+      { file: 'sg_area_8_1_0.zip', pack: '../x', offset: 0, bytes: 10 }, // not a pack
+      { file: 'sg_area_8_2_0.zip', pack: 'sg_1.pack', offset: -1, bytes: 10 },
+      { file: 'sg_area_8_3_0.zip', pack: 'sg_1.pack', offset: 0, bytes: 1e12 }, // far too big
+    ] }));
+    expect([...idx.keys()]).toEqual(['sg_area_8_0_0.zip']);
+    expect(archiveIndex(JSON.stringify({ format: 3, archives: [{ file: 'sg_area_8_0_0.zip', pack: 'sg_1.pack', offset: 0, bytes: 1 }] })).size).toBe(0);
   });
 });
