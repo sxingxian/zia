@@ -1,0 +1,202 @@
+import { beforeEach, describe, expect, it } from 'vitest';
+import type { PGlite } from '@electric-sql/pglite';
+import { freshDb, signIn as dbSignIn } from '../../../db/test/helpers';
+import { createApp, type Maps } from '../src/app';
+import type { Db } from '../src/db';
+import { githubSource, type MapFile } from '../src/maps';
+
+const testDb = (pg: PGlite): Db => ({
+  run: (userId, text, params = []) =>
+    pg.transaction(async (tx) => {
+      await tx.query('set local role app_user');
+      await tx.query("select set_config('app.user_id', $1, true)", [userId ?? '']);
+      return (await tx.query(text, params)).rows as never;
+    }),
+});
+
+const file = (s: string): MapFile => ({ body: new Response(s).body!, size: new TextEncoder().encode(s).length });
+
+// in-memory R2 and GitHub
+function fakes(limitBytes = 1000) {
+  const r2 = new Map<string, string>();
+  const releases: Record<string, Record<string, string>> = {}; // "SG@version" -> files
+  const calls = { latest: 0, download: 0 };
+  const maps: Maps = {
+    limitBytes,
+    store: {
+      async get(k) {
+        const v = r2.get(k);
+        return v === undefined ? null : file(v);
+      },
+      async put(k, f) {
+        r2.set(k, await new Response(f.body).text());
+      },
+      async deletePrefix(p) {
+        for (const k of [...r2.keys()]) if (k.startsWith(p)) r2.delete(k);
+      },
+    },
+    source: {
+      async latestVersion(cc) {
+        calls.latest++;
+        const vs = Object.keys(releases).filter((k) => k.startsWith(cc + '@')).map((k) => k.split('@')[1]!);
+        return vs.sort().at(-1) ?? null;
+      },
+      async download(cc, v, name) {
+        calls.download++;
+        const s = releases[`${cc}@${v}`]?.[name];
+        return s === undefined ? null : file(s);
+      },
+    },
+  };
+  return { r2, releases, calls, maps };
+}
+
+let pg: PGlite;
+let f: ReturnType<typeof fakes>;
+let app: ReturnType<typeof createApp>;
+let token: string;
+
+async function call(path: string, auth = true) {
+  const res = await app.request('/api/v1' + path, { headers: auth ? { authorization: `Bearer ${token}` } : {} });
+  const type = res.headers.get('content-type') ?? '';
+  return { status: res.status, res, body: type.includes('json') ? ((await res.json()) as any) : await res.text() };
+}
+
+beforeEach(async () => {
+  pg = await freshDb();
+  f = fakes();
+  const sent: Record<string, string> = {};
+  app = createApp(() => ({ db: testDb(pg), pepper: 'p'.repeat(32), mail: async (to, code) => void (sent[to] = code), maps: f.maps }));
+  const h = { 'content-type': 'application/json', 'x-zia-csrf': '1' };
+  await app.request('/api/v1/auth/start', { method: 'POST', headers: h, body: JSON.stringify({ email: 'mum@example.com' }) });
+  const r = await app.request('/api/v1/auth/verify', {
+    method: 'POST',
+    headers: { ...h, 'x-zia-client': 'native' },
+    body: JSON.stringify({ email: 'mum@example.com', code: sent['mum@example.com'] }),
+  });
+  token = ((await r.json()) as any).token;
+});
+
+describe('map packs', () => {
+  it('needs a session', async () => {
+    expect((await call('/maps/SG', false)).status).toBe(401);
+  });
+
+  it('finds the newest version, copies a file into R2 once, then serves it from R2', async () => {
+    f.releases['SG@2026.12.03-7'] = { 'manifest.json': '{"a":1}', 'sg_street_0_0.zip': 'ZIPDATA' };
+    const v = await call('/maps/SG');
+    expect(v.body).toEqual({ country: 'SG', version: '2026.12.03-7' });
+
+    const a = await call('/maps/SG/2026.12.03-7/sg_street_0_0.zip');
+    expect(a.status).toBe(200);
+    expect(a.body).toBe('ZIPDATA');
+    expect(a.res.headers.get('content-type')).toBe('application/zip');
+    expect(a.res.headers.get('cache-control')).toContain('immutable');
+    expect(f.r2.get('packs/SG/2026.12.03-7/sg_street_0_0.zip')).toBe('ZIPDATA');
+
+    await call('/maps/SG/2026.12.03-7/sg_street_0_0.zip');
+    expect(f.calls.download).toBe(1); // second time straight from R2
+    const [row] = await pg.query<{ bytes: string }>(`select bytes from app.map_packs where country = 'SG'`).then((r) => r.rows);
+    expect(Number(row!.bytes)).toBe(7);
+  });
+
+  it('asks GitHub at most every 6 hours', async () => {
+    f.releases['SG@2026.12.03-7'] = {};
+    await call('/maps/SG');
+    await call('/maps/SG');
+    expect(f.calls.latest).toBe(1);
+  });
+
+  it('moves to a new build and deletes the old one from R2', async () => {
+    f.releases['SG@2026.11.03-1'] = { 'manifest.json': '{"v":"old"}' };
+    await call('/maps/SG');
+    await call('/maps/SG/2026.11.03-1/manifest.json');
+    f.releases['SG@2026.12.03-2'] = { 'manifest.json': '{"v":"new"}' };
+    await pg.query(`update app.map_packs set checked_at = now() - interval '7 hours'`);
+    expect((await call('/maps/SG')).body.version).toBe('2026.12.03-2');
+    expect([...f.r2.keys()].some((k) => k.includes('2026.11.03-1'))).toBe(false);
+    expect((await call('/maps/SG/2026.11.03-1/manifest.json')).body.error.code).toBe('old_version');
+  });
+
+  it('drops the least recently used country when R2 is over the limit', async () => {
+    f = fakes(10);
+    app = createApp(() => ({ db: testDb(pg), pepper: 'p'.repeat(32), mail: async () => {}, maps: f.maps }));
+    f.releases['MY@2026.12.03-1'] = { 'my_area_0_0.zip': '12345678' };
+    f.releases['SG@2026.12.03-1'] = { 'sg_area_0_0.zip': 'abcdefgh' };
+    await call('/maps/MY');
+    await call('/maps/MY/2026.12.03-1/my_area_0_0.zip');
+    await pg.query(`update app.map_packs set last_used = now() - interval '2 days'`);
+    await call('/maps/SG');
+    await call('/maps/SG/2026.12.03-1/sg_area_0_0.zip');
+    expect([...f.r2.keys()]).toEqual(['packs/SG/2026.12.03-1/sg_area_0_0.zip']);
+    // MY comes back from GitHub when someone needs it again
+    expect((await call('/maps/MY/2026.12.03-1/my_area_0_0.zip')).body).toBe('12345678');
+  });
+
+  it('rejects bad names, old versions and unknown countries', async () => {
+    f.releases['SG@2026.12.03-1'] = { 'manifest.json': 'x' };
+    await call('/maps/SG');
+    for (const p of ['/maps/sg', '/maps/SGP', '/maps/SG/2026.12.03-1/..%2Fsecret', '/maps/SG/2026.12.03-1/other.txt', '/maps/SG/latest/manifest.json']) {
+      expect((await call(p)).status, p).toBe(404);
+    }
+    expect((await call('/maps/SG/2026.12.02-9/manifest.json')).body.error.code).toBe('old_version');
+    expect((await call('/maps/JP')).body.error.code).toBe('no_map');
+    expect((await call('/maps/SG/2026.12.03-1/sg_area_9_9.zip')).status).toBe(404);
+  });
+
+  it('keeps serving the known version when GitHub is down', async () => {
+    f.releases['SG@2026.12.03-1'] = {};
+    await call('/maps/SG');
+    await pg.query(`update app.map_packs set checked_at = now() - interval '7 hours'`);
+    f.maps.source.latestVersion = async () => {
+      throw new Error('down');
+    };
+    expect((await call('/maps/SG')).body.version).toBe('2026.12.03-1');
+  });
+
+  it('map functions refuse callers who are not signed in', async () => {
+    const run = (sql: string) =>
+      pg.transaction(async (tx) => {
+        await tx.query('set local role app_user');
+        return tx.query(sql);
+      });
+    await expect(run(`select app.map_pack_set_version('SG', '2026.12.03-1')`)).rejects.toThrow('not_signed_in');
+    await expect(run(`select * from app.map_packs`)).rejects.toThrow(/permission denied/);
+    const u = await dbSignIn(pg, 'kid@example.com');
+    await expect(
+      pg.transaction(async (tx) => {
+        await tx.query('set local role app_user');
+        await tx.query(`select set_config('app.user_id', $1, true)`, [u.id]);
+        return tx.query(`update app.map_packs set bytes = 0`);
+      }),
+    ).rejects.toThrow(/permission denied/);
+  });
+});
+
+describe('githubSource', () => {
+  it('picks the newest tag for the country and downloads an asset with the token', async () => {
+    const seen: { url: string; auth: string | null; accept: string | null }[] = [];
+    const fake = (async (url: string, init?: RequestInit) => {
+      const h = new Headers(init?.headers);
+      seen.push({ url, auth: h.get('authorization'), accept: h.get('accept') });
+      if (url.endsWith('/releases?per_page=100'))
+        return Response.json([
+          { tag_name: 'sg-2026.11.03-9', draft: false },
+          { tag_name: 'sg-2026.12.03-2', draft: false },
+          { tag_name: 'sg-2026.12.03-10', draft: false },
+          { tag_name: 'sg-2027.01.03-1', draft: true },
+          { tag_name: 'my-2027.01.03-1', draft: false },
+        ]);
+      if (url.endsWith('/releases/tags/sg-2026.12.03-10')) return Response.json({ assets: [{ id: 5, name: 'manifest.json', size: 3 }] });
+      if (url.endsWith('/releases/assets/5')) return new Response('abc');
+      return new Response('no', { status: 404 });
+    }) as typeof fetch;
+    const g = githubSource('sxingxian/zia-maps', 'tok', fake);
+    expect(await g.latestVersion('SG')).toBe('2026.12.03-10');
+    const d = await g.download('SG', '2026.12.03-10', 'manifest.json');
+    expect(await new Response(d!.body).text()).toBe('abc');
+    expect(await g.download('SG', '2026.12.03-10', 'nope.zip')).toBeNull();
+    expect(seen.every((s) => s.auth === 'Bearer tok')).toBe(true);
+    expect(seen.find((s) => s.url.endsWith('/assets/5'))!.accept).toBe('application/octet-stream');
+  });
+});

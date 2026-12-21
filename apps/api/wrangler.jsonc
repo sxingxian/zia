@@ -1,5 +1,7 @@
 // ziaapp.midnightpoetry.studio: the Expo web build as static assets, and the API under /api/v1.
-// Secrets (set with `wrangler secret put`, never committed): DATABASE_URL, AUTH_PEPPER, RESEND_API_KEY
+// Secrets (set with `wrangler secret put`, never committed): DATABASE_URL, AUTH_PEPPER, RESEND_API_KEY,
+// and MAPS_GITHUB_TOKEN (read-only access to zia-maps releases; not needed once that repo is public).
+// R2 bucket `zia-maps` must exist before this deploys: map packs are cached there (9 GB cap, free tier is 10 GB).
 {
   "$schema": "../../node_modules/wrangler/config-schema.json",
   "name": "zia-app",
@@ -12,9 +14,23 @@
     "not_found_handling": "single-page-application",
     "run_worker_first": ["/api/*"]
   },
-  "vars": { "ENVIRONMENT": "production", "EMAIL_FROM": "Zia <hello@midnightpoetry.studio>" },
+  "vars": {
+    "ENVIRONMENT": "production",
+    "EMAIL_FROM": "Zia <hello@midnightpoetry.studio>",
+    "MAPS_REPO": "sxingxian/zia-maps",
+    "MAPS_CACHE_LIMIT_BYTES": "9000000000"
+  },
+  "r2_buckets": [{ "binding": "MAPS", "bucket_name": "zia-maps" }],
   "observability": { "enabled": true },
   "env": {
-    "dev": { "vars": { "ENVIRONMENT": "development", "EMAIL_FROM": "Zia <dev@localhost>" } }
+    "dev": {
+      "vars": {
+        "ENVIRONMENT": "development",
+        "EMAIL_FROM": "Zia <dev@localhost>",
+        "MAPS_REPO": "sxingxian/zia-maps",
+        "MAPS_CACHE_LIMIT_BYTES": "1000000000"
+      },
+      "r2_buckets": [{ "binding": "MAPS", "bucket_name": "zia-maps-dev" }]
+    }
   }
 }

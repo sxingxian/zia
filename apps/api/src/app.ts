@@ -7,8 +7,10 @@ import * as s from '@zia/shared';
 import { hex, type Db } from './db';
 import { hmac, newEmailCode, newInviteCode, newSessionToken, sha256 } from './crypto';
 import type { Mailer } from './email';
+import { COUNTRY, FILE, RECHECK_MS, VERSION, key, type MapSource, type MapStore } from './maps';
 
-export type Deps = { db: Db; mail: Mailer; pepper: string };
+export type Maps = { store: MapStore; source: MapSource; limitBytes: number };
+export type Deps = { db: Db; mail: Mailer; pepper: string; maps?: Maps };
 type Env = { Variables: { deps: Deps; userId: string; tokenHash: string } };
 
 export const SESSION_COOKIE = '__Host-zia_session';
@@ -16,7 +18,7 @@ const MAX_AGE = 30 * 24 * 3600;
 const uuid = z.uuid();
 
 class ApiError extends Error {
-  constructor(readonly status: 400 | 401 | 402 | 403 | 404 | 409 | 429, readonly code: string, message: string) {
+  constructor(readonly status: 400 | 401 | 402 | 403 | 404 | 409 | 429 | 503, readonly code: string, message: string) {
     super(message);
   }
 }
@@ -40,6 +42,16 @@ async function body<T extends z.ZodType>(c: Context, schema: T): Promise<z.infer
 }
 
 const isNative = (c: Context) => c.req.header('x-zia-client') === 'native';
+
+// work that may finish after the response; tests (no execution context) wait for it instead
+function later(c: Context, p: Promise<unknown>) {
+  const q = p.catch((e) => console.error('map cache:', e));
+  try {
+    c.executionCtx.waitUntil(q);
+  } catch {
+    return q;
+  }
+}
 
 export function createApp(getDeps: (env: unknown) => Deps) {
   const app = new Hono<Env>().basePath('/api/v1');
@@ -189,6 +201,71 @@ export function createApp(getDeps: (env: unknown) => Deps) {
     if (!r?.id) throw new ApiError(404, 'bad_invite', 'That invite code is wrong, used up or expired.');
     return c.json({ spaceId: r.id });
   });
+
+  // ---------- 3D map packs (see maps.ts) ----------
+  type PackRow = { version: string; checked_at: string; bytes: string };
+  const maps = (c: Context<Env>) => {
+    const m = c.get('deps').maps;
+    if (!m) throw new ApiError(503, 'maps_off', 'Maps are not set up on this server yet.');
+    return m;
+  };
+  const country = (c: Context) => {
+    const v = c.req.param('country') ?? '';
+    if (!COUNTRY.test(v)) throw new ApiError(404, 'no_map', 'No map for this country yet.');
+    return v;
+  };
+
+  app.get('/maps/:country', async (c) => {
+    const m = maps(c);
+    const cc = country(c);
+    const [row] = await run<PackRow>(c, 'select * from app.map_pack_get($1)', [cc]);
+    let version = row?.version;
+    if (!row || Date.now() - new Date(row.checked_at).getTime() > RECHECK_MS) {
+      const newest = await m.source.latestVersion(cc).catch((e) => {
+        if (row) return null; // GitHub is down: keep serving what we have
+        throw e;
+      });
+      if (newest) {
+        const [r] = await run<{ old: string | null }>(c, 'select app.map_pack_set_version($1, $2) as old', [cc, newest]);
+        if (r?.old) await later(c, m.store.deletePrefix(key(cc, r.old)));
+        version = newest;
+      }
+    }
+    if (!version) throw new ApiError(404, 'no_map', 'No map for this country yet.');
+    return c.json({ country: cc, version });
+  });
+
+  app.get('/maps/:country/:version/:file', async (c) => {
+    const m = maps(c);
+    const cc = country(c);
+    const { version, file } = c.req.param();
+    if (!VERSION.test(version) || !FILE.test(file)) throw new ApiError(404, 'not_found', 'No such map file.');
+    // only the current version, so nobody can pull old builds into the cache
+    const [row] = await run<PackRow>(c, 'select * from app.map_pack_get($1)', [cc]);
+    if (row?.version !== version) throw new ApiError(404, 'old_version', 'This map has been updated. Check for the newest version.');
+    const k = key(cc, version, file);
+    let f = await m.store.get(k);
+    if (!f) {
+      const src = await m.source.download(cc, version, file);
+      if (!src) throw new ApiError(404, 'not_found', 'No such map file.');
+      await m.store.put(k, src);
+      // shortcut: two phones missing the same file at once count its bytes twice; that only evicts a little early
+      await run(c, 'select app.map_pack_add_bytes($1, $2, $3)', [cc, version, src.size]);
+      await later(c, evict(c, cc));
+      f = await m.store.get(k);
+      if (!f) throw new Error('map file vanished after copy');
+    }
+    c.header('cache-control', 'private, max-age=31536000, immutable');
+    c.header('content-length', String(f.size));
+    c.header('content-type', file.endsWith('.zip') ? 'application/zip' : file.endsWith('.json') ? 'application/json' : 'text/plain');
+    return c.body(f.body);
+  });
+
+  async function evict(c: Context<Env>, keep: string) {
+    const m = maps(c);
+    const gone = await run<{ country: string; version: string }>(c, 'select * from app.map_pack_evict($1, $2)', [m.limitBytes, keep]);
+    for (const g of gone) await m.store.deletePrefix(key(g.country, g.version));
+  }
 
   app.notFound((c) => c.json({ error: { code: 'not_found', message: 'Not found.' } }, 404));
   app.onError((err, c) => {
