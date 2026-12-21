@@ -3,8 +3,9 @@
 // GET /maps/:country            -> { version } (the newest build, checked on GitHub every 6 hours)
 // GET /maps/:country/:version/:file -> manifest.json, manifest.sig or a tile archive
 //
-// Files are served from R2. On a miss the Worker copies the file from the GitHub Release
-// into R2 first, then serves it. The least recently served files are dropped to keep R2 under the limit.
+// Files are served from R2. On a miss the Worker copies the file from the GitHub Release into R2
+// first, then serves it. A release holds manifest.json, manifest.sig and a few big pack files: each
+// archive sits in a pack at the offset the manifest gives, and is fetched with a Range request. The least recently served files are dropped to keep R2 under the limit.
 // The phone checks manifest.sig with the public key it ships with, then every file's SHA-256.
 
 export type MapFile = { body: ReadableStream; size: number };
@@ -16,23 +17,43 @@ export type MapStore = {
   deletePrefix(prefix: string): Promise<void>;
 };
 
+export type Range = { offset: number; bytes: number };
+export type Archive = Range & { pack: string };
+
 export type MapSource = {
   latestVersion(country: string): Promise<string | null>; // e.g. "2026.12.21-4"
-  download(country: string, version: string, file: string): Promise<MapFile | null>;
+  // with `range`, only those bytes of the file (an archive inside a pack)
+  download(country: string, version: string, file: string, range?: Range): Promise<MapFile | null>;
 };
 
 export const COUNTRY = /^[A-Z]{2}$/;
 export const VERSION = /^\d{4}\.\d{2}\.\d{2}-\d+$/;
-// archive: <cc>_<level>_<block size>_<block i>_<block j>_r<part>.zip (see zia-maps package.py)
-export const FILE = /^(manifest\.json|manifest\.sig|[a-z]{2}_(island|area|street)_\d{1,3}_-?\d{1,6}_-?\d{1,6}_r\d{1,2}\.zip)$/;
+// archive: <cc>_<level>_<block size>_<block i>_<block j>.zip (see zia-maps package.py)
+export const FILE = /^(manifest\.json|manifest\.sig|[a-z]{2}_(island|area|street)_\d{1,3}_-?\d{1,6}_-?\d{1,6}\.zip)$/;
+export const PACK = /^[a-z]{2}_\d{1,3}\.pack$/;
+const MAX_ARCHIVE = 256 * 1024 * 1024;
 export const RECHECK_MS = 6 * 3600 * 1000;
 export const key = (country: string, version: string, file = '') => `packs/${country}/${version}/${file}`;
 
-// A big country spreads over several releases: <tag> holds the manifest and the _r1 archives,
-// <tag>-rN holds the _rN ones.
-export function releaseTag(country: string, version: string, file: string) {
-  const part = /_r(\d+)\.zip$/.exec(file)?.[1];
-  return `${country.toLowerCase()}-${version}` + (part && part !== '1' ? `-r${part}` : '');
+const tag = (country: string, version: string) => `${country.toLowerCase()}-${version}`;
+
+// Where each archive sits, from a manifest (format 4). Entries that don't look right are left out,
+// so a bad manifest can't make the server fetch other files or huge ranges.
+export function archiveIndex(manifest: string): Map<string, Archive> {
+  const out = new Map<string, Archive>();
+  let m: { format?: number; archives?: { file: string; pack: string; offset: number; bytes: number }[] } | null;
+  try {
+    m = JSON.parse(manifest);
+  } catch {
+    return out; // a broken manifest serves no archives
+  }
+  if (m?.format !== 4 || !Array.isArray(m.archives)) return out;
+  for (const a of m.archives) {
+    if (typeof a.file === 'string' && FILE.test(a.file) && a.file.endsWith('.zip') && typeof a.pack === 'string' && PACK.test(a.pack) &&
+        Number.isSafeInteger(a.offset) && a.offset >= 0 && Number.isSafeInteger(a.bytes) && a.bytes > 0 && a.bytes <= MAX_ARCHIVE)
+      out.set(a.file, { pack: a.pack, offset: a.offset, bytes: a.bytes });
+  }
+  return out;
 }
 
 // R2 binding as a MapStore
@@ -91,13 +112,15 @@ export function githubSource(repo: string, token?: string, f: typeof fetch = fet
       });
       return versions[0] ?? null;
     },
-    async download(country, version, file) {
-      const url = `https://github.com/${repo}/releases/download/${releaseTag(country, version, file)}/${file}`;
-      const res = await f(url, { headers: { 'user-agent': 'zia-maps-cache' } });
+    async download(country, version, file, range) {
+      const url = `https://github.com/${repo}/releases/download/${tag(country, version)}/${file}`;
+      const headers: Record<string, string> = { 'user-agent': 'zia-maps-cache' };
+      if (range) headers.range = `bytes=${range.offset}-${range.offset + range.bytes - 1}`;
+      const res = await f(url, { headers });
       if (res.status === 404) return null;
-      if (!res.ok || !res.body) throw new Error(`github download ${res.status}`);
+      if (!res.ok || !res.body || (range && res.status !== 206)) throw new Error(`github download ${res.status}`);
       const size = Number(res.headers.get('content-length'));
-      if (!Number.isSafeInteger(size) || size <= 0) throw new Error('github download without a length');
+      if (!Number.isSafeInteger(size) || size <= 0 || (range && size !== range.bytes)) throw new Error('github download with a wrong length');
       return { body: res.body, size };
     },
   };

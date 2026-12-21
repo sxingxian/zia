@@ -7,7 +7,7 @@ import * as s from '@zia/shared';
 import { hex, type Db } from './db';
 import { hmac, newEmailCode, newInviteCode, newSessionToken, sha256 } from './crypto';
 import type { Mailer } from './email';
-import { COUNTRY, FILE, RECHECK_MS, VERSION, key, type MapSource, type MapStore } from './maps';
+import { COUNTRY, FILE, RECHECK_MS, VERSION, archiveIndex, key, type Archive, type MapSource, type MapStore } from './maps';
 
 export type Maps = { store: MapStore; source: MapSource; limitBytes: number };
 export type Deps = { db: Db; mail: Mailer; pepper: string; maps?: Maps };
@@ -54,6 +54,7 @@ function later(c: Context, p: Promise<unknown>) {
 }
 
 export function createApp(getDeps: (env: unknown) => Deps) {
+  const indexes = new Map<string, Map<string, Archive>>(); // archive locations by country@version, per isolate
   const app = new Hono<Env>().basePath('/api/v1');
 
   app.use(secureHeaders({ contentSecurityPolicy: { defaultSrc: ["'none'"], frameAncestors: ["'none'"] } }));
@@ -248,7 +249,7 @@ export function createApp(getDeps: (env: unknown) => Deps) {
     if (f) {
       await run(c, 'select app.map_file_touch($1, $2, $3)', [cc, version, file]);
     } else {
-      const src = await m.source.download(cc, version, file);
+      const src = file.endsWith('.zip') ? await archive(c, cc, version, file) : await m.source.download(cc, version, file);
       if (!src) throw new ApiError(404, 'not_found', 'No such map file.');
       await m.store.put(k, src);
       await run(c, 'select app.map_file_add($1, $2, $3, $4)', [cc, version, file, src.size]);
@@ -261,6 +262,24 @@ export function createApp(getDeps: (env: unknown) => Deps) {
     c.header('content-type', file.endsWith('.zip') ? 'application/zip' : file.endsWith('.json') ? 'application/json' : 'text/plain');
     return c.body(f.body);
   });
+
+  // An archive is a byte range of a pack file; the manifest says where. Parsed manifests are kept per
+  // isolate (a big country's is a few MB, too slow to parse on every miss).
+  async function archive(c: Context<Env>, cc: string, version: string, file: string) {
+    const m = maps(c);
+    const id = `${cc}@${version}`;
+    let idx = indexes.get(id);
+    if (!idx) {
+      const cached = await m.store.get(key(cc, version, 'manifest.json'));
+      const src = cached ?? (await m.source.download(cc, version, 'manifest.json'));
+      if (!src) return null;
+      idx = archiveIndex(await new Response(src.body).text());
+      if (indexes.size >= 4) indexes.delete(indexes.keys().next().value!);
+      indexes.set(id, idx);
+    }
+    const at = idx.get(file);
+    return at ? m.source.download(cc, version, at.pack, at) : null;
+  }
 
   // drop the least recently served files, any country, to keep R2 under the limit
   async function evict(c: Context<Env>, cc: string, version: string, file: string) {
