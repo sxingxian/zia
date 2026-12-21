@@ -22,11 +22,17 @@ export type MapSource = {
 
 export const COUNTRY = /^[A-Z]{2}$/;
 export const VERSION = /^\d{4}\.\d{2}\.\d{2}-\d+$/;
-export const FILE = /^(manifest\.json|manifest\.sig|[a-z]{2}_(island|area|street)_-?\d{1,4}_-?\d{1,4}\.zip)$/;
+// archive: <cc>_<level>_<block size>_<block i>_<block j>_r<part>.zip (see zia-maps package.py)
+export const FILE = /^(manifest\.json|manifest\.sig|[a-z]{2}_(island|area|street)_\d{1,3}_-?\d{1,6}_-?\d{1,6}_r\d{1,2}\.zip)$/;
 export const RECHECK_MS = 6 * 3600 * 1000;
 export const key = (country: string, version: string, file = '') => `packs/${country}/${version}/${file}`;
 
-const tag = (country: string, version: string) => `${country.toLowerCase()}-${version}`;
+// A big country spreads over several releases: <tag> holds the manifest and the _r1 archives,
+// <tag>-rN holds the _rN ones.
+export function releaseTag(country: string, version: string, file: string) {
+  const part = /_r(\d+)\.zip$/.exec(file)?.[1];
+  return `${country.toLowerCase()}-${version}` + (part && part !== '1' ? `-r${part}` : '');
+}
 
 // R2 binding as a MapStore
 export function r2Store(b: R2Bucket): MapStore {
@@ -51,7 +57,9 @@ export function r2Store(b: R2Bucket): MapStore {
   };
 }
 
-// GitHub Releases of the zia-maps repo. A token is needed while the repo is private.
+// GitHub Releases of the (public) zia-maps repo. Files come from the release download address,
+// which does not count against the GitHub API's hourly limit; the optional token only raises
+// that limit for the version check.
 export function githubSource(repo: string, token?: string, f: typeof fetch = fetch): MapSource {
   const api = (path: string, accept = 'application/vnd.github+json') =>
     f(`https://api.github.com/repos/${repo}${path}`, {
@@ -80,14 +88,13 @@ export function githubSource(repo: string, token?: string, f: typeof fetch = fet
       return versions[0] ?? null;
     },
     async download(country, version, file) {
-      const rel = await api(`/releases/tags/${tag(country, version)}`);
-      if (rel.status === 404) return null;
-      if (!rel.ok) throw new Error(`github release ${rel.status}`);
-      const asset = ((await rel.json()) as { assets: { id: number; name: string; size: number }[] }).assets.find((a) => a.name === file);
-      if (!asset) return null;
-      const res = await api(`/releases/assets/${asset.id}`, 'application/octet-stream');
-      if (!res.ok || !res.body) throw new Error(`github asset ${res.status}`);
-      return { body: res.body, size: asset.size };
+      const url = `https://github.com/${repo}/releases/download/${releaseTag(country, version, file)}/${file}`;
+      const res = await f(url, { headers: { 'user-agent': 'zia-maps-cache' } });
+      if (res.status === 404) return null;
+      if (!res.ok || !res.body) throw new Error(`github download ${res.status}`);
+      const size = Number(res.headers.get('content-length'));
+      if (!Number.isSafeInteger(size) || size <= 0) throw new Error('github download without a length');
+      return { body: res.body, size };
     },
   };
 }
