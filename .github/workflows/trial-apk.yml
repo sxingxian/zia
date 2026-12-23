@@ -24,7 +24,7 @@ jobs:
       - uses: actions/setup-node@v5
         with: { node-version-file: .nvmrc, cache: pnpm }
       - uses: actions/setup-java@v5
-        with: { distribution: temurin, java-version: 17, cache: gradle }
+        with: { distribution: temurin, java-version: 17 }
       - run: pnpm install --frozen-lockfile
       - name: Give the trial its own name and app ID
         working-directory: apps/mobile
