@@ -60,6 +60,11 @@ sleep 30; shot
 tap 'Close'
 tap 'Zoom out'; tap 'Zoom out'
 sleep 30; shot
+tap 'Buses' # the pretend ones: the nearest stops, then the times at one
+sleep 45; shot
+tap 'Trial stop A'
+sleep 45; shot
+tap 'Hide buses'
 adb shell input swipe 540 1500 540 700 3000
 sleep 20
 shot
