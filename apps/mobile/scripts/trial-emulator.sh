@@ -3,7 +3,7 @@
 set -euo pipefail
 app=studio.midnightpoetry.zia.trial
 mkdir -p emulator
-adb install -r apps/mobile/android/app/build/outputs/apk/release/*.apk
+adb install -r apk/*.apk
 adb logcat -c
 adb shell am start -W -a android.intent.action.VIEW -d zia://map-trial "$app"
 for i in 1 2 3; do
