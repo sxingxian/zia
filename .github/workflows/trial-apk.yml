@@ -1,4 +1,5 @@
-# Builds the 3D map speed trial as an Android app that installs beside Zia, then opens it on an emulator.
+# Builds the 3D map speed trial as an Android app that installs beside Zia, then opens it on an emulator
+# and puts it on the release page "map-trial".
 # Run it by hand, or put the label "trial-apk" on a pull request. The label "trial-open" repeats
 # only the emulator part with the newest app already built.
 name: Trial APK
@@ -47,10 +48,14 @@ jobs:
     if: ${{ !cancelled() && (needs.build.result == 'success' || github.event.label.name == 'trial-open') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      contents: write # to put the app on the release page
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v5
       - name: Get the newest app
-        env: { GH_TOKEN: '${{ github.token }}' }
         run: |
           id=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=zia-map-trial&per_page=1" --jq '.artifacts[0].id')
           gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > app.zip
@@ -68,6 +73,9 @@ jobs:
           profile: pixel_6
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
           script: bash apps/mobile/scripts/trial-emulator.sh
-      - uses: actions/upload-artifact@v4
+      - name: Put the app and the pictures on the release page, where a phone can open them
         if: always()
-        with: { name: emulator, path: emulator, retention-days: 14, if-no-files-found: ignore }
+        run: |
+          mv apk/*.apk zia-map-trial.apk
+          gh release view map-trial > /dev/null || gh release create map-trial --prerelease --title "3D map speed trial" --notes "Test app for the 3D map. Open zia-map-trial.apk on an Android phone to install it beside Zia."
+          gh release upload map-trial --clobber zia-map-trial.apk emulator/*
