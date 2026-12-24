@@ -60,6 +60,7 @@ export async function download(path: string, signal: AbortSignal, max: number, o
   let [url, headers] = [`${base}/api/v1${path}`, await auth()];
   if (TRIAL) {
     const t = await trialUrl(path, signal);
+    if ('bytes' in t) return t.bytes;
     if ('json' in t) return new TextEncoder().encode(JSON.stringify(t.json));
     [url, headers] = [t.url, t.headers ?? {}];
   }

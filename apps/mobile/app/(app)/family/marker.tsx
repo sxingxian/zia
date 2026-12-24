@@ -2,15 +2,16 @@ import { useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { api } from '../../../src/api';
-import { avatarOf, avatars } from '../../../src/family/avatars';
+import { avatarOf, avatars, isPhoto } from '../../../src/family/avatars';
 import { Beacon } from '../../../src/family/Beacon';
 import { Face } from '../../../src/family/Face';
+import { choosePhoto, sendPhoto } from '../../../src/family/photos';
 import { family } from '../../../src/family/store';
 import { useSession } from '../../../src/session';
 import { useTheme } from '../../../src/theme';
 import { Button, ErrorText, Field, Label, Screen, Title } from '../../../src/ui';
 
-const TABS = [['pal', 'Animals'], ['hobby', 'Hobbies']] as const;
+const TABS = [['pal', 'Animals'], ['hobby', 'Hobbies'], ['photo', 'Photo']] as const;
 
 export default function Marker() {
   const { c, fonts, radius } = useTheme();
@@ -26,10 +27,17 @@ export default function Marker() {
     if (!name.trim()) return setError('Give your family a name to see.');
     setBusy(true); setError(null);
     try {
-      await api('/me', { method: 'PATCH', body: { avatar: id, displayName: name.trim() } });
+      if (id.startsWith('photo:new')) await sendPhoto(id);
+      // a photo that is already there stays as it is
+      await api('/me', { method: 'PATCH', body: { displayName: name.trim(), ...(isPhoto(id) ? {} : { avatar: id }) } });
       await Promise.all([refresh(), family.refresh()]);
       leave();
     } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+  }
+
+  async function choose() {
+    setError(null);
+    try { setId((await choosePhoto()) ?? id); } catch (e) { setError((e as Error).message); }
   }
 
   return (
@@ -46,13 +54,20 @@ export default function Marker() {
           </Pressable>
         ))}
       </View>
-      <View accessibilityRole="radiogroup" style={{ flexDirection: 'row', flexWrap: 'wrap', rowGap: 10 }}>
+      {tab === 'photo' ? (
+        <View style={{ gap: 14 }}>
+          <Button ghost title={isPhoto(id) ? 'Choose another photo' : 'Choose a photo'} onPress={() => void choose()} />
+          <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 14, lineHeight: 21 }}>
+            Only people in your families can see it. Zia keeps a small copy, without where and when it was taken. Choose an animal or a hobby again, and the copy is deleted.
+          </Text>
+        </View>
+      ) : <View accessibilityRole="radiogroup" style={{ flexDirection: 'row', flexWrap: 'wrap', rowGap: 10 }}>
         {avatars.filter((a) => a.id.startsWith(tab!)).map((a) => (
           <Pressable key={a.id} accessibilityRole="radio" accessibilityLabel={a.name} accessibilityState={{ checked: a.id === id }} onPress={() => setId(a.id)} style={{ width: '20%', alignItems: 'center' }}>
             <View style={{ padding: 3, borderWidth: 3, borderRadius: 40, borderColor: a.id === id ? c.accent : 'transparent' }}><Face id={a.id} size={54} /></View>
           </Pressable>
         ))}
-      </View>
+      </View>}
       <ErrorText>{error}</ErrorText>
     </Screen>
   );

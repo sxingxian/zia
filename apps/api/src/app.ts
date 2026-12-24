@@ -7,6 +7,7 @@ import * as s from '@zia/shared';
 import { hex, type Db } from './db';
 import { hmac, newEmailCode, newInviteCode, newSessionToken, sha256 } from './crypto';
 import type { Mailer } from './email';
+import { plainJpeg } from './jpeg';
 import { COUNTRY, FILE, RECHECK_MS, VERSION, archiveIndex, key, type Archive, type MapSource, type MapStore } from './maps';
 
 export type Maps = { store: MapStore; source: MapSource; limitBytes: number };
@@ -88,7 +89,9 @@ export function createApp(getDeps: (env: unknown) => Deps) {
   });
 
   app.use(secureHeaders({ contentSecurityPolicy: { defaultSrc: ["'none'"], frameAncestors: ["'none'"] } }));
-  app.use(bodyLimit({ maxSize: 16 * 1024, onError: (c) => c.json({ error: { code: 'too_large', message: 'Request too large.' } }, 413) }));
+  const limit = (maxSize: number) => bodyLimit({ maxSize, onError: (c) => c.json({ error: { code: 'too_large', message: 'Request too large.' } }, 413) });
+  const [small, forPhoto] = [limit(16 * 1024), limit(56 * 1024)];
+  app.use((c, next) => (c.req.path === '/api/v1/me/photo' ? forPhoto : small)(c, next));
   app.use(async (c, next) => {
     c.set('deps', getDeps(c.env));
     c.header('cache-control', 'no-store');
@@ -162,6 +165,26 @@ export function createApp(getDeps: (env: unknown) => Deps) {
       [v.displayName !== undefined, v.displayName ?? null, v.avatar !== undefined, v.avatar ?? null],
     );
     return c.json(me);
+  });
+
+  // Your own photo as your marker. It goes away again when you choose an animal or a hobby.
+  app.put('/me/photo', async (c) => {
+    const { jpeg } = await body(c, s.photo);
+    let plain: Uint8Array | null = null;
+    try { plain = plainJpeg(Uint8Array.from(atob(jpeg), (x) => x.charCodeAt(0))); } catch { /* not base64 after all */ }
+    if (!plain || plain.length > 40_000) throw new ApiError(400, 'bad_photo', 'This photo can’t be used. Try another one.');
+    const [r] = await run<{ avatar: string }>(c, `select app.set_photo(decode($1, 'hex')) as avatar`, [hex(plain)]);
+    return c.json({ avatar: r!.avatar });
+  });
+
+  // Row-level security decides whose photos these are: your own, and those of people you share a space with
+  app.get('/photos/:name', async (c) => {
+    const name = c.req.param('name');
+    const [r] = /^[0-9a-f]{32}$/.test(name) ? await run<{ hex: string }>(c, `select encode(jpeg, 'hex') as hex from app.photos where name = $1 limit 1`, [name]) : [];
+    if (!r) throw new ApiError(404, 'not_found', 'No such photo.');
+    c.header('content-type', 'image/jpeg');
+    c.header('cache-control', 'private, max-age=86400');
+    return c.body(Uint8Array.from(r.hex.match(/../g)!, (x) => parseInt(x, 16)));
   });
 
   // ---------- spaces ----------

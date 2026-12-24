@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 import type { Me } from '@zia/shared';
+import { forgetPhotos } from './family/photos';
 import { maps } from './maps/maps';
 import { api, HttpError, tokenStore } from './api';
 
@@ -37,6 +38,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     await api('/auth/sign-out', { body: {} }).catch(() => undefined);
     await tokenStore.clear();
     setMe(null);
+    forgetPhotos();
     await maps.clear().catch((e) => console.warn('maps:', e));
   }, []);
 
