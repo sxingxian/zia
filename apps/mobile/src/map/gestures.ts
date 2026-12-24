@@ -1,8 +1,9 @@
 import { PanResponder, type GestureResponderEvent } from 'react-native';
 import type { Scene } from './scene';
 
-// One finger pans, two fingers zoom and turn around the point between them. A flick lets the map glide on.
-export function gestures(scene: () => Scene | null, size: () => { width: number; height: number }) {
+// One finger pans, two fingers zoom and turn around the point between them. A flick lets the map glide on, a tap picks.
+export function gestures(scene: () => Scene | null, size: () => { width: number; height: number }, onTap: (x: number, y: number) => void) {
+  let began = { t: 0, x: 0, y: 0, still: false }; // to tell a tap from a move
   let count = 0, x = 0, y = 0, span = 1, angle = 0;
   let trail: { t: number; x: number; y: number }[] = [];
   const read = (e: GestureResponderEvent) => {
@@ -15,6 +16,7 @@ export function gestures(scene: () => Scene | null, size: () => { width: number;
   const move = (e: GestureResponderEvent) => {
     const p = read(e);
     const t = e.nativeEvent.timestamp;
+    if (p.n > 1 || Math.hypot(p.x - began.x, p.y - began.y) > 8) began.still = false;
     // a finger was added or lifted: start again from here, so the map never jumps
     if (p.n && p.n === count) {
       scene()?.pan(p.x - x, p.y - y);
@@ -25,6 +27,7 @@ export function gestures(scene: () => Scene | null, size: () => { width: number;
     count = p.n; x = p.x; y = p.y; span = p.span; angle = p.angle;
   };
   const up = (e: GestureResponderEvent) => {
+    if (began.still && e.nativeEvent.timestamp - began.t < 400) onTap(began.x, began.y);
     const [first, latest] = [trail[0], trail.at(-1)];
     const t = e.nativeEvent.timestamp;
     // a busy phone skips the last moves, so go to where the finger left the screen
@@ -38,7 +41,12 @@ export function gestures(scene: () => Scene | null, size: () => { width: number;
   };
   return PanResponder.create({
     onStartShouldSetPanResponder: () => true,
-    onPanResponderGrant: (e) => { count = 0; trail = []; move(e); },
+    onPanResponderGrant: (e) => {
+      const { pageX: x0, pageY: y0, timestamp: t } = e.nativeEvent;
+      began = { t, x: x0, y: y0, still: true };
+      count = 0; trail = [];
+      move(e);
+    },
     onPanResponderStart: move,
     onPanResponderMove: move,
     onPanResponderEnd: (e) => { if (e.nativeEvent.touches.length) move(e); },

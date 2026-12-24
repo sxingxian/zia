@@ -20,6 +20,7 @@ export type Saved = {
   v: 1; home?: string; skipped?: boolean; paused?: boolean; checked: number; prefs: Prefs;
   countries: Record<string, Country>;
   blocks: Record<string, { cc: string; file: string; bytes: number; used: number; pin: boolean }>;
+  family?: string[]; // countries where someone of the family was last seen: never removed for being unused
   queue: Item[]; // the current download, finished items included, until the next one starts
 };
 export type Status = 'idle' | 'running' | 'paused' | 'wifi' | 'offline' | 'full' | 'error';
@@ -126,7 +127,7 @@ export class Maps {
       if (!manifests.has(name) && !this.s.blocks[name.replace(/\.zip$/, '')]) await this.d.files.remove(name);
     }
     for (const [cc, c] of Object.entries(this.s.countries)) {
-      if (cc !== this.s.home && this.d.now() - c.used > UNUSED_DAYS * DAY) await this.drop(cc);
+      if (cc !== this.s.home && !this.s.family?.includes(cc) && this.d.now() - c.used > UNUSED_DAYS * DAY) await this.drop(cc);
     }
     this.broken = false;
     this.ready = true;
@@ -229,6 +230,12 @@ export class Maps {
     const c = this.s.countries[cc];
     if (c && now - c.used > HOUR) { c.used = now; changed = true; }
     if (changed) await this.save();
+  }
+
+  // Where the family is now. Those maps stay, however long nobody looks at them
+  async family(codes: string[]) {
+    const now = [...new Set(codes)].sort();
+    if (this.ready && now.join() !== (this.s.family ?? []).join()) { this.s.family = now; await this.save(); }
   }
 
   skip() { this.s.skipped = true; return this.save(); }

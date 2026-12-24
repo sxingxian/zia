@@ -3,7 +3,7 @@ import Constants from 'expo-constants';
 import * as SecureStore from 'expo-secure-store';
 import { fetch as streamingFetch } from 'expo/fetch';
 import type { ApiError } from '@zia/shared';
-import { TRIAL, trialApi, trialUrl } from './trial';
+import { TRIAL, trialApi, trialSocket, trialUrl } from './trial';
 
 // Web runs on the same origin as the API and signs in with an http-only cookie.
 // The phone app keeps a bearer token in the Keychain / Keystore.
@@ -36,7 +36,7 @@ const refused = (status: number, json: unknown) => {
 };
 
 export async function api<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
-  if (TRIAL) return trialApi<T>(path);
+  if (TRIAL) return trialApi<T>(path, init.body);
   const headers: Record<string, string> = { 'x-zia-csrf': '1', ...(await auth()) };
   if (init.body !== undefined) headers['content-type'] = 'application/json';
   let res: Response;
@@ -81,4 +81,16 @@ export async function download(path: string, signal: AbortSignal, max: number, o
   let at = 0;
   for (const p of parts) { out.set(p, at); at += p.length; }
   return out;
+}
+
+// The live line of a space. The phone app proves who it is with its token, the web app with its cookie.
+export async function socket(path: string, on: { open(): void; message(text: string): void; close(code: number): void }) {
+  if (TRIAL) return trialSocket(on);
+  const url = `${(native ? base : window.location.origin).replace(/^http/, 'ws')}/api/v1${path}`;
+  const WithHeaders = WebSocket as unknown as new (url: string, protocols: undefined, o: { headers: Record<string, string> }) => WebSocket;
+  const ws = native ? new WithHeaders(url, undefined, { headers: await auth() }) : new WebSocket(url);
+  ws.onopen = () => on.open();
+  ws.onmessage = (e) => { if (typeof e.data === 'string') on.message(e.data); };
+  ws.onclose = (e) => on.close(e.code);
+  return { send: (text: string) => { if (ws.readyState === WebSocket.OPEN) ws.send(text); }, close: () => ws.close() };
 }

@@ -54,6 +54,9 @@ sleep 8; shot
 if [ -n "$(where 'Download, ')" ]; then echo 'the first tap on Download did nothing'; tap 'Download, '; fi
 tap 'Open the map'
 sleep 45; shot
+tap 'Lena, ' # the pretend family: fly to her, with her card open
+sleep 30; shot
+tap 'Close'
 tap 'Zoom out'; tap 'Zoom out'
 sleep 30; shot
 adb shell input swipe 540 1500 540 700 3000
