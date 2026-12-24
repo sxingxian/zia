@@ -31,7 +31,7 @@ export default function StartMaps() {
   }, [q, home, town, held]);
   const picked = [...extra.filter((c) => !more.includes(c)), ...more]; // ticked ones stay in view
   const total = (adding ? 0 : town?.mb ?? 0) + extra.reduce((n, c) => n + firstTown(c, town).mb, 0);
-  const count = extra.length + (adding ? 0 : 1);
+  const count = extra.length + (!adding && home ? 1 : 0);
 
   function chooseHome(c: Listed, t = c.towns[0]!) {
     setHome(c); setTown(t); setExtra((x) => x.filter((e) => e !== c)); setQ(''); setChoosing(null); setError(null);

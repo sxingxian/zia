@@ -30,6 +30,9 @@ for node in re.findall(r"<node [^>]*>", sys.stdin.read()):
   echo "never saw: $1"; return 1
 }
 
+# the emulator is slow, and "Pixel Launcher isn't responding" would cover the app
+adb shell settings put global hide_error_dialogs 1
+adb shell am force-stop com.google.android.apps.nexuslauncher
 adb install -r apk/*.apk
 adb logcat -c
 adb shell monkey -p "$app" -c android.intent.category.LAUNCHER 1 > /dev/null
