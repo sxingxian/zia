@@ -211,15 +211,8 @@ describe('githubSource', () => {
     const seen: { url: string; auth: string | null }[] = [];
     const fake = (async (url: string, init?: RequestInit) => {
       seen.push({ url, auth: new Headers(init?.headers).get('authorization') });
-      if (url.endsWith('/releases?per_page=100'))
-        return Response.json([
-          { tag_name: 'sg-2026.11.03-9', draft: false },
-          { tag_name: 'sg-2026.12.03-2', draft: false },
-          { tag_name: 'sg-2026.12.03-10', draft: false },
-          { tag_name: 'sg-2026.12.03-10-r2', draft: false },
-          { tag_name: 'sg-2027.01.03-1', draft: true },
-          { tag_name: 'my-2027.01.03-1', draft: false },
-        ]);
+      if (url.endsWith('/git/matching-refs/tags/sg-'))
+        return Response.json(['sg-2026.11.03-9', 'sg-2026.12.03-2', 'sg-2026.12.03-10', 'sg-2026.12.03-10-r2'].map((t) => ({ ref: `refs/tags/${t}` })));
       const files: Record<string, string> = {
         'https://github.com/sxingxian/zia-maps/releases/download/sg-2026.12.03-10/manifest.json': 'abc',
         'https://github.com/sxingxian/zia-maps/releases/download/sg-2026.12.03-10/sg_1.pack': 'aaazipzipbbb',
@@ -241,7 +234,7 @@ describe('githubSource', () => {
     await expect(g.download('SG', '2026.12.03-10', 'manifest.json', { offset: 0, bytes: 1 })).rejects.toThrow('github download 200');
     expect(await g.download('SG', '2026.12.03-10', 'nope.zip')).toBeNull();
     // the token goes to the API only, never to the download address
-    expect(seen.filter((s) => s.auth).map((s) => s.url)).toEqual(['https://api.github.com/repos/sxingxian/zia-maps/releases?per_page=100']);
+    expect(seen.filter((s) => s.auth).map((s) => s.url)).toEqual(['https://api.github.com/repos/sxingxian/zia-maps/git/matching-refs/tags/sg-']);
   });
 
   it('accepts only archive names the packer writes', () => {

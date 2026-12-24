@@ -1,0 +1,51 @@
+// The app's one Maps engine, wired to this phone's network, files and hashing
+import { useSyncExternalStore } from 'react';
+import { Platform } from 'react-native';
+import Constants from 'expo-constants';
+import { CryptoDigestAlgorithm, digest } from 'expo-crypto';
+import * as Network from 'expo-network';
+import * as ed from '@noble/ed25519';
+import { download } from '../api';
+import { disk, free, load, save } from './disk';
+import { Maps } from './engine';
+
+// The public half of ZIA_MAP_SIGNING_KEY (zia-maps keys/manifest-public.pem, the line between the markers).
+// Empty until that key exists. Until then a manifest is trusted because it came over HTTPS from our own server.
+const KEY = String(Constants.expoConfig?.extra?.mapKey ?? '');
+const base64 = (s: string) => Uint8Array.from(atob(s.trim()), (c) => c.charCodeAt(0));
+ed.hashes.sha512Async = async (m) => new Uint8Array(await digest(CryptoDigestAlgorithm.SHA512, m as Uint8Array<ArrayBuffer>));
+
+export const maps = new Maps({
+  get: download,
+  async sha256(b) {
+    const h = new Uint8Array(await digest(CryptoDigestAlgorithm.SHA256, b as Uint8Array<ArrayBuffer>));
+    return Array.from(h, (x) => x.toString(16).padStart(2, '0')).join('');
+  },
+  async checkSignature(manifest, get) {
+    if (!KEY) return;
+    const sig = base64(new TextDecoder().decode(await get()));
+    // a PEM Ed25519 key is a fixed 12-byte header and the 32-byte key
+    if (!(await ed.verifyAsync(sig, manifest, base64(KEY).slice(-32)))) throw new Error('map manifest has a wrong signature');
+  },
+  async net() {
+    const n = await Network.getNetworkStateAsync();
+    // Anything that isn't surely Wi-Fi or a cable counts as mobile data: a VPN can hide what is under it.
+    const { WIFI, ETHERNET } = Network.NetworkStateType;
+    return { online: n.isConnected !== false, mobile: Platform.OS !== 'web' && n.type !== WIFI && n.type !== ETHERNET };
+  },
+  free, load, save, files: disk,
+  now: Date.now,
+  wait: (ms, signal) => new Promise((done) => {
+    const t = setTimeout(done, ms);
+    signal.addEventListener('abort', () => { clearTimeout(t); done(); }, { once: true });
+  }),
+});
+
+// Runs while someone is signed in. Returns how to stop listening.
+export function startMaps() {
+  maps.start().catch((e) => console.warn('maps:', e));
+  const sub = Network.addNetworkStateListener(() => void maps.netChanged());
+  return () => sub.remove();
+}
+
+export const useMaps = () => useSyncExternalStore(maps.subscribe, maps.get, maps.get);

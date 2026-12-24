@@ -1,6 +1,7 @@
 import { Platform } from 'react-native';
 import Constants from 'expo-constants';
 import * as SecureStore from 'expo-secure-store';
+import { fetch as streamingFetch } from 'expo/fetch';
 import type { ApiError } from '@zia/shared';
 
 // Web runs on the same origin as the API and signs in with an http-only cookie.
@@ -21,14 +22,21 @@ export class HttpError extends Error {
   }
 }
 
+async function auth(): Promise<Record<string, string>> {
+  if (!native) return {};
+  const t = await tokenStore.get();
+  return { 'x-zia-client': 'native', ...(t ? { authorization: `Bearer ${t}` } : {}) };
+}
+
+const offline = () => new HttpError(0, 'offline', 'Can’t reach Zia. Check your connection.');
+const refused = (status: number, json: unknown) => {
+  const e = (json as ApiError | null)?.error;
+  return new HttpError(status, e?.code ?? 'server', e?.message ?? 'Something went wrong.');
+};
+
 export async function api<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
-  const headers: Record<string, string> = { 'x-zia-csrf': '1' };
+  const headers: Record<string, string> = { 'x-zia-csrf': '1', ...(await auth()) };
   if (init.body !== undefined) headers['content-type'] = 'application/json';
-  if (native) {
-    headers['x-zia-client'] = 'native';
-    const t = await tokenStore.get();
-    if (t) headers.authorization = `Bearer ${t}`;
-  }
   let res: Response;
   try {
     res = await fetch(`${base}/api/v1${path}`, {
@@ -38,12 +46,31 @@ export async function api<T>(path: string, init: { method?: string; body?: unkno
       credentials: 'same-origin',
     });
   } catch {
-    throw new HttpError(0, 'offline', 'Can’t reach Zia. Check your connection.');
+    throw offline();
   }
   const json = await res.json().catch(() => null);
-  if (!res.ok) {
-    const e = (json as ApiError | null)?.error;
-    throw new HttpError(res.status, e?.code ?? 'server', e?.message ?? 'Something went wrong.');
-  }
+  if (!res.ok) throw refused(res.status, json);
   return json as T;
+}
+
+// A file, with progress. Gives up as soon as more than `max` bytes arrive.
+export async function download(path: string, signal: AbortSignal, max: number, onBytes?: (n: number) => void) {
+  const res = await streamingFetch(`${base}/api/v1${path}`, { headers: await auth(), credentials: 'same-origin', signal });
+  if (!res.ok || !res.body) throw refused(res.status, await res.json().catch(() => null));
+  const parts: Uint8Array[] = [];
+  let size = 0;
+  const reader = res.body.getReader();
+  for (let r = await reader.read(); !r.done; r = await reader.read()) {
+    size += r.value.length;
+    if (size > max) {
+      void reader.cancel();
+      throw new Error('more data than expected');
+    }
+    parts.push(r.value);
+    onBytes?.(size);
+  }
+  const out = new Uint8Array(size);
+  let at = 0;
+  for (const p of parts) { out.set(p, at); at += p.length; }
+  return out;
 }

@@ -34,7 +34,8 @@
       "favicon": "./assets/favicon.png"
     },
     "extra": {
-      "apiUrl": "https://ziaapp.midnightpoetry.studio"
+      "apiUrl": "https://ziaapp.midnightpoetry.studio",
+      "mapKey": ""
     },
     "experiments": {
       "typedRoutes": false
@@ -57,7 +58,13 @@
           }
         }
       ],
-      "expo-asset"
+      "expo-asset",
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Zia uses your location to show your family where you are, and to download the map around your home."
+        }
+      ]
     ],
     "icon": "./assets/icon.png"
   }

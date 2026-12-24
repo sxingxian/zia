@@ -97,12 +97,13 @@ export function githubSource(repo: string, token?: string, f: typeof fetch = fet
     });
   return {
     async latestVersion(country) {
-      const res = await api('/releases?per_page=100');
-      if (!res.ok) throw new Error(`github releases ${res.status}`);
-      const prefix = `${country.toLowerCase()}-`;
-      const versions = ((await res.json()) as { tag_name: string; draft: boolean }[])
-        .filter((r) => !r.draft && r.tag_name.startsWith(prefix))
-        .map((r) => r.tag_name.slice(prefix.length))
+      // by tag, not the release list: that comes 100 at a time and there are more countries than that.
+      // A tag appears when its release is published, never for a draft.
+      const prefix = `refs/tags/${country.toLowerCase()}-`;
+      const res = await api(`/git/matching-${prefix}`);
+      if (!res.ok) throw new Error(`github tags ${res.status}`);
+      const versions = ((await res.json()) as { ref: string }[])
+        .map((r) => r.ref.slice(prefix.length))
         .filter((v) => VERSION.test(v));
       // newest first by date, then by run number
       versions.sort((a, b) => {
