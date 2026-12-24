@@ -360,7 +360,7 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
 
   function frame(time: number) {
     if (stopped) return;
-    const dt = last ? Math.min(time - last, 100) : 16;
+    const dt = last ? Math.min(time - last, 250) : 16;
     last = time;
     const m = Math.floor(Date.now() / 60_000);
     if (m !== minute || Math.hypot(now.x - litAt.x, now.y - litAt.y) > 50_000) { minute = m; light(); }
@@ -493,7 +493,7 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
   api.resize();
   renderer.setAnimationLoop(frame);
   // the map does not wait for the markers, and still works without them
-  makePeople().then((p) => {
+  makePeople(() => { dirty = true; }).then((p) => {
     if (stopped) return p.dispose();
     people = p;
     scene.add(p.root);

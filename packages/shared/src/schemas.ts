@@ -31,6 +31,10 @@ export const updateMe = z
   })
   .refine((v) => v.displayName !== undefined || v.avatar !== undefined, 'Nothing to change');
 
+// your own photo: 256 x 256 JPEG, base64. 54,000 characters are 40 kB
+export const photo = z.object({ jpeg: z.string().max(54_000).regex(/^[A-Za-z0-9+/]+={0,2}$/, 'This is not a photo.') });
+export const PHOTO_PATTERN = /^photo:[0-9a-f]{32}$/; // what `avatar` is then
+
 export type Member = {
   id: string; displayName: string | null; avatar: string | null; role: Space['role'];
   sharing: boolean; pausedUntil: number | null; pauseLocked: boolean; // ms
