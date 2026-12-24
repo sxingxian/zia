@@ -5,9 +5,9 @@
 // - Archives are kept under their SHA-256, so an update only fetches what changed and a file can
 //   only ever hold what the manifest promised.
 // - The queue is saved after every archive: closing the app or losing signal costs only the few on their way.
-import { around, newer, parseManifest, type Archive, type Lod, type Place } from './pack.ts';
+import { around, newer, parseManifest, type Archive, type Lod, type Manifest, type Place } from './pack.ts';
 
-export type Item = { cc: string; file: string; lod: Lod; sha: string; bytes: number; pin: boolean; done?: boolean };
+export type Item = { cc: string; file: string; lod: Lod; sha: string; bytes: number; pin: boolean; done?: boolean; seen?: boolean }; // seen: asked for by looking there
 export type Country = {
   name: string; places: Place[]; used: number;
   all?: boolean; // keep the whole country, not only around the places
@@ -44,7 +44,8 @@ export type Deps = {
   wait(ms: number, signal: AbortSignal): Promise<void>; // resolves early when stopped
 };
 
-const DAY = 86_400_000;
+const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
 export const UNUSED_DAYS = 45;
 export const LIMITS = [500e6, 1e9, 2e9, 5e9];
 export const WHOLE_MAX = 500e6; // bigger countries are only fetched place by place
@@ -71,6 +72,7 @@ export class Maps {
   private listeners = new Set<() => void>();
   private snap!: Snapshot;
   private starting?: Promise<void>;
+  private opened?: Manifest; // the last one read: a big country's takes a while to parse
   private saving: Promise<unknown> = Promise.resolve();
 
   constructor(private d: Deps) { this.emit(); }
@@ -180,6 +182,52 @@ export class Maps {
     return this.save();
   }
 
+  // --- what the map screen uses ---
+
+  async manifest(cc: string): Promise<Manifest | null> {
+    const version = this.s.countries[cc]?.version;
+    if (!version) return null;
+    if (this.opened?.country === cc && this.opened.version === version) return this.opened;
+    const b = await this.d.files.read(manifestFile(cc, version));
+    return b && (this.opened = parseManifest(text(b), cc, version));
+  }
+
+  read(sha: string) { return this.d.files.read(`${sha}.zip`); }
+
+  // Someone is looking at these files: fetch the missing ones
+  async look(cc: string, files: string[]) {
+    const m = await this.manifest(cc);
+    const c = this.s.countries[cc];
+    if (!m || !c || c.next || c.plan) return; // an update or first download is on its way
+    const ask = new Set(files);
+    const known = new Set(this.s.queue.filter((i) => !i.done).map((i) => i.sha));
+    const more = m.archives.filter((a) => ask.has(a.file) && !this.s.blocks[a.sha256] && !known.has(a.sha256));
+    if (!more.length) return;
+    if (!known.size) this.s.queue = [];
+    this.s.queue.push(...more.map((a) => ({ ...item(cc, a, false), seen: true })));
+    if (this.status === 'running') await this.halt(); // so it goes on with the longer list
+    await this.save();
+    if (!this.s.paused) void this.resume();
+  }
+
+  // Changed their mind: drop what `look` asked for, keep other downloads
+  async stopLooking() {
+    await this.halt();
+    this.s.queue = this.s.queue.filter((i) => i.done || !i.seen);
+    await this.save();
+    if (!this.s.paused) void this.resume();
+  }
+
+  // Remember what was viewed: the rest goes first when space runs out
+  async seen(cc: string, files: Set<string>) {
+    const now = this.d.now();
+    let changed = false;
+    for (const b of Object.values(this.s.blocks)) if (b.cc === cc && files.has(b.file) && now - b.used > HOUR) { b.used = now; changed = true; }
+    const c = this.s.countries[cc];
+    if (c && now - c.used > HOUR) { c.used = now; changed = true; }
+    if (changed) await this.save();
+  }
+
   skip() { this.s.skipped = true; return this.save(); }
 
   async setPrefs(p: Partial<Prefs>) {
@@ -207,6 +255,7 @@ export class Maps {
     await this.halt();
     for (const f of await this.d.files.list()) await this.d.files.remove(f.name);
     this.s = fresh();
+    this.opened = undefined;
     this.starting = undefined;
     this.mobileOk = false;
     this.setStatus('idle');

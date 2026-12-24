@@ -1,0 +1,5 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": { "modules": ["ZiaDracoModule"], "podspecPath": "ZiaDraco.podspec" },
+  "android": { "modules": ["studio.midnightpoetry.draco.ZiaDracoModule"] }
+}

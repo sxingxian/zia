@@ -1,4 +1,4 @@
-# Builds the 3D map speed trial as an Android app that installs beside Zia, then opens it on an emulator
+# Builds the 3D map as an Android app that installs beside Zia and needs no sign-in, opens it on an emulator
 # and puts it on the release page "map-trial".
 # Run it by hand, or put the label "trial-apk" on a pull request. The label "trial-open" repeats
 # only the emulator part with the newest app already built.
@@ -77,5 +77,5 @@ jobs:
         if: always()
         run: |
           mv apk/*.apk zia-map-trial.apk
-          gh release view map-trial > /dev/null || gh release create map-trial --prerelease --title "3D map speed trial" --notes "Test app for the 3D map. Open zia-map-trial.apk on an Android phone to install it beside Zia."
+          gh release view map-trial > /dev/null || gh release create map-trial --prerelease --title "3D map trial" --notes "Test app for the 3D map. Open zia-map-trial.apk on an Android phone to install it beside Zia."
           gh release upload map-trial --clobber zia-map-trial.apk emulator/*

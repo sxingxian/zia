@@ -286,3 +286,43 @@ describe('looking after space', () => {
     expect(w.state).not.toContain(String(HOME.lon));
   });
 });
+
+describe('looking around', () => {
+  beforeEach(async () => {
+    await m.add('SG', 'Singapore', HOME, true);
+    await until('idle');
+  });
+
+  it('fetches what is looked at, once, and lets it go again', async () => {
+    await m.look('SG', ['sg_street_1_10_0.zip', 'sg_street_1_0_0.zip', 'nonsense']);
+    await expect.poll(() => files()).toContain('sg_street_1_10_0.zip');
+    expect(w.calls.filter((c) => c.endsWith('sg_street_1_0_0.zip'))).toHaveLength(1);
+    await m.setPrefs({ limit: 1 });
+    expect(files()).not.toContain('sg_street_1_10_0.zip');
+    expect(files()).toHaveLength(3);
+  });
+
+  it('can be stopped without touching other downloads', async () => {
+    w.mobile = true;
+    await m.look('SG', ['sg_street_1_10_0.zip']);
+    await until('wifi');
+    await m.add('MY', 'Malaysia', HOME);
+    await m.stopLooking();
+    await until('wifi');
+    w.mobile = false;
+    await m.resume();
+    expect(files().filter((f) => f.startsWith('sg'))).toHaveLength(3);
+    expect(files().filter((f) => f.startsWith('my'))).toHaveLength(3);
+  });
+
+  it('counts a country as used when it is viewed', async () => {
+    await m.add('MY', 'Malaysia', HOME);
+    await until('idle');
+    w.now += 44 * 86400_000;
+    await m.seen('MY', new Set(['my_area_1_0_0.zip']));
+    w.now += 40 * 86400_000;
+    m = app();
+    await m.start();
+    expect(Object.keys(m.get().countries)).toEqual(['SG', 'MY']);
+  });
+});

@@ -44,7 +44,9 @@ export default function Progress() {
   const finished = s.status === 'idle' && share === 1;
   const pause = <Button ghost grow={1} title="Pause" onPress={() => void maps.pause()} />;
   const again = <Button ghost grow={1} title="Try again" onPress={() => void maps.resume()} />;
-  const on = <Button grow={2} title="Continue" onPress={() => router.replace('/home')} />;
+  const on = s.home && s.countries[s.home]?.version
+    ? <Button grow={2} title="Open the map" onPress={() => router.replace('/map')} />
+    : <Button grow={2} title="Continue" onPress={() => router.replace('/home')} />;
   const views: Record<Snapshot['status'], { label: string; title: string; text: string; left?: ReactNode }> = {
     running: { label: 'Downloading', title: 'Getting your map', text: planning ? 'Working out what you need.' : `${of}. You can use Zia meanwhile.`, left: pause },
     idle: { label: 'Your home map', title: finished ? 'Your map is ready' : 'Getting your map', text: finished ? `${mb(s.total)} saved on this phone.` : 'Working out what you need.' },
