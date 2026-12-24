@@ -3,7 +3,8 @@ import type { PGlite } from '@electric-sql/pglite';
 import { freshDb } from '../../../db/test/helpers';
 import { createApp } from '../src/app';
 import type { Db } from '../src/db';
-import type { Rules } from '@zia/shared';
+import { PHOTO_PATTERN, type Rules } from '@zia/shared';
+import { PHOTO, TOO_TALL } from './photo.fixtures';
 
 let pg: PGlite;
 let sent: Record<string, string>;
@@ -215,5 +216,40 @@ describe('live location', () => {
     expect((await call(`/spaces/${id}/home`, { token: kid, method: 'PUT', body: { lon: 1, lat: 1 } })).status).toBe(403);
     await call(`/spaces/${id}/home`, { token: mum, method: 'PUT', body: { lon: 103.8, lat: 1.35 } });
     expect((await call('/spaces', { token: kid })).json[0].home).toEqual({ lon: 103.8, lat: 1.35 });
+  });
+});
+
+describe('own photos', () => {
+  it('are seen by the family only, and are gone once an animal is chosen again', async () => {
+    const [mum, dad, other] = [await signIn('mum@x.co'), await signIn('dad@x.co'), await signIn('else@x.co')];
+    const id = (await call('/spaces', { token: mum, body: { name: 'Tan family' } })).json.id;
+    const { code } = (await call(`/spaces/${id}/invites`, { token: mum, body: { role: 'guardian' } })).json;
+    await call('/invites/accept', { token: dad, body: { code } });
+
+    const put = await call('/me/photo', { token: mum, method: 'PUT', body: { jpeg: PHOTO } });
+    expect(put.json.avatar).toMatch(PHOTO_PATTERN);
+    expect((await call(`/spaces/${id}/members`, { token: dad })).json[0].avatar).toBe(put.json.avatar);
+    const get = (token: string) => app.request(`/api/v1/photos/${put.json.avatar.slice(6)}`, { headers: { authorization: `Bearer ${token}` } });
+    const seen = await get(dad);
+    expect([seen.status, seen.headers.get('content-type'), seen.headers.get('x-content-type-options')]).toEqual([200, 'image/jpeg', 'nosniff']);
+    expect(seen.headers.get('cache-control')).toMatch(/^private/);
+    expect(Buffer.from(await seen.arrayBuffer()).toString('latin1')).not.toContain('SECRET');
+    expect((await get(other)).status).toBe(404);
+
+    // a new name keeps the photo, an animal does not
+    await call('/me', { token: mum, method: 'PATCH', body: { displayName: 'Mum' } });
+    expect((await get(mum)).status).toBe(200);
+    await call('/me', { token: mum, method: 'PATCH', body: { avatar: 'pal:bunny' } });
+    expect((await get(mum)).status).toBe(404);
+  });
+
+  it('must be small, square photos, and set through their own address', async () => {
+    const t = await signIn('mum@x.co');
+    const put = async (jpeg: string) => (await call('/me/photo', { token: t, method: 'PUT', body: { jpeg } })).status;
+    expect(await put(TOO_TALL)).toBe(400);
+    expect(await put('PHN2Zz4=')).toBe(400);
+    expect(await put('A'.repeat(54_004))).toBe(400);
+    expect(await put('A'.repeat(60_000))).toBe(413);
+    expect((await call('/me', { token: t, method: 'PATCH', body: { avatar: `photo:${'a'.repeat(32)}` } })).status).toBe(400);
   });
 });

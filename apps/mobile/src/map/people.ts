@@ -2,10 +2,11 @@
 // screen and never hidden behind a building. They are part of the 3D scene, so they stay put while the map moves.
 import * as THREE from 'three/webgpu';
 import { float, mix, positionGeometry, smoothstep, texture, uniform, uv, vec2 } from 'three/tsl';
-import { avatarCell, AVATAR_COLS, AVATAR_ROWS } from '../family/avatars.ts';
+import { avatarCell, AVATAR_COLS, AVATAR_ROWS, avatarOf, isPhoto } from '../family/avatars.ts';
+import { photo } from '../family/photos';
 import { asDrawn } from './drawn.ts';
 import { group, type Spot2 } from './labels.ts';
-import { picture } from './picture.ts';
+import { drawable, picture } from './picture.ts';
 
 export type Marker = { id: string; x: number; y: number; avatar: string; old: boolean; picked: boolean }; // x, y: the pack's metres
 export type Placed = { ids: string[]; x: number; y: number; half: number }; // people side by side: middle of their pictures, half their width
@@ -17,9 +18,9 @@ const TIP = 0.993;
 const FACE = { x: 0.4904, y: 0.405, size: 0.596 };
 const APART = 0.72 * WIDTH; // people in the same spot stand side by side
 
-type One = Marker & { mesh: THREE.Mesh; ring: THREE.Mesh; now: { x: number; y: number; size: number; aside: number }; at: Spot2; cell: ReturnType<typeof uniform>; grey: ReturnType<typeof uniform>; material: THREE.Material };
+type One = Marker & { mesh: THREE.Mesh; ring: THREE.Mesh; now: { x: number; y: number; size: number; aside: number }; at: Spot2; cell: ReturnType<typeof uniform>; grid: ReturnType<typeof uniform>; face: { value: THREE.Texture }; shows: string; own?: THREE.Texture; grey: ReturnType<typeof uniform>; material: THREE.Material };
 
-export async function makePeople() {
+export async function makePeople(changed: () => void) {
   const [faces, glass] = await Promise.all([
     picture(require('../../assets/map/avatars.webp') as number, THREE.SRGBColorSpace),
     picture(require('../../assets/map/beacon.webp') as number, THREE.SRGBColorSpace),
@@ -34,13 +35,14 @@ export async function makePeople() {
   let all: One[] = [];
 
   function make(m: Marker): One {
-    const cell = uniform(new THREE.Vector2());
+    const cell = uniform(new THREE.Vector2(...avatarCell(avatarOf({ id: m.id, avatar: null })))); // until a photo has come
+    const grid = uniform(new THREE.Vector2(AVATAR_COLS, AVATAR_ROWS)); // a photo is a sheet of one
     const grey = uniform(0);
     const material = new THREE.MeshBasicNodeMaterial({ transparent: true, depthTest: false, depthWrite: false, fog: false });
     const p = vec2(uv().x, float(1).sub(uv().y)); // from the top left
     const beacon = texture(glass, vec2(p.x.add(grey).div(2), p.y));
     const q = p.sub(vec2(FACE.x, FACE.y)).mul(vec2(1 / FACE.size, HEIGHT / WIDTH / FACE.size)); // -0.5 to 0.5 across the picture
-    const face = texture(faces, q.add(0.5).clamp(0.01, 0.99).add(cell).div(vec2(AVATAR_COLS, AVATAR_ROWS)));
+    const face = texture(faces, q.add(0.5).clamp(0.01, 0.99).add(cell).div(grid));
     const inside = smoothstep(0.5, 0.47, q.length());
     const shade = mix(face.rgb, face.rgb.dot(new THREE.Vector3(0.3, 0.6, 0.1) as never), grey.mul(0.8));
     material.colorNode = asDrawn(mix(beacon.rgb, shade, inside));
@@ -49,7 +51,26 @@ export async function makePeople() {
     const ring = new THREE.Mesh(flat, amber);
     mesh.frustumCulled = ring.frustumCulled = false;
     root.add(ring, mesh);
-    return { ...m, mesh, ring, cell, grey, material, now: { x: m.x, y: m.y, size: 1, aside: 0 }, at: { id: m.id, x: 0, y: 0 } };
+    return { ...m, mesh, ring, cell, grid, face, shows: '', grey, material, now: { x: m.x, y: m.y, size: 1, aside: 0 }, at: { id: m.id, x: 0, y: 0 } };
+  }
+
+  // Put someone's picture in their marker. A photo has to come first; until then the marker shows what it showed.
+  async function show(o: One) {
+    const id = (o.shows = o.avatar);
+    if (!isPhoto(id)) return put(o, faces, avatarCell(id));
+    const file = await photo(id);
+    if (!file) { o.shows = ''; return; } // tried again with the next news of the family
+    const own = await drawable(file.bytes, THREE.SRGBColorSpace);
+    if (o.shows !== id || !all.includes(o)) return own.dispose();
+    put(o, own, [0, 0], [1, 1], own);
+    changed();
+  }
+  function put(o: One, sheet: THREE.Texture, cell: [number, number], grid: [number, number] = [AVATAR_COLS, AVATAR_ROWS], own?: THREE.Texture) {
+    o.face.value = sheet;
+    (o.cell.value as THREE.Vector2).set(...cell);
+    (o.grid.value as THREE.Vector2).set(...grid);
+    o.own?.dispose();
+    o.own = own;
   }
 
   return {
@@ -61,11 +82,11 @@ export async function makePeople() {
         old.delete(m.id);
         // far away at once: nobody flies across the country
         if (Math.hypot(o.now.x - m.x, o.now.y - m.y) > 5_000) Object.assign(o.now, { x: m.x, y: m.y });
-        (o.cell.value as THREE.Vector2).set(...avatarCell(m.avatar));
         o.grey.value = m.old ? 1 : 0;
         return o;
       });
-      for (const o of old.values()) { root.remove(o.mesh, o.ring); o.material.dispose(); }
+      for (const o of old.values()) { root.remove(o.mesh, o.ring); o.material.dispose(); o.own?.dispose(); }
+      for (const o of all) if (o.shows !== o.avatar) void show(o).catch((e) => console.warn('map: no photo', e));
     },
     // A step towards where everyone is. True while something still moves.
     step(dt: number) {
@@ -132,7 +153,7 @@ export async function makePeople() {
       }
       return best?.id;
     },
-    dispose() { for (const o of all) o.material.dispose(); for (const x of [plane, flat, amber, faces, glass]) x.dispose(); },
+    dispose() { for (const o of all) { o.material.dispose(); o.own?.dispose(); } all = []; for (const x of [plane, flat, amber, faces, glass]) x.dispose(); },
   };
 }
 export type People = Awaited<ReturnType<typeof makePeople>>;

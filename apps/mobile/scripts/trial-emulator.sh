@@ -55,9 +55,9 @@ sleep 8; shot
 # still there twice, five seconds apart: a slow emulator may just have reported the screen before
 if [ -n "$(where 'Download, ')" ] && sleep 5 && [ -n "$(where 'Download, ')" ]; then echo 'the first tap on Download did nothing'; tap 'Download, ' || true; fi
 tap 'Open the map'
-sleep 45; shot
-tap 'Lena, ' # the pretend family: fly to her, with her card open
-sleep 30; shot
+sleep 60; shot
+tap 'Grandpa, ' # the pretend family: fly to him, with his card open. He has a photo
+sleep 60; shot
 tap 'Close'
 tap 'Zoom out'; tap 'Zoom out'
 sleep 30; shot
@@ -70,7 +70,7 @@ adb shell input swipe 540 1500 540 700 3000
 sleep 20
 shot
 for _ in 1 2 3 4 5 6 7; do tap 'Zoom out'; done # to the globe
-sleep 25; shot
+sleep 60; shot
 adb shell pidof "$app"
 adb logcat -d > emulator/log.txt
 # the app's own lines only: Android's "munmap: Invalid argument" is no failure of the map
