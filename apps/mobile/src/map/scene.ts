@@ -21,7 +21,7 @@ export type Deps = {
   onLand(): void; // zoomed in on the globe: call open or land
   onDark(dark: boolean): void; // whether it is dark at this place
   onGlobe(at: Spot): void; // what the globe shows in the middle
-  onPlaced(p: Placed[] | null): void; // where people stand on the screen once the map rests; null while it moves
+  onPlaced(p: Placed[] | null): void; // where people stand on the screen while the map rests; null while it moves
   onSpeed?(fps: number): void;
 };
 export type Pin = Spot & { home: boolean };
@@ -94,6 +94,7 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
   let people: People | null = null;
   let crowd: Marker[] = [];
   let resting = false; // the names are out
+  let told = 0; // when they were last placed
 
   // --- tiles ---
 
@@ -378,8 +379,9 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
     dirty = moving || walking; // one more frame after the last move, exactly on the spot
     place();
     const placed = people?.place(camera, origin, canvas.clientHeight) ?? [];
-    if (!dirty) deps.onPlaced(placed); else if (resting) deps.onPlaced(null);
-    resting = !dirty;
+    // the names stay out while people walk on a map that rests, and keep up with them ten times a second
+    if (moving) { if (resting) deps.onPlaced(null); } else if (!dirty || time - told > 100) { told = time; deps.onPlaced(placed); }
+    resting = !moving;
     renderer.render(scene, camera);
     context.present?.();
     if (moving && speed.push(dt) === 30) { deps.onSpeed?.(30_000 / speed.reduce((a, b) => a + b)); speed = []; }

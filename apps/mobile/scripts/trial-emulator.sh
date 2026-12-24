@@ -66,4 +66,5 @@ for _ in 1 2 3 4 5 6 7; do tap 'Zoom out'; done # to the globe
 sleep 25; shot
 adb shell pidof "$app"
 adb logcat -d > emulator/log.txt
-! grep -E "FATAL EXCEPTION|Fatal signal|map:|map tile" emulator/log.txt
+# the app's own lines only: Android's "munmap: Invalid argument" is no failure of the map
+! grep -E "FATAL EXCEPTION|Fatal signal|ReactNativeJS.*(map:|map tile)" emulator/log.txt
