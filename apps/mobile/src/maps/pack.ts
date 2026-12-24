@@ -44,6 +44,8 @@ export function project([lon0, lat0]: [number, number], lon: number, lat: number
   return [(lon - lon0) * rad * k, (iso(lat * rad) - iso(p0)) * k];
 }
 
+export const spot = (m: Manifest, p: { lon: number; lat: number }) => project(m.origin, p.lon, p.lat);
+
 // Archives any part of which is within reach of one of the places
 export function around(m: Manifest, places: Place[]): Archive[] {
   const at = places.map((p) => ({ p: project(m.origin, p.lon, p.lat), scale: stretch(m.origin[1], p.lat) }));

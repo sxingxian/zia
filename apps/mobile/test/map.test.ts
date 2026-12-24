@@ -1,0 +1,66 @@
+import { describe, expect, it } from 'vitest';
+import { FURTHEST, Levels, NEAREST, reach } from '../src/map/levels';
+import { openBlock, openTile, readUnpacked } from '../src/map/tile';
+import type { Lod, Manifest } from '../src/maps/pack';
+
+const a = (lod: Lod, size: number, i: number, j: number) => ({ file: `sg_${lod}_${size}_${i}_${j}.zip`, lod, size, block: [i, j] as [number, number], bytes: 1, sha256: `${lod}${size}${i}${j}` });
+const m: Manifest = {
+  country: 'SG', version: '1', origin: [103.8, 1.3], lods: { island: { tile: 16000 }, area: { tile: 2000 }, street: { tile: 500 } },
+  archives: [a('island', 256, 0, 0), a('island', 256, -1, 0), a('area', 256, 0, 0), a('street', 8, 0, 0), a('street', 4, -1, 0)],
+};
+
+describe('levels', () => {
+  const l = new Levels(m);
+  it('finds the archive of a tile whatever its block size', () => {
+    expect(l.archive('street', 7, 7)?.size).toBe(8);
+    expect(l.archive('street', -4, 3)?.size).toBe(4);
+    expect(l.archive('street', 8, 0)).toBeUndefined();
+  });
+  it('shows streets only close up, and always something underneath', () => {
+    const kinds = (distance: number) => [...new Set(l.wanted({ x: 1000, y: 1000, distance }).map((w) => w.lod))];
+    expect(kinds(NEAREST)).toEqual(['island', 'area', 'street']);
+    expect(kinds(5_000)).toEqual(['island', 'area']);
+    expect(kinds(FURTHEST)).toEqual(['island']);
+  });
+  it('asks for the nearest tiles first and stays within reach', () => {
+    const w = l.wanted({ x: 1100, y: 1100, distance: 500 }).filter((x) => x.lod === 'street');
+    expect([w[0]!.i, w[0]!.j]).toEqual([2, 2]);
+    expect(w.every((x) => x.away <= reach('street', 500))).toBe(true);
+    expect(w.length).toBeLessThan(25);
+  });
+});
+
+// a stored zip the way Python's zipfile writes it
+function zip(files: Record<string, string>) {
+  const enc = new TextEncoder();
+  const parts: Uint8Array[] = [];
+  const central: Uint8Array[] = [];
+  let at = 0;
+  for (const [name, body] of Object.entries(files)) {
+    const [n, b] = [enc.encode(name), enc.encode(body)];
+    const h = new DataView(new ArrayBuffer(30));
+    h.setUint32(0, 0x04034b50, true); h.setUint16(26, n.length, true);
+    const c = new DataView(new ArrayBuffer(46));
+    c.setUint32(0, 0x02014b50, true); c.setUint32(20, b.length, true); c.setUint32(24, b.length, true); c.setUint16(28, n.length, true); c.setUint32(42, at, true);
+    parts.push(new Uint8Array(h.buffer), n, b);
+    central.push(new Uint8Array(c.buffer), n);
+    at += 30 + n.length + b.length;
+  }
+  const e = new DataView(new ArrayBuffer(22));
+  e.setUint32(0, 0x06054b50, true); e.setUint16(10, Object.keys(files).length, true); e.setUint32(16, at, true);
+  return new Uint8Array(Buffer.concat([...parts, ...central, new Uint8Array(e.buffer)]));
+}
+
+describe('files', () => {
+  it('opens a block', () => {
+    const b = openBlock(zip({ 'street_0_0.glb': 'TILE', 'index.json': '{"tiles":[{"file":"street_0_0.glb","i":0,"j":0}]}' }));
+    expect(b.tiles[0]!.file).toBe('street_0_0.glb');
+    expect(new TextDecoder().decode(b.entry('street_0_0.glb'))).toBe('TILE');
+    expect(() => b.entry('other')).toThrow();
+  });
+  it('refuses broken files', () => {
+    expect(() => openBlock(new Uint8Array(100))).toThrow();
+    expect(() => openTile(new Uint8Array(100))).toThrow();
+    expect(() => readUnpacked(new Uint8Array())).toThrow();
+  });
+});

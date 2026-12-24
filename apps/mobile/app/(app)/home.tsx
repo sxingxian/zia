@@ -84,6 +84,7 @@ export default function Home() {
         <Button ghost title="Join space" onPress={join} busy={busy === 'join'} />
       </Card>
 
+      {map.home && <Button title="Open the map" onPress={() => router.push('/map')} />}
       {map.ready && <Row title="3D map" note={mapNote} end={<TextButton title={map.home ? 'Manage' : 'Set up'} label={map.home ? 'Manage maps' : 'Set up the map'} onPress={() => router.push(map.home ? '/maps' : '/maps/start')} />} />}
 
       <Button ghost title="Sign out" onPress={async () => { await signOut(); router.replace('/sign-in'); }} />

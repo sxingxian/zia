@@ -3,6 +3,7 @@ import Constants from 'expo-constants';
 import * as SecureStore from 'expo-secure-store';
 import { fetch as streamingFetch } from 'expo/fetch';
 import type { ApiError } from '@zia/shared';
+import { TRIAL, trialApi, trialUrl } from './trial';
 
 // Web runs on the same origin as the API and signs in with an http-only cookie.
 // The phone app keeps a bearer token in the Keychain / Keystore.
@@ -35,6 +36,7 @@ const refused = (status: number, json: unknown) => {
 };
 
 export async function api<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
+  if (TRIAL) return trialApi<T>(path);
   const headers: Record<string, string> = { 'x-zia-csrf': '1', ...(await auth()) };
   if (init.body !== undefined) headers['content-type'] = 'application/json';
   let res: Response;
@@ -55,7 +57,13 @@ export async function api<T>(path: string, init: { method?: string; body?: unkno
 
 // A file, with progress. Gives up as soon as more than `max` bytes arrive.
 export async function download(path: string, signal: AbortSignal, max: number, onBytes?: (n: number) => void) {
-  const res = await streamingFetch(`${base}/api/v1${path}`, { headers: await auth(), credentials: 'same-origin', signal });
+  let [url, headers] = [`${base}/api/v1${path}`, await auth()];
+  if (TRIAL) {
+    const t = await trialUrl(path, signal);
+    if ('json' in t) return new TextEncoder().encode(JSON.stringify(t.json));
+    [url, headers] = [t.url, t.headers ?? {}];
+  }
+  const res = await streamingFetch(url, { headers, credentials: 'same-origin', signal });
   if (!res.ok || !res.body) throw refused(res.status, await res.json().catch(() => null));
   const parts: Uint8Array[] = [];
   let size = 0;

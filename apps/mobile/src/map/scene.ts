@@ -1,0 +1,380 @@
+// The 3D map: streams tiles from the files on the phone, moves the camera, draws only when something changed.
+// Positions are the pack's metres (x east, y north) in full precision; the scene itself is kept near zero,
+// because the graphics chip only has 32-bit floats.
+import { PixelRatio } from 'react-native';
+import type { RNCanvasContext } from 'react-native-webgpu';
+import * as THREE from 'three/webgpu';
+import type { Archive, Lod, Manifest } from '../maps/pack.ts';
+import { FURTHEST, Levels, NEAREST, reach, type View, type Want } from './levels.ts';
+import { Cover, makeMaterials, night } from './materials.ts';
+import { openBlock, openTile, readUnpacked, type Block, type Tile } from './tile.ts';
+
+export type Seen = View & { missing: string[]; seen: Set<string> }; // archive files not here yet, and those in view
+export type Deps = {
+  read(archive: Archive): Promise<Uint8Array | null>;
+  unpack(bin: Uint8Array, specs: number[], cx: number, cz: number): Promise<Uint8Array>;
+  onView(v: Seen): void; // after the view or the tiles changed
+  onSpeed?(fps: number): void;
+};
+type Shown = { lod: Lod; i: number; j: number; x: number; y: number; group: THREE.Group; bytes: number; used: number };
+
+const KEEP = 160e6; // bytes of tiles kept ready, in and out of view
+const BLOCKS = 4; // opened files kept, up to 8 MB each
+const JOBS = 2;
+const REBASE = 4_000;
+const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+const key = (lod: Lod, i: number, j: number) => `${lod},${i},${j}`;
+// looking along the streets close up, down on the map from high above
+const tilt = (d: number) => 1 - 0.65 * THREE.MathUtils.smoothstep(Math.log(d), Math.log(500), Math.log(25_000));
+
+export async function startScene(context: RNCanvasContext, deps: Deps) {
+  const canvas = context.canvas as unknown as HTMLCanvasElement;
+  const renderer = new THREE.WebGPURenderer({ canvas, context, antialias: true });
+  await renderer.init();
+  renderer.setPixelRatio(Math.min(PixelRatio.get(), 2));
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.shadowMap.enabled = true;
+
+  const scene = new THREE.Scene();
+  const sky = new THREE.Color();
+  const fog = new THREE.Fog(sky, 1, 2);
+  scene.background = sky;
+  scene.fog = fog;
+  const air = new THREE.HemisphereLight();
+  const sun = new THREE.DirectionalLight();
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(2048, 2048);
+  sun.shadow.bias = -0.0008;
+  sun.shadow.normalBias = 0.6;
+  sun.shadow.autoUpdate = false; // the city stands still: redraw shadows only after a real move
+  const camera = new THREE.PerspectiveCamera(45, 1, 1, 1000);
+  const material = makeMaterials();
+  // packs leave out tiles that are only open sea, so the sea lies under everything
+  const sea = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), material('water'));
+  scene.add(air, sun, sun.target, sea);
+  const crown = new THREE.IcosahedronGeometry(2.6, 0).translate(0, 4.4, 0);
+
+  const goal = { x: 0, y: 0, distance: 900, turn: 0.6 };
+  const now = { ...goal };
+  let ease = 70; // ms to catch up with the fingers; longer when the map glides on after a flick
+  let origin = { x: 0, y: 0 };
+  let levels: Levels | null = null;
+  let box: [number, number, number, number] = [0, 0, 0, 0];
+  let covers: { area: Cover; island: Cover } | null = null;
+  let have = new Set<string>(); // archives on the phone
+  let wanted: Want[] = [];
+  let tiles = new Map<string, Shown | null>(); // null: nothing there (open sea), or it is broken
+  let loading = new Set<string>();
+  let blocks = new Map<string, Promise<Block | null>>();
+  let ready: (() => void)[] = []; // unpacked tiles, put in the scene one a frame
+  let planned: View = { x: Infinity, y: 0, distance: 1 };
+  let shadowAt = { x: Infinity, y: 0, half: 0 };
+  let streets = 0; // tiles that cast shadows
+  let dirty = true;
+  let replan = false;
+  let stopped = false;
+  let last = 0;
+  let minute = -1;
+  let speed: number[] = [];
+
+  // --- tiles ---
+
+  function open(m: Manifest, x: number, y: number, blocksHere: Iterable<string>) {
+    for (const t of tiles.values()) if (t) drop(t);
+    covers?.area.dispose(); covers?.island.dispose();
+    tiles = new Map(); loading = new Set(); blocks = new Map(); ready = [];
+    levels = new Levels(m);
+    box = levels.bounds();
+    covers = { area: new Cover(`area${m.country}${m.version}`, levels.tile('street')), island: new Cover(`island${m.country}${m.version}`, levels.tile('area')) };
+    have = new Set(blocksHere);
+    Object.assign(goal, { x, y, distance: 900, turn: 0.6 });
+    Object.assign(now, goal, { distance: 1_600 }); // a short glide down to the streets
+    ease = 260;
+    rebase();
+    replan = true;
+  }
+
+  function block(a: Archive) {
+    let b = blocks.get(a.file);
+    if (b) blocks.delete(a.file); // to the end: the last used stays longest
+    else b = deps.read(a).then((zip) => zip && openBlock(zip));
+    blocks.set(a.file, b);
+    if (blocks.size > BLOCKS) blocks.delete(blocks.keys().next().value!);
+    return b;
+  }
+
+  async function load(w: Want) {
+    const k = key(w.lod, w.i, w.j);
+    const [mine, all] = [levels!, tiles];
+    const t = mine.tile(w.lod);
+    const [x, y] = [(w.i + 0.5) * t, (w.j + 0.5) * t];
+    let put: () => void = () => all.set(k, null);
+    try {
+      const b = await block(w.archive);
+      if (!b) { have.delete(w.archive.sha256); put = () => undefined; } // cleared to make room: ask for it again
+      const tile = b?.tiles.find((e) => e.i === w.i && e.j === w.j);
+      if (b && tile && levels === mine) {
+        const p = openTile(b.entry(tile.file));
+        const u = await deps.unpack(p.bin, p.specs, x, -y);
+        const { scale, meshes } = readUnpacked(u);
+        put = () => all.set(k, { lod: w.lod, i: w.i, j: w.j, x, y, bytes: u.length, used: last, group: build(w.lod, scale, meshes, p.materials, tile, x, y) });
+      }
+    } catch (e) {
+      console.warn(`map tile ${w.archive.file} ${k}:`, e);
+    }
+    if (stopped || levels !== mine) return;
+    ready.push(() => { loading.delete(k); put(); replan = true; });
+  }
+
+  function build(lod: Lod, scale: number, meshes: ReturnType<typeof readUnpacked>['meshes'], names: string[], tile: Tile, x: number, y: number) {
+    const group = new THREE.Group();
+    meshes.forEach((m, n) => {
+      if (!m.indices.length) return;
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(m.positions, 4, true));
+      g.setAttribute('normal', new THREE.BufferAttribute(m.normals, 4, true));
+      g.setAttribute('color', new THREE.BufferAttribute(m.colors, 4, true));
+      g.setIndex(new THREE.BufferAttribute(m.indices, 1));
+      const mesh = new THREE.Mesh(g, material(names[n]!));
+      mesh.name = names[n]!;
+      mesh.scale.setScalar(scale);
+      mesh.castShadow = lod === 'street' && /^(wall|roof|plant)/.test(mesh.name);
+      mesh.receiveShadow = lod === 'street';
+      group.add(mesh);
+    });
+    if (lod === 'street' && tile.trees?.length) {
+      const mesh = new THREE.InstancedMesh(crown, material('tree'), tile.trees.length);
+      const m = new THREE.Matrix4();
+      const s = new THREE.Vector3();
+      tile.trees.forEach(([tx, ty, size], i) => mesh.setMatrixAt(i, m.makeRotationY(i).scale(s.setScalar(size)).setPosition(tx - x, 0, y - ty)));
+      mesh.computeBoundingSphere();
+      mesh.castShadow = true;
+      group.add(mesh);
+    }
+    group.visible = false;
+    group.position.set(x - origin.x, 0, origin.y - y);
+    scene.add(group);
+    return group;
+  }
+
+  function drop(t: Shown) {
+    scene.remove(t.group);
+    for (const o of t.group.children) {
+      if (o instanceof THREE.InstancedMesh) o.dispose();
+      else (o as THREE.Mesh).geometry.dispose();
+    }
+  }
+
+  // Decide what to show, what to fetch and what to let go
+  function plan() {
+    replan = false;
+    if (!levels || !covers) return;
+    planned = { x: goal.x, y: goal.y, distance: goal.distance };
+    wanted = levels.wanted(planned);
+    const keys = new Set(wanted.map((w) => key(w.lod, w.i, w.j)));
+    let total = 0;
+    for (const [k, t] of tiles) if (t) { total += t.bytes; if (keys.has(k)) t.used = last; }
+    if (total > KEEP) {
+      for (const [k, t] of [...tiles].sort((a, b) => (a[1]?.used ?? 0) - (b[1]?.used ?? 0))) {
+        if (total <= KEEP) break;
+        if (!t || keys.has(k)) continue;
+        drop(t); tiles.delete(k); total -= t.bytes;
+      }
+    }
+
+    // A finer tile shows only on top of a coarser one that makes room for it
+    const per = levels.tile('area') / levels.tile('street');
+    const shown: Record<Lod, [number, number][]> = { island: [], area: [], street: [] };
+    for (const [k, t] of tiles) {
+      if (!t) continue;
+      t.group.visible = keys.has(k) && (t.lod !== 'street' || !!tiles.get(key('area', Math.floor(t.i / per), Math.floor(t.j / per))));
+      if (t.group.visible) shown[t.lod].push([t.i, t.j]);
+    }
+    covers.area.set(shown.street);
+    covers.island.set(shown.area);
+    for (const [lod, finer] of [['area', 'street'], ['island', 'area']] as const) {
+      const n = levels.tile(lod) / levels.tile(finer);
+      const count = new Map<string, number>();
+      for (const [i, j] of shown[finer]) { const k = key(lod, Math.floor(i / n), Math.floor(j / n)); count.set(k, (count.get(k) ?? 0) + 1); }
+      for (const [i, j] of shown[lod]) {
+        const t = tiles.get(key(lod, i, j))!;
+        const c = count.get(key(lod, i, j)) ?? 0;
+        if (c === n * n) t.group.visible = false; // wholly covered
+        else for (const o of t.group.children) (o as THREE.Mesh).material = material(o.name, c ? covers[lod] : undefined); // these levels have no trees
+      }
+    }
+    if (shown.street.length !== streets) { streets = shown.street.length; shadowAt.x = Infinity; }
+    dirty = true;
+    pump();
+
+    const missing = new Set<string>();
+    const seen = new Set<string>();
+    for (const { archive: a } of wanted) (have.has(a.sha256) ? seen : missing).add(a.file);
+    deps.onView({ ...planned, missing: [...missing], seen });
+  }
+
+  function pump() {
+    for (const w of wanted) {
+      if (loading.size >= JOBS) return;
+      const k = key(w.lod, w.i, w.j);
+      if (tiles.has(k) || loading.has(k) || !have.has(w.archive.sha256)) continue;
+      loading.add(k);
+      void load(w);
+    }
+  }
+
+  // --- camera and light ---
+
+  function rebase() {
+    origin = { x: now.x, y: now.y };
+    covers?.area.move(origin.x, origin.y);
+    covers?.island.move(origin.x, origin.y);
+    for (const t of tiles.values()) t?.group.position.set(t.x - origin.x, 0, origin.y - t.y);
+    shadowAt.x = Infinity;
+  }
+
+  function place() {
+    if (Math.hypot(now.x - origin.x, now.y - origin.y) > REBASE) rebase();
+    const [x, z] = [now.x - origin.x, origin.y - now.y];
+    const d = now.distance;
+    const lean = tilt(d);
+    const out = Math.sin(lean) * d;
+    camera.position.set(x + Math.sin(now.turn) * out, Math.cos(lean) * d + 2, z + Math.cos(now.turn) * out);
+    camera.lookAt(x, 0, z);
+    const far = d + reach('island', d);
+    camera.near = d / 40;
+    camera.far = far * 1.2;
+    camera.updateProjectionMatrix();
+    fog.near = d * 1.3 + 1_000;
+    fog.far = far;
+    sea.position.set(x, -Math.max(0.6, d / 400), z);
+    sea.scale.setScalar(far * 2.4);
+    const half = 400 * 2 ** Math.ceil(Math.log2(clamp(d / 400, 1, 4)));
+    if (half !== shadowAt.half || Math.hypot(shadowAt.x - now.x, shadowAt.y - now.y) > half / 8) {
+      shadowAt = { x: now.x, y: now.y, half };
+      Object.assign(sun.shadow.camera, { left: -half, right: half, top: half, bottom: -half, near: 10, far: half * 4 });
+      sun.shadow.camera.updateProjectionMatrix();
+      sun.target.position.set(x, 0, z);
+      sun.position.copy(toSun).multiplyScalar(half * 2).add(sun.target.position);
+      sun.shadow.needsUpdate = true;
+    }
+  }
+
+  // Day, evening and night by the phone's clock. Step 4 gives the real sun and moon.
+  const toSun = new THREE.Vector3();
+  const colour = (day: number, evening: number, dark: number, t: number, dusk: number) =>
+    new THREE.Color(dark).lerp(new THREE.Color(day), t).lerp(new THREE.Color(evening), dusk);
+  function light(hour: number) {
+    const high = Math.sin(((hour - 6.5) / 12) * Math.PI); // 1 at noon, below 0 at night
+    const day = THREE.MathUtils.smoothstep(high, -0.12, 0.22);
+    const dusk = 0.75 * (1 - THREE.MathUtils.smoothstep(Math.abs(high - 0.05), 0.05, 0.3));
+    const across = clamp((hour - 12.5) / 6, -1, 1);
+    // never flat along the ground, or everything is shadow; at night the same lamp is a high moon
+    toSun.set(-across, Math.max(0.55, high), 0.45).normalize();
+    if (high < -0.05) toSun.set(-0.4, 0.8, 0.4).normalize();
+    sky.copy(colour(0xc9dde6, 0xe0a583, 0x0d1626, day, dusk));
+    fog.color.copy(sky);
+    air.color.copy(colour(0xe4f0ff, 0xffd9c0, 0x5a6788, day, dusk));
+    air.groundColor.copy(colour(0x8a8273, 0x6b5a5c, 0x1a2030, day, dusk));
+    air.intensity = 0.5 + 0.4 * day;
+    sun.color.copy(colour(0xfff0d8, 0xffa565, 0xa9b8e0, day, dusk));
+    sun.intensity = 0.35 + 2.05 * day;
+    night.value = 1 - day;
+    shadowAt.x = Infinity;
+    dirty = true;
+  }
+
+  function frame(time: number) {
+    if (stopped) return;
+    const dt = last ? Math.min(time - last, 100) : 16;
+    last = time;
+    const t = new Date();
+    if (t.getMinutes() !== minute) { minute = t.getMinutes(); light(t.getHours() + minute / 60); }
+
+    ready.shift()?.();
+    const size = goal.distance;
+    const moving = Math.hypot(goal.x - now.x, goal.y - now.y) > size / 5_000 || Math.abs(goal.distance - now.distance) > size / 5_000 || Math.abs(goal.turn - now.turn) > 1e-4;
+    const k = moving ? 1 - Math.exp(-dt / ease) : 1;
+    if (moving) for (const p of ['x', 'y', 'distance', 'turn'] as const) now[p] += (goal[p] - now[p]) * k;
+    else Object.assign(now, goal);
+    const off = Math.hypot(goal.x - planned.x, goal.y - planned.y);
+    if (replan || off > 60 + size / 12 || Math.abs(Math.log(size / planned.distance)) > 0.08) plan();
+    if (!moving && !dirty) { speed = []; return; }
+    dirty = moving; // one more frame after the last move, exactly on the spot
+    place();
+    renderer.render(scene, camera);
+    context.present?.();
+    if (moving && speed.push(dt) === 30) { deps.onSpeed?.(30_000 / speed.reduce((a, b) => a + b)); speed = []; }
+  }
+
+  // metres on the ground for a move on the screen, in points
+  function ground(dx: number, dy: number) {
+    const m = (now.distance * 2 * Math.tan(Math.PI / 8)) / canvas.clientHeight;
+    const [s, c] = [Math.sin(now.turn), Math.cos(now.turn)];
+    const up = dy / Math.max(0.45, Math.cos(tilt(now.distance)));
+    return { x: (dx * c + up * s) * m, y: (dx * s - up * c) * m };
+  }
+  function to(x: number, y: number) {
+    goal.x = clamp(x, box[0], box[2]);
+    goal.y = clamp(y, box[1], box[3]);
+  }
+
+  const api = {
+    open,
+    // archives now on the phone
+    have(shas: string[]) {
+      if (shas.length === have.size && shas.every((s) => have.has(s))) return;
+      have = new Set(shas);
+      replan = true;
+    },
+    resize() {
+      const [w, h] = [canvas.clientWidth, canvas.clientHeight];
+      if (!w || !h) return;
+      renderer.setSize(w, h, false);
+      camera.aspect = w / h;
+      dirty = true;
+    },
+    // the ground follows the finger
+    pan(dx: number, dy: number) {
+      ease = 70;
+      const g = ground(dx, dy);
+      to(goal.x - g.x, goal.y - g.y);
+    },
+    // zoom and turn around a point on the screen, given from its middle
+    pinch(scale: number, angle: number, px = 0, py = 0) {
+      const d = clamp(goal.distance / scale, NEAREST, FURTHEST);
+      const g = ground(px, py);
+      const by = d / goal.distance;
+      const [s, c] = [Math.sin(angle), Math.cos(angle)];
+      goal.distance = d;
+      goal.turn += angle;
+      to(goal.x + g.x - (g.x * c - g.y * s) * by, goal.y + g.y - (g.x * s + g.y * c) * by);
+    },
+    // let go while moving, points a ms: glide to a stop
+    fling(vx: number, vy: number) {
+      ease = 260;
+      const g = ground(vx * ease, vy * ease);
+      to(goal.x - g.x, goal.y - g.y);
+    },
+    fly(v: Partial<View & { turn: number }>) {
+      ease = 260;
+      to(v.x ?? goal.x, v.y ?? goal.y);
+      if (v.distance) goal.distance = clamp(v.distance, NEAREST, FURTHEST);
+      if (v.turn !== undefined) goal.turn = v.turn + Math.round((goal.turn - v.turn) / (2 * Math.PI)) * 2 * Math.PI; // the short way round
+    },
+    zoom(by: number) { api.fly({ distance: goal.distance / by }); },
+    stop() {
+      stopped = true;
+      renderer.setAnimationLoop(null);
+      for (const t of tiles.values()) if (t) drop(t);
+      covers?.area.dispose(); covers?.island.dispose();
+      crown.dispose(); sea.geometry.dispose();
+      material.dispose();
+      renderer.dispose();
+    },
+  };
+  api.resize();
+  renderer.setAnimationLoop(frame);
+  return api;
+}
+export type Scene = Awaited<ReturnType<typeof startScene>>;

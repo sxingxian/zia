@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { Image, Text, View } from 'react-native';
 import { Redirect, router } from 'expo-router';
 import Svg, { Circle } from 'react-native-svg';
-import type { Item, Snapshot } from '../../../src/maps/engine';
+import { nothingToGet, type Item, type Snapshot } from '../../../src/maps/engine';
 import { maps, useMaps } from '../../../src/maps/maps';
 import { amount, mb } from '../../../src/maps/pack';
 import { useTheme } from '../../../src/theme';
@@ -36,7 +36,7 @@ function part(s: Snapshot, { cc, lod }: Item) {
 export default function Progress() {
   const s = useMaps();
   const { c, fonts, scheme } = useTheme();
-  if (s.ready && !s.queue.length && s.status === 'idle') return <Redirect href="/maps" />;
+  if (nothingToGet(s)) return <Redirect href="/maps" />;
 
   const planning = !s.total;
   const share = s.total ? s.got / s.total : 0;
@@ -44,7 +44,9 @@ export default function Progress() {
   const finished = s.status === 'idle' && share === 1;
   const pause = <Button ghost grow={1} title="Pause" onPress={() => void maps.pause()} />;
   const again = <Button ghost grow={1} title="Try again" onPress={() => void maps.resume()} />;
-  const on = <Button grow={2} title="Continue" onPress={() => router.replace('/home')} />;
+  const on = s.home && s.countries[s.home]?.version
+    ? <Button grow={2} title="Open the map" onPress={() => router.replace('/map')} />
+    : <Button grow={2} title="Continue" onPress={() => router.replace('/home')} />;
   const views: Record<Snapshot['status'], { label: string; title: string; text: string; left?: ReactNode }> = {
     running: { label: 'Downloading', title: 'Getting your map', text: planning ? 'Working out what you need.' : `${of}. You can use Zia meanwhile.`, left: pause },
     idle: { label: 'Your home map', title: finished ? 'Your map is ready' : 'Getting your map', text: finished ? `${mb(s.total)} saved on this phone.` : 'Working out what you need.' },

@@ -11,6 +11,6 @@ web-build/
 !.env.example
 .dev.vars
 .DS_Store
-ios/
-android/
+/apps/mobile/ios/
+/apps/mobile/android/
 expo-env.d.ts

@@ -57,7 +57,6 @@ export default function SignIn() {
             placeholder="you@family.com" onSubmitEditing={send} returnKeyType="send" />
           <ErrorText>{error}</ErrorText>
           <Button title="Send my code" onPress={send} busy={busy} />
-          {process.env.EXPO_PUBLIC_MAP_TRIAL === '1' && <Button ghost title="Try the 3D map" onPress={() => router.push('/map-trial')} />}
         </>
       ) : (
         <>
