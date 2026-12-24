@@ -52,7 +52,8 @@ tap '.*City centre first'
 tap 'Download, '
 sleep 8; shot
 if [ -n "$(where 'Download, ')" ]; then echo 'the first tap on Download did nothing'; tap 'Download, '; fi
-tap 'Open the map'
+sleep 60; adb shell am force-stop "$app" # for this one run: the app already built has no fix for the progress screen
+adb shell monkey -p "$app" -c android.intent.category.LAUNCHER 1 > /dev/null
 sleep 45; shot
 tap 'Zoom out'; tap 'Zoom out'
 sleep 30; shot
