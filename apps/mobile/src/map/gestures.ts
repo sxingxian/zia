@@ -27,6 +27,9 @@ export function gestures(scene: () => Scene | null, size: () => { width: number;
   const up = (e: GestureResponderEvent) => {
     const [first, latest] = [trail[0], trail.at(-1)];
     const t = e.nativeEvent.timestamp;
+    // a busy phone skips the last moves, so go to where the finger left the screen
+    const end = e.nativeEvent.changedTouches[0];
+    if (count === 1 && end) scene()?.pan(end.pageX - x, end.pageY - y);
     if (count === 1 && first && latest && latest.t - first.t > 15 && t - latest.t < 40) {
       const [vx, vy] = [latest.x - first.x, latest.y - first.y].map((d) => d / (latest.t - first.t)) as [number, number];
       if (Math.hypot(vx, vy) > 0.15) scene()?.fling(vx, vy);
