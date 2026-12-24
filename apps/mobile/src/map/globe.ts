@@ -19,7 +19,10 @@ const vector = ({ lon, lat }: Spot, out = new THREE.Vector3()) =>
   out.set(Math.cos(lat * rad) * Math.cos(lon * rad), Math.sin(lat * rad), -Math.cos(lat * rad) * Math.sin(lon * rad));
 
 async function picture(asset: number, colorSpace: THREE.ColorSpace) {
-  const a = await Asset.fromModule(asset).downloadAsync();
+  const a = Asset.fromModule(asset);
+  // In an Android build a picture counts as downloaded but only has a name, no file: have it copied out to one
+  if (!a.localUri?.startsWith('file:')) a.downloaded = false;
+  await a.downloadAsync();
   const image = await createImageBitmap(await bytes(a.localUri ?? a.uri), { colorSpaceConversion: 'none' });
   const t = new THREE.Texture(image);
   t.flipY = false; // the sphere below has its picture the right way up for that
