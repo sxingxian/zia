@@ -1,0 +1,288 @@
+import { createHash } from 'node:crypto';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { Maps, UNUSED_DAYS, type Deps, type Status } from '../src/maps/engine';
+import { around, newer, parseManifest, project, type Lod } from '../src/maps/pack';
+
+const sha = (b: Uint8Array | string) => createHash('sha256').update(b).digest('hex');
+const enc = (s: string) => new TextEncoder().encode(s);
+const HOME = { name: 'Home', lon: 103.85, lat: 1.33 };
+const FAR = { name: 'Far', lon: 104.6, lat: 1.33 }; // 83 km east
+
+type Build = Record<string, string>; // archive file -> contents
+// one 2 km area block and one 500 m street block at the origin, one street block 5 km away, one island block
+const build = (cc: string, v: string): Build => ({
+  [`${cc}_island_1_0_0.zip`]: `island ${cc}`,
+  [`${cc}_area_1_0_0.zip`]: `area ${cc} ${v}`,
+  [`${cc}_street_1_0_0.zip`]: `street ${cc}`,
+  [`${cc}_street_1_10_0.zip`]: `street far ${cc}`,
+});
+
+function world() {
+  const disk = new Map<string, Uint8Array>();
+  const releases: Record<string, Record<string, Build>> = {};
+  const w = {
+    disk, releases, state: null as string | null,
+    online: true, mobile: false, free: 1e12, now: Date.UTC(2026, 11, 24), calls: [] as string[],
+    fail: null as null | ((path: string) => void), bad: '', gate: null as Promise<void> | null, badSignature: false,
+  };
+  const manifest = (cc: string, v: string) => JSON.stringify({
+    format: 4, country: cc, version: v, origin_lonlat: [HOME.lon, HOME.lat],
+    lods: { island: { tile: 16000 }, area: { tile: 2000 }, street: { tile: 500 } },
+    archives: Object.entries(releases[cc]![v]!).map(([file, body]) => {
+      const [, lod, size, i, j] = file.replace('.zip', '').split('_');
+      return { file, lod, size: Number(size), block: [Number(i), Number(j)], bytes: enc(body).length, sha256: sha(body) };
+    }),
+  });
+  const deps: Deps = {
+    async get(path, signal, max, onBytes) {
+      w.calls.push(path);
+      if (w.gate) await Promise.race([w.gate, new Promise((r) => signal.addEventListener('abort', r))]);
+      signal.throwIfAborted();
+      if (!w.online) throw new Error('offline');
+      w.fail?.(path);
+      const [, , cc = '', v, file] = path.split('/');
+      const newest = Object.keys(releases[cc] ?? {}).sort().at(-1);
+      if (!newest) throw Object.assign(new Error('none'), { status: 404 });
+      if (!v) return enc(JSON.stringify({ country: cc, version: newest }));
+      if (v !== newest) throw Object.assign(new Error('old'), { status: 404, code: 'old_version' });
+      const b = enc(file === 'manifest.json' ? manifest(cc, v) : file === w.bad ? 'tampered' : releases[cc]![v]![file!]!);
+      onBytes?.(b.length);
+      return b;
+    },
+    sha256: async (b) => sha(b),
+    async checkSignature() { if (w.badSignature) throw new Error('bad signature'); },
+    net: async () => ({ online: w.online, mobile: w.mobile }),
+    free: async () => w.free,
+    load: async () => w.state,
+    save: async (s) => void (w.state = s),
+    files: {
+      list: async () => [...disk].map(([name, b]) => ({ name, bytes: b.length })),
+      read: async (n) => disk.get(n) ?? null,
+      write: async (n, b) => void disk.set(n, b),
+      remove: async (n) => void disk.delete(n),
+    },
+    now: () => w.now,
+    wait: async () => {},
+  };
+  return { w, app: () => new Maps(deps) };
+}
+
+let w: ReturnType<typeof world>['w'];
+let app: () => Maps;
+let m: Maps;
+const until = (s: Status) => expect.poll(() => m.get().status, { timeout: 2000 }).toBe(s);
+const files = () => Object.values(m.get().blocks).map((b) => b.file).sort();
+const blocksOnDisk = () => [...w.disk.keys()].filter((k) => k.endsWith('.zip')).length;
+
+beforeEach(async () => {
+  ({ w, app } = world());
+  w.releases.SG = { '2026.12.01-1': build('sg', 'one') };
+  w.releases.MY = { '2026.12.01-1': build('my', 'one') };
+  m = app();
+  await m.start();
+});
+
+describe('pack', () => {
+  it('places Singapore where the pipeline does', () => {
+    // values from zia-maps pipeline/geo.py Proj(103.845, 1.315)
+    const [x, y] = project([103.845, 1.315], 103.9, 1.4);
+    expect(x).toBeCloseTo(6120.97, 2);
+    expect(y).toBeCloseTo(9399.029, 2);
+  });
+  it('orders versions by date, then run number', () => {
+    expect(newer('2026.12.21-57', '2026.12.21-9')).toBe(true);
+    expect(newer('2026.11.30-99', '2026.12.01-1')).toBe(false);
+  });
+  it('refuses manifests that name odd files or another country', () => {
+    const good = { format: 4, country: 'SG', version: '1', origin_lonlat: [1, 1], lods: { island: { tile: 1 }, area: { tile: 1 }, street: { tile: 1 } } };
+    const a = { file: 'sg_area_1_0_0.zip', lod: 'area' as Lod, size: 1, block: [0, 0], bytes: 1, sha256: 'a'.repeat(64) };
+    expect(parseManifest(JSON.stringify({ ...good, archives: [a] }), 'SG', '1').archives).toHaveLength(1);
+    for (const bad of [{ file: '../../x.zip' }, { sha256: '../x' }, { bytes: -1 }, { lod: 'street' }])
+      expect(() => parseManifest(JSON.stringify({ ...good, archives: [{ ...a, ...bad }] }), 'SG', '1')).toThrow();
+    expect(() => parseManifest(JSON.stringify({ ...good, archives: [] }), 'MY', '1')).toThrow();
+  });
+  it('takes only what is near a place', () => {
+    const p = parseManifest(JSON.stringify({
+      format: 4, country: 'SG', version: '1', origin_lonlat: [HOME.lon, HOME.lat],
+      lods: { island: { tile: 16000 }, area: { tile: 2000 }, street: { tile: 500 } },
+      archives: [[0, 0], [3, 0], [5, 0], [-6, 0]].map(([i, j]) => ({ file: `sg_street_1_${i}_${j}.zip`, lod: 'street', size: 1, block: [i, j], bytes: 1, sha256: 'a'.repeat(64) })),
+    }), 'SG', '1');
+    expect(around(p, [HOME]).map((a) => a.block[0])).toEqual([0, 3]); // 1.5 km away yes, 2.5 km no
+    expect(around(p, [])).toEqual([]);
+  });
+});
+
+describe('downloads', () => {
+  it('fetches only the parts around home, and remembers them', async () => {
+    await m.add('SG', 'Singapore', HOME, true);
+    await until('idle');
+    expect(files()).toEqual(['sg_area_1_0_0.zip', 'sg_island_1_0_0.zip', 'sg_street_1_0_0.zip']);
+    expect(m.get().got).toBe(m.get().total);
+    m = app();
+    await m.start();
+    await until('idle');
+    expect(m.get().home).toBe('SG');
+    expect(files()).toHaveLength(3);
+  });
+
+  it('waits for Wi-Fi, unless told to use mobile data, and only this once', async () => {
+    w.mobile = true;
+    await m.add('SG', 'Singapore', HOME, true);
+    await until('wifi');
+    expect(w.calls).toEqual([]);
+    await m.resume(true);
+    expect(m.get().status).toBe('idle');
+    await m.add('MY', 'Malaysia', HOME);
+    await until('wifi');
+    w.mobile = false;
+    await m.netChanged();
+    expect(m.get().status).toBe('idle');
+  });
+
+  it('stops when Wi-Fi turns into mobile data halfway', async () => {
+    let open!: () => void;
+    await m.add('SG', 'Singapore', HOME, true);
+    await until('idle');
+    w.gate = new Promise((r) => (open = r));
+    await m.add('MY', 'Malaysia', HOME);
+    await until('running');
+    w.mobile = true;
+    await m.netChanged();
+    expect(m.get().status).toBe('wifi');
+    open();
+  });
+
+  it('pauses, stays paused after a restart, and carries on without fetching anything twice', async () => {
+    let n = 0;
+    w.fail = (p) => { if (p.endsWith('.zip') && ++n > 1) { w.fail = null; w.gate = new Promise(() => {}); throw Object.assign(new Error('busy'), { status: 503 }); } };
+    await m.add('SG', 'Singapore', HOME, true);
+    await expect.poll(() => files().length).toBeGreaterThan(0);
+    await m.pause();
+    const had = files();
+    m = app();
+    await m.start();
+    expect(m.get().status).toBe('paused');
+    w.gate = null;
+    w.calls = [];
+    await m.resume();
+    expect(files()).toHaveLength(3);
+    for (const f of had) expect(w.calls.some((c) => c.endsWith(f))).toBe(false);
+  });
+
+  it('never keeps a file that differs from the manifest', async () => {
+    w.bad = 'sg_area_1_0_0.zip';
+    await m.add('SG', 'Singapore', HOME, true);
+    await until('error');
+    expect(files()).not.toContain('sg_area_1_0_0.zip');
+    w.bad = '';
+    await m.resume();
+    expect(files()).toHaveLength(3);
+  });
+
+  it('downloads nothing when the manifest signature is wrong', async () => {
+    w.badSignature = true;
+    await m.add('SG', 'Singapore', HOME, true);
+    await until('error');
+    expect(w.disk.size).toBe(0);
+  });
+
+  it('says how much to free up when the phone is full', async () => {
+    w.free = 99e6;
+    await m.add('SG', 'Singapore', HOME, true);
+    await until('full');
+    expect(m.get().short).toBe(1e6 + m.get().total);
+    w.free = 1e9;
+    await m.resume();
+    expect(files()).toHaveLength(3);
+  });
+
+  it('starts again from the new map when it is rebuilt during a download', async () => {
+    w.fail = (p) => {
+      if (!p.includes('sg_street')) return;
+      w.fail = null;
+      w.releases.SG!['2026.12.02-1'] = build('sg', 'two');
+      throw Object.assign(new Error('old'), { status: 404, code: 'old_version' });
+    };
+    await m.add('SG', 'Singapore', HOME, true);
+    await until('idle');
+    expect(m.get().countries.SG!.version).toBe('2026.12.02-1');
+    expect(files()).toHaveLength(3);
+    expect(blocksOnDisk()).toBe(3);
+  });
+});
+
+describe('looking after space', () => {
+  beforeEach(async () => {
+    await m.add('SG', 'Singapore', HOME, true);
+    await until('idle');
+    await m.add('MY', 'Malaysia', HOME);
+    await until('idle');
+  });
+
+  it('updates once a day, fetching only what changed', async () => {
+    w.releases.SG!['2026.12.09-3'] = build('sg', 'two');
+    w.now += 2 * 86400_000;
+    w.calls = [];
+    m = app();
+    await m.start();
+    await expect.poll(() => m.get().countries.SG!.version).toBe('2026.12.09-3');
+    expect(w.calls.filter((c) => c.endsWith('.zip'))).toEqual(['/maps/SG/2026.12.09-3/sg_area_1_0_0.zip']);
+    expect(blocksOnDisk()).toBe(6);
+    expect([...w.disk.keys()].filter((k) => k.endsWith('.json')).sort()).toEqual(['MY.2026.12.01-1.json', 'SG.2026.12.09-3.json']);
+  });
+
+  it('never swaps to an older map', async () => {
+    delete w.releases.SG!['2026.12.01-1'];
+    w.releases.SG!['2026.11.01-1'] = build('sg', 'zero');
+    await m.add('SG', 'Singapore', FAR);
+    await expect.poll(() => m.get().status).not.toBe('running');
+    expect(m.get().countries.SG!.version).toBe('2026.12.01-1');
+  });
+
+  it(`removes a country unused for ${UNUSED_DAYS} days, never home`, async () => {
+    w.now += (UNUSED_DAYS + 1) * 86400_000;
+    m = app();
+    await m.start();
+    expect(Object.keys(m.get().countries)).toEqual(['SG']);
+    expect(blocksOnDisk()).toBe(3);
+  });
+
+  it('keeps a country for another 45 days when asked', async () => {
+    w.now += 44 * 86400_000;
+    await m.keep('MY');
+    w.now += 5 * 86400_000;
+    m = app();
+    await m.start();
+    expect(Object.keys(m.get().countries)).toEqual(['SG', 'MY']);
+  });
+
+  it('over the limit, drops the parts away from home', async () => {
+    await m.setPrefs({ limit: 1 });
+    expect(files()).toEqual(['sg_area_1_0_0.zip', 'sg_island_1_0_0.zip', 'sg_street_1_0_0.zip']);
+    expect(blocksOnDisk()).toBe(3);
+  });
+
+  it('fetches home again if the system cleared it', async () => {
+    for (const k of [...w.disk.keys()]) if (k.endsWith('.zip')) w.disk.delete(k);
+    m = app();
+    await m.start();
+    await until('idle');
+    await expect.poll(() => files()).toEqual(['sg_area_1_0_0.zip', 'sg_island_1_0_0.zip', 'sg_street_1_0_0.zip']);
+  });
+
+  it('gets the whole country, and removes a country', async () => {
+    await m.addAll('SG');
+    await until('idle');
+    await expect.poll(() => files().filter((f) => f.startsWith('sg'))).toHaveLength(4);
+    await m.remove('MY');
+    expect(files()).toHaveLength(4);
+    expect(blocksOnDisk()).toBe(4);
+  });
+
+  it('leaves nothing behind after signing out', async () => {
+    await m.clear();
+    expect(w.disk.size).toBe(0);
+    expect(w.state).not.toContain('SG');
+    expect(w.state).not.toContain(String(HOME.lon));
+  });
+});

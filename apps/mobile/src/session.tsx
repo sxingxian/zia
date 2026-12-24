@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 import type { Me } from '@zia/shared';
+import { maps } from './maps/maps';
 import { api, HttpError, tokenStore } from './api';
 
 type Session = {
@@ -36,6 +37,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     await api('/auth/sign-out', { body: {} }).catch(() => undefined);
     await tokenStore.clear();
     setMe(null);
+    await maps.clear().catch((e) => console.warn('maps:', e));
   }, []);
 
   return <Ctx.Provider value={{ me, refresh, signedIn, signOut }}>{children}</Ctx.Provider>;

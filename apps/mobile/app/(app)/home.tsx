@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Text, View } from 'react-native';
+import { Platform, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { acceptInvite, spaceName, type Space } from '@zia/shared';
 import { api, HttpError } from '../../src/api';
 import { useSession } from '../../src/session';
 import { useTheme } from '../../src/theme';
-import { Body, Button, Card, ErrorText, Field, Label, Screen, Title } from '../../src/ui';
+import { useMaps } from '../../src/maps/maps';
+import { amount } from '../../src/maps/pack';
+import { Body, Button, Card, ErrorText, Field, Label, Row, Screen, TextButton, Title } from '../../src/ui';
 
 const ROLE: Record<Space['role'], string> = { owner: 'Owner', guardian: 'Guardian', adult: 'Adult', child: 'Child' };
 const msg = (e: unknown) => (e instanceof HttpError ? e.message : 'Something went wrong.');
@@ -40,6 +42,14 @@ export default function Home() {
     catch (e) { setError(msg(e)); } finally { setBusy(null); }
   }
 
+  const map = useMaps();
+  const mapNote = !map.home ? 'Choose your home map' : map.status === 'running' ? `Downloading, ${amount(map.got, map.total)}`
+    : map.status === 'idle' ? `${map.countries[map.home]?.name} is ready` : 'The download is waiting';
+
+  // first run on a phone: choose the home map (once; it can wait)
+  const firstRun = Platform.OS !== 'web' && map.ready && !map.home && !map.skipped;
+  useEffect(() => { if (firstRun) router.replace('/maps/start'); }, [firstRun]);
+
   const ownsOne = spaces?.some((s) => s.role === 'owner');
 
   return (
@@ -73,6 +83,8 @@ export default function Home() {
           autoCapitalize="characters" autoCorrect={false} maxLength={12} onSubmitEditing={join} />
         <Button ghost title="Join space" onPress={join} busy={busy === 'join'} />
       </Card>
+
+      {map.ready && <Row title="3D map" note={mapNote} end={<TextButton title={map.home ? 'Manage' : 'Set up'} label={map.home ? 'Manage maps' : 'Set up the map'} onPress={() => router.push(map.home ? '/maps' : '/maps/start')} />} />}
 
       <Button ghost title="Sign out" onPress={async () => { await signOut(); router.replace('/sign-in'); }} />
     </Screen>

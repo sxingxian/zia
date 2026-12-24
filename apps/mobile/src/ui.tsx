@@ -1,15 +1,18 @@
 import type { ReactNode, Ref } from 'react';
-import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type TextInputInstance, type TextInputProps } from 'react-native';
+import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View, type TextInputInstance, type TextInputProps } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import Svg, { Path } from 'react-native-svg';
 import { useTheme } from './theme';
 
-export function Screen({ children }: { children: ReactNode }) {
+// `footer` stays at the bottom while the rest scrolls
+export function Screen({ children, footer }: { children: ReactNode; footer?: ReactNode }) {
   const { c } = useTheme();
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: c.bg }}>
       <ScrollView contentContainerStyle={s.screen} keyboardShouldPersistTaps="handled">
         <View style={s.column}>{children}</View>
       </ScrollView>
+      {footer && <View style={s.footer}><View style={s.footerRow}>{footer}</View></View>}
     </SafeAreaView>
   );
 }
@@ -50,7 +53,7 @@ export function Field({ label, style, ref, ...p }: TextInputProps & { label: str
   );
 }
 
-export function Button({ title, onPress, busy, ghost, disabled }: { title: string; onPress: () => void; busy?: boolean; ghost?: boolean; disabled?: boolean }) {
+export function Button({ title, onPress, busy, ghost, disabled, grow }: { title: string; onPress: () => void; busy?: boolean; ghost?: boolean; disabled?: boolean; grow?: number }) {
   const { c, fonts, radius } = useTheme();
   const off = disabled || busy;
   return (
@@ -64,7 +67,7 @@ export function Button({ title, onPress, busy, ghost, disabled }: { title: strin
         borderColor: ghost ? c.line : c.accent, borderWidth: 1,
         borderRadius: radius.pill, minHeight: 52, paddingHorizontal: 22,
         alignItems: 'center', justifyContent: 'center',
-        opacity: off ? 0.55 : 1,
+        opacity: off ? 0.55 : 1, flexGrow: grow, flexBasis: grow ? 0 : undefined,
         transform: [{ scale: pressed ? 0.97 : 1 }],
       })}
     >
@@ -86,7 +89,62 @@ export function ErrorText({ children }: { children?: string | null }) {
   return <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={{ color: c.sos, fontFamily: fonts.medium, fontSize: 15 }}>{children}</Text>;
 }
 
+// A quiet text button for the end of a row
+export function TextButton({ title, onPress, plain, label }: { title: string; onPress: () => void; plain?: boolean; label?: string }) {
+  const { c, fonts } = useTheme();
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} hitSlop={8}
+      style={({ pressed }) => ({ minHeight: 44, justifyContent: 'center', opacity: pressed ? 0.6 : 1 })}>
+      <Text style={{ color: plain ? c.ink : c.accentText, fontFamily: fonts.bold, fontSize: 15 }}>{title}</Text>
+    </Pressable>
+  );
+}
+
+export function Row({ title, note, end, onPress, checked }: { title: string; note?: string; end?: ReactNode; onPress?: () => void; checked?: boolean }) {
+  const { c, fonts } = useTheme();
+  const tick = checked !== undefined;
+  const inside = (
+    <>
+      <View style={{ flex: 1, gap: 2 }}>
+        <Text style={{ color: c.ink, fontFamily: fonts.bold, fontSize: 16 }}>{title}</Text>
+        {!!note && <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 13, lineHeight: 18 }}>{note}</Text>}
+      </View>
+      {tick ? (
+        <View style={{ width: 26, height: 26, borderRadius: 8, borderWidth: 2, borderColor: checked ? c.accent : c.mute, backgroundColor: checked ? c.accent : 'transparent', alignItems: 'center', justifyContent: 'center' }}>
+          {checked && <Tick color={c.accentInk} />}
+        </View>
+      ) : end}
+    </>
+  );
+  const style = [s.row, { backgroundColor: c.card, borderColor: checked ? c.accent : c.line }];
+  return onPress ? (
+    <Pressable accessibilityRole={tick ? 'checkbox' : 'button'} accessibilityState={tick ? { checked } : undefined} onPress={onPress}
+      style={({ pressed }) => [...style, { opacity: pressed ? 0.7 : 1 }]}>{inside}</Pressable>
+  ) : <View style={style}>{inside}</View>;
+}
+
+export function Tick({ color, size = 14 }: { color: string; size?: number }) {
+  return <Svg width={size} height={size} viewBox="0 0 24 24"><Path d="M5 12.5l4.5 4.5L19 7.5" stroke={color} strokeWidth={3.2} strokeLinecap="round" strokeLinejoin="round" fill="none" /></Svg>;
+}
+
+export function Toggle({ label, note, value, onChange }: { label: string; note?: string; value: boolean; onChange: (v: boolean) => void }) {
+  const { c, fonts } = useTheme();
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 44 }}>
+      <View style={{ flex: 1 }}>
+        <Text style={{ color: c.ink, fontFamily: fonts.semibold, fontSize: 15 }}>{label}</Text>
+        {!!note && <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 13 }}>{note}</Text>}
+      </View>
+      <Switch accessibilityLabel={label} value={value} onValueChange={onChange} trackColor={{ true: c.accent, false: c.mute }} thumbColor="#FFFFFF"
+        {...{ activeThumbColor: '#FFFFFF' } /* react-native-web has its own default */} />
+    </View>
+  );
+}
+
 const s = StyleSheet.create({
+  row: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 64, paddingVertical: 10, paddingHorizontal: 16, borderRadius: 16, borderWidth: 1 },
+  footer: { alignItems: 'center', paddingHorizontal: 24, paddingTop: 12, paddingBottom: 16 },
+  footerRow: { width: '100%', maxWidth: 440, flexDirection: 'row', gap: 10 },
   screen: { flexGrow: 1, padding: 24, alignItems: 'center' },
   column: { width: '100%', maxWidth: 440, gap: 20, paddingTop: 24 },
 });

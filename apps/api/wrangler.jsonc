@@ -21,7 +21,8 @@
     "MAPS_CACHE_LIMIT_BYTES": "9000000000"
   },
   "r2_buckets": [{ "binding": "MAPS", "bucket_name": "zia-maps" }],
-  "observability": { "enabled": true },
+  // No request log: map addresses say which streets a family looks at. Errors are still logged.
+  "observability": { "logs": { "enabled": true, "invocation_logs": false } },
   "env": {
     "dev": {
       "vars": {
