@@ -57,7 +57,7 @@ adb shell monkey -p "$app" -c android.intent.category.LAUNCHER 1 > /dev/null
 sleep 45; shot
 tap 'Zoom out'; tap 'Zoom out'
 sleep 30; shot
-adb shell input swipe 540 1500 540 700 400
+adb shell input swipe 540 1500 540 700 3000
 sleep 20
 adb shell pidof "$app"
 adb logcat -d > emulator/log.txt
