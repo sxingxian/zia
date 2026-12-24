@@ -9,12 +9,10 @@ shot() { n=$((n + 1)); adb exec-out screencap -p > "emulator/$n.png"; }
 finish() { shot; adb logcat -d > emulator/log.txt; }
 trap finish EXIT
 
-# Waits until something with this text or label is on screen, then taps it
-tap() {
-  local at
-  for _ in $(seq 1 40); do
-    adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1 || true
-    at=$(adb exec-out cat /sdcard/ui.xml | python3 -c '
+# Prints the middle of whatever has this text or label, or nothing
+where() {
+  adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1 || true
+  adb exec-out cat /sdcard/ui.xml | python3 -c '
 import re, sys
 want = re.compile(sys.argv[1])
 for node in re.findall(r"<node [^>]*>", sys.stdin.read()):
@@ -22,10 +20,18 @@ for node in re.findall(r"<node [^>]*>", sys.stdin.read()):
     if want.match(a.get("text", "")) or want.match(a.get("content-desc", "")):
         x0, y0, x1, y1 = map(int, re.findall(r"-?\d+", a["bounds"]))
         print((x0 + x1) // 2, (y0 + y1) // 2)
-        break' "$1")
+        break' "$1"
+}
+
+# Waits until it is on screen and has stopped moving (the keyboard pushes buttons about), then taps it
+tap() {
+  local at before=
+  for _ in $(seq 1 40); do
+    at=$(where "$1")
     # shellcheck disable=SC2086
-    if [ -n "$at" ]; then adb shell input tap $at; return; fi
-    sleep 3
+    if [ -n "$at" ] && [ "$at" = "$before" ]; then adb shell input tap $at; return; fi
+    before=$at
+    sleep 2
   done
   echo "never saw: $1"; return 1
 }
@@ -33,6 +39,7 @@ for node in re.findall(r"<node [^>]*>", sys.stdin.read()):
 # the emulator is slow, and "Pixel Launcher isn't responding" would cover the app
 adb shell settings put global hide_error_dialogs 1
 adb shell am force-stop com.google.android.apps.nexuslauncher
+sleep 60 # just after starting, Android's own system screens hang and restart, and taps get lost
 adb install -r apk/*.apk
 adb logcat -c
 adb shell monkey -p "$app" -c android.intent.category.LAUNCHER 1 > /dev/null
@@ -43,7 +50,8 @@ sleep 2; shot
 adb shell input keyevent 4 # puts the keyboard away
 tap '.*City centre first'
 tap 'Download, '
-sleep 5; shot
+sleep 8; shot
+if [ -n "$(where 'Download, ')" ]; then echo 'the first tap on Download did nothing'; tap 'Download, '; fi
 tap 'Open the map'
 sleep 45; shot
 tap 'Zoom out'; tap 'Zoom out'
