@@ -16,7 +16,7 @@ export { Face };
 
 const why = (e: unknown) => (e as Error).message || 'Something went wrong.';
 
-function Panel({ children, onClose }: { children: ReactNode; onClose?: () => void }) {
+export function Panel({ children, onClose }: { children: ReactNode; onClose?: () => void }) {
   const { c, radius } = useTheme();
   return (
     <View style={{ backgroundColor: c.card, borderColor: c.line, borderWidth: 1, borderRadius: radius.lg, padding: 18, paddingTop: 10, gap: 14, maxWidth: 480, width: '100%', alignSelf: 'center' }}>

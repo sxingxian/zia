@@ -40,9 +40,9 @@ export function startFamily(me: string) {
 
 export const useFamily = () => useSyncExternalStore(family.subscribe, family.get, family.get);
 
-// The time, looked at again every half minute, for "4 min ago"
-export function useNow() {
+// The time, looked at again every half minute (or as often as needed), for "4 min ago"
+export function useNow(every = 30_000) {
   const [now, set] = useState(Date.now);
-  useEffect(() => { const t = setInterval(() => set(Date.now()), 30_000); return () => clearInterval(t); }, []);
+  useEffect(() => { const t = setInterval(() => set(Date.now()), every); return () => clearInterval(t); }, [every]);
   return now;
 }

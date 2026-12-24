@@ -58,3 +58,13 @@ export type RoomMessage = { all: Live[] } | { one: Live };
 export const STALE_MS = 24 * 3_600_000; // an older place is deleted
 export const SEND_GAP_MS = 5_000; // the room ignores anything faster
 export const CLOSED = { again: 4000, out: 4001 } as const; // connect again; you are no longer in this family
+
+// ---------- buses (apps/api/src/bus.ts) ----------
+export const BUS_COUNTRIES: readonly string[] = ['SG'];
+export const BUS_STOPS_AT_ONCE = 3;
+export const busStops = z.string().regex(/^\d{5}(,\d{5}){0,2}$/); // up to 3 stop codes
+export type BusStop = LonLat & { code: string; name: string; road: string };
+// at: ms. live: worked out from where the bus is; otherwise it is only the timetable
+export type BusTime = { at: number; live: boolean; load: 'seats' | 'standing' | 'full' | null; place: LonLat | null };
+export type BusLine = { no: string; to: string; times: BusTime[] }; // to: code of the last stop
+export type BusTimes = Record<string, BusLine[]>; // by stop

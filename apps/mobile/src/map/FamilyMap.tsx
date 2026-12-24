@@ -5,26 +5,32 @@ import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 import { Canvas, type CanvasRef } from 'react-native-webgpu';
+import { BUS_COUNTRIES } from '@zia/shared';
+import { coming, nearest } from '../bus/say';
+import { bus, useBus } from '../bus/store';
 import { avatarOf } from '../family/avatars';
 import { bearing, far, isOld, list, nameOf, status } from '../family/say';
 import { family, useFamily, useNow } from '../family/store';
 import { byCode, countryAt, type Listed } from '../maps/countries';
 import { maps, useMaps } from '../maps/maps';
-import { spot, unproject, type Manifest } from '../maps/pack';
+import { km, spot, unproject, type Manifest } from '../maps/pack';
 import { useTheme } from '../theme';
 import { TRIAL } from '../trial';
 import { Row, TextButton } from '../ui';
+import { BUS_PATH, NearSheet, StopSheet } from './BusSheets';
 import { Arriving, Below, Opening, Sheet } from './Sheets';
 import { Face, FamilyRow, FarAway, PauseSheet, PersonCard } from './FamilySheets';
 import { gestures } from './gestures';
 import { labels } from './labels';
 import type { Placed } from './people';
 import { startScene, type Scene, type Seen } from './scene';
+import type { Sign } from './signs';
 import type { Spot } from './sky';
 import { unpack } from './unpack';
 
 const SETTLE = 700; // ms the view has to rest before anything downloads
 const AWAY = 1_500; // metres to move on before asking again after "Stop"
+const STOPS_FROM = 2_500; // camera distance, metres: from higher up the bus stops would cover the map
 
 export default function FamilyMap() {
   const s = useMaps();
@@ -49,6 +55,7 @@ export default function FamilyMap() {
   const [placed, setPlaced] = useState<Placed[] | null>(null); // where people stand on the screen, while the map rests
   const [picked, setPicked] = useState<string | null>(null);
   const [follow, setFollow] = useState(false);
+  const [buses, setBuses] = useState(false); // the bus stops are shown
   const [foot, setFoot] = useState(0); // how high the card at the bottom is
   const [tools, setTools] = useState(0); // and the buttons above it
   const busy = useRef(false);
@@ -123,6 +130,41 @@ export default function FamilyMap() {
   }) : [];
   useEffect(() => scene?.people(crowd), [scene, JSON.stringify(crowd)]);
 
+  const covered = foot - tools; // by the card at the bottom
+  useEffect(() => { if (scene && foot && tools) scene.cover(inset.top + 72, covered); }, [scene, foot, tools, inset.top]);
+
+  // --- the buses ---
+  const b = useBus();
+  const hasBuses = BUS_COUNTRIES.includes(cc);
+  const riding = buses && hasBuses && !space;
+  const stop = riding ? b.stops.find((x) => x.code === b.picked) : undefined;
+  const looking = view && manifest ? (([lon, lat]) => ({ lon, lat }))(unproject(manifest.origin, view.x, view.y)) : null;
+  const mine = f.here ?? people.find((p) => p.id === f.me)?.place ?? null;
+  const byMe = !!mine && !!looking && km(mine, looking) < 1; // looking at where this phone is
+  const around = byMe ? mine : looking;
+  useEffect(() => { if (riding) void bus.open(cc); }, [riding, cc]);
+  const near = riding && around ? nearest(b.stops, around, 3).map((n) => n.stop.code) : [];
+  const watched = stop ? [stop.code] : near;
+  useEffect(() => bus.watch(watched), [watched.join(), b.cc]);
+  useEffect(() => () => bus.watch([]), []);
+
+  const signs = useMemo((): Sign[] => {
+    if (!riding || !manifest || manifest.country !== b.cc) return [];
+    const post = (id: string, at: Spot, kind: Sign['kind']): Sign => { const [x, y] = spot(manifest, at); return { id, x, y, kind }; };
+    const shown = looking && view!.distance < STOPS_FROM ? nearest(b.stops, looking, 60, 1.5).map((n) => n.stop).filter((x) => x !== stop) : [];
+    const onTheWay = stop ? (b.times[stop.code]?.lines ?? []).flatMap((l) => { const next = coming(l, Date.now())[0]; return next?.place ? [post(`bus:${l.no}:${l.to}`, next.place, 'bus')] : []; }) : [];
+    return [...shown.map((x) => post(x.code, x, 'stop')), ...(stop ? [post(stop.code, stop, 'open')] : []), ...onTheWay];
+  }, [riding, manifest, b, stop, view]);
+  useEffect(() => scene?.signs(signs), [scene, signs]);
+  // tapped here, or chosen in the search that lies over the map
+  useEffect(() => { if (stop && manifest) fly(stop); }, [stop?.code]);
+  function showBuses(on: boolean) {
+    show(null);
+    bus.pick(null);
+    setBuses(on);
+    if (on && mine && manifest && countryAt(mine)?.code === cc) fly(mine);
+  }
+
   // Go to someone: on this map, or on another one that is on the phone
   function show(id: string | null) {
     setPicked(id);
@@ -142,7 +184,11 @@ export default function FamilyMap() {
   }
   useEffect(() => { if (follow && at && manifest) fly(at); }, [follow, at?.lon, at?.lat]);
   const tapRef = useRef((_x: number, _y: number) => {});
-  tapRef.current = (x, y) => { const id = scene?.hit(x, y); if (id) show(id); else if (picked) show(null); };
+  tapRef.current = (x, y) => {
+    const id = scene?.hit(x, y);
+    const code = !id && riding ? scene?.hitStop(x, y) : undefined;
+    if (id) show(id); else if (code) { setPicked(null); bus.pick(code); } else if (picked) show(null); else if (stop) bus.pick(null);
+  };
 
   // Rested somewhere new: fetch what is missing there, and note what was looked at
   useEffect(() => {
@@ -220,11 +266,13 @@ export default function FamilyMap() {
     const notes = [...new Set(who.map((p) => says(p.id)))];
     return { key: g.ids.join(), who, title, note: notes.length === 1 ? notes[0]! : `${who.length} people`, ...g };
   }).filter((g) => g.who.length && !g.ids.includes(picked ?? ''));
-  const tags = space ? [] : labels(names.map((g) => ({ ...g, width: Math.min(190, 30 + 7.8 * Math.max(g.title.length, g.note.length)) })),
-    { width: size.current.width, top: inset.top + 80, bottom: size.current.height - foot + tools, tools });
+  const numbers = (placed ?? []).flatMap((g) => { const [kind, no] = g.ids[0]!.split(':'); return kind === 'bus' ? [{ key: g.ids[0]!, title: no!, note: '', ...g }] : []; });
+  const named = [...names, ...numbers];
+  const tags = space ? [] : labels(named.map((g) => ({ ...g, width: !g.note ? 26 + 9 * g.title.length : Math.min(190, 30 + 7.8 * Math.max(g.title.length, g.note.length)) })),
+    { width: size.current.width, top: inset.top + 80, bottom: size.current.height - covered, tools });
   // someone picked who is not in view: which way, and how far
   const seenAt = placed?.find((g) => g.ids.includes(picked ?? ''));
-  const inView = !!seenAt && seenAt.x > 0 && seenAt.x < size.current.width && seenAt.y > inset.top + 72 && seenAt.y < size.current.height - foot + tools;
+  const inView = !!seenAt && seenAt.x > 0 && seenAt.x < size.current.width && seenAt.y > inset.top + 72 && seenAt.y < size.current.height - covered;
   const centre = view && manifest ? (([lon, lat]) => ({ lon, lat }))(unproject(manifest.origin, view.x, view.y)) : null;
   const place2 = at && countryAt(at);
   const elsewhere = chosen && place2 && place2.code !== cc && !s.countries[place2.code]?.version ? place2 : null;
@@ -238,10 +286,10 @@ export default function FamilyMap() {
         accessible accessibilityLabel={`3D map of ${place ?? country?.name}. One finger moves, two fingers zoom and turn. There are buttons for the same.`} />
 
       <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-        {tags.map((t) => { const g = names.find((n) => n.key === t.key)!; return (
+        {tags.map((t) => { const g = named.find((n) => n.key === t.key)!; return (
           <View key={t.key} style={[s1.tag, card, { left: t.left, top: t.top, maxWidth: t.width }]}>
             <Text numberOfLines={1} style={{ color: c.ink, fontFamily: fonts.bold, fontSize: 13 }}>{g.title}</Text>
-            <Text numberOfLines={1} style={{ color: c.mute, fontFamily: fonts.medium, fontSize: 12 }}>{g.note}</Text>
+            {!!g.note && <Text numberOfLines={1} style={{ color: c.mute, fontFamily: fonts.medium, fontSize: 12 }}>{g.note}</Text>}
           </View>
         ); })}
       </View>
@@ -275,6 +323,7 @@ export default function FamilyMap() {
       <View pointerEvents="box-none" onLayout={(e) => setFoot(e.nativeEvent.layout.height)} style={[s1.bottom, { paddingBottom: inset.bottom + 12 }]}>
         {!failed && manifest && (
           <View onLayout={(e) => setTools(e.nativeEvent.layout.height + 10)} style={[s1.tools, card]}>
+            {hasBuses && !space && <Icon label={buses ? 'Hide buses' : 'Buses'} on={buses} path={BUS_PATH} onPress={() => showBuses(!buses)} />}
             <Icon label="Zoom in" path="M12 5v14M5 12h14" onPress={() => scene?.zoom(1.8)} />
             <Icon label="Zoom out" path="M5 12h14" onPress={() => scene?.zoom(1 / 1.8)} />
             <Icon label="Face north" path="M12 4l5 15-5-3.5L7 19z" onPress={() => scene?.north()} />
@@ -288,6 +337,8 @@ export default function FamilyMap() {
           : elsewhere ? <FarAway person={chosen!} country={elsewhere} now={now} onClose={() => show(null)} />
           : chosen && group ? <PersonCard space={group} person={chosen} says={says(chosen.id)} from={f.here ?? people.find((p) => p.id === f.me)?.place ?? null} now={now}
               guardian={group.role === 'owner' || group.role === 'guardian'} follow={follow} onFollow={() => setFollow(!follow)} onClose={() => show(null)} />
+          : stop ? <StopSheet stop={stop} room={size.current.height * 0.3} onClose={() => bus.pick(null)} />
+          : riding ? <NearSheet around={around} here={byMe} room={size.current.height * 0.3} onPick={(x) => bus.pick(x.code)} onClose={() => showBuses(false)} />
           : <>
               <Arriving place={place ?? country?.name ?? ''} onStop={() => { if (view) setStopped({ x: view.x, y: view.y }); void maps.stopLooking(); }} />
               {!!group && <FamilyRow spaces={f.spaces} space={group} people={people} me={f.me} says={says} onPick={show} />}
@@ -298,12 +349,12 @@ export default function FamilyMap() {
   );
 }
 
-function Icon({ label, path, onPress }: { label: string; path: string; onPress: () => void }) {
+function Icon({ label, path, onPress, on }: { label: string; path: string; onPress: () => void; on?: boolean }) {
   const { c } = useTheme();
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress}
-      style={({ pressed }) => ({ width: 44, height: 44, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.5 : 1 })}>
-      <Svg width={24} height={24} viewBox="0 0 24 24"><Path d={path} stroke={c.ink} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" fill="none" /></Svg>
+    <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={on === undefined ? undefined : { selected: on }} onPress={onPress}
+      style={({ pressed }) => ({ borderRadius: 16, backgroundColor: on ? c.accent : 'transparent', width: 44, height: 44, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.5 : 1 })}>
+      <Svg width={24} height={24} viewBox="0 0 24 24"><Path d={path} stroke={on ? c.accentInk : c.ink} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" fill="none" /></Svg>
     </Pressable>
   );
 }

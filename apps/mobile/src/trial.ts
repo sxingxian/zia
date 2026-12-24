@@ -1,11 +1,33 @@
 // Trial builds (EXPO_PUBLIC_MAP_TRIAL=1) work before our own server exists: nobody signs in, the family is made up, and the
 // maps come straight from the public releases of zia-maps. Every other build never runs this and only talks to our server.
-import type { Live, LonLat, Me, Member, Place, RoomMessage, Space } from '@zia/shared';
+import type { BusLine, BusStop, BusTimes, Live, LonLat, Me, Member, Place, RoomMessage, Space } from '@zia/shared';
 import { newer } from './maps/pack';
 
 export const TRIAL = process.env.EXPO_PUBLIC_MAP_TRIAL === '1';
 const REPO = 'sxingxian/zia-maps';
 
+
+// Pretend buses too: a bus every 9 minutes, coming down the road to each stop
+const stops: BusStop[] = ([['A', 103.8492, 1.2903], ['B', 103.8478, 1.2883], ['C', 103.8519, 1.2911], ['D', 103.8531, 1.2884], ['E', 103.8461, 1.2919]] as const)
+  .map(([n, lon, lat], i) => ({ code: `9999${i}`, name: `Trial stop ${n}`, road: 'Trial Road', lon, lat }));
+function lines(code: string): BusLine[] {
+  const i = stops.findIndex((s) => s.code === code);
+  const at = stops[i];
+  if (!at) return [];
+  return ['14', '65', '175'].slice(0, 1 + ((i + 2) % 3)).map((no, n) => {
+    const gap = 9 * 60_000;
+    const next = gap - ((Date.now() + (n * 4 + i) * 60_000) % gap);
+    const live = n < 2;
+    return { no, to: stops[(i + n + 1) % 5]!.code, times: [0, 1, 2].map((k) => ({
+      at: Date.now() + next + k * gap, live, load: live ? (['seats', 'standing', 'full'] as const)[(k + n) % 3]! : null,
+      place: live && !k ? { lon: at.lon + (n ? -1 : 1) * (next / gap) * 0.004, lat: at.lat + (next / gap) * 0.002 } : null,
+    })) };
+  });
+}
+function buses(path: string): BusStop[] | BusTimes {
+  const [, , , what, which = ''] = path.split('/');
+  return what === 'stops' ? (which === '0' ? stops : []) : Object.fromEntries(which.split(',').map((k) => [k, lines(k)]));
+}
 
 // A pretend family around the middle of Singapore, to try the markers with. Pauses and locks work, on this phone only.
 const HOUR = 3_600_000;
@@ -33,6 +55,7 @@ const seen = (m: Member): Live => {
 const told = new Set<() => void>();
 
 export function trialApi<T>(path: string, body?: unknown): T {
+  if (path.startsWith('/bus/')) return buses(path) as T;
   const [, , , , id, what] = path.split('/');
   const m = family.find((p) => p.id === id);
   if (m && what === 'pause') { const { hours } = body as { hours: number }; m.pausedUntil = hours ? Date.now() + hours * HOUR : null; }

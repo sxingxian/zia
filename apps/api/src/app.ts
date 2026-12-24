@@ -7,6 +7,7 @@ import * as s from '@zia/shared';
 import { hex, type Db } from './db';
 import { hmac, newEmailCode, newInviteCode, newSessionToken, sha256 } from './crypto';
 import type { Mailer } from './email';
+import { limiter, type BusSource } from './bus';
 import { COUNTRY, FILE, RECHECK_MS, VERSION, archiveIndex, key, type Archive, type MapSource, type MapStore } from './maps';
 
 export type Maps = { store: MapStore; source: MapSource; limitBytes: number };
@@ -14,7 +15,7 @@ export type Rooms = {
   sync(space: string, rules: s.Rules): Promise<void>;
   connect(space: string, user: string, req: Request): Promise<Response>;
 };
-export type Deps = { db: Db; mail: Mailer; pepper: string; maps?: Maps; rooms?: Rooms };
+export type Deps = { db: Db; mail: Mailer; pepper: string; maps?: Maps; rooms?: Rooms; bus?: Partial<Record<string, BusSource>> };
 type Env = { Variables: { deps: Deps; userId: string; tokenHash: string } };
 
 export const SESSION_COOKIE = '__Host-zia_session';
@@ -60,6 +61,8 @@ function later(c: Context, p: Promise<unknown>) {
 
 export function createApp(getDeps: (env: unknown) => Deps) {
   const indexes = new Map<string, Map<string, Archive>>(); // archive locations by country@version, per isolate
+  const recent = new Map<string, { user: string; until: number }>(); // sessions seen just now, for bus times only
+  const mayAsk = limiter(40);
   const app = new Hono<Env>().basePath('/api/v1');
 
   // Who is asking, from the session cookie or the phone's token
@@ -131,6 +134,44 @@ export function createApp(getDeps: (env: unknown) => Deps) {
     if (isNative(c)) return c.json({ token });
     setCookie(c, SESSION_COOKIE, token, { path: '/', secure: true, httpOnly: true, sameSite: 'Strict', maxAge: MAX_AGE });
     return c.json({ ok: true });
+  });
+
+  // ---------- buses (see bus.ts) ----------
+  // A phone asks every 20 seconds, which would keep the database awake. The answers are public and the same for
+  // everyone, so a session that was good a moment ago is good enough here. Nothing else may use this.
+  app.use('/bus/*', async (c, next) => {
+    const auth = c.req.header('authorization') ?? getCookie(c, SESSION_COOKIE) ?? '';
+    const id = hex(await sha256(auth));
+    const known = recent.get(id);
+    if (known && known.until > Date.now()) c.set('userId', known.user);
+    else {
+      await session(c);
+      if (recent.size >= 1_000) recent.clear();
+      recent.set(id, { user: c.get('userId'), until: Date.now() + 5 * 60_000 });
+    }
+    if (!mayAsk(c.get('userId'))) throw new ApiError(429, 'rate_limited', DB_ERRORS.rate_limited![1]);
+    await next();
+  });
+  const bus = async <T>(c: Context<Env>, ask: (b: BusSource) => Promise<T>) => {
+    const cc = c.req.param('country') ?? '';
+    if (!s.BUS_COUNTRIES.includes(cc)) throw new ApiError(404, 'no_buses', 'No bus times for this country yet.');
+    const b = c.get('deps').bus?.[cc];
+    if (!b) throw new ApiError(503, 'bus_off', 'Bus times are not set up on this server yet.');
+    try { return await ask(b); } catch (e) {
+      console.error('bus:', (e as Error).message);
+      throw new ApiError(503, 'bus_down', 'The bus service is not answering. Try again in a moment.');
+    }
+  };
+  app.get('/bus/:country/stops/:page', async (c) => {
+    const page = c.req.param('page');
+    if (!/^\d{1,2}$/.test(page)) throw new ApiError(404, 'not_found', 'No such page.');
+    return c.json(await bus(c, (b) => b.stops(Number(page))));
+  });
+  app.get('/bus/:country/times/:stops', async (c) => {
+    const stops = s.busStops.safeParse(c.req.param('stops'));
+    if (!stops.success) throw new ApiError(400, 'invalid', 'Ask for up to 3 bus stops.');
+    const codes = [...new Set(stops.data.split(','))];
+    return c.json(await bus(c, async (b): Promise<s.BusTimes> => Object.fromEntries(await Promise.all(codes.map(async (k) => [k, await b.lines(k)] as const)))));
   });
 
   // ---------- everything below needs a session ----------

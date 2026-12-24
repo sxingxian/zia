@@ -1,0 +1,52 @@
+// What to say about buses and stops. Pure, tested in Node.
+import type { BusLine, BusStop, BusTime, LonLat } from '@zia/shared';
+import { km } from '../maps/pack.ts';
+
+export const STALE = 90_000; // times older than this are no longer called live
+const GONE = 30_000; // a bus this long past its time has left
+
+export function nearest(stops: BusStop[], at: LonLat, count: number, within = 1) { // km
+  const box = within / 100; // a quick look in degrees first, there are thousands
+  return stops
+    .filter((s) => Math.abs(s.lat - at.lat) < box && Math.abs(s.lon - at.lon) < box / Math.cos((at.lat * Math.PI) / 180))
+    .map((stop) => ({ stop, km: km(stop, at) }))
+    .filter((s) => s.km <= within)
+    .sort((a, b) => a.km - b.km)
+    .slice(0, count);
+}
+// at an easy pace, along streets that are never straight
+export const walk = (far: number) => `${Math.max(1, Math.round((far * 1.3) / 0.075))} min walk`;
+
+export const coming = (l: BusLine, now: number) => l.times.filter((t) => t.at > now - GONE);
+export const minutes = (t: BusTime, now: number) => Math.max(0, Math.floor((t.at - now) / 60_000));
+
+// "14" before "14A" before "65" before "NR1"
+const order = new Intl.Collator('en', { numeric: true });
+export const sorted = (lines: BusLine[], now: number) => lines.filter((l) => coming(l, now).length).sort((a, b) => order.compare(a.no, b.no));
+
+export function when(l: BusLine, now: number) {
+  const [first, ...rest] = coming(l, now).map((t) => minutes(t, now));
+  return { first: !first ? 'Now' : `${first} min`, then: rest.length ? `then ${rest.join(', ')}` : '' };
+}
+const LOAD = { seats: 'Seats free', standing: 'Standing room', full: 'Nearly full' } as const;
+export function note(l: BusLine, now: number) {
+  const next = coming(l, now)[0];
+  return !next ? '' : !next.live ? 'Timetable only' : next.load ? LOAD[next.load] : '';
+}
+export function fresh(at: number, now: number) {
+  const s = Math.max(0, Math.round((now - at) / 1000));
+  return s < 10 ? 'Updated now' : s < 60 ? `Updated ${s} sec ago` : `Updated ${Math.floor(s / 60)} min ago`;
+}
+
+const plain = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+// Every word typed must begin a word of the name, the road or the code
+export function find(stops: BusStop[], text: string, count = 30) {
+  const words = plain(text).split(' ').filter(Boolean);
+  if (!words.length) return [];
+  const out: BusStop[] = [];
+  for (const s of stops) {
+    const its = plain(`${s.code} ${s.name} ${s.road}`).split(' ');
+    if (words.every((w) => its.some((i) => i.startsWith(w))) && out.push(s) === count) break;
+  }
+  return out;
+}
