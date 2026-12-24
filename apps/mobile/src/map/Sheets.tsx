@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { Text, View } from 'react-native';
 import { router } from 'expo-router';
+import { firstTown, type Listed } from '../maps/countries';
 import { maps, useMaps } from '../maps/maps';
 import { amount, mb } from '../maps/pack';
 import { useTheme } from '../theme';
@@ -46,6 +47,19 @@ export function Arriving({ place, onStop }: { place: string; onStop: () => void 
       ? <Sheet title={place} note={`Adding ${s.queue.some((i) => i.seen && i.lod === 'street') ? 'streets' : 'the map'}, ${of}`} end={<TextButton plain title="Stop" label="Stop adding this place" onPress={onStop} />} share={share} hint="Keep moving the map. Buildings appear as they arrive." />
       : <Sheet title="Getting your map" note={of} end={<TextButton plain title="See" label="See the download" onPress={() => router.push('/maps/progress')} />} share={share} />;
   }
+}
+
+// On the globe: the country in the middle, to open or to download
+export function Below({ country, onOpen }: { country: Listed | null; onOpen: (code: string) => void }) {
+  const s = useMaps();
+  if (!country) return <Sheet title="Open sea" note="Turn the globe to find a country." />;
+  const held = s.countries[country.code];
+  if (held?.version) return <Sheet title={country.name} note={country.code === s.home ? 'Home, on this phone' : 'On this phone'} end={<TextButton title="Open" label={`Open ${country.name}`} onPress={() => onOpen(country.code)} />} />;
+  if (held) return <Arriving place={country.name} onStop={() => void maps.remove(country.code)} />;
+  const home = s.home ? s.countries[s.home]?.places[0] : undefined;
+  const t = firstTown(country, home && { ...home, mb: 0 });
+  return <Sheet title={country.name} note={`${t.name} first, ${mb(t.mb * 1e6)}`}
+    end={<TextButton title="Download" label={`Download ${country.name}`} onPress={() => void maps.add(country.code, country.name, { name: t.name, lon: t.lon, lat: t.lat })} />} />;
 }
 
 // The country's list of files is still on its way

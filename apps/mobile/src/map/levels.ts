@@ -24,6 +24,7 @@ export class Levels {
       if (!s.includes(a.size)) this.sizes.set(a.lod, [...s, a.size]);
     }
   }
+  get origin() { return this.m.origin; }
   tile(lod: Lod) { return this.m.lods[lod].tile; }
 
   // the archive that would hold this tile, if the country has anything there

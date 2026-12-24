@@ -58,6 +58,9 @@ tap 'Zoom out'; tap 'Zoom out'
 sleep 30; shot
 adb shell input swipe 540 1500 540 700 3000
 sleep 20
+shot
+for _ in 1 2 3 4 5 6 7; do tap 'Zoom out'; done # to the globe
+sleep 25; shot
 adb shell pidof "$app"
 adb logcat -d > emulator/log.txt
 ! grep -E "FATAL EXCEPTION|Fatal signal|map:|map tile" emulator/log.txt

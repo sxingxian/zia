@@ -44,6 +44,14 @@ export function project([lon0, lat0]: [number, number], lon: number, lat: number
   return [(lon - lon0) * rad * k, (iso(lat * rad) - iso(p0)) * k];
 }
 
+export function unproject([lon0, lat0]: [number, number], x: number, y: number): [number, number] {
+  const p0 = lat0 * rad;
+  const k = (A * Math.cos(p0)) / Math.sqrt(1 - (E * Math.sin(p0)) ** 2);
+  const t = Math.exp(-(y / k + iso(p0)));
+  let phi = Math.PI / 2 - 2 * Math.atan(t);
+  for (let i = 0; i < 6; i++) { const es = E * Math.sin(phi); phi = Math.PI / 2 - 2 * Math.atan(t * ((1 - es) / (1 + es)) ** (E / 2)); }
+  return [lon0 + x / k / rad, phi / rad];
+}
 export const spot = (m: Manifest, p: { lon: number; lat: number }) => project(m.origin, p.lon, p.lat);
 
 // Archives any part of which is within reach of one of the places
