@@ -8,6 +8,8 @@
 // archive sits in a pack at the offset the manifest gives, and is fetched with a Range request. The least recently served files are dropped to keep R2 under the limit.
 // The phone checks manifest.sig with the public key it ships with, then every file's SHA-256.
 
+import { KeyMissing, KeyRefused, type WithKey } from './keys';
+
 export type MapFile = { body: ReadableStream; size: number };
 
 export type MapStore = {
@@ -83,18 +85,28 @@ export function r2Store(b: R2Bucket): MapStore {
 }
 
 // GitHub Releases of the (public) zia-maps repo. Files come from the release download address,
-// which does not count against the GitHub API's hourly limit; the optional token only raises
+// which does not count against the GitHub API's hourly limit; the optional key only raises
 // that limit for the version check.
-export function githubSource(repo: string, token?: string, f: typeof fetch = fetch): MapSource {
-  const api = (path: string, accept = 'application/vnd.github+json') =>
-    f(`https://api.github.com/repos/${repo}${path}`, {
-      headers: {
-        accept,
-        'user-agent': 'zia-maps-cache',
-        'x-github-api-version': '2022-11-28',
-        ...(token ? { authorization: `Bearer ${token}` } : {}),
-      },
+export function githubSource(repo: string, withKey?: WithKey, f: typeof fetch = fetch): MapSource {
+  const api = async (path: string) => {
+    const ask = async (key?: string) => {
+      const res = await f(`https://api.github.com/repos/${repo}${path}`, {
+        headers: {
+          accept: 'application/vnd.github+json',
+          'user-agent': 'zia-maps-cache',
+          'x-github-api-version': '2022-11-28',
+          ...(key ? { authorization: `Bearer ${key}` } : {}),
+        },
+      });
+      if (key && res.status === 401) throw new KeyRefused('github 401');
+      return res;
+    };
+    if (!withKey) return ask();
+    return withKey(ask).catch((e) => {
+      if (e instanceof KeyMissing || e instanceof KeyRefused) return ask(); // it works without one too
+      throw e;
     });
+  };
   return {
     async latestVersion(country) {
       // by tag, not the release list: that comes 100 at a time and there are more countries than that.

@@ -224,7 +224,7 @@ describe('githubSource', () => {
       const part = files[url]!.slice(Number(from), Number(to) + 1);
       return new Response(part, { status: 206, headers: { 'content-length': String(part.length) } });
     }) as typeof fetch;
-    const g = githubSource('sxingxian/zia-maps', 'tok', fake);
+    const g = githubSource('sxingxian/zia-maps', (ask) => ask('tok'), fake);
     expect(await g.latestVersion('SG')).toBe('2026.12.03-10');
     const d = await g.download('SG', '2026.12.03-10', 'manifest.json');
     expect([await new Response(d!.body).text(), d!.size]).toEqual(['abc', 3]);

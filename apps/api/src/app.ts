@@ -8,6 +8,7 @@ import { hex, type Db } from './db';
 import { hmac, newEmailCode, newInviteCode, newSessionToken, sha256 } from './crypto';
 import type { Mailer } from './email';
 import { limiter, type BusSource } from './bus';
+import { KeyMissing } from './keys';
 import { plainJpeg } from './jpeg';
 import { COUNTRY, FILE, RECHECK_MS, VERSION, archiveIndex, key, type Archive, type MapSource, type MapStore } from './maps';
 
@@ -161,6 +162,7 @@ export function createApp(getDeps: (env: unknown) => Deps) {
     const b = c.get('deps').bus?.[cc];
     if (!b) throw new ApiError(503, 'bus_off', 'Bus times are not set up on this server yet.');
     try { return await ask(b); } catch (e) {
+      if (e instanceof KeyMissing) throw new ApiError(503, 'bus_off', 'Bus times are not set up on this server yet.');
       console.error('bus:', (e as Error).message);
       throw new ApiError(503, 'bus_down', 'The bus service is not answering. Try again in a moment.');
     }

@@ -1,7 +1,6 @@
 // ziaapp.midnightpoetry.studio: the Expo web build as static assets, and the API under /api/v1.
-// Secrets (set with `wrangler secret put`, never committed): DATABASE_URL, AUTH_PEPPER, RESEND_API_KEY,
-// and MAPS_GITHUB_TOKEN (optional now zia-maps is public: only raises the GitHub API limit for the version check).
-// LTA_ACCOUNT_KEY (optional) turns on Singapore bus times.
+// Secrets (set with `wrangler secret put`, never committed): DATABASE_URL, AUTH_PEPPER and KEYS_SECRET.
+// Keys for outside services (LTA, Resend, GitHub) are added in the admin portal (apps/admin).
 // R2 bucket `zia-maps` must exist before this deploys: map packs are cached there (9 GB cap, free tier is 10 GB).
 {
   "$schema": "../../node_modules/wrangler/config-schema.json",

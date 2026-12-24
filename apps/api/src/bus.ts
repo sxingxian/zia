@@ -2,6 +2,7 @@
 // Each country's service gets a BusSource that answers in Zia's own words (BusStop, BusLine in @zia/shared), so
 // the app is the same everywhere. Which stops a family opens says where they are: never log a stop.
 import type { BusLine, BusStop, BusTime } from '@zia/shared';
+import { KeyRefused, type WithKey } from './keys';
 
 export type BusSource = {
   stops(page: number): Promise<BusStop[]>; // empty after the last page
@@ -18,11 +19,14 @@ type LtaStop = { BusStopCode: string; RoadName: string; Description: string; Lat
 type LtaBus = { DestinationCode?: string; EstimatedArrival?: string; Monitored?: number; Latitude?: string; Longitude?: string; Load?: string };
 type LtaLine = { ServiceNo: string; NextBus?: LtaBus; NextBus2?: LtaBus; NextBus3?: LtaBus };
 
-export function ltaSource(key: string, keep: Keep, f: typeof fetch = fetch): BusSource {
+export function ltaSource(withKey: WithKey, keep: Keep, f: typeof fetch = fetch): BusSource {
   async function get<T>(path: string): Promise<T> {
-    const res = await f(`${LTA}/${path}`, { headers: { AccountKey: key, accept: 'application/json' }, signal: AbortSignal.timeout(8_000) });
-    if (!res.ok) throw new Error(`lta ${res.status}`); // without the path: it names the stop
-    return res.json() as Promise<T>;
+    return withKey(async (key) => {
+      const res = await f(`${LTA}/${path}`, { headers: { AccountKey: key, accept: 'application/json' }, signal: AbortSignal.timeout(8_000) });
+      if (res.status === 401) throw new KeyRefused('lta 401');
+      if (!res.ok) throw new Error(`lta ${res.status}`); // without the path: it names the stop
+      return res.json() as Promise<T>;
+    });
   }
   const time = (b?: LtaBus): BusTime[] => {
     const at = Date.parse(b?.EstimatedArrival ?? ''); // empty when there is no such bus
