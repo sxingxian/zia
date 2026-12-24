@@ -3,6 +3,7 @@
   "build": {
     "preview": {
       "distribution": "internal",
+      "env": { "EXPO_PUBLIC_MAP_TRIAL": "1" },
       "android": { "buildType": "apk" },
       "ios": { "simulator": true }
     },

@@ -42,6 +42,7 @@
     "plugins": [
       "expo-router",
       "expo-secure-store",
+      "react-native-webgpu",
       "expo-font",
       "expo-status-bar",
       [
@@ -55,7 +56,8 @@
             "backgroundColor": "#0C0D16"
           }
         }
-      ]
+      ],
+      "expo-asset"
     ],
     "icon": "./assets/icon.png"
   }
