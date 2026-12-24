@@ -1,18 +1,20 @@
 import { useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
-import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Animated, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
+import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 import { Canvas, type CanvasRef } from 'react-native-webgpu';
-import { byCode } from '../maps/countries';
+import { byCode, countryAt, type Listed } from '../maps/countries';
 import { maps, useMaps } from '../maps/maps';
 import { spot, type Manifest } from '../maps/pack';
 import { useTheme } from '../theme';
 import { TRIAL } from '../trial';
 import { Row, TextButton } from '../ui';
-import { Arriving, Opening, Sheet } from './Sheets';
+import { Arriving, Below, Opening, Sheet } from './Sheets';
 import { gestures } from './gestures';
 import { startScene, type Scene, type Seen } from './scene';
+import type { Spot } from './sky';
 import { unpack } from './unpack';
 
 const SETTLE = 700; // ms the view has to rest before anything downloads
@@ -34,7 +36,15 @@ export default function FamilyMap() {
   const [stopped, setStopped] = useState<{ x: number; y: number } | null>(null);
   const [choosing, setChoosing] = useState(false);
   const [fps, setFps] = useState(0);
+  const [under, setUnder] = useState<Listed | null>(null); // the country in the middle of the globe
+  const [space, setSpace] = useState(false);
+  const [dark, setDark] = useState(false);
+  const [veil] = useState(() => new Animated.Value(0)); // covers the change between map and globe
+  const busy = useRef(false);
+  const middle = useRef<Spot>({ lon: 0, lat: 0 });
+  const landing = useRef<Spot | null>(null); // where to come down once the country's map is open
   const country = s.countries[cc];
+  const many = Object.keys(s.countries).length;
   const shas = Object.entries(s.blocks).filter(([, b]) => b.cc === cc).map(([sha]) => sha);
 
   useEffect(() => {
@@ -46,6 +56,10 @@ export default function FamilyMap() {
       read: (a) => maps.read(a.sha256),
       unpack,
       onView: (v) => { clearTimeout(wait); wait = setTimeout(() => setView(v), SETTLE); },
+      onLeave: () => void leave(),
+      onLand: () => landRef.current(),
+      onDark: setDark,
+      onGlobe: (at) => { middle.current = at; setUnder(countryAt(at)); },
       onSpeed: TRIAL ? setFps : undefined,
     });
     began.then(
@@ -72,7 +86,8 @@ export default function FamilyMap() {
     if (!scene || !manifest || manifest.country !== cc || !home) return;
     setView(null);
     setStopped(null);
-    scene.open(manifest, ...spot(manifest, home), shas);
+    scene.open(manifest, ...spot(manifest, landing.current ?? home), shas, !!landing.current);
+    if (landing.current) arrive();
   }, [scene, manifest]);
 
   useEffect(() => scene?.have(shas), [scene, shas.length, s.got]);
@@ -102,6 +117,37 @@ export default function FamilyMap() {
     return () => { el.removeEventListener('wheel', wheel); el.removeEventListener('pointermove', turn); el.removeEventListener('contextmenu', menu); };
   }, [scene]);
 
+  useEffect(() => scene?.pins(Object.entries(s.countries).flatMap(([code, k]) => (k.places[0] ? [{ ...k.places[0], home: code === s.home }] : []))), [scene, many, s.home]);
+
+  const fade = (toValue: number, duration: number) => new Promise<void>((done) => Animated.timing(veil, { toValue, duration, useNativeDriver: Platform.OS !== 'web' }).start(() => done()));
+  async function leave() {
+    if (busy.current) return;
+    busy.current = true;
+    try {
+      await fade(1, 260);
+      await live.current?.toSpace();
+      setSpace(true);
+    } catch (e) { console.warn('map: no globe', e); }
+    await fade(0, 520);
+    busy.current = false;
+  }
+  function arrive() {
+    landing.current = null;
+    setSpace(false);
+    void fade(0, 520).then(() => { busy.current = false; });
+  }
+  // Come down in a country that is on this phone. Zooming in lands on the spot itself, the button at its first place.
+  async function land(code: string | undefined, at: Spot) {
+    const m = code && s.countries[code]?.version ? await maps.manifest(code) : null;
+    if (!m || busy.current) return;
+    busy.current = true;
+    await fade(1, 220);
+    landing.current = at;
+    if (m === manifest) { live.current?.land(...spot(m, at)); arrive(); } else { setCc(m.country); setManifest(m); }
+  }
+  const landRef = useRef(() => {});
+  landRef.current = () => void land(under?.code, middle.current);
+
   const [touch] = useState(() => gestures(() => live.current, () => size.current));
   const place = useMemo(() => {
     if (!view || view.distance > 25_000) return undefined;
@@ -113,13 +159,14 @@ export default function FamilyMap() {
     return best && best.d < 30_000 ? best.name : undefined;
   }, [view, towns]);
 
-  const many = Object.keys(s.countries).length > 1;
   const card = { backgroundColor: c.card, borderColor: c.line, borderRadius: radius.md };
   const home = country?.places[0];
 
   return (
     <View style={{ flex: 1, backgroundColor: c.bg }} onLayout={(e) => { size.current = e.nativeEvent.layout; requestAnimationFrame(() => live.current?.resize()); }}>
+      <StatusBar style={failed || !manifest ? 'auto' : space || dark ? 'light' : 'dark'} />
       <Canvas ref={canvas} style={StyleSheet.absoluteFill} />
+      <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: veil, backgroundColor: '#0B1220' }]} />
       <View ref={area} style={[StyleSheet.absoluteFill, Platform.OS === 'web' && ({ touchAction: 'none', cursor: 'grab' } as object)]} {...touch.panHandlers}
         accessible accessibilityLabel={`3D map of ${place ?? country?.name}. One finger moves, two fingers zoom and turn. There are buttons for the same.`} />
 
@@ -127,15 +174,15 @@ export default function FamilyMap() {
         <View style={[s1.bar, card]}>
           <Icon label="Back" path="M15 5l-7 7 7 7" onPress={() => router.replace('/home')} />
           <View style={{ flex: 1 }}>
-            <Text accessibilityRole="header" numberOfLines={1} style={{ color: c.ink, fontFamily: fonts.bold, fontSize: 16 }}>{place ?? country?.name}</Text>
-            {(!!place || !!fps) && <Text numberOfLines={1} style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 13 }}>{[place && country?.name, fps && `${Math.round(fps)} frames a second`].filter(Boolean).join(', ')}</Text>}
+            <Text accessibilityRole="header" numberOfLines={1} style={{ color: c.ink, fontFamily: fonts.bold, fontSize: 16 }}>{space ? 'Earth' : place ?? country?.name}</Text>
+            {(space || !!place || !!fps) && <Text numberOfLines={1} style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 13 }}>{[space ? 'As it is right now' : place && country?.name, fps && `${Math.round(fps)} frames a second`].filter(Boolean).join(', ')}</Text>}
           </View>
-          {many && <TextButton title={choosing ? 'Close' : 'Countries'} onPress={() => setChoosing(!choosing)} />}
+          {many > 1 && <TextButton title={choosing ? 'Close' : 'Countries'} onPress={() => setChoosing(!choosing)} />}
         </View>
         {choosing && Object.entries(s.countries).map(([code, k]) => (
           <View key={code} style={s1.wide}>
             <Row title={k.name} note={code === s.home ? 'Home' : k.places[0]?.name} end={code === cc ? <Text style={{ color: c.accentText, fontFamily: fonts.bold, fontSize: 13 }}>Open</Text> : undefined}
-              onPress={() => { setChoosing(false); if (code !== cc) { setManifest(null); setCc(code); } }} />
+              onPress={() => { setChoosing(false); if (space) void land(code, k.places[0]!); else if (code !== cc) { setManifest(null); setCc(code); } }} />
           </View>
         ))}
       </View>
@@ -145,14 +192,15 @@ export default function FamilyMap() {
           <View style={[s1.tools, card]}>
             <Icon label="Zoom in" path="M12 5v14M5 12h14" onPress={() => scene?.zoom(1.8)} />
             <Icon label="Zoom out" path="M5 12h14" onPress={() => scene?.zoom(1 / 1.8)} />
-            <Icon label="Face north" path="M12 4l5 15-5-3.5L7 19z" onPress={() => scene?.fly({ turn: 0 })} />
-            <Icon label={`Go to ${home?.name}`} path="M4 11.5L12 5l8 6.5M6.5 10v9h11v-9" onPress={() => { if (home) { const [x, y] = spot(manifest, home); scene?.fly({ x, y, distance: 900 }); } }} />
+            <Icon label="Face north" path="M12 4l5 15-5-3.5L7 19z" onPress={() => scene?.north()} />
+            <Icon label={`Go to ${home?.name}`} path="M4 11.5L12 5l8 6.5M6.5 10v9h11v-9" onPress={() => { if (home && space) scene?.turnTo(home); else if (home) { const [x, y] = spot(manifest, home); scene?.fly({ x, y, distance: 900 }); } }} />
           </View>
         )}
         {failed ? <Sheet title="No 3D map" note={failed} />
           : !manifest ? <Opening name={country?.name} />
+          : space ? <Below country={under} onOpen={(code) => void land(code, s.countries[code]!.places[0]!)} />
           : <Arriving place={place ?? country?.name ?? ''} onStop={() => { if (view) setStopped({ x: view.x, y: view.y }); void maps.stopLooking(); }} />}
-        <Text style={[s1.credit, { fontFamily: fonts.medium }]}>© OpenStreetMap contributors</Text>
+        <Text style={[s1.credit, { fontFamily: fonts.medium }]}>{space ? 'Earth pictures: NASA' : '© OpenStreetMap contributors'}</Text>
       </View>
     </View>
   );

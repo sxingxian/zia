@@ -4,9 +4,11 @@
 import { PixelRatio } from 'react-native';
 import type { RNCanvasContext } from 'react-native-webgpu';
 import * as THREE from 'three/webgpu';
-import type { Archive, Lod, Manifest } from '../maps/pack.ts';
+import { unproject, type Archive, type Lod, type Manifest } from '../maps/pack.ts';
+import { FAR, makeGlobe, NEAR, whole, type Globe, type GlobeView } from './globe.ts';
 import { FURTHEST, Levels, NEAREST, reach, type View, type Want } from './levels.ts';
 import { Cover, makeMaterials, night } from './materials.ts';
+import { litPart, moonAt, sunAt, toward, type Spot } from './sky.ts';
 import { openBlock, openTile, readUnpacked, type Block, type Tile } from './tile.ts';
 
 export type Seen = View & { missing: string[]; seen: Set<string> }; // archive files not here yet, and those in view
@@ -14,8 +16,13 @@ export type Deps = {
   read(archive: Archive): Promise<Uint8Array | null>;
   unpack(bin: Uint8Array, specs: number[], cx: number, cz: number): Promise<Uint8Array>;
   onView(v: Seen): void; // after the view or the tiles changed
+  onLeave(): void; // zoomed out as far as the map goes: call toSpace
+  onLand(): void; // zoomed in on the globe: call open or land
+  onDark(dark: boolean): void; // whether it is dark at this place
+  onGlobe(at: Spot): void; // what the globe shows in the middle
   onSpeed?(fps: number): void;
 };
+export type Pin = Spot & { home: boolean };
 type Shown = { lod: Lod; i: number; j: number; x: number; y: number; group: THREE.Group; bytes: number; used: number };
 
 const KEEP = 160e6; // bytes of tiles kept ready, in and out of view
@@ -75,11 +82,17 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
   let stopped = false;
   let last = 0;
   let minute = -1;
+  let litAt = { x: 0, y: 0 }; // where `light` was worked out for
+  let globe: Promise<Globe> | null = null;
+  let space: Globe | null = null; // set while the globe is shown
+  let pins: Pin[] = [];
+  let aim: GlobeView = { lon: 0, lat: 0, distance: 2, turn: 0 };
+  const from: GlobeView = { ...aim };
   let speed: number[] = [];
 
   // --- tiles ---
 
-  function open(m: Manifest, x: number, y: number, blocksHere: Iterable<string>) {
+  function open(m: Manifest, x: number, y: number, blocksHere: Iterable<string>, fromSpace = false) {
     for (const t of tiles.values()) if (t) drop(t);
     covers?.area.dispose(); covers?.island.dispose();
     tiles = new Map(); loading = new Set(); blocks = new Map(); ready = [];
@@ -87,10 +100,18 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
     box = levels.bounds();
     covers = { area: new Cover(`area${m.country}${m.version}`, levels.tile('street')), island: new Cover(`island${m.country}${m.version}`, levels.tile('area')) };
     have = new Set(blocksHere);
-    Object.assign(goal, { x, y, distance: 900, turn: 0.6 });
-    Object.assign(now, goal, { distance: 1_600 }); // a short glide down to the streets
+    land(x, y, fromSpace);
+  }
+
+  // A glide down: a short one to the streets, or from space to the overview
+  function land(x: number, y: number, fromSpace: boolean) {
+    space = null;
+    to(x, y);
+    Object.assign(goal, { distance: fromSpace ? 24_000 : 900, turn: fromSpace ? 0 : 0.6 });
+    Object.assign(now, goal, { distance: fromSpace ? FURTHEST : 1_600 });
     ease = 260;
     rebase();
+    light();
     replan = true;
   }
 
@@ -260,36 +281,82 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
     }
   }
 
-  // Day, evening and night by the phone's clock. Step 4 gives the real sun and moon.
-  const toSun = new THREE.Vector3();
+  // Day, evening and night as they are right now at this place
+  const toSun = new THREE.Vector3(); // or to the moon, at night
   const colour = (day: number, evening: number, dark: number, t: number, dusk: number) =>
     new THREE.Color(dark).lerp(new THREE.Color(day), t).lerp(new THREE.Color(evening), dusk);
-  function light(hour: number) {
-    const high = Math.sin(((hour - 6.5) / 12) * Math.PI); // 1 at noon, below 0 at night
-    const day = THREE.MathUtils.smoothstep(high, -0.12, 0.22);
-    const dusk = 0.75 * (1 - THREE.MathUtils.smoothstep(Math.abs(high - 0.05), 0.05, 0.3));
-    const across = clamp((hour - 12.5) / 6, -1, 1);
-    // never flat along the ground, or everything is shadow; at night the same lamp is a high moon
-    toSun.set(-across, Math.max(0.55, high), 0.45).normalize();
-    if (high < -0.05) toSun.set(-0.4, 0.8, 0.4).normalize();
+  function light() {
+    if (!levels) return;
+    const time = Date.now();
+    const [lon, lat] = unproject(levels.origin, now.x, now.y);
+    const [sunSpot, moonSpot] = [sunAt(time), moonAt(time)];
+    const s = toward({ lon, lat }, sunSpot);
+    const m = toward({ lon, lat }, moonSpot);
+    const day = THREE.MathUtils.smoothstep(s[1], -0.1, 0.2);
+    const dusk = 0.55 * (1 - THREE.MathUtils.smoothstep(Math.abs(s[1] - 0.03), 0.04, 0.26));
+    const byMoon = s[1] < -0.08;
+    const moon = m[1] > 0.05 ? litPart(sunSpot, moonSpot) : 0; // no moon: only the light of the city
+    const from = !byMoon ? s : moon ? m : [-0.4, 0.8, 0.4] as const;
+    // never flat along the ground, or everything lies in shadow
+    toSun.set(from[0], 0, -from[2]).setLength(Math.min(Math.hypot(from[0], from[2]), 0.87));
+    toSun.y = Math.max(0.5, from[1]);
+    toSun.normalize();
     sky.copy(colour(0xc9dde6, 0xe0a583, 0x0d1626, day, dusk));
     fog.color.copy(sky);
     air.color.copy(colour(0xe4f0ff, 0xffd9c0, 0x5a6788, day, dusk));
     air.groundColor.copy(colour(0x8a8273, 0x6b5a5c, 0x1a2030, day, dusk));
     air.intensity = 0.5 + 0.4 * day;
     sun.color.copy(colour(0xfff0d8, 0xffa565, 0xa9b8e0, day, dusk));
-    sun.intensity = 0.35 + 2.05 * day;
+    sun.intensity = byMoon ? 0.15 + 0.35 * moon : 0.3 + 2.1 * day;
     night.value = 1 - day;
+    deps.onDark(day < 0.5);
+    litAt = { x: now.x, y: now.y };
     shadowAt.x = Infinity;
     dirty = true;
+  }
+
+  // --- the view from space ---
+
+  async function toSpace() {
+    globe ??= makeGlobe();
+    const g = await globe;
+    if (stopped || !levels) return;
+    const [lon, lat] = unproject(levels.origin, goal.x, goal.y);
+    aim = { lon, lat, distance: whole(camera.aspect), turn: 0 };
+    Object.assign(from, aim, { distance: 0.9, turn: ((now.turn + Math.PI) % (2 * Math.PI)) - Math.PI });
+    ease = 420;
+    space = g;
+    g.pins(pins);
+    api.resize();
+    deps.onGlobe({ lon, lat });
+  }
+
+  function orbit(dt: number) {
+    const moving = Math.hypot(aim.lon - from.lon, aim.lat - from.lat) > 0.005 || Math.abs(aim.distance - from.distance) > 1e-4 || Math.abs(aim.turn - from.turn) > 1e-4;
+    if (!moving && !dirty) return;
+    const k = moving ? 1 - Math.exp(-dt / ease) : 1;
+    for (const p of ['lon', 'lat', 'distance', 'turn'] as const) from[p] += (aim[p] - from[p]) * k;
+    dirty = moving;
+    space!.place(from, Date.now());
+    renderer.render(space!.scene, space!.camera);
+    context.present?.();
+  }
+
+  function spin(dx: number, dy: number) { // screen points
+    const g = ((from.distance * 2 * Math.tan(Math.PI / 8)) / canvas.clientHeight) * (180 / Math.PI);
+    const [s, c] = [Math.sin(from.turn), Math.cos(from.turn)];
+    aim.lat = clamp(aim.lat + (dy * c - dx * s) * g, -80, 80);
+    aim.lon -= ((dx * c + dy * s) * g) / Math.cos(aim.lat * Math.PI / 180);
+    deps.onGlobe({ lon: ((((aim.lon + 180) % 360) + 360) % 360) - 180, lat: aim.lat });
   }
 
   function frame(time: number) {
     if (stopped) return;
     const dt = last ? Math.min(time - last, 100) : 16;
     last = time;
-    const t = new Date();
-    if (t.getMinutes() !== minute) { minute = t.getMinutes(); light(t.getHours() + minute / 60); }
+    const m = Math.floor(Date.now() / 60_000);
+    if (m !== minute || Math.hypot(now.x - litAt.x, now.y - litAt.y) > 50_000) { minute = m; light(); }
+    if (space) return orbit(dt);
 
     ready.shift()?.();
     const size = goal.distance;
@@ -305,6 +372,11 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
     renderer.render(scene, camera);
     context.present?.();
     if (moving && speed.push(dt) === 30) { deps.onSpeed?.(30_000 / speed.reduce((a, b) => a + b)); speed = []; }
+  }
+
+  function rise(d: number) {
+    if (d < NEAR * 0.8) deps.onLand();
+    aim.distance = clamp(d, NEAR, FAR);
   }
 
   // metres on the ground for a move on the screen, in points
@@ -332,16 +404,20 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
       if (!w || !h) return;
       renderer.setSize(w, h, false);
       camera.aspect = w / h;
+      if (space) { space.camera.aspect = w / h; space.camera.updateProjectionMatrix(); }
       dirty = true;
     },
     // the ground follows the finger
     pan(dx: number, dy: number) {
       ease = 70;
+      if (space) return spin(dx, dy);
       const g = ground(dx, dy);
       to(goal.x - g.x, goal.y - g.y);
     },
     // zoom and turn around a point on the screen, given from its middle
     pinch(scale: number, angle: number, px = 0, py = 0) {
+      if (space) { aim.turn += angle; return rise(aim.distance / scale); }
+      if (scale < 1 && goal.distance / scale > FURTHEST) deps.onLeave();
       const d = clamp(goal.distance / scale, NEAREST, FURTHEST);
       const g = ground(px, py);
       const by = d / goal.distance;
@@ -353,6 +429,7 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
     // let go while moving, points a ms: glide to a stop
     fling(vx: number, vy: number) {
       ease = 260;
+      if (space) return spin(vx * ease, vy * ease);
       const g = ground(vx * ease, vy * ease);
       to(goal.x - g.x, goal.y - g.y);
     },
@@ -362,12 +439,30 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
       if (v.distance) goal.distance = clamp(v.distance, NEAREST, FURTHEST);
       if (v.turn !== undefined) goal.turn = v.turn + Math.round((goal.turn - v.turn) / (2 * Math.PI)) * 2 * Math.PI; // the short way round
     },
-    zoom(by: number) { api.fly({ distance: goal.distance / by }); },
+    zoom(by: number) {
+      if (space) { ease = 260; return rise(aim.distance / by); }
+      if (by < 1 && goal.distance / by > FURTHEST) deps.onLeave();
+      api.fly({ distance: goal.distance / by });
+    },
+    north() {
+      if (!space) return api.fly({ turn: 0 });
+      ease = 260;
+      aim.turn = Math.round(aim.turn / (2 * Math.PI)) * 2 * Math.PI;
+    },
+    toSpace,
+    land: (x: number, y: number) => land(x, y, true),
+    turnTo(at: Spot) { // on the globe, the short way round
+      ease = 420;
+      Object.assign(aim, { lat: at.lat, lon: at.lon + Math.round((aim.lon - at.lon) / 360) * 360 });
+      deps.onGlobe(at);
+    },
+    pins(list: Pin[]) { pins = list; space?.pins(list); dirty = true; },
     stop() {
       stopped = true;
       renderer.setAnimationLoop(null);
       for (const t of tiles.values()) if (t) drop(t);
       covers?.area.dispose(); covers?.island.dispose();
+      void globe?.then((g) => g.dispose(), () => undefined);
       crown.dispose(); sea.geometry.dispose();
       material.dispose();
       renderer.dispose();

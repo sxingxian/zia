@@ -71,7 +71,7 @@ jobs:
           target: google_apis
           arch: x86_64
           profile: pixel_6
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -dns-server 1.1.1.1,8.8.8.8 # the runner can answer github.com with its own address
           script: bash apps/mobile/scripts/trial-emulator.sh
       - name: Put the app and the pictures on the release page, where a phone can open them
         if: always()

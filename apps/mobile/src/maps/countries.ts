@@ -12,6 +12,12 @@ export const byCode = new Map(countries.map((c) => [c.code, c]));
 export const nearest = (towns: Town[], to: { lon: number; lat: number }) =>
   towns.reduce((a, b) => (km(b, to) < km(a, to) ? b : a));
 
+// The country under a point on the globe, by its nearest town. Nothing far out at sea.
+export function countryAt(at: { lon: number; lat: number }) {
+  const best = countries.map((c) => ({ c, d: km(nearest(c.towns, at), at) })).reduce((a, b) => (b.d < a.d ? b : a));
+  return best.d < 700 ? best.c : null;
+}
+
 // The part of another country to fetch first: just over the border if that is close, otherwise its capital
 export function firstTown(c: Listed, home?: Town) {
   const near = home && nearest(c.towns, home);
