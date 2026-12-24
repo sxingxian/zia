@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { Image, Text, View } from 'react-native';
 import { Redirect, router } from 'expo-router';
 import Svg, { Circle } from 'react-native-svg';
-import type { Item, Snapshot } from '../../../src/maps/engine';
+import { nothingToGet, type Item, type Snapshot } from '../../../src/maps/engine';
 import { maps, useMaps } from '../../../src/maps/maps';
 import { amount, mb } from '../../../src/maps/pack';
 import { useTheme } from '../../../src/theme';
@@ -36,7 +36,7 @@ function part(s: Snapshot, { cc, lod }: Item) {
 export default function Progress() {
   const s = useMaps();
   const { c, fonts, scheme } = useTheme();
-  if (s.ready && !s.queue.length && s.status === 'idle') return <Redirect href="/maps" />;
+  if (nothingToGet(s)) return <Redirect href="/maps" />;
 
   const planning = !s.total;
   const share = s.total ? s.got / s.total : 0;

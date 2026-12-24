@@ -57,6 +57,9 @@ const fresh = (): Saved => ({
   v: 1, checked: 0, prefs: { wifiOnly: true, autoUpdate: true, limit: 1e9 }, countries: {}, blocks: {}, queue: [],
 });
 const code = (e: unknown) => (e as { code?: string } | null)?.code;
+// Nothing to download now or next. Just after `add` the queue is still empty, but the country has a plan to make.
+export const nothingToGet = (s: Snapshot) => s.ready && s.status === 'idle' && !s.queue.length && !Object.values(s.countries).some((c) => c.plan);
+
 const manifestFile = (cc: string, version: string) => `${cc}.${version}.json`;
 
 export class Maps {
