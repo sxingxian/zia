@@ -1,18 +1,24 @@
 import { useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import { Animated, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 import { Canvas, type CanvasRef } from 'react-native-webgpu';
+import { avatarOf } from '../family/avatars';
+import { bearing, far, isOld, list, nameOf, status } from '../family/say';
+import { family, useFamily, useNow } from '../family/store';
 import { byCode, countryAt, type Listed } from '../maps/countries';
 import { maps, useMaps } from '../maps/maps';
-import { spot, type Manifest } from '../maps/pack';
+import { spot, unproject, type Manifest } from '../maps/pack';
 import { useTheme } from '../theme';
 import { TRIAL } from '../trial';
 import { Row, TextButton } from '../ui';
 import { Arriving, Below, Opening, Sheet } from './Sheets';
+import { Face, FamilyRow, FarAway, PauseSheet, PersonCard } from './FamilySheets';
 import { gestures } from './gestures';
+import { labels } from './labels';
+import type { Placed } from './people';
 import { startScene, type Scene, type Seen } from './scene';
 import type { Spot } from './sky';
 import { unpack } from './unpack';
@@ -40,10 +46,27 @@ export default function FamilyMap() {
   const [space, setSpace] = useState(false);
   const [dark, setDark] = useState(false);
   const [veil] = useState(() => new Animated.Value(0)); // covers the change between map and globe
+  const [placed, setPlaced] = useState<Placed[] | null>(null); // where people stand on the screen, while the map rests
+  const [picked, setPicked] = useState<string | null>(null);
+  const [follow, setFollow] = useState(false);
+  const [foot, setFoot] = useState(0); // how high the card at the bottom is
+  const [tools, setTools] = useState(0); // and the buttons above it
   const busy = useRef(false);
   const middle = useRef<Spot>({ lon: 0, lat: 0 });
   const landing = useRef<Spot | null>(null); // where to come down once the country's map is open
   const country = s.countries[cc];
+
+  // --- the family ---
+  const f = useFamily();
+  const now = useNow();
+  const asked = useLocalSearchParams<{ space?: string }>().space;
+  const group = f.spaces.find((x) => x.id === asked) ?? f.spaces[0];
+  const people = (group && f.people[group.id]) || [];
+  const chosen = people.find((p) => p.id === picked);
+  const at = chosen?.place ?? null;
+  // the country's name for those who are not where home is
+  const abroad = (p: { place: Spot | null }) => { const c0 = p.place && countryAt(p.place); return c0 && c0.code !== s.home ? c0 : undefined; };
+  const says = (id: string) => { const p = people.find((q) => q.id === id)!; return status(p, group!.home, now, abroad(p)?.name); };
   const many = Object.keys(s.countries).length;
   const shas = Object.entries(s.blocks).filter(([, b]) => b.cc === cc).map(([sha]) => sha);
 
@@ -60,6 +83,7 @@ export default function FamilyMap() {
       onLand: () => landRef.current(),
       onDark: setDark,
       onGlobe: (at) => { middle.current = at; setUnder(countryAt(at)); },
+      onPlaced: setPlaced,
       onSpeed: TRIAL ? setFps : undefined,
     });
     began.then(
@@ -91,6 +115,34 @@ export default function FamilyMap() {
   }, [scene, manifest]);
 
   useEffect(() => scene?.have(shas), [scene, shas.length, s.got]);
+
+  const crowd = manifest ? people.flatMap((p) => {
+    if (!p.place) return [];
+    const [x, y] = spot(manifest, p.place);
+    return [{ id: p.id, x, y, avatar: avatarOf(p), old: isOld(p, now), picked: p.id === picked }];
+  }) : [];
+  useEffect(() => scene?.people(crowd), [scene, JSON.stringify(crowd)]);
+
+  // Go to someone: on this map, or on another one that is on the phone
+  function show(id: string | null) {
+    setPicked(id);
+    setFollow(false);
+    setChoosing(false);
+    const p = people.find((q) => q.id === id);
+    if (!p || !group) return;
+    family.looked(group.id, p.id);
+    if (!p.place || !manifest) return;
+    const there = countryAt(p.place)?.code;
+    if (space || (there !== cc && there && s.countries[there]?.version)) return void land(there, p.place);
+    if (there === cc) fly(p.place);
+  }
+  function fly(to: Spot) {
+    const [x, y] = spot(manifest!, to);
+    scene?.fly({ x, y, distance: Math.min(view?.distance ?? 900, 900) });
+  }
+  useEffect(() => { if (follow && at && manifest) fly(at); }, [follow, at?.lon, at?.lat]);
+  const tapRef = useRef((_x: number, _y: number) => {});
+  tapRef.current = (x, y) => { const id = scene?.hit(x, y); if (id) show(id); else if (picked) show(null); };
 
   // Rested somewhere new: fetch what is missing there, and note what was looked at
   useEffect(() => {
@@ -148,7 +200,7 @@ export default function FamilyMap() {
   const landRef = useRef(() => {});
   landRef.current = () => void land(under?.code, middle.current);
 
-  const [touch] = useState(() => gestures(() => live.current, () => size.current));
+  const [touch] = useState(() => gestures(() => live.current, () => size.current, (x, y) => tapRef.current(x, y)));
   const place = useMemo(() => {
     if (!view || view.distance > 25_000) return undefined;
     let best: { name: string; d: number } | undefined;
@@ -162,6 +214,21 @@ export default function FamilyMap() {
   const card = { backgroundColor: c.card, borderColor: c.line, borderRadius: radius.md };
   const home = country?.places[0];
 
+  const names = (placed ?? []).map((g) => {
+    const who = g.ids.flatMap((id) => people.filter((p) => p.id === id));
+    const title = list(who.map((p) => (p.id === f.me ? 'You' : nameOf(p))));
+    const notes = [...new Set(who.map((p) => says(p.id)))];
+    return { key: g.ids.join(), who, title, note: notes.length === 1 ? notes[0]! : `${who.length} people`, ...g };
+  }).filter((g) => g.who.length && !g.ids.includes(picked ?? ''));
+  const tags = space ? [] : labels(names.map((g) => ({ ...g, width: Math.min(190, 30 + 7.8 * Math.max(g.title.length, g.note.length)) })),
+    { width: size.current.width, top: inset.top + 80, bottom: size.current.height - foot + tools, tools });
+  // someone picked who is not in view: which way, and how far
+  const seenAt = placed?.find((g) => g.ids.includes(picked ?? ''));
+  const inView = !!seenAt && seenAt.x > 0 && seenAt.x < size.current.width && seenAt.y > inset.top + 72 && seenAt.y < size.current.height - foot + tools;
+  const centre = view && manifest ? (([lon, lat]) => ({ lon, lat }))(unproject(manifest.origin, view.x, view.y)) : null;
+  const place2 = at && countryAt(at);
+  const elsewhere = chosen && place2 && place2.code !== cc && !s.countries[place2.code]?.version ? place2 : null;
+
   return (
     <View style={{ flex: 1, backgroundColor: c.bg }} onLayout={(e) => { size.current = e.nativeEvent.layout; requestAnimationFrame(() => live.current?.resize()); }}>
       <StatusBar style={failed || !manifest ? 'auto' : space || dark ? 'light' : 'dark'} />
@@ -170,12 +237,21 @@ export default function FamilyMap() {
       <View ref={area} style={[StyleSheet.absoluteFill, Platform.OS === 'web' && ({ touchAction: 'none', cursor: 'grab' } as object)]} {...touch.panHandlers}
         accessible accessibilityLabel={`3D map of ${place ?? country?.name}. One finger moves, two fingers zoom and turn. There are buttons for the same.`} />
 
+      <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+        {tags.map((t) => { const g = names.find((n) => n.key === t.key)!; return (
+          <View key={t.key} style={[s1.tag, card, { left: t.left, top: t.top, maxWidth: t.width }]}>
+            <Text numberOfLines={1} style={{ color: c.ink, fontFamily: fonts.bold, fontSize: 13 }}>{g.title}</Text>
+            <Text numberOfLines={1} style={{ color: c.mute, fontFamily: fonts.medium, fontSize: 12 }}>{g.note}</Text>
+          </View>
+        ); })}
+      </View>
+
       <View pointerEvents="box-none" style={[s1.top, { paddingTop: inset.top + 12 }]}>
         <View style={[s1.bar, card]}>
           <Icon label="Back" path="M15 5l-7 7 7 7" onPress={() => router.replace('/home')} />
           <View style={{ flex: 1 }}>
-            <Text accessibilityRole="header" numberOfLines={1} style={{ color: c.ink, fontFamily: fonts.bold, fontSize: 16 }}>{space ? 'Earth' : place ?? country?.name}</Text>
-            {(space || !!place || !!fps) && <Text numberOfLines={1} style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 13 }}>{[space ? 'As it is right now' : place && country?.name, fps && `${Math.round(fps)} frames a second`].filter(Boolean).join(', ')}</Text>}
+            <Text accessibilityRole="header" numberOfLines={1} style={{ color: c.ink, fontFamily: fonts.bold, fontSize: 16 }}>{space ? 'Earth' : group?.name ?? place ?? country?.name}</Text>
+            {(space || !!group || !!place || !!fps) && <Text numberOfLines={1} style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 13 }}>{[space ? 'As it is right now' : group && place, !space && (group || place) && country?.name, fps && `${Math.round(fps)} frames a second`].filter(Boolean).join(', ')}</Text>}
           </View>
           {many > 1 && <TextButton title={choosing ? 'Close' : 'Countries'} onPress={() => setChoosing(!choosing)} />}
         </View>
@@ -185,11 +261,20 @@ export default function FamilyMap() {
               onPress={() => { setChoosing(false); if (space) void land(code, k.places[0]!); else if (code !== cc) { setManifest(null); setCc(code); } }} />
           </View>
         ))}
+        {!!at && !!centre && !inView && !space && !!placed && (
+          <View style={[s1.away, card]}>
+            <Face id={avatarOf(chosen!)} size={32} />
+            <Text style={{ color: c.ink, fontFamily: fonts.medium, fontSize: 13 }}><Text style={{ fontFamily: fonts.bold }}>{nameOf(chosen!)}</Text>, {far(centre, at)} away</Text>
+            <View style={{ transform: [{ rotate: `${bearing(centre, at) + (scene?.turned() ?? 0)}deg` }] }}>
+              <Svg width={18} height={18} viewBox="0 0 24 24"><Path d="M12 19V5M6 11l6-6 6 6" stroke={c.ink} strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round" fill="none" /></Svg>
+            </View>
+          </View>
+        )}
       </View>
 
-      <View pointerEvents="box-none" style={[s1.bottom, { paddingBottom: inset.bottom + 12 }]}>
+      <View pointerEvents="box-none" onLayout={(e) => setFoot(e.nativeEvent.layout.height)} style={[s1.bottom, { paddingBottom: inset.bottom + 12 }]}>
         {!failed && manifest && (
-          <View style={[s1.tools, card]}>
+          <View onLayout={(e) => setTools(e.nativeEvent.layout.height + 10)} style={[s1.tools, card]}>
             <Icon label="Zoom in" path="M12 5v14M5 12h14" onPress={() => scene?.zoom(1.8)} />
             <Icon label="Zoom out" path="M5 12h14" onPress={() => scene?.zoom(1 / 1.8)} />
             <Icon label="Face north" path="M12 4l5 15-5-3.5L7 19z" onPress={() => scene?.north()} />
@@ -199,7 +284,14 @@ export default function FamilyMap() {
         {failed ? <Sheet title="No 3D map" note={failed} />
           : !manifest ? <Opening name={country?.name} />
           : space ? <Below country={under} onOpen={(code) => void land(code, s.countries[code]!.places[0]!)} />
-          : <Arriving place={place ?? country?.name ?? ''} onStop={() => { if (view) setStopped({ x: view.x, y: view.y }); void maps.stopLooking(); }} />}
+          : chosen && group && chosen.id === f.me ? <PauseSheet space={group} me={chosen} people={people} now={now} onClose={() => show(null)} />
+          : elsewhere ? <FarAway person={chosen!} country={elsewhere} now={now} onClose={() => show(null)} />
+          : chosen && group ? <PersonCard space={group} person={chosen} says={says(chosen.id)} from={f.here ?? people.find((p) => p.id === f.me)?.place ?? null} now={now}
+              guardian={group.role === 'owner' || group.role === 'guardian'} follow={follow} onFollow={() => setFollow(!follow)} onClose={() => show(null)} />
+          : <>
+              <Arriving place={place ?? country?.name ?? ''} onStop={() => { if (view) setStopped({ x: view.x, y: view.y }); void maps.stopLooking(); }} />
+              {!!group && <FamilyRow spaces={f.spaces} space={group} people={people} me={f.me} says={says} onPick={show} />}
+            </>}
         <Text style={[s1.credit, { fontFamily: fonts.medium }]}>{space ? 'Earth pictures: NASA' : '© OpenStreetMap contributors'}</Text>
       </View>
     </View>
@@ -221,6 +313,8 @@ const s1 = StyleSheet.create({
   bar: { flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 60, paddingLeft: 6, paddingRight: 18, borderWidth: 1, maxWidth: 480, width: '100%', alignSelf: 'center' },
   wide: { maxWidth: 480, width: '100%', alignSelf: 'center' },
   bottom: { position: 'absolute', bottom: 0, left: 0, right: 0, paddingHorizontal: 16, gap: 10 },
+  tag: { position: 'absolute', borderWidth: 1, borderRadius: 12, paddingHorizontal: 10, paddingVertical: 4 },
+  away: { flexDirection: 'row', alignItems: 'center', gap: 8, alignSelf: 'center', borderWidth: 1, borderRadius: 24, paddingVertical: 5, paddingLeft: 6, paddingRight: 14 },
   tools: { borderWidth: 1, alignSelf: 'flex-end', padding: 2 },
   // on the map itself, so it needs its own ground to be read on
   credit: { alignSelf: 'flex-start', fontSize: 11, color: '#FFFFFF', backgroundColor: 'rgba(12,13,22,0.55)', borderRadius: 8, overflow: 'hidden', paddingHorizontal: 8, paddingVertical: 3 },

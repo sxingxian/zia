@@ -1,0 +1,43 @@
+// What to say about someone on the map. Pure, tested in Node.
+import type { LonLat } from '@zia/shared';
+import { km } from '../maps/pack.ts';
+import type { Person } from './family.ts';
+
+export const OLD = 15 * 60_000; // then the marker turns grey and shows its time
+const HOME = 0.1; // km
+
+export function ago(ms: number) {
+  const min = Math.floor(ms / 60_000);
+  return min < 1 ? 'Now' : min < 60 ? `${min} min ago` : `${Math.floor(min / 60)} h ago`;
+}
+export const clock = (t: number) => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+export function far(a: LonLat, b: LonLat) {
+  const d = km(a, b);
+  return d < 1 ? `${Math.round(d * 100) * 10} m` : `${d < 10 ? d.toFixed(1) : Math.round(d)} km`;
+}
+export const paused = (p: Person, now: number) => ((p.pausedUntil ?? 0) > now ? p.pausedUntil : null);
+export const isOld = (p: Person, now: number) => !!p.place && now - p.place.at > OLD;
+export const isHome = (p: Person, home: LonLat | null) =>
+  !!home && !!p.place && km(p.place, home) < HOME + Math.min(p.place.acc, 100) / 1000;
+
+// A word or two. `abroad`: the country's name when they are not in the one at home.
+export function status(p: Person, home: LonLat | null, now: number, abroad?: string) {
+  const until = paused(p, now);
+  if (!p.sharing) return 'Not sharing';
+  if (until) return `Paused to ${clock(until)}`;
+  if (!p.place) return 'No place yet';
+  if (abroad) return abroad;
+  if (isOld(p, now)) return ago(now - p.place.at);
+  if (isHome(p, home)) return 'At home';
+  return p.place.moving ? 'Moving' : ago(now - p.place.at);
+}
+
+export const nameOf = (p: { displayName: string | null }) => p.displayName ?? 'No name yet';
+export const list = (names: string[]) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);
+
+// Which way someone is from the middle of the map, in degrees clockwise from north
+export function bearing(from: LonLat, to: LonLat) {
+  const r = Math.PI / 180;
+  const dx = (((to.lon - from.lon + 540) % 360) - 180) * Math.cos(((from.lat + to.lat) / 2) * r);
+  return (Math.atan2(dx, to.lat - from.lat) / r + 360) % 360;
+}

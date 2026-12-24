@@ -1,0 +1,149 @@
+// The family on the 3D map: a glass beacon for each person with their picture in it, always the same size on the
+// screen and never hidden behind a building. They are part of the 3D scene, so they stay put while the map moves.
+import * as THREE from 'three/webgpu';
+import { float, mix, positionGeometry, smoothstep, texture, uniform, uv, vec2, vec3 } from 'three/tsl';
+import { avatarCell, AVATAR_COLS, AVATAR_ROWS } from '../family/avatars.ts';
+import { group, type Spot2 } from './labels.ts';
+import { picture } from './picture.ts';
+
+export type Marker = { id: string; x: number; y: number; avatar: string; old: boolean; picked: boolean }; // x, y: the pack's metres
+export type Placed = { ids: string[]; x: number; y: number; half: number }; // people side by side: middle of their pictures, half their width
+
+// beacon.webp from brand/build_avatars.py, in parts of its width and height
+const HEIGHT = 78; // points
+const WIDTH = HEIGHT * (344 / 432);
+const TIP = 0.993;
+const FACE = { x: 0.4904, y: 0.405, size: 0.596 };
+const APART = 0.72 * WIDTH; // people in the same spot stand side by side
+
+// The scene's ACES tone mapping makes every colour paler. A picture has its final colours already, so this is that
+// curve backwards (the numbers are three.js's own). Kept under 0.9: brighter would glow at soft edges.
+const IN = new THREE.Matrix3(0.59719, 0.35458, 0.04823, 0.076, 0.90834, 0.01566, 0.0284, 0.13383, 0.83777).invert();
+const OUT = new THREE.Matrix3(1.60475, -0.53108, -0.07367, -0.10208, 1.10813, -0.00605, -0.00327, -0.07276, 1.07602).invert();
+function asDrawn(colour: THREE.Node<'vec3'>) {
+  const y = uniform(OUT).mul(colour.clamp(0, 0.9)).max(0);
+  const a = y.mul(-0.983729).add(1);
+  const b = y.mul(-0.432951).add(0.0245786);
+  const v = b.mul(b).add(a.mul(y.mul(0.238081).add(0.000090537)).mul(4)).pow(vec3(0.5)).sub(b).div(a.mul(2));
+  return uniform(IN).mul(v).mul(0.6).max(0);
+}
+
+type One = Marker & { mesh: THREE.Mesh; ring: THREE.Mesh; now: { x: number; y: number; size: number; aside: number }; at: Spot2; cell: ReturnType<typeof uniform>; grey: ReturnType<typeof uniform>; material: THREE.Material };
+
+export async function makePeople() {
+  const [faces, glass] = await Promise.all([
+    picture(require('../../assets/map/avatars.webp') as number, THREE.SRGBColorSpace),
+    picture(require('../../assets/map/beacon.webp') as number, THREE.SRGBColorSpace),
+  ]);
+  const root = new THREE.Group();
+  // its tip at 0,0, one unit high
+  const plane = new THREE.PlaneGeometry(WIDTH / HEIGHT, 1).translate(0, TIP - 0.5, 0);
+  const flat = new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2);
+  const amber = new THREE.MeshBasicNodeMaterial({ color: 0xffb86b, transparent: true, depthTest: false, depthWrite: false, fog: false });
+  const out = positionGeometry.xz.length();
+  amber.opacityNode = smoothstep(0.62, 0.68, out).mul(smoothstep(0.78, 0.72, out)).add(smoothstep(1, 0.4, out).mul(0.35));
+  let all: One[] = [];
+
+  function make(m: Marker): One {
+    const cell = uniform(new THREE.Vector2());
+    const grey = uniform(0);
+    const material = new THREE.MeshBasicNodeMaterial({ transparent: true, depthTest: false, depthWrite: false, fog: false });
+    const p = vec2(uv().x, float(1).sub(uv().y)); // from the top left
+    const beacon = texture(glass, vec2(p.x.add(grey).div(2), p.y));
+    const q = p.sub(vec2(FACE.x, FACE.y)).mul(vec2(1 / FACE.size, HEIGHT / WIDTH / FACE.size)); // -0.5 to 0.5 across the picture
+    const face = texture(faces, q.add(0.5).clamp(0.01, 0.99).add(cell).div(vec2(AVATAR_COLS, AVATAR_ROWS)));
+    const inside = smoothstep(0.5, 0.47, q.length());
+    const shade = mix(face.rgb, face.rgb.dot(new THREE.Vector3(0.3, 0.6, 0.1) as never), grey.mul(0.8));
+    material.colorNode = asDrawn(mix(beacon.rgb, shade, inside));
+    material.opacityNode = beacon.a;
+    const mesh = new THREE.Mesh(plane, material);
+    const ring = new THREE.Mesh(flat, amber);
+    mesh.frustumCulled = ring.frustumCulled = false;
+    root.add(ring, mesh);
+    return { ...m, mesh, ring, cell, grey, material, now: { x: m.x, y: m.y, size: 1, aside: 0 }, at: { id: m.id, x: 0, y: 0 } };
+  }
+
+  return {
+    root,
+    set(list: Marker[]) {
+      const old = new Map(all.map((o) => [o.id, o]));
+      all = list.map((m) => {
+        const o = Object.assign(old.get(m.id) ?? make(m), m);
+        old.delete(m.id);
+        // far away at once: nobody flies across the country
+        if (Math.hypot(o.now.x - m.x, o.now.y - m.y) > 5_000) Object.assign(o.now, { x: m.x, y: m.y });
+        (o.cell.value as THREE.Vector2).set(...avatarCell(m.avatar));
+        o.grey.value = m.old ? 1 : 0;
+        return o;
+      });
+      for (const o of old.values()) { root.remove(o.mesh, o.ring); o.material.dispose(); }
+    },
+    // A step towards where everyone is. True while something still moves.
+    step(dt: number) {
+      const k = 1 - Math.exp(-dt / 220);
+      let moving = false;
+      for (const o of all) {
+        const to = { x: o.x, y: o.y, size: o.picked ? 1.3 : 1, aside: o.now.aside };
+        const far = Math.hypot(to.x - o.now.x, to.y - o.now.y) > 0.3 || Math.abs(to.size - o.now.size) > 0.004;
+        moving ||= far;
+        for (const p of ['x', 'y', 'size'] as const) o.now[p] = far ? o.now[p] + (to[p] - o.now[p]) * k : to[p];
+      }
+      return moving;
+    },
+    // Stand everyone in the scene for this camera; `height` is the screen's in points
+    place(camera: THREE.PerspectiveCamera, origin: { x: number; y: number }, height: number) {
+      const width = height * camera.aspect;
+      const v = new THREE.Vector3();
+      const side = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0);
+      const onePoint = (2 * Math.tan((camera.fov / 2) * THREE.MathUtils.DEG2RAD)) / height; // at distance 1
+      const depth = new Map<string, number>();
+      camera.updateMatrixWorld();
+      for (const o of all) {
+        v.set(o.now.x - origin.x, 0, origin.y - o.now.y);
+        o.mesh.position.copy(v);
+        o.ring.position.copy(v);
+        depth.set(o.id, -v.clone().applyMatrix4(camera.matrixWorldInverse).z);
+        v.project(camera);
+        o.at.x = (v.x * 0.5 + 0.5) * width;
+        o.at.y = (0.5 - v.y * 0.5) * height;
+      }
+      const rows = group(all.filter((o) => depth.get(o.id)! > camera.near).map((o) => o.at), 0.6 * WIDTH);
+      for (const row of rows) row.forEach((s, i) => { all.find((o) => o.id === s.id)!.now.aside = (i - (row.length - 1) / 2) * APART; });
+      for (const o of all) {
+        const d = depth.get(o.id)!;
+        const unit = d * onePoint;
+        o.mesh.visible = d > camera.near;
+        o.ring.visible = o.mesh.visible && o.picked;
+        o.mesh.quaternion.copy(camera.quaternion);
+        o.mesh.scale.setScalar(HEIGHT * o.now.size * unit);
+        o.mesh.position.addScaledVector(side, o.now.aside * unit);
+        o.ring.position.copy(o.mesh.position);
+        o.ring.scale.setScalar(46 * unit);
+        o.at.x += o.now.aside;
+        // nearer ones in front, the chosen one before all
+        o.mesh.renderOrder = 1_000 + (o.picked ? 500 : 0) + o.at.y / 10;
+        o.ring.renderOrder = 999;
+      }
+      return rows.map((row): Placed => {
+        const of = row.map((s) => all.find((o) => o.id === s.id)!);
+        const size = Math.max(...of.map((o) => o.now.size));
+        return {
+          ids: row.map((s) => s.id), x: of.reduce((n, o) => n + o.at.x, 0) / of.length, y: of[0]!.at.y - HEIGHT * size * (TIP - FACE.y),
+          half: ((row.length - 1) * APART + WIDTH * size) / 2,
+        };
+      });
+    },
+    // who is under a finger
+    hit(x: number, y: number) {
+      let best: { id: string; d: number } | undefined;
+      for (const o of all) {
+        if (!o.mesh.visible) continue;
+        const d = Math.hypot(o.at.x - x, o.at.y - HEIGHT * o.now.size * (TIP - FACE.y) - y);
+        if (d < 34 * o.now.size && (!best || d < best.d)) best = { id: o.id, d };
+      }
+      return best?.id;
+    },
+    dispose() { for (const o of all) o.material.dispose(); for (const x of [plane, flat, amber, faces, glass]) x.dispose(); },
+  };
+}
+export type People = Awaited<ReturnType<typeof makePeople>>;

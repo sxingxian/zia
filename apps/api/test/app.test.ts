@@ -3,10 +3,13 @@ import type { PGlite } from '@electric-sql/pglite';
 import { freshDb } from '../../../db/test/helpers';
 import { createApp } from '../src/app';
 import type { Db } from '../src/db';
+import type { Rules } from '@zia/shared';
 
 let pg: PGlite;
 let sent: Record<string, string>;
 let app: ReturnType<typeof createApp>;
+let room: Rules[]; // what the live room was told
+let roomDown: number; // how many calls to it fail
 
 const testDb = (pg: PGlite): Db => ({
   run: (userId, text, params = []) =>
@@ -20,7 +23,14 @@ const testDb = (pg: PGlite): Db => ({
 beforeEach(async () => {
   pg = await freshDb();
   sent = {};
-  app = createApp(() => ({ db: testDb(pg), pepper: 'p'.repeat(32), mail: async (to, code) => void (sent[to] = code) }));
+  room = [];
+  roomDown = 0;
+  app = createApp(() => ({ db: testDb(pg), pepper: 'p'.repeat(32), mail: async (to, code) => void (sent[to] = code),
+    rooms: {
+      sync: async (_, rules) => { if (roomDown-- > 0) throw new Error('down'); room.push(rules); },
+      connect: async (space, user) => Response.json({ space, user }),
+    },
+  }));
 });
 
 type Opts = { token?: string; body?: unknown; method?: string; csrf?: boolean; native?: boolean };
@@ -113,7 +123,7 @@ describe('spaces and invites', () => {
     expect(members.json.map((m: any) => m.role).sort()).toEqual(['child', 'owner']);
     expect(JSON.stringify(members.json)).not.toContain('@');
     expect((await call('/spaces', { token: kid })).json).toEqual([
-      { id: space.json.id, name: 'Tan family', role: 'child', members: 2 },
+      { id: space.json.id, name: 'Tan family', role: 'child', members: 2, home: null },
     ]);
   });
 
@@ -138,5 +148,72 @@ describe('spaces and invites', () => {
   it('answers a wrong invite code with 404', async () => {
     const a = await signIn('a@x.co');
     expect((await call('/invites/accept', { token: a, body: { code: '2222222222' } })).status).toBe(404);
+  });
+});
+
+describe('live location', () => {
+  async function family() {
+    const [mum, kid, other] = [await signIn('mum@x.co'), await signIn('kid@x.co'), await signIn('other@x.co')];
+    const id = (await call('/spaces', { token: mum, body: { name: 'Tans' } })).json.id as string;
+    const inv = await call(`/spaces/${id}/invites`, { token: mum, body: { role: 'child' } });
+    await call('/invites/accept', { token: kid, body: { code: inv.json.code } });
+    const ids = Object.fromEntries((await call(`/spaces/${id}/members`, { token: mum })).json.map((m: any) => [m.role, m.id]));
+    return { mum, kid, other, id, ids };
+  }
+  const live = (id: string, headers: Record<string, string>) => app.request(`https://zia.test/api/v1/spaces/${id}/live`, { headers: { upgrade: 'websocket', ...headers } });
+
+  it('opens the live room only for members, and only from our own page', async () => {
+    const { mum, other, id, ids } = await family();
+    const ok = await live(id, { authorization: `Bearer ${mum}` });
+    expect(await ok.json()).toEqual({ space: id, user: ids.owner });
+    expect((await live(id, { authorization: `Bearer ${other}` })).status).toBe(403);
+    expect((await live(id, {})).status).toBe(403);
+    expect((await live(id, { authorization: 'Bearer nope' })).status).toBe(401);
+    const cookie = `__Host-zia_session=${mum}`;
+    expect((await live(id, { cookie, origin: 'https://evil.test' })).status).toBe(403);
+    expect((await live(id, { cookie })).status).toBe(403);
+    expect((await live(id, { cookie, origin: 'https://zia.test' })).status).toBe(200);
+  });
+
+  it('tells the room about every change of the rules', async () => {
+    const { mum, kid, id, ids } = await family();
+    expect(room.at(-1)!.people).toHaveLength(2); // the newcomer
+    await call(`/spaces/${id}/sharing`, { token: kid, body: {} });
+    expect(room.at(-1)!.people.find((p) => p.id === ids.child)).toEqual({ id: ids.child, sharing: true, pausedUntil: null });
+    expect((await call(`/spaces/${id}/members/${ids.child}/pause`, { token: kid, body: { hours: 1 } })).status).toBe(200);
+    const until = room.at(-1)!.people.find((p) => p.id === ids.child)!.pausedUntil!;
+    expect(Math.abs(until - Date.now() - 3600e3)).toBeLessThan(60_000);
+    expect((await call(`/spaces/${id}/members`, { token: mum })).json.find((m: any) => m.role === 'child')).toMatchObject({ sharing: true, pausedUntil: until, pauseLocked: false });
+
+    await call(`/spaces/${id}/members/${ids.child}/lock`, { token: mum, body: { locked: true } });
+    expect(room.at(-1)!.people.find((p) => p.id === ids.child)!.pausedUntil).toBeNull();
+    const no = await call(`/spaces/${id}/members/${ids.child}/pause`, { token: kid, body: { hours: 1 } });
+    expect([no.status, no.json.error.code]).toEqual([403, 'pause_locked']);
+    expect((await call(`/spaces/${id}/members/${ids.child}/pause`, { token: mum, body: { hours: 9 } })).status).toBe(400);
+
+    await call(`/spaces/${id}/members/${ids.child}`, { token: mum, method: 'DELETE' });
+    expect(room.at(-1)!.people.map((p) => p.id)).toEqual([ids.owner]);
+    const revs = room.map((r) => r.rev);
+    expect(revs).toEqual([...revs].sort((a, b) => a - b));
+  });
+
+  it('never says a pause worked when the room did not hear of it', async () => {
+    const { mum, id, ids } = await family();
+    roomDown = 1; // one hiccup is tried again
+    expect((await call(`/spaces/${id}/members/${ids.owner}/pause`, { token: mum, body: { hours: 1 } })).status).toBe(200);
+    roomDown = 2;
+    expect((await call(`/spaces/${id}/members/${ids.owner}/pause`, { token: mum, body: { hours: 1 } })).status).toBe(500);
+  });
+
+  it('shows who looked, and keeps the home for guardians to set', async () => {
+    const { mum, kid, other, id, ids } = await family();
+    await call(`/spaces/${id}/members/${ids.child}/look`, { token: mum, body: {} });
+    const looks = (await call(`/spaces/${id}/looks`, { token: kid })).json;
+    expect(looks).toEqual([{ viewerId: ids.owner, at: expect.any(Number) }]);
+    expect((await call(`/spaces/${id}/looks`, { token: other })).json).toEqual([]);
+    expect((await call(`/spaces/${id}/members/${ids.child}/look`, { token: other, body: {} })).status).toBe(403);
+    expect((await call(`/spaces/${id}/home`, { token: kid, method: 'PUT', body: { lon: 1, lat: 1 } })).status).toBe(403);
+    await call(`/spaces/${id}/home`, { token: mum, method: 'PUT', body: { lon: 103.8, lat: 1.35 } });
+    expect((await call('/spaces', { token: kid })).json[0].home).toEqual({ lon: 103.8, lat: 1.35 });
   });
 });

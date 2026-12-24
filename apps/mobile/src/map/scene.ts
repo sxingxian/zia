@@ -8,6 +8,7 @@ import { unproject, type Archive, type Lod, type Manifest } from '../maps/pack.t
 import { FAR, makeGlobe, NEAR, whole, type Globe, type GlobeView } from './globe.ts';
 import { FURTHEST, Levels, NEAREST, reach, type View, type Want } from './levels.ts';
 import { Cover, makeMaterials, night } from './materials.ts';
+import { makePeople, type Marker, type People, type Placed } from './people.ts';
 import { litPart, moonAt, sunAt, toward, type Spot } from './sky.ts';
 import { openBlock, openTile, readUnpacked, type Block, type Tile } from './tile.ts';
 
@@ -20,6 +21,7 @@ export type Deps = {
   onLand(): void; // zoomed in on the globe: call open or land
   onDark(dark: boolean): void; // whether it is dark at this place
   onGlobe(at: Spot): void; // what the globe shows in the middle
+  onPlaced(p: Placed[] | null): void; // where people stand on the screen while the map rests; null while it moves
   onSpeed?(fps: number): void;
 };
 export type Pin = Spot & { home: boolean };
@@ -89,6 +91,10 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
   let aim: GlobeView = { lon: 0, lat: 0, distance: 2, turn: 0 };
   const from: GlobeView = { ...aim };
   let speed: number[] = [];
+  let people: People | null = null;
+  let crowd: Marker[] = [];
+  let resting = false; // the names are out
+  let told = 0; // when they were last placed
 
   // --- tiles ---
 
@@ -326,6 +332,8 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
     Object.assign(from, aim, { distance: 0.9, turn: ((now.turn + Math.PI) % (2 * Math.PI)) - Math.PI });
     ease = 420;
     space = g;
+    deps.onPlaced(null);
+    resting = false;
     g.pins(pins);
     api.resize();
     deps.onGlobe({ lon, lat });
@@ -366,9 +374,14 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
     else Object.assign(now, goal);
     const off = Math.hypot(goal.x - planned.x, goal.y - planned.y);
     if (replan || off > 60 + size / 12 || Math.abs(Math.log(size / planned.distance)) > 0.08) plan();
-    if (!moving && !dirty) { speed = []; return; }
-    dirty = moving; // one more frame after the last move, exactly on the spot
+    const walking = !!people?.step(dt);
+    if (!moving && !dirty && !walking) { speed = []; return; }
+    dirty = moving || walking; // one more frame after the last move, exactly on the spot
     place();
+    const placed = people?.place(camera, origin, canvas.clientHeight) ?? [];
+    // the names stay out while people walk on a map that rests, and keep up with them ten times a second
+    if (moving) { if (resting) deps.onPlaced(null); } else if (!dirty || time - told > 100) { told = time; deps.onPlaced(placed); }
+    resting = !moving;
     renderer.render(scene, camera);
     context.present?.();
     if (moving && speed.push(dt) === 30) { deps.onSpeed?.(30_000 / speed.reduce((a, b) => a + b)); speed = []; }
@@ -444,6 +457,7 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
       if (by < 1 && goal.distance / by > FURTHEST) deps.onLeave();
       api.fly({ distance: goal.distance / by });
     },
+    turned: () => (goal.turn * 180) / Math.PI, // degrees the map is turned
     north() {
       if (!space) return api.fly({ turn: 0 });
       ease = 260;
@@ -456,6 +470,13 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
       Object.assign(aim, { lat: at.lat, lon: at.lon + Math.round((aim.lon - at.lon) / 360) * 360 });
       deps.onGlobe(at);
     },
+    // the family on this map
+    people(list: Marker[]) {
+      crowd = list;
+      people?.set(list);
+      dirty = true;
+    },
+    hit: (x: number, y: number) => (space ? undefined : people?.hit(x, y)),
     pins(list: Pin[]) { pins = list; space?.pins(list); dirty = true; },
     stop() {
       stopped = true;
@@ -463,6 +484,7 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
       for (const t of tiles.values()) if (t) drop(t);
       covers?.area.dispose(); covers?.island.dispose();
       void globe?.then((g) => g.dispose(), () => undefined);
+      people?.dispose();
       crown.dispose(); sea.geometry.dispose();
       material.dispose();
       renderer.dispose();
@@ -470,6 +492,14 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
   };
   api.resize();
   renderer.setAnimationLoop(frame);
+  // the map does not wait for the markers, and still works without them
+  makePeople().then((p) => {
+    if (stopped) return p.dispose();
+    people = p;
+    scene.add(p.root);
+    p.set(crowd);
+    dirty = true;
+  }, (e) => console.warn('map: no markers', e));
   return api;
 }
 export type Scene = Awaited<ReturnType<typeof startScene>>;

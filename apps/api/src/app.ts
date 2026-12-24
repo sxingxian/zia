@@ -10,7 +10,11 @@ import type { Mailer } from './email';
 import { COUNTRY, FILE, RECHECK_MS, VERSION, archiveIndex, key, type Archive, type MapSource, type MapStore } from './maps';
 
 export type Maps = { store: MapStore; source: MapSource; limitBytes: number };
-export type Deps = { db: Db; mail: Mailer; pepper: string; maps?: Maps };
+export type Rooms = {
+  sync(space: string, rules: s.Rules): Promise<void>;
+  connect(space: string, user: string, req: Request): Promise<Response>;
+};
+export type Deps = { db: Db; mail: Mailer; pepper: string; maps?: Maps; rooms?: Rooms };
 type Env = { Variables: { deps: Deps; userId: string; tokenHash: string } };
 
 export const SESSION_COOKIE = '__Host-zia_session';
@@ -26,6 +30,7 @@ class ApiError extends Error {
 // exceptions raised inside the database functions, by message
 const DB_ERRORS: Record<string, [ApiError['status'], string]> = {
   not_signed_in: [401, 'Please sign in again.'],
+  pause_locked: [403, 'A guardian keeps your location on. Ask them if you need a break.'],
   forbidden: [403, 'You cannot do that in this space.'],
   plan_required: [402, 'Owning another space needs Zia Plus.'],
   too_many_invites: [409, 'This space already has 10 open invites.'],
@@ -56,6 +61,31 @@ function later(c: Context, p: Promise<unknown>) {
 export function createApp(getDeps: (env: unknown) => Deps) {
   const indexes = new Map<string, Map<string, Archive>>(); // archive locations by country@version, per isolate
   const app = new Hono<Env>().basePath('/api/v1');
+
+  // Who is asking, from the session cookie or the phone's token
+  async function session(c: Context<Env>) {
+    const auth = c.req.header('authorization');
+    const token = auth?.startsWith('Bearer ') ? auth.slice(7) : getCookie(c, SESSION_COOKIE);
+    if (!token || token.length > 100) throw new ApiError(401, 'signed_out', 'Please sign in.');
+    const tokenHash = hex(await sha256(token));
+    const [r] = await c.get('deps').db.run<{ uid: string | null }>(null, `select app.session_user(decode($1, 'hex')) as uid`, [tokenHash]);
+    if (!r?.uid) throw new ApiError(401, 'signed_out', 'Please sign in.');
+    c.set('userId', r.uid);
+    c.set('tokenHash', tokenHash);
+  }
+
+  // The family's live places, over a WebSocket. Stands before the middleware below, which would rebuild the
+  // answer and lose the socket.
+  app.get('/spaces/:id/live', async (c) => {
+    c.set('deps', getDeps(c.env));
+    if (c.req.header('upgrade')?.toLowerCase() !== 'websocket') throw new ApiError(400, 'invalid', 'This address needs a WebSocket.');
+    // Browsers let any site open a socket with our cookie, so the page must be ours
+    if (!c.req.header('authorization') && c.req.header('origin') !== new URL(c.req.url).origin) throw new ApiError(403, 'csrf', 'Wrong origin.');
+    await session(c);
+    const id = spaceId(c);
+    await syncRoom(c, id); // checks membership, and brings the room up to date
+    return rooms(c).connect(id, c.get('userId'), c.req.raw);
+  });
 
   app.use(secureHeaders({ contentSecurityPolicy: { defaultSrc: ["'none'"], frameAncestors: ["'none'"] } }));
   app.use(bodyLimit({ maxSize: 16 * 1024, onError: (c) => c.json({ error: { code: 'too_large', message: 'Request too large.' } }, 413) }));
@@ -105,14 +135,7 @@ export function createApp(getDeps: (env: unknown) => Deps) {
 
   // ---------- everything below needs a session ----------
   app.use('*', async (c, next) => {
-    const auth = c.req.header('authorization');
-    const token = auth?.startsWith('Bearer ') ? auth.slice(7) : getCookie(c, SESSION_COOKIE);
-    if (!token || token.length > 100) throw new ApiError(401, 'signed_out', 'Please sign in.');
-    const tokenHash = hex(await sha256(token));
-    const [r] = await c.get('deps').db.run<{ uid: string | null }>(null, `select app.session_user(decode($1, 'hex')) as uid`, [tokenHash]);
-    if (!r?.uid) throw new ApiError(401, 'signed_out', 'Please sign in.');
-    c.set('userId', r.uid);
-    c.set('tokenHash', tokenHash);
+    await session(c);
     await next();
   });
 
@@ -147,6 +170,7 @@ export function createApp(getDeps: (env: unknown) => Deps) {
       await run<s.Space>(
         c,
         `select s.id, s.name, m.role,
+                case when s.home_lon is not null then json_build_object('lon', s.home_lon, 'lat', s.home_lat) end as home,
                 (select count(*)::int from app.space_members x where x.space_id = s.id) as members
            from app.spaces s join app.space_members m on m.space_id = s.id and m.user_id = app.uid()
           order by m.joined_at`,
@@ -157,7 +181,7 @@ export function createApp(getDeps: (env: unknown) => Deps) {
   app.post('/spaces', async (c) => {
     const { name } = await body(c, s.createSpace);
     const [r] = await run<{ id: string }>(c, 'select app.create_space($1) as id', [name]);
-    return c.json({ id: r!.id, name: name, role: 'owner', members: 1 } satisfies s.Space, 201);
+    return c.json({ id: r!.id, name: name, role: 'owner', members: 1, home: null } satisfies s.Space, 201);
   });
 
   const spaceId = (c: Context) => {
@@ -170,7 +194,9 @@ export function createApp(getDeps: (env: unknown) => Deps) {
     const id = spaceId(c);
     const rows = await run<s.Member>(
       c,
-      `select u.id, u.display_name as "displayName", u.avatar, m.role
+      `select u.id, u.display_name as "displayName", u.avatar, m.role,
+              m.sharing_at is not null as sharing, m.pause_locked as "pauseLocked",
+              case when m.paused_until > now() then floor(extract(epoch from m.paused_until) * 1000)::float8 end as "pausedUntil"
          from app.space_members m join app.users u on u.id = m.user_id
         where m.space_id = $1 order by m.joined_at`,
       [id],
@@ -200,7 +226,78 @@ export function createApp(getDeps: (env: unknown) => Deps) {
       hex(await hmac(c.get('deps').pepper, `invite:${code}`)),
     ]);
     if (!r?.id) throw new ApiError(404, 'bad_invite', 'That invite code is wrong, used up or expired.');
+    // so those looking at the map see the newcomer. Not worth failing for: the room catches up at the next visit
+    if (c.get('deps').rooms) await syncRoom(c, r.id).catch((e) => console.error('room:', (e as Error).message));
     return c.json({ spaceId: r.id });
+  });
+
+  // ---------- who sees whom on the map (rules: 0004_live_location.sql, live places: room.ts) ----------
+  const rooms = (c: Context<Env>) => {
+    const r = c.get('deps').rooms;
+    if (!r) throw new ApiError(503, 'live_off', 'The live map is not set up on this server yet.');
+    return r;
+  };
+  async function syncRoom(c: Context<Env>, id: string, rules?: s.Rules) {
+    const now = rules ?? (await run<{ r: s.Rules }>(c, 'select app.room_rules($1) as r', [id]))[0]!.r;
+    // a pause must reach the room, so one more try before telling the person it did not work
+    await rooms(c).sync(id, now).catch(() => rooms(c).sync(id, now));
+  }
+  const person = (c: Context) => {
+    const r = uuid.safeParse(c.req.param('user'));
+    if (!r.success) throw new ApiError(404, 'not_found', 'No such person.');
+    return r.data;
+  };
+
+  app.post('/spaces/:id/sharing', async (c) => {
+    const id = spaceId(c);
+    await run(c, 'select app.start_sharing($1)', [id]);
+    await syncRoom(c, id);
+    return c.json({ ok: true });
+  });
+
+  app.post('/spaces/:id/members/:user/pause', async (c) => {
+    const id = spaceId(c);
+    const { hours } = await body(c, s.pause);
+    await run(c, 'select app.pause_sharing($1, $2, $3)', [id, person(c), hours]);
+    await syncRoom(c, id);
+    return c.json({ ok: true });
+  });
+
+  app.post('/spaces/:id/members/:user/lock', async (c) => {
+    const id = spaceId(c);
+    const { locked } = await body(c, s.lock);
+    await run(c, 'select app.lock_pause($1, $2, $3)', [id, person(c), locked]);
+    await syncRoom(c, id);
+    return c.json({ ok: true });
+  });
+
+  app.post('/spaces/:id/members/:user/look', async (c) => {
+    await run(c, 'select app.note_look($1, $2)', [spaceId(c), person(c)]);
+    return c.json({ ok: true });
+  });
+
+  app.delete('/spaces/:id/members/:user', async (c) => {
+    const id = spaceId(c);
+    const [r] = await run<{ r: s.Rules }>(c, 'select app.remove_member($1, $2) as r', [id, person(c)]);
+    await syncRoom(c, id, r!.r);
+    return c.json({ ok: true });
+  });
+
+  app.get('/spaces/:id/looks', async (c) =>
+    c.json(
+      await run<s.Look>(
+        c,
+        `select viewer_id as "viewerId", floor(extract(epoch from max(at)) * 1000)::float8 as at from app.location_looks
+          where space_id = $1 and person_id = app.uid() and at > now() - interval '30 days' group by viewer_id order by 2 desc`,
+        [spaceId(c)],
+      ),
+    ),
+  );
+
+  app.put('/spaces/:id/home', async (c) => {
+    const { lon, lat } = await body(c, s.lonLat);
+    await run(c, 'select app.set_home($1, $2, $3)', [spaceId(c), lon, lat]);
+    return c.json({ ok: true });
   });
 
   // ---------- 3D map packs (see maps.ts) ----------

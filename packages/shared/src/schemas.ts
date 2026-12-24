@@ -19,7 +19,7 @@ export const createSpace = z.object({ name: spaceName });
 export const createInvite = z.object({ role, uses: z.number().int().min(1).max(20).default(1) });
 export const acceptInvite = z.object({ code: inviteCode });
 
-export type Space = { id: string; name: string; role: 'owner' | 'guardian' | 'adult' | 'child'; members: number };
+export type Space = { id: string; name: string; role: 'owner' | 'guardian' | 'adult' | 'child'; members: number; home: LonLat | null };
 export type Me = { id: string; email: string; displayName: string | null; avatar: string | null };
 export type ApiError = { error: { code: string; message: string } };
 
@@ -31,4 +31,30 @@ export const updateMe = z
   })
   .refine((v) => v.displayName !== undefined || v.avatar !== undefined, 'Nothing to change');
 
-export type Member = { id: string; displayName: string | null; avatar: string | null; role: Space['role'] };
+export type Member = {
+  id: string; displayName: string | null; avatar: string | null; role: Space['role'];
+  sharing: boolean; pausedUntil: number | null; pauseLocked: boolean; // ms
+};
+
+// ---------- live location (apps/api/src/room.ts) ----------
+export type LonLat = { lon: number; lat: number };
+export const lonLat = z.object({ lon: z.number().min(-180).max(180), lat: z.number().min(-85).max(85) });
+export const pause = z.object({ hours: z.number().int().min(0).max(8) }); // 0 ends it
+export const lock = z.object({ locked: z.boolean() });
+export type Look = { viewerId: string; at: number };
+
+// What a phone sends about itself. Who it is and when it was are for the server to say.
+export const fix = lonLat.extend({
+  acc: z.number().min(0).max(100_000), // metres
+  moving: z.boolean(),
+  battery: z.number().int().min(0).max(100).nullable(),
+});
+export type Fix = z.infer<typeof fix>;
+export type Place = Fix & { at: number };
+export type Rule = { id: string; sharing: boolean; pausedUntil: number | null };
+export type Rules = { rev: number; people: Rule[] };
+export type Live = Rule & { place: Place | null };
+export type RoomMessage = { all: Live[] } | { one: Live };
+export const STALE_MS = 24 * 3_600_000; // an older place is deleted
+export const SEND_GAP_MS = 5_000; // the room ignores anything faster
+export const CLOSED = { again: 4000, out: 4001 } as const; // connect again; you are no longer in this family

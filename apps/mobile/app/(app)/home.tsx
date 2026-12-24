@@ -3,6 +3,7 @@ import { Platform, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { acceptInvite, spaceName, type Space } from '@zia/shared';
 import { api, HttpError } from '../../src/api';
+import { family } from '../../src/family/store';
 import { useSession } from '../../src/session';
 import { useTheme } from '../../src/theme';
 import { useMaps } from '../../src/maps/maps';
@@ -26,11 +27,17 @@ export default function Home() {
   }, []);
   useEffect(() => void load(), [load]);
 
+  // A new family: ask about sharing, once
+  async function joined(id: string) {
+    await Promise.all([load(), family.refresh()]);
+    router.push(`/family/share?space=${id}`);
+  }
+
   async function create() {
     const v = spaceName.safeParse(name);
     if (!v.success) return setError('Give your space a name (up to 40 letters).');
     setBusy('create'); setError(null);
-    try { await api('/spaces', { body: { name: v.data } }); setName(''); await load(); }
+    try { const { id } = await api<Space>('/spaces', { body: { name: v.data } }); setName(''); await joined(id); }
     catch (e) { setError(msg(e)); } finally { setBusy(null); }
   }
 
@@ -38,7 +45,7 @@ export default function Home() {
     const v = acceptInvite.safeParse({ code });
     if (!v.success) return setError('Invite codes are 10 letters and numbers.');
     setBusy('join'); setError(null);
-    try { await api('/invites/accept', { body: v.data }); setCode(''); await load(); }
+    try { const { spaceId } = await api<{ spaceId: string }>('/invites/accept', { body: v.data }); setCode(''); await joined(spaceId); }
     catch (e) { setError(msg(e)); } finally { setBusy(null); }
   }
 

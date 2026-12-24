@@ -62,7 +62,7 @@
       [
         "expo-location",
         {
-          "locationWhenInUsePermission": "Zia uses your location to show your family where you are, and to download the map around your home."
+          "locationWhenInUsePermission": "Zia uses your location while it is open to show your family where you are, and to download the map around your home."
         }
       ]
     ],

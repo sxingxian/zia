@@ -1,14 +1,58 @@
-// Trial builds (EXPO_PUBLIC_MAP_TRIAL=1) work before our own server exists: nobody signs in, and the maps come
-// straight from the public releases of zia-maps. Every other build never runs this and only talks to our server.
+// Trial builds (EXPO_PUBLIC_MAP_TRIAL=1) work before our own server exists: nobody signs in, the family is made up, and the
+// maps come straight from the public releases of zia-maps. Every other build never runs this and only talks to our server.
+import type { Live, LonLat, Me, Member, Place, RoomMessage, Space } from '@zia/shared';
 import { newer } from './maps/pack';
 
 export const TRIAL = process.env.EXPO_PUBLIC_MAP_TRIAL === '1';
 const REPO = 'sxingxian/zia-maps';
 
-const answers: Record<string, unknown> = { '/me': { id: 'trial', email: '', displayName: null }, '/spaces': [] };
-export function trialApi<T>(path: string): T {
-  if (!(path in answers)) throw new Error('not in the trial');
-  return answers[path] as T;
+
+// A pretend family around the middle of Singapore, to try the markers with. Pauses and locks work, on this phone only.
+const HOUR = 3_600_000;
+const person = (id: string, displayName: string, avatar: string, role: Member['role']): Member =>
+  ({ id, displayName, avatar, role, sharing: true, pausedUntil: null, pauseLocked: false });
+const family = [
+  person('trial', 'You', 'pal:bunny', 'owner'), person('aiden', 'Aiden', 'pal:fox', 'child'), person('lena', 'Lena', 'pal:cat', 'adult'),
+  person('grandpa', 'Grandpa', 'pal:owl', 'adult'), person('dad', 'Dad', 'pal:bear', 'guardian'),
+];
+const me: Me = { id: 'trial', email: '', displayName: 'You', avatar: 'pal:bunny' };
+const space: Space = { id: 'trial', name: 'The Tans', role: 'owner', members: family.length, home: { lon: 103.8478, lat: 1.2874 } };
+const place = (lon: number, lat: number, minutes: number, moving = false): Place => ({ lon, lat, acc: 12, moving, battery: 62, at: Date.now() - minutes * 60_000 });
+let step = 0;
+const places: Record<string, () => Place> = {
+  trial: () => place(103.8515, 1.2895, 0),
+  aiden: () => place(103.8478, 1.2874, 1),
+  lena: () => place(103.8492 + Math.sin(step / 8) * 0.0012, 1.2921 + Math.cos(step / 8) * 0.0008, 0, true),
+  grandpa: () => place(103.8541, 1.2932, 40),
+  dad: () => place(103.7618, 1.4655, 4),
+};
+const seen = (m: Member): Live => {
+  const pausedUntil = (m.pausedUntil ?? 0) > Date.now() ? m.pausedUntil : null;
+  return { id: m.id, sharing: true, pausedUntil, place: pausedUntil ? null : places[m.id]!() };
+};
+const told = new Set<() => void>();
+
+export function trialApi<T>(path: string, body?: unknown): T {
+  const [, , , , id, what] = path.split('/');
+  const m = family.find((p) => p.id === id);
+  if (m && what === 'pause') { const { hours } = body as { hours: number }; m.pausedUntil = hours ? Date.now() + hours * HOUR : null; }
+  if (m && what === 'lock') { m.pauseLocked = (body as { locked: boolean }).locked; if (m.pauseLocked) m.pausedUntil = null; }
+  if (path === '/me' && body) { Object.assign(me, body); Object.assign(family[0]!, body); }
+  if (path.endsWith('/home')) space.home = body as LonLat;
+  if (body) for (const f of told) f();
+  const answers: Record<string, unknown> = {
+    '/me': { ...me }, '/spaces': [space], '/spaces/trial/members': family.map((p) => ({ ...p })),
+    '/spaces/trial/looks': [{ viewerId: 'lena', at: Date.now() - 10 * 60_000 }],
+  };
+  return (answers[path] ?? { ok: true }) as T;
+}
+
+export async function trialSocket(on: { open(): void; message(text: string): void }) {
+  const all = () => on.message(JSON.stringify({ all: family.map(seen) } satisfies RoomMessage));
+  told.add(all);
+  const walk = setInterval(() => { step++; on.message(JSON.stringify({ one: seen(family[2]!) } satisfies RoomMessage)); }, 5_000);
+  setTimeout(() => { on.open(); all(); }, 100);
+  return { send: () => undefined, close: () => { told.delete(all); clearInterval(walk); } };
 }
 
 let index: { of: string; packs: Map<string, { pack: string; offset: number; bytes: number }> } | undefined;

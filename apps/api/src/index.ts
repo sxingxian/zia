@@ -2,6 +2,7 @@ import { createApp, type Deps } from './app';
 import { neonDb } from './db';
 import { resendMailer, type Mailer } from './email';
 import { githubSource, r2Store } from './maps';
+import { durableRooms, type FamilyRoom } from './room';
 
 export type Bindings = {
   DATABASE_URL: string; // zia_api role: row-level security applies
@@ -9,6 +10,7 @@ export type Bindings = {
   RESEND_API_KEY?: string;
   EMAIL_FROM: string;
   ENVIRONMENT: 'production' | 'development';
+  ROOMS: DurableObjectNamespace<FamilyRoom>; // live places, one object per space
   MAPS?: R2Bucket; // 3D map pack cache
   MAPS_REPO: string; // GitHub repo whose releases hold the packs
   MAPS_GITHUB_TOKEN?: string; // optional: raises the GitHub API limit for the version check
@@ -27,8 +29,9 @@ function deps(env: Bindings): Deps {
   const maps = env.MAPS
     ? { store: r2Store(env.MAPS), source: githubSource(env.MAPS_REPO, env.MAPS_GITHUB_TOKEN), limitBytes: Number(env.MAPS_CACHE_LIMIT_BYTES) }
     : undefined;
-  cached = { env, deps: { db: neonDb(env.DATABASE_URL), mail, pepper: env.AUTH_PEPPER, maps } };
+  cached = { env, deps: { db: neonDb(env.DATABASE_URL), mail, pepper: env.AUTH_PEPPER, maps, rooms: durableRooms(env.ROOMS) } };
   return cached.deps;
 }
 
+export { FamilyRoom } from './room';
 export default createApp((env) => deps(env as Bindings));
