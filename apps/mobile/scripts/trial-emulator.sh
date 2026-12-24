@@ -11,8 +11,9 @@ trap finish EXIT
 
 # Prints the middle of whatever has this text or label, or nothing
 where() {
-  adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1 || true
-  adb exec-out cat /sdcard/ui.xml | python3 -c '
+  # it gives up while the screen is busy: without a new list there is no answer, never one from the list before
+  adb shell 'rm -f /sdcard/ui.xml; uiautomator dump /sdcard/ui.xml' > /dev/null 2>&1 || true
+  adb exec-out 'cat /sdcard/ui.xml 2> /dev/null' | python3 -c '
 import re, sys
 want = re.compile(sys.argv[1])
 for node in re.findall(r"<node [^>]*>", sys.stdin.read()):
@@ -29,8 +30,8 @@ tap() {
   for _ in $(seq 1 40); do
     at=$(where "$1")
     # shellcheck disable=SC2086
-    if [ -n "$at" ] && [ "$at" = "$before" ]; then adb shell input tap $at; return; fi
-    before=$at
+    if [ -n "$at" ] && [ "$at" = "$before" ]; then echo "tap $1 at $at"; adb shell input tap $at; return; fi
+    before=${at:-$before}
     sleep 2
   done
   echo "never saw: $1"; return 1
