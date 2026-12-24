@@ -51,7 +51,8 @@ adb shell input keyevent 4 # puts the keyboard away
 tap '.*City centre first'
 tap 'Download, '
 sleep 8; shot
-if [ -n "$(where 'Download, ')" ]; then echo 'the first tap on Download did nothing'; tap 'Download, '; fi
+# still there twice, five seconds apart: a slow emulator may just have reported the screen before
+if [ -n "$(where 'Download, ')" ] && sleep 5 && [ -n "$(where 'Download, ')" ]; then echo 'the first tap on Download did nothing'; tap 'Download, ' || true; fi
 tap 'Open the map'
 sleep 45; shot
 tap 'Lena, ' # the pretend family: fly to her, with her card open
