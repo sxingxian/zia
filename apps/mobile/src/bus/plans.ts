@@ -3,6 +3,7 @@
 import type { BusLine, BusRoute, BusStop, BusTimes, LonLat } from '@zia/shared';
 import type { Deps } from './bus.ts';
 import { vehicles, type Vehicle } from './feed.ts';
+import { km } from '../maps/pack.ts';
 import { board, covers, fnv1a, type Timetable } from './timetable.ts';
 
 type Area = { name: string; file: string; box: Timetable['box']; live: boolean; times?: boolean; bytes: number }; // live: its buses send their positions; times: no timetable, a service tells the times
@@ -13,6 +14,7 @@ const DAY = 86_400_000;
 const AGAIN = 60_000; // after a failure
 const MOST = 32 * 1024 * 1024;
 const FEED = 4 * 1024 * 1024;
+const SAME_END = 0.6; // km: two companies that run one line stop at their own signs at its end
 
 // Numbers of stops are only unique within one company. The hash is the same on every phone, and short enough to send.
 export const codeOf = (area: string, id: string) => String(fnv1a(`${area}:${id}`));
@@ -111,17 +113,19 @@ export class Plans {
       const answers = id.split('+').flatMap((i) => got[i] ?? []);
       if (!id.split('+').some((i) => got[i])) return []; // nobody answered for this stop
       const at = t.stops.findIndex((s) => s[0] === id);
-      const lines = new Map<string, BusLine>();
+      const place = (i: number) => ({ lon: t.stops[i]![2] / 1e5, lat: t.stops[i]![3] / 1e5 });
+      const lines: (BusLine & { end?: number })[] = [];
       for (const l of answers) {
         const same = t.lines.filter((x) => x.route === l.to || (l.to.endsWith(':') && x.route.startsWith(l.to))); // New Lantao Bus does not say which way
         const on = same.find((x) => x.stops.slice(0, -1).includes(at));
         if (same.length && !on) continue; // it ends here
         const no = plainNo(l.no) || '-';
-        const to = on ? this.codes.get(`${area}:${on.stops.at(-1)}`)! : '';
-        const line = lines.get(`${no} ${to}`); // two companies can share a line
-        lines.set(`${no} ${to}`, { no, to, times: [...(line?.times ?? []), ...l.times].sort((x, y) => x.at - y.at).slice(0, 3) });
+        const end = on?.stops.at(-1);
+        const line = lines.find((x) => x.no === no && (x.end === end || (x.end !== undefined && end !== undefined && km(place(x.end), place(end)) < SAME_END)));
+        if (line) line.times = [...line.times, ...l.times].sort((x, y) => x.at - y.at).slice(0, 3);
+        else lines.push({ no, to: end === undefined ? '' : this.codes.get(`${area}:${end}`)!, times: l.times, end });
       }
-      return [[code, [...lines.values()]] as const];
+      return [[code, lines.map(({ no, to, times }) => ({ no, to, times }))] as const];
     }));
   }
   private async plan(asked: { code: string; area: string; id: string }[]): Promise<BusTimes> {
