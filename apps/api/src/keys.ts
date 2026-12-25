@@ -2,7 +2,7 @@
 // the API reads them here. The secret that opens them (KEYS_SECRET) is only in the two Workers, never in the database.
 import { hex, type Db } from './db';
 
-export const KEY_NAMES = ['lta', 'resend', 'github'] as const;
+export const KEY_NAMES = ['lta', 'tfl', 'resend', 'github'] as const;
 export type KeyName = (typeof KEY_NAMES)[number];
 export class KeyMissing extends Error {}
 export class KeyRefused extends Error {} // the service does not take the key
@@ -77,16 +77,21 @@ export function keyring(db: Db, secret: string, local: Partial<Record<KeyName, s
   };
 }
 
+// Transport for London says "too many" (429) to a wrong key as well, so only the words tell
+export const tflRefuses = async (res: Response) => res.status === 401 || (res.status === 429 && /invalid app_?key/i.test(await res.text()));
+
 // Tries a key before it is saved, with a question that changes nothing
 export async function tryKey(name: KeyName, key: string, f: typeof fetch = fetch): Promise<'works' | 'refused' | 'down'> {
   const ask = {
     lta: () => f('https://datamall2.mytransport.sg/ltaodataservice/BusStops', { headers: { AccountKey: key, accept: 'application/json' }, signal: AbortSignal.timeout(8_000) }),
+    tfl: () => f('https://api.tfl.gov.uk/Line/Meta/Modes', { headers: { app_key: key, accept: 'application/json', 'user-agent': 'bus-times/1.0' }, signal: AbortSignal.timeout(8_000) }),
     resend: () => f('https://api.resend.com/domains', { headers: { authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(8_000) }),
     github: () => f('https://api.github.com/rate_limit', { headers: { authorization: `Bearer ${key}`, 'user-agent': 'zia-admin' }, signal: AbortSignal.timeout(8_000) }),
   }[name];
   try {
     const res = await ask();
     if (res.ok) return 'works';
+    if (name === 'tfl') return (await tflRefuses(res)) ? 'refused' : 'down'; // its other refusals are not about the key
     // a key that may only send emails, the best kind, is told so when it asks for anything else
     if (name === 'resend' && res.status === 401 && /only send emails/i.test(await res.text())) return 'works';
     return res.status < 500 && res.status !== 408 && res.status !== 429 ? 'refused' : 'down';
