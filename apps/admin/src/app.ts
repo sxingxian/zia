@@ -5,6 +5,7 @@ import { bodyLimit } from 'hono/body-limit';
 import { csrf } from 'hono/csrf';
 import { html } from 'hono/html';
 import { secureHeaders } from 'hono/secure-headers';
+import { BUS_OFF_WHY, BUS_PLACES, everyPlace, type BusOffWhy, type BusPlace } from '@zia/shared';
 import type { Db } from '@zia/api/src/db';
 import { KEY_NAMES, seal, type KeyName, type tryKey } from '@zia/api/src/keys';
 import { css } from './style';
@@ -13,6 +14,7 @@ export type Deps = { db: Db; secret: string; tryKey: (name: KeyName, key: string
 type Env = { Variables: { deps: Deps; email: string } };
 type Saved = { name: string; ends: string; added_at: string | Date; refused_at: string | Date | null };
 type Change = { at: string | Date; action: string; name: string; by: string | null };
+type Off = { place: string; why: BusOffWhy; off_at: string | Date };
 type Html = ReturnType<typeof html>;
 
 const SERVICES: Record<KeyName, { title: string; from: string; why: string; hint: string; url: string; optional?: boolean }> = {
@@ -21,7 +23,9 @@ const SERVICES: Record<KeyName, { title: string; from: string; why: string; hint
   resend: { title: 'Sign-in emails', from: 'Resend', why: 'Nobody can sign in to the app without it.', hint: 'Make a key with “Sending access” only. It is all Zia needs.', url: 'https://resend.com/api-keys' },
   github: { title: 'Map update checks', from: 'GitHub', why: 'Only raises the hourly limit.', hint: 'Make a fine-grained token for public repositories, with no other permissions.', url: 'https://github.com/settings/personal-access-tokens', optional: true },
 };
-const DONE: Record<string, string> = { key_added: 'key added', key_replaced: 'key replaced', key_works: 'key works again', key_refused: 'key stopped working' };
+const DONE: Record<string, string> = { key_added: 'key added', key_replaced: 'key replaced', key_works: 'key works again', key_refused: 'key stopped working', bus_on: 'bus times turned on', bus_off: 'bus times turned off' };
+const placeOf = (id: string) => everyPlace().find((p) => p.id === id);
+const titleOf = (name: string) => (isName(name) ? SERVICES[name].title : placeOf(name)?.name ?? name);
 const isName = (s: string): s is KeyName => (KEY_NAMES as readonly string[]).includes(s);
 const time = new Intl.DateTimeFormat('en-SG', { timeZone: 'Asia/Singapore', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 const day = new Intl.DateTimeFormat('en-SG', { timeZone: 'Asia/Singapore', day: 'numeric', month: 'short', year: 'numeric' });
@@ -53,18 +57,18 @@ export function createAdmin(getDeps: (env: unknown) => Deps, files: Record<strin
     return file ? c.body(file, 200, { 'content-type': c.req.path.endsWith('.webp') ? 'image/webp' : 'font/woff2', 'cache-control': 'private, max-age=86400' }) : c.notFound();
   });
 
-  const page = (email: string, title: string, here: 'keys' | 'history', content: Html | Promise<Html>, over: Html | Promise<Html> | '' = '') => html`<!doctype html>
+  const page = (email: string, title: string, here: 'keys' | 'bus' | 'history', content: Html | Promise<Html>, over: Html | Promise<Html> | '' = '') => html`<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
 <title>${title} · Zia admin</title><link rel="icon" href="/admin/files/mark.webp"><link rel="stylesheet" href="/admin/style.css"></head>
 <body><header class="side"><div class="brand"><img src="/admin/files/mark.webp" alt="">zia<span>admin</span></div>
-<nav aria-label="Admin"><a href="/admin"${here === 'keys' ? html` aria-current="page"` : ''}>Keys</a><a href="/admin/history"${here === 'history' ? html` aria-current="page"` : ''}>Key history</a></nav>
+<nav aria-label="Admin"><a href="/admin"${here === 'keys' ? html` aria-current="page"` : ''}>Keys</a><a href="/admin/bus"${here === 'bus' ? html` aria-current="page"` : ''}>Bus times</a><a href="/admin/history"${here === 'history' ? html` aria-current="page"` : ''}>History</a></nav>
 <p class="who">Signed in as ${email}</p></header>
 <main${over ? html` class="behind" inert` : ''}>${content}</main>${over}</body></html>`;
 
   const changes = (list: Change[]) => list.length
-    ? html`<ul class="card">${list.map((h) => html`<li class="log"><time datetime="${new Date(h.at).toISOString()}">${time.format(new Date(h.at))}</time><b>${isName(h.name) ? SERVICES[h.name].title : h.name}: ${DONE[h.action] ?? h.action}</b><span>${h.by ?? 'Noticed by Zia'}</span></li>`)}</ul>`
+    ? html`<ul class="card">${list.map((h) => html`<li class="log"><time datetime="${new Date(h.at).toISOString()}">${time.format(new Date(h.at))}</time><b>${titleOf(h.name)}: ${DONE[h.action] ?? h.action}</b><span>${h.by ?? 'Noticed by Zia'}</span></li>`)}</ul>`
     : html`<p class="sub">Nothing yet.</p>`;
-  const history = (db: Db, n: number) => db.run<Change>(null, 'select * from app.service_key_history($1)', [n]);
+  const history = (db: Db, n: number) => db.run<Change>(null, 'select * from app.admin_history($1)', [n]);
 
   async function keysPage(db: Db, news: Html | Promise<Html> | '' = '') {
     const [saved, last] = await Promise.all([db.run<Saved>(null, 'select name, ends, added_at, refused_at from app.service_keys'), history(db, 5)]);
@@ -93,8 +97,47 @@ ${problem ? html`<div class="box refused" id="says" role="alert"><b>${problem[0]
     const news = isName(saved) ? html`<div class="box works" role="status"><b>${SERVICES[saved].title}: the key works and is saved</b></div>` : '';
     return c.html(page(c.get('email'), 'Keys', 'keys', await keysPage(c.get('deps').db, news)));
   });
-  app.get('/history', async (c) => c.html(page(c.get('email'), 'Key history', 'history',
-    html`<h1>Key history</h1><p class="sub">The last 200 changes, in Singapore time. Nobody can edit or remove them here.</p>${changes(await history(c.get('deps').db, 200))}`)));
+  app.get('/history', async (c) => c.html(page(c.get('email'), 'History', 'history',
+    html`<h1>History</h1><p class="sub">The last 200 changes, in Singapore time. Nobody can edit or remove them here.</p>${changes(await history(c.get('deps').db, 200))}`)));
+
+  // ---------- bus times: a switch for each place ----------
+  async function busPage(db: Db, news: Html | '' = '') {
+    const [list, saved] = await Promise.all([db.run<Off>(null, 'select place, why, off_at from app.bus_switches'), db.run<Saved>(null, 'select name, refused_at from app.service_keys')]);
+    const row = (p: BusPlace, depth: number, above?: BusPlace): Html => {
+      const mine = list.find((x) => x.place === p.id);
+      const k = p.key && saved.find((x) => x.name === p.key);
+      const pill = above ? `Off with ${above.name}` : mine ? `Off since ${day.format(new Date(mine.off_at))}` : p.key && (!k || k.refused_at) ? 'Needs its key' : '';
+      return html`<li class="key place in${depth}"><div><h2>${p.name}</h2><p class="note">${p.has}.${mine && !above ? ` Families see: “${BUS_OFF_WHY[mine.why]}”` : ''}</p></div>${pill ? html`<span class="pill missing">${pill}</span>` : ''}${mine
+        ? html`<form method="post" action="/admin/bus/${p.id}"><input type="hidden" name="on" value="1"><button class="switch" aria-label="Turn on bus times in ${p.name}"></button></form>`
+        : html`<a class="switch on" href="/admin/bus/${p.id}" aria-label="Turn off bus times in ${p.name}"></a>`}</li>${(p.in ?? []).map((q) => row(q, depth + 1, above ?? (mine && p)))}`;
+    };
+    return html`<h1>Bus times</h1><p class="sub">Where Zia shows bus times, for every family. A change reaches phones within 10 minutes.</p>${news}
+${BUS_PLACES.map((p) => html`<ul class="card">${row(p, 0)}</ul>`)}`;
+  }
+  const turnOff = (p: BusPlace) => html`<div class="over"><form class="dialog" method="post" action="/admin/bus/${p.id}">
+<h1>Turn off bus times in ${p.name}?</h1><p class="sub">Families there stop seeing stops and times, and Zia no longer notices bus rides. A ride that is being shared now carries on until it ends.</p>
+<fieldset><legend>What families see</legend>${Object.entries(BUS_OFF_WHY).map(([k, says], i) => html`<label class="choice"><input type="radio" name="why" value="${k}"${i ? '' : html` checked`}>${says}</label>`)}</fieldset>
+<div class="box">Saved stops stay on their phones and come back when you turn this on again. The change is written in the history with your name.</div>
+<div class="two"><a class="button" href="/admin/bus">Cancel</a><button class="button main">Turn off</button></div></form></div>`;
+
+  app.get('/bus', async (c) => {
+    const p = placeOf(c.req.query('changed') ?? '');
+    const { db } = c.get('deps');
+    const [is] = p ? await db.run<Off>(null, 'select place, why, off_at from app.bus_switches where place = $1', [p.id]) : [];
+    return c.html(page(c.get('email'), 'Bus times', 'bus', await busPage(db, p ? html`<div class="box works" role="status"><b>${p.name}: bus times are ${is ? 'off' : 'on'}</b></div>` : '')));
+  });
+  app.get('/bus/:place', async (c) => {
+    const p = placeOf(c.req.param('place'));
+    return p ? c.html(page(c.get('email'), `Turn off ${p.name}`, 'bus', await busPage(c.get('deps').db), turnOff(p))) : c.notFound();
+  });
+  app.post('/bus/:place', async (c) => {
+    const p = placeOf(c.req.param('place'));
+    if (!p) return c.notFound();
+    const { on, why } = await c.req.parseBody();
+    if (on !== '1' && !(typeof why === 'string' && Object.hasOwn(BUS_OFF_WHY, why))) return c.redirect(`/admin/bus/${p.id}`, 303);
+    await c.get('deps').db.run(null, 'select app.set_bus_switch($1, $2, $3, $4)', [p.id, on === '1', on === '1' ? null : why, c.get('email')]);
+    return c.redirect(`/admin/bus?changed=${p.id}`, 303);
+  });
 
   app.get('/keys/:name', async (c) => {
     const name = c.req.param('name');

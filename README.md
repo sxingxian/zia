@@ -50,6 +50,6 @@ For the API locally, copy `apps/api/.dev.vars.example` to `apps/api/.dev.vars`, 
 2. In Cloudflare Zero Trust, under Access controls, add a self-hosted application with the two addresses `zia.midnightpoetry.studio/admin` and `zia.midnightpoetry.studio/admin/*`, a policy that allows only your own email address, and multi-factor authentication required. Until this is there, the portal answers everyone with "Only for admins".
 3. Build `pnpm install --frozen-lockfile`, deploy `cd apps/admin && npx wrangler deploy --env=""`.
 4. Worker secrets: `DATABASE_URL` (the `zia_admin` connection string, pooled host) and `KEYS_SECRET` (the same value as in `zia-app`). If this secret is lost or changed, add the keys again.
-5. Open the portal and add the keys for Resend (needed for sign-in) and [LTA DataMall](https://datamall.lta.gov.sg) (bus times in Singapore). London’s bus times need a free key from [TfL](https://api-portal.tfl.gov.uk).
+5. Open the portal and add the keys for Resend (needed for sign-in) and [LTA DataMall](https://datamall.lta.gov.sg) (bus times in Singapore). London’s bus times need a free key from [TfL](https://api-portal.tfl.gov.uk). Its page “Bus times” turns them off and on for a country, a state or a city; the places are in `packages/shared/src/places.ts`.
 
 Email is sent with Resend (free tier: 3,000 emails a month). Verify the `midnightpoetry.studio` domain in Resend first.
