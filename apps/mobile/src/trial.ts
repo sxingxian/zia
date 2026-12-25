@@ -22,9 +22,10 @@ function lines(code: string): BusLine[] {
     const gap = 9 * 60_000;
     const next = gap - ((Date.now() + (n * 4 + i) * 60_000) % gap);
     const live = n < 2;
+    const taken = no === '14' && aboard(Date.now()); // the bus this person is on, to be noticed
     return { no, to, times: [0, 1, 2].map((k) => ({
       at: Date.now() + next + k * gap, live, load: live ? (['seats', 'standing', 'full'] as const)[(k + n) % 3]! : null,
-      place: live && !k ? { lon: at.lon + (n ? -1 : 1) * (next / gap) * 0.004, lat: at.lat + (next / gap) * 0.002 } : null,
+      place: k || !live ? null : taken ? spot() : aboard(Date.now()) ? null : { lon: at.lon + (n ? -1 : 1) * (next / gap) * 0.004, lat: at.lat + (next / gap) * 0.002 },
     })) };
   });
 }
@@ -59,10 +60,31 @@ function lena(): { place: Place; ride: Riding } {
 }
 let mine: Riding | undefined; // the ride started on this phone
 
+// This person waits at stop E, takes bus 14 to B two minutes after the start, and is back where they were after that
+const LEAVE = Date.now() + 120_000;
+const TAKES = 160_000;
+const aboard = (now: number) => now > LEAVE && now < LEAVE + TAKES;
+function spot(): LonLat {
+  const now = Date.now();
+  if (now > LEAVE + TAKES + 60_000) return { lon: 103.8515, lat: 1.2895 };
+  // 25 seconds of driving, 15 at each stop
+  const t = Math.max(0, Math.min(TAKES, now - LEAVE)) / (TAKES / (way.length - 1));
+  const i = Math.min(Math.floor(t), way.length - 2);
+  const [a, b] = [stopOf(way[i]!), stopOf(way[i + 1]!)];
+  const part = Math.min(1, (t - i) * 1.6);
+  return { lon: a.lon + (b.lon - a.lon) * part, lat: a.lat + (b.lat - a.lat) * part };
+}
+export function trialWatch(on: (h: LonLat & { acc: number; speed: number | null }) => void) {
+  const tell = () => on({ ...spot(), acc: 10, speed: null });
+  const first = setTimeout(tell, 0);
+  const t = setInterval(tell, 5_000);
+  return () => { clearTimeout(first); clearInterval(t); };
+}
+
 // A pretend family around the middle of Singapore, to try the markers with. Pauses and locks work, on this phone only.
 const HOUR = 3_600_000;
 const person = (id: string, displayName: string, avatar: string, role: Member['role']): Member =>
-  ({ id, displayName, avatar, role, sharing: true, pausedUntil: null, pauseLocked: false });
+  ({ id, displayName, avatar, role, sharing: true, pausedUntil: null, pauseLocked: false, shareRides: false });
 const family = [
   person('trial', 'You', 'pal:bunny', 'owner'), person('aiden', 'Aiden', 'pal:fox', 'child'), person('lena', 'Lena', 'pal:cat', 'adult'),
   person('grandpa', 'Grandpa', `photo:${'0'.repeat(32)}`, 'adult'), person('dad', 'Dad', 'pal:bear', 'guardian'),
@@ -72,7 +94,7 @@ const space: Space = { id: 'trial', name: 'The Tans', role: 'owner', members: fa
 const place = (lon: number, lat: number, minutes: number, moving = false): Place => ({ lon, lat, acc: 12, moving, battery: 62, at: Date.now() - minutes * 60_000 });
 let step = 0;
 const places: Record<string, () => Place> = {
-  trial: () => place(103.8515, 1.2895, 0),
+  trial: () => { const { lon, lat } = spot(); return place(lon, lat, 0, aboard(Date.now())); },
   aiden: () => place(103.8478, 1.2874, 1),
   lena: () => lena().place,
   grandpa: () => place(103.8541, 1.2932, 40),
@@ -97,6 +119,7 @@ export function trialApi<T>(path: string, body?: unknown): T {
   const m = family.find((p) => p.id === id);
   if (m && what === 'pause') { const { hours } = body as { hours: number }; m.pausedUntil = hours ? Date.now() + hours * HOUR : null; }
   if (m && what === 'lock') { m.pauseLocked = (body as { locked: boolean }).locked; if (m.pauseLocked) m.pausedUntil = null; }
+  if (m && what === 'rides') m.shareRides = (body as { on: boolean }).on;
   if (path === '/me' && body) { Object.assign(me, body); Object.assign(family[0]!, body); }
   if (path === '/me/photo') { me.avatar = family[0]!.avatar = `photo:f${(++step).toString(16).padStart(31, '0')}`; return { avatar: me.avatar } as T; }
   if (path.endsWith('/home')) space.home = body as LonLat;

@@ -98,9 +98,9 @@ export class Rider {
   get = () => this.s;
   private set(s: Snapshot) { this.s = s; for (const f of this.listeners) f(); }
 
-  start(bus: { cc: string; no: string; from: string; off: string | null }, w: Way | null) {
+  start(bus: { cc: string; no: string; from: string; off: string | null; on?: number }, w: Way | null) {
     if (this.s.ride) this.over.add(this.s.ride.on);
-    this.begin({ ...bus, dir: w?.dir ?? null, on: this.d.now(), next: null, nextAt: null, left: 0, offAt: null, done: false }, w);
+    this.begin({ ...bus, dir: w?.dir ?? null, on: bus.on ?? this.d.now(), next: null, nextAt: null, left: 0, offAt: null, done: false }, w);
   }
   private begin(ride: Ride, w: Way | null) {
     const now = this.d.now();

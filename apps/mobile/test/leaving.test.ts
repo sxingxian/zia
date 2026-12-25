@@ -4,7 +4,7 @@ import type { Person } from '../src/family/family';
 import { owned } from '../src/family/leaving';
 
 const space = (id: string, role: Space['role']): Space => ({ id, name: id, role, members: 1, home: null });
-const p = (id: string, role: Person['role']): Person => ({ id, role, displayName: id, avatar: null, sharing: true, pausedUntil: null, pauseLocked: false, place: null });
+const p = (id: string, role: Person['role']): Person => ({ id, role, displayName: id, avatar: null, sharing: true, pausedUntil: null, pauseLocked: false, shareRides: false, place: null });
 
 describe('the families someone leaves behind', () => {
   it('asks about owned ones only, and lets adults take over, guardians first', () => {

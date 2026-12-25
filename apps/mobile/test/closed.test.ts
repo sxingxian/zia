@@ -16,7 +16,7 @@ let begins: number;
 let c: Closed;
 
 const MIN = 60_000;
-const person = (id: string, p: Partial<Person> = {}): Person => ({ id, displayName: id, avatar: null, role: 'adult', sharing: true, pausedUntil: null, pauseLocked: false, place: null, ...p });
+const person = (id: string, p: Partial<Person> = {}): Person => ({ id, displayName: id, avatar: null, role: 'adult', sharing: true, pausedUntil: null, pauseLocked: false, shareRides: false, place: null, ...p });
 const family = (me: Partial<Person> = {}, id = 'tans', name = 'The Tans'): Sharing => { const p = person('kid', me); return { id, name, me: p, people: [p, person('Mum', { role: 'owner' })] }; };
 const at = (lat: number, acc = 20) => ({ lon: 103.8, lat, acc, speed: null });
 const make = () => new Closed({

@@ -41,6 +41,7 @@ export const PHOTO_PATTERN = /^photo:[0-9a-f]{32}$/; // what `avatar` is then
 export type Member = {
   id: string; displayName: string | null; avatar: string | null; role: Space['role'];
   sharing: boolean; pausedUntil: number | null; pauseLocked: boolean; // ms
+  shareRides: boolean; // a guardian has this child's bus rides shared without asking
 };
 
 // ---------- live location (apps/api/src/room.ts) ----------
@@ -48,6 +49,7 @@ export type LonLat = { lon: number; lat: number };
 export const lonLat = z.object({ lon: z.number().min(-180).max(180), lat: z.number().min(-85).max(85) });
 export const pause = z.object({ hours: z.number().int().min(0).max(8) }); // 0 ends it
 export const lock = z.object({ locked: z.boolean() });
+export const shareRides = z.object({ on: z.boolean() });
 export type Look = { viewerId: string; at: number };
 
 // What a phone sends about itself. Who it is and when it was are for the server to say.

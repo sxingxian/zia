@@ -209,6 +209,16 @@ describe('live location', () => {
     expect(revs).toEqual([...revs].sort((a, b) => a - b));
   });
 
+  it('shares a child’s bus rides when a guardian says so', async () => {
+    const { mum, kid, other, id, ids } = await family();
+    const set = (token: string, who: string, on: unknown) => call(`/spaces/${id}/members/${who}/rides`, { token, body: { on } });
+    expect((await set(mum, ids.child, true)).status).toBe(200);
+    const mine = (await call(`/spaces/${id}/members`, { token: kid })).json.find((m: any) => m.role === 'child');
+    expect(mine.shareRides).toBe(true);
+    for (const [token, who] of [[kid, ids.child], [other, ids.child], [mum, ids.owner]]) expect((await set(token!, who, false)).status).toBe(403);
+    expect((await set(mum, ids.child, 'yes')).status).toBe(400);
+  });
+
   it('never says a pause worked when the room did not hear of it', async () => {
     const { mum, id, ids } = await family();
     roomDown = 1; // one hiccup is tried again

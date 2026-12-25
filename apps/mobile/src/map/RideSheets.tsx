@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import type { BusLine, BusStop, Riding, Space } from '@zia/shared';
+import type { Found } from '../bus/notice';
+import { noticing } from '../bus/noticing';
 import { nearHome, way } from '../bus/ride';
 import { arrivals, fetchWay, rider, useRider, useWaiting, wayOf } from '../bus/rider';
 import { goingTo, heardLately, rows } from '../bus/say';
@@ -11,20 +13,21 @@ import { Face } from '../family/Face';
 import type { Person } from '../family/family';
 import { ago, clock, list, nameOf, paused } from '../family/say';
 import { useTheme } from '../theme';
-import { Button, TextButton } from '../ui';
+import { Button, TextButton, Toggle } from '../ui';
 import { Number } from './BusSheets';
 import { Panel } from './FamilySheets';
 
-// "Are you on bus 14?": nothing is shared before the yes
-export function BoardSheet({ line, stop, spaces, people, me, room, onClose, onBoard }: {
-  line: BusLine; stop: BusStop; spaces: Space[]; people: Record<string, Person[]>; me: string | null; room: number; onClose: () => void; onBoard: () => void;
+// "Are you on bus 14?": nothing is shared before the yes. `found`: Zia noticed it by itself
+export function BoardSheet({ line, stop, found, spaces, people, me, room, onClose, onBoard }: {
+  line: Pick<BusLine, 'no' | 'to'>; stop: BusStop; found?: Found; spaces: Space[]; people: Record<string, Person[]>; me: string | null; room: number; onClose: () => void; onBoard: () => void;
 }) {
   const { c, fonts } = useTheme();
   const s = useBus();
-  const w = s.routes ? way(s.routes, s.stops, line, stop.code) : null;
+  const w = found ? found.way : s.routes ? way(s.routes, s.stops, line, stop.code) : null;
   const home = spaces.find((x) => x.home)?.home ?? null;
   const [chosen, setChosen] = useState<string | null | undefined>(undefined); // undefined: not touched yet
   const [choosing, setChoosing] = useState(false);
+  const [always, setAlways] = useState(false);
   useEffect(() => { void bus.route(); }, []);
   const off = chosen === undefined ? (w && nearHome(w, home)) : chosen;
   const mine = spaces.map((x) => ({ x, p: people[x.id]?.find((p) => p.id === me) }));
@@ -58,7 +61,7 @@ export function BoardSheet({ line, stop, spaces, people, me, room, onClose, onBo
         <Number no={line.no} live />
         <View style={{ flex: 1, gap: 2 }}>
           <Text accessibilityRole="header" style={{ color: c.ink, fontFamily: fonts.bold, fontSize: 21 }}>Are you on bus {line.no}?</Text>
-          <Text style={small}>From {stop.name}{w ? `, towards ${w.stops.at(-1)!.name}` : ''}</Text>
+          <Text style={small}>{found ? 'Your phone is moving with it. ' : ''}From {stop.name}{w ? `, towards ${w.stops.at(-1)!.name}` : ''}</Text>
         </View>
       </View>
       <View style={[part, { flexDirection: 'row', alignItems: 'center', gap: 12 }]}>
@@ -73,9 +76,10 @@ export function BoardSheet({ line, stop, spaces, people, me, room, onClose, onBo
         <Text style={small}>{seen.length ? 'The bus, the next stop and when you should arrive. It ends when you get off. Keep Zia open for the times to stay right.'
           : until ? `Nobody would see your ride. Sharing starts again at ${clock(until)}.` : 'Your ride goes where your location goes, so nobody would see it.'}</Text>
       </View>
+      {found && !!seen.length && <View style={part}><Toggle label="Always share my rides" note="Zia asks only when it is not sure. You can turn it off any time." value={always} onChange={setAlways} /></View>}
       <View style={{ flexDirection: 'row', gap: 10 }}>
         <Button ghost grow={1} title={seen.length ? 'Not on it' : 'Close'} onPress={onClose} />
-        {seen.length ? <Button grow={1.4} title="Yes, share ride" onPress={() => { rider.start({ cc: s.cc!, no: line.no, from: stop.code, off }, w); onBoard(); }} />
+        {seen.length ? <Button grow={1.4} title="Yes, share ride" onPress={() => { if (found) noticing.yes(found, off, always); else rider.start({ cc: s.cc!, no: line.no, from: stop.code, off }, w); onBoard(); }} />
           : !until && !!spaces[0] && <Button grow={1.4} title="Start sharing" onPress={() => router.push(`/family/share?space=${spaces[0]!.id}`)} />}
       </View>
     </Panel>
@@ -138,7 +142,7 @@ export function RideCard({ person: p, ride, space, me, now, follow, onFollow, on
       <View style={{ flexDirection: 'row', gap: 10 }}>
         {me ? <>
           <Button ghost grow={1} title={ride.done ? 'Your sharing' : 'Pause sharing'} onPress={onPlain} />
-          {!!own.ride && <Button grow={1} title="I got off" onPress={() => { rider.stop(); onClose(); }} />}
+          {!!own.ride && <Button grow={1} title="I got off" onPress={() => { noticing.no(); onClose(); }} />}
         </> : <>
           {!!p.place && <Button ghost grow={1} title={follow ? 'Stop following' : 'Follow'} onPress={onFollow} />}
           {!ride.done && !!ride.off && <Button ghost={waits} grow={1.35} title={waits ? 'Don’t tell me' : 'Tell me at arrival'} onPress={() => arrivals.wait(p.id, ride.on)} />}

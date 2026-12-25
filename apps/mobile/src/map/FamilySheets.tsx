@@ -216,6 +216,7 @@ export function PauseSheet({ space, me, people, now, onClose }: { space: Space; 
       )}
       <View style={[line, { flexDirection: 'row', flexWrap: 'wrap', columnGap: 22 }]}>
         <TextButton title="Your marker" onPress={() => router.push('/family/marker')} />
+        <TextButton title="Bus rides" onPress={() => router.push(`/family/rides?space=${space.id}`)} />
         {BACKGROUND && me.sharing && <TextButton title={whenClosed ? 'Share only while Zia is open' : 'Keep sharing when closed'}
           onPress={() => (whenClosed ? void go(() => closed.answer(me.id, space.id, false)) : router.push(`/family/closed?space=${space.id}`))} />}
         {guardian && me.place && <TextButton title={space.home ? 'Move home here' : 'Home is here'} onPress={() => void go(() => family.setHome(space.id, me.place!), onClose)} />}
