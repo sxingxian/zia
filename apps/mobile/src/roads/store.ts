@@ -1,5 +1,6 @@
 // The app's one Roads and one Trip, wired to this phone. Where someone goes stays here: nothing of a trip is sent, kept or logged.
 import { useSyncExternalStore } from 'react';
+import type { LonLat } from '@zia/shared';
 import { requireOptionalNativeModule } from 'expo';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import * as Location from 'expo-location';
@@ -10,11 +11,13 @@ import { checks, maps, wait } from '../maps/maps';
 import { TRIAL, trialSpot } from '../trial';
 import { files, path } from './disk';
 import engine from './engine.json';
+import { index, nameAt, type Names } from './names';
+import { forgetPlaces } from './places';
 import { areaOf, Roads } from './roads';
 import { Trip, type Deps, type Fix } from './trip';
 import { parseWay, point, question } from './way';
 
-const native = requireOptionalNativeModule<{ route(config: string, question: string): Promise<string>; close(): Promise<void> }>('ZiaRoads');
+const native = requireOptionalNativeModule<{ route(config: string, question: string): Promise<string>; names(path: string): Promise<string>; close(): Promise<void> }>('ZiaRoads');
 export const canRoute = !!native; // Android only so far (modules/zia-roads)
 
 export const roads = new Roads({
@@ -69,7 +72,20 @@ maps.with({
   halt: () => void roads.halt(),
   subscribe: (f) => void roads.subscribe(f),
 });
-export async function forgetRoads() { trip.close(); await roads.clear(); }
+export async function forgetRoads() { trip.close(); await forgetPlaces(); await roads.clear(); }
+
+// The names of all places in an area, to look through; null when they are not on this phone
+export async function names(area: string): Promise<Names | null> {
+  const folder = roads.folder(area);
+  if (!native || !folder) return null;
+  const all = (await files.names(`${folder}/names`)).map((n) => native.names(path(`${folder}/names/${n}`)));
+  return index(await Promise.all(all), () => new Promise((r) => setTimeout(r)));
+}
+// What stands at a spot on the map
+export async function spotName(p: LonLat) {
+  const all = await names(areaOf(p)?.code ?? '').catch(() => null);
+  return (all && nameAt(all, p)) ?? 'A spot on the map';
+}
 
 export const useRoads = () => useSyncExternalStore(roads.subscribe, roads.get, roads.get);
 export const useTrip = () => useSyncExternalStore(trip.subscribe, trip.get, trip.get);
