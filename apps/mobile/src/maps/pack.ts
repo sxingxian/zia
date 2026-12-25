@@ -11,7 +11,7 @@ export type Manifest = {
 // How far around a place the first download reaches, in metres
 export const REACH: Record<Lod, number> = { island: 50_000, area: 5_000, street: 2_000 };
 
-const FILE = /^[a-z]{2}_(island|area|street)_\d{1,3}_-?\d{1,6}_-?\d{1,6}\.zip$/;
+const FILE = /^[a-z]{2}(-[a-z]{2})?_(island|area|street)_\d{1,3}_-?\d{1,6}_-?\d{1,6}\.zip$/;
 const SHA = /^[0-9a-f]{64}$/;
 const int = (n: unknown): n is number => Number.isSafeInteger(n);
 
@@ -38,10 +38,13 @@ const iso = (phi: number) => {
   const es = E * Math.sin(phi);
   return Math.log(Math.tan(Math.PI / 4 + phi / 2) * ((1 - es) / (1 + es)) ** (E / 2));
 };
+// A few maps cross the date line (Fiji, Kiribati, Alaska): the short way round is the right one
+const wrap = (lon: number) => (lon > 180 ? lon - 360 : lon < -180 ? lon + 360 : lon);
+
 export function project([lon0, lat0]: [number, number], lon: number, lat: number): [number, number] {
   const p0 = lat0 * rad;
   const k = (A * Math.cos(p0)) / Math.sqrt(1 - (E * Math.sin(p0)) ** 2);
-  return [(lon - lon0) * rad * k, (iso(lat * rad) - iso(p0)) * k];
+  return [wrap(lon - lon0) * rad * k, (iso(lat * rad) - iso(p0)) * k];
 }
 
 export function unproject([lon0, lat0]: [number, number], x: number, y: number): [number, number] {
@@ -50,7 +53,7 @@ export function unproject([lon0, lat0]: [number, number], x: number, y: number):
   const t = Math.exp(-(y / k + iso(p0)));
   let phi = Math.PI / 2 - 2 * Math.atan(t);
   for (let i = 0; i < 6; i++) { const es = E * Math.sin(phi); phi = Math.PI / 2 - 2 * Math.atan(t * ((1 - es) / (1 + es)) ** (E / 2)); }
-  return [lon0 + x / k / rad, phi / rad];
+  return [wrap(lon0 + x / k / rad), phi / rad];
 }
 export const spot = (m: Manifest, p: { lon: number; lat: number }) => project(m.origin, p.lon, p.lat);
 

@@ -15,7 +15,7 @@ import { avatarOf } from '../family/avatars';
 import { useClosed } from '../family/closedStore';
 import { bearing, far, isOld, list, nameOf, status } from '../family/say';
 import { family, useFamily, useNow } from '../family/store';
-import { byCode, countryAt, type Listed } from '../maps/countries';
+import { byCode, countryAt, full, type Listed } from '../maps/countries';
 import { maps, useMaps } from '../maps/maps';
 import { km, spot, unproject, type Manifest } from '../maps/pack';
 import { useTheme } from '../theme';
@@ -357,11 +357,11 @@ export default function FamilyMap() {
             <Text accessibilityRole="header" numberOfLines={1} style={{ color: c.ink, fontFamily: fonts.bold, fontSize: 16 }}>{space ? 'Earth' : group?.name ?? place ?? country?.name}</Text>
             {(space || !!group || !!place || !!fps) && <Text numberOfLines={1} style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 13 }}>{[space ? 'As it is right now' : group && place, !space && (group || place) && country?.name, fps && `${Math.round(fps)} frames a second`].filter(Boolean).join(', ')}</Text>}
           </View>
-          {many > 1 && <TextButton title={choosing ? 'Close' : 'Countries'} onPress={() => setChoosing(!choosing)} />}
+          {many > 1 && <TextButton title={choosing ? 'Close' : 'Maps'} onPress={() => setChoosing(!choosing)} />}
         </View>
         {choosing && Object.entries(s.countries).map(([code, k]) => (
           <View key={code} style={s1.wide}>
-            <Row title={k.name} note={code === s.home ? 'Home' : k.places[0]?.name} end={code === cc ? <Text style={{ color: c.accentText, fontFamily: fonts.bold, fontSize: 13 }}>Open</Text> : undefined}
+            <Row title={full({ code, name: k.name })} note={code === s.home ? 'Home' : k.places[0]?.name} end={code === cc ? <Text style={{ color: c.accentText, fontFamily: fonts.bold, fontSize: 13 }}>Open</Text> : undefined}
               onPress={() => { setChoosing(false); if (space) void land(code, k.places[0]!); else if (code !== cc) { setManifest(null); setCc(code); } }} />
           </View>
         ))}

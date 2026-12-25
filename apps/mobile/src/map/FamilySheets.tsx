@@ -10,7 +10,7 @@ import { Face } from '../family/Face';
 import type { Person } from '../family/family';
 import { ago, clock, far, list, nameOf, paused } from '../family/say';
 import { family } from '../family/store';
-import { firstTown, type Listed } from '../maps/countries';
+import { firstTown, groupOf, type Listed } from '../maps/countries';
 import { maps, useMaps } from '../maps/maps';
 import { mb } from '../maps/pack';
 import { useTheme } from '../theme';
@@ -128,11 +128,12 @@ export function FarAway({ person, country, now, onClose }: { person: Person; cou
   const s = useMaps();
   const at = person.place!;
   const held = s.countries[country.code];
+  const group = groupOf(country.code);
   const t = firstTown({ ...country, towns: [...country.towns].sort((a, b) => Math.hypot(a.lon - at.lon, a.lat - at.lat) - Math.hypot(b.lon - at.lon, b.lat - at.lat)) });
   return (
     <Panel onClose={onClose}>
       <Head person={person} title={`${nameOf(person)} is in ${country.name}`}
-        note={held ? 'The map is on its way. You can go on using Zia.' : `Seen ${ago(now - at.at).toLowerCase()}. Get the map there to see where ${nameOf(person)} is.`} />
+        note={held ? 'The map is on its way. You can go on using Zia.' : `${group ? `In the ${group.name}, seen` : 'Seen'} ${ago(now - at.at).toLowerCase()}. Get the map there to see where ${nameOf(person)} is.`} />
       <View style={{ flexDirection: 'row', gap: 10 }}>
         <Button ghost grow={1} title={held ? 'Close' : 'Not now'} onPress={onClose} />
         {held ? <Button grow={1.4} title="See the download" onPress={() => router.push('/maps/progress')} />

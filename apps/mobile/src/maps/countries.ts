@@ -1,20 +1,36 @@
 import list from './countries.json';
 import { km } from './pack';
+import { stateAt } from './states';
 
 export type Town = { name: string; lon: number; lat: number; mb: number }; // mb: first download around it
-export type Listed = { code: string; name: string; mb: number; towns: Town[] }; // mb: the whole country
+export type Listed = { code: string; name: string; mb: number; towns: Town[] }; // mb: all of it. A country, or a state of one: "US-NY"
+export type Group = { group: string; name: string }; // a country whose map comes in states
 
 export const countries: Listed[] = list.map((c) => ({
   ...c, towns: c.towns.map(([name, lon, lat, mb]) => ({ name, lon, lat, mb }) as Town), // the capital first
 }));
 export const byCode = new Map(countries.map((c) => [c.code, c]));
 
+// Too big for one map: these come state by state
+const GROUPS: Record<string, string> = { US: 'United States' };
+const ALSO: Record<string, string[]> = { US: ['us', 'usa', 'america'] }; // what else people type for it
+export const groupOf = (code: string): Group | undefined => {
+  const g = code.slice(0, 2);
+  return code.length > 2 && GROUPS[g] ? { group: g, name: GROUPS[g] } : undefined;
+};
+export const statesOf = (group: string, from = countries) => from.filter((c) => groupOf(c.code)?.group === group);
+// "New York, United States": where the name alone could mean somewhere else, such as Georgia
+export const full = (c: { code: string; name: string }) => [c.name, groupOf(c.code)?.name].filter(Boolean).join(', ');
+
 export const nearest = (towns: Town[], to: { lon: number; lat: number }) =>
   towns.reduce((a, b) => (km(b, to) < km(a, to) ? b : a));
 
-// The country under a point on the globe, by its nearest town. Nothing far out at sea.
+// The country or state under a point on the globe: a state by its borders, a country by its nearest town. Nothing far out at sea.
 export function countryAt(at: { lon: number; lat: number }) {
-  const best = countries.map((c) => ({ c, d: km(nearest(c.towns, at), at) })).reduce((a, b) => (b.d < a.d ? b : a));
+  const state = byCode.get(stateAt(at) ?? '');
+  if (state) return state;
+  // outside every state: off the coast of one, or more likely in the country next door
+  const best = countries.map((c) => ({ c, d: km(nearest(c.towns, at), at) + (groupOf(c.code) ? 50 : 0) })).reduce((a, b) => (b.d < a.d ? b : a));
   return best.d < 700 ? best.c : null;
 }
 
@@ -27,7 +43,18 @@ export function firstTown(c: Listed, home?: Town) {
 const plain = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 export function search(q: string, from = countries) {
   const p = plain(q.trim());
-  return from.filter((c) => plain(c.name).includes(p) || c.towns.some((t) => plain(t.name).startsWith(p)));
+  const named = from.filter((c) => plain(c.name).includes(p));
+  return [...named, ...from.filter((c) => !named.includes(c) && c.towns.some((t) => plain(t.name).startsWith(p)))];
+}
+
+// The same for a list of countries: one row stands for all the states, until a state or a town in it is what they typed
+export function listed(q: string, from = countries): (Listed | Group)[] {
+  const p = plain(q.trim());
+  const groups = Object.entries(GROUPS).map(([group, name]) => ({ group, name }))
+    .filter((g) => (plain(g.name).includes(p) || ALSO[g.group]?.includes(p)) && statesOf(g.group, from).length);
+  const found = p ? search(q, from) : from.filter((c) => !groupOf(c.code));
+  const named = found.filter((c) => plain(c.name).includes(p));
+  return [...[...named, ...groups].sort((a, b) => a.name.localeCompare(b.name)), ...found.slice(named.length)];
 }
 
 // "en-SG" -> Singapore: a first guess, always changeable

@@ -28,7 +28,7 @@ function parts(s: Snapshot): Part[] {
 function part(s: Snapshot, { cc, lod }: Item) {
   const c = s.countries[cc];
   const place = c?.places.at(-1)?.name;
-  if (c?.all) return { key: cc, name: `${c.name}, whole country` };
+  if (c?.all) return { key: cc, name: `All of ${c.name}` };
   if (cc !== s.home) return { key: cc, name: `${c?.name}, around ${place}` };
   return { key: `${cc}-${lod}`, name: { island: `${c?.name} overview`, area: `${place} area`, street: `${place} streets` }[lod] };
 }

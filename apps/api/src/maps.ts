@@ -28,11 +28,11 @@ export type MapSource = {
   download(country: string, version: string, file: string, range?: Range): Promise<MapFile | null>;
 };
 
-export const COUNTRY = /^[A-Z]{2}$/;
+export const COUNTRY = /^([A-Z]{2}|US-[A-Z]{2})$/; // the United States comes state by state: US-NY
 export const VERSION = /^\d{4}\.\d{2}\.\d{2}-\d+$/;
 // archive: <cc>_<level>_<block size>_<block i>_<block j>.zip (see zia-maps package.py)
-export const FILE = /^(manifest\.json|manifest\.sig|[a-z]{2}_(island|area|street)_\d{1,3}_-?\d{1,6}_-?\d{1,6}\.zip)$/;
-export const PACK = /^[a-z]{2}_\d{1,3}\.pack$/;
+export const FILE = /^(manifest\.json|manifest\.sig|[a-z]{2}(-[a-z]{2})?_(island|area|street)_\d{1,3}_-?\d{1,6}_-?\d{1,6}\.zip)$/;
+export const PACK = /^[a-z]{2}(-[a-z]{2})?_\d{1,3}\.pack$/;
 const MAX_ARCHIVE = 256 * 1024 * 1024;
 export const RECHECK_MS = 6 * 3600 * 1000;
 export const key = (country: string, version: string, file = '') => `packs/${country}/${version}/${file}`;

@@ -114,6 +114,13 @@ describe('map packs', () => {
     expect(rows.map((r) => [r.file, Number(r.bytes)])).toEqual([['sg_street_8_0_0.zip', 7]]);
   });
 
+  it('serves a state of the United States, and no other made-up codes', async () => {
+    f.releases['US-NY@2026.12.24-320'] = release('us-ny', { 'us-ny_street_8_0_0.zip': 'NEWYORK' });
+    expect((await call('/maps/US-NY')).body).toEqual({ country: 'US-NY', version: '2026.12.24-320' });
+    expect((await call('/maps/US-NY/2026.12.24-320/us-ny_street_8_0_0.zip')).body).toBe('NEWYORK');
+    for (const bad of ['us-ny', 'US-NYC', 'SG-01', 'US-', 'US-N1']) expect((await call(`/maps/${bad}`)).status).toBe(404);
+  });
+
   it('asks GitHub at most every 6 hours', async () => {
     f.releases['SG@2026.12.03-7'] = {};
     await call('/maps/SG');

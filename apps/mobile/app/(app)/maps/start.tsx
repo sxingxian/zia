@@ -2,17 +2,18 @@ import { useMemo, useState } from 'react';
 import { View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import * as Location from 'expo-location';
-import { countries, firstTown, guess, nearest, search, type Listed, type Town } from '../../../src/maps/countries';
+import { countries, countryAt, firstTown, full, groupOf, guess, listed, nearest, search, statesOf, type Group, type Listed, type Town } from '../../../src/maps/countries';
 import { maps, useMaps } from '../../../src/maps/maps';
 import { km, mb } from '../../../src/maps/pack';
-import { Body, Button, ErrorText, Field, Label, Row, Screen, TextButton, Title, Toggle } from '../../../src/ui';
+import { Body, Button, Chevron, ErrorText, Field, Label, Row, Screen, TextButton, Title, Toggle } from '../../../src/ui';
 
 const SHOWN = 4; // suggestions before searching
 const size = (n: number) => mb(n * 1e6);
 
-// Choose the home country and area, or (?add=1) add more countries.
+// Choose the home country and area, or (?add=1) add more maps. ?group=US goes straight to its states.
 export default function StartMaps() {
-  const adding = useLocalSearchParams<{ add?: string }>().add === '1';
+  const params = useLocalSearchParams<{ add?: string; group?: string }>();
+  const adding = params.add === '1';
   const { countries: held, home: savedHome, prefs } = useMaps();
   const homePlace = savedHome ? held[savedHome]?.places[0] : undefined;
   const [home, setHome] = useState<Listed | undefined>(() => countries.find((c) => c.code === savedHome) ?? (adding ? undefined : guess()));
@@ -20,22 +21,28 @@ export default function StartMaps() {
   const [extra, setExtra] = useState<Listed[]>([]);
   const [q, setQ] = useState('');
   const [choosing, setChoosing] = useState<'country' | 'area' | null>(null);
+  const [group, setGroup] = useState<Group | null>(() => (adding && groupOf(`${params.group}-`)) || null); // choosing one of its states
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const more = useMemo(() => {
+  const more = useMemo((): (Listed | Group)[] => {
     const free = countries.filter((c) => c.code !== home?.code && !held[c.code]);
-    if (q.trim()) return search(q, free).slice(0, 20);
-    if (!town) return free.slice(0, SHOWN);
+    if (group) return search(q, statesOf(group.group, free));
+    if (q.trim()) return listed(q, free).slice(0, 20);
+    if (!town) return listed('', free).slice(0, SHOWN);
     return free.map((c) => ({ c, d: km(nearest(c.towns, town), town) })).sort((a, b) => a.d - b.d).slice(0, SHOWN).map((x) => x.c);
-  }, [q, home, town, held]);
-  const picked = [...extra.filter((c) => !more.includes(c)), ...more]; // ticked ones stay in view
+  }, [q, home, town, held, group]);
+  const mine = group ? statesOf(group.group, extra) : extra;
+  const shown = [...mine, ...more.filter((c) => !mine.includes(c as Listed))]; // ticked ones stay in view, on top
+  const homes = choosing === 'country' ? (group ? search(q, statesOf(group.group)) : listed(q)) : [];
+  const areas = choosing === 'area' && home ? home.towns.filter((t) => search(q, [{ ...home, name: t.name, towns: [] }]).length) : [];
   const total = (adding ? 0 : town?.mb ?? 0) + extra.reduce((n, c) => n + firstTown(c, town).mb, 0);
   const count = extra.length + (!adding && home ? 1 : 0);
 
   function chooseHome(c: Listed, t = c.towns[0]!) {
-    setHome(c); setTown(t); setExtra((x) => x.filter((e) => e !== c)); setQ(''); setChoosing(null); setError(null);
+    setHome(c); setTown(t); setExtra((x) => x.filter((e) => e !== c)); setQ(''); setChoosing(null); setGroup(null); setError(null);
   }
+  function open(g: Group | null) { setGroup(g); setQ(''); setError(null); }
 
   // The position stays on this phone: it only picks the nearest town's streets.
   async function here() {
@@ -44,7 +51,8 @@ export default function StartMaps() {
       if (!(await Location.requestForegroundPermissionsAsync()).granted) return setError('Zia can’t see your location. Choose your area from the list instead.');
       const { coords } = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
       const at = { lon: coords.longitude, lat: coords.latitude };
-      const all = choosing === 'area' && home ? [home] : countries;
+      const there = countryAt(at);
+      const all = choosing === 'area' && home ? [home] : there ? [there] : countries;
       const best = all.map((c) => ({ c, t: nearest(c.towns, at) })).reduce((a, b) => (km(b.t, at) < km(a.t, at) ? b : a));
       if (km(best.t, at) > 200) return setError(choosing === 'area' && home ? `You don’t seem to be in ${home.name}.` : 'There is no map where you are yet.');
       chooseHome(best.c, { ...best.t, ...at, name: best.t.name });
@@ -68,22 +76,56 @@ export default function StartMaps() {
     }
   }
 
+  const box = (label: string, inStates: boolean) => (
+    <Field label={label} placeholder={inStates ? 'State or city' : 'Country, state or city'} value={q} onChangeText={setQ} autoCorrect={false} />
+  );
+  const nothing = <Body mute>{q.trim() ? `Nothing found for “${q.trim()}”.` : 'You have every map.'}</Body>;
+
   if (choosing) {
     const area = choosing === 'area' && home;
-    const list = area ? home.towns.filter((t) => search(q, [{ ...home, name: t.name, towns: [] }]).length) : search(q);
+    const back = () => { if (group) open(null); else { setChoosing(null); setQ(''); setError(null); } };
     return (
-      <Screen footer={<Button ghost grow={1} title="Back" onPress={() => { setChoosing(null); setQ(''); setError(null); }} />}>
-        <Label>Your home map</Label>
-        <Title>{area ? `Where in ${home.name}?` : 'Which country is home?'}</Title>
+      <Screen key={group?.group ?? choosing} footer={<Button ghost grow={1} title="Back" onPress={back} />}>
+        <Label>{group ? group.name : 'Your home map'}</Label>
+        <Title>{area ? `Where in ${home.name}?` : group ? 'Which state is home?' : 'Which country is home?'}</Title>
         <Button ghost title="Use my location" onPress={here} busy={busy} />
         <ErrorText>{error}</ErrorText>
-        <Field label={area ? 'Search areas' : 'Search countries'} placeholder={area ? 'Town or area' : 'Country or city'} value={q} onChangeText={setQ} autoCorrect={false} />
+        {area ? <Field label="Search areas" placeholder="Town or area" value={q} onChangeText={setQ} autoCorrect={false} /> : box(group ? 'Search states' : 'Search', !!group)}
         <View style={{ gap: 8 }}>
-          {area
-            ? (list as Town[]).map((t) => <Row key={t.name} title={t.name} note={`First download ${size(t.mb)}`} onPress={() => chooseHome(home, t)} />)
-            : (list as Listed[]).map((c) => <Row key={c.code} title={c.name} note={`${c.towns[0]!.name} first, ${size(c.towns[0]!.mb)}`} onPress={() => chooseHome(c)} />)}
-          {!list.length && <Body mute>Nothing found for “{q.trim()}”.</Body>}
+          {area ? areas.map((t) => <Row key={t.name} title={t.name} note={`First download ${size(t.mb)}`} onPress={() => chooseHome(home, t)} />)
+            : homes.map((c) => ('group' in c ? <States key={c.group} of={c} onPress={() => open(c)} />
+              : <Row key={c.code} title={group ? c.name : full(c)} note={`${c.towns[0]!.name} first, ${size(c.towns[0]!.mb)}`} onPress={() => chooseHome(c)} />))}
+          {!(area ? areas : homes).length && nothing}
         </View>
+      </Screen>
+    );
+  }
+
+  const list = (
+    <View style={{ gap: 8 }}>
+      {box(group ? 'Search states' : adding ? 'Search' : 'Add more maps (optional)', !!group)}
+      {shown.map((c) => {
+        if ('group' in c) return <States key={c.group} of={c} onPress={() => open(c)} />;
+        const t = firstTown(c, town);
+        return <Row key={c.code} title={group ? c.name : full(c)} note={`${t.name} first, ${size(t.mb)}`} checked={extra.includes(c)}
+          onPress={() => setExtra((x) => (x.includes(c) ? x.filter((e) => e !== c) : [...x, c]))} />;
+      })}
+      {!shown.length && nothing}
+    </View>
+  );
+  const get = (title: string) => <Button grow={2} title={count ? `${title}, ${size(total)}` : title} busy={busy} disabled={adding ? !extra.length : !home || !town} onPress={go} />;
+
+  if (group) {
+    return (
+      <Screen key={group.group} footer={<>
+        <Button ghost grow={1} title="Back" onPress={() => (params.group ? router.replace('/maps') : open(null))} />
+        {get(adding && count ? `Add ${count}` : 'Download')}
+      </>}>
+        <Label>{adding ? 'Add a map' : 'Your home map'}</Label>
+        <Title>{group.name}</Title>
+        <Body mute>Tick the states you want. Each is its own map, so you only download what you need.</Body>
+        <ErrorText>{error}</ErrorText>
+        {list}
       </Screen>
     );
   }
@@ -91,10 +133,10 @@ export default function StartMaps() {
   return (
     <Screen footer={<>
       <Button ghost grow={1} title={adding ? 'Cancel' : 'Not now'} onPress={async () => { if (!adding && !savedHome) await maps.skip(); router.replace(adding || savedHome ? '/maps' : '/home'); }} />
-      <Button grow={2} title={count ? `Download, ${size(total)}` : 'Download'} busy={busy} disabled={adding ? !extra.length : !home || !town} onPress={go} />
+      {get('Download')}
     </>}>
       <Label>{adding || savedHome ? 'Maps on this phone' : 'Set up'}</Label>
-      <Title>{adding ? 'Add a country' : 'Your home map'}</Title>
+      <Title>{adding ? 'Add a map' : 'Your home map'}</Title>
       <Body mute>{adding ? 'Zia downloads the main city first, or the part nearest your home.' : 'Zia downloads the map around your home first, and adds more as you look around.'}</Body>
       <ErrorText>{error}</ErrorText>
 
@@ -102,22 +144,19 @@ export default function StartMaps() {
         <View style={{ gap: 8 }}>
           <Label>Home</Label>
           {home && town ? <>
-            <Row title={home.name} note={town.mb ? `First download ${size(town.mb)}, always kept` : 'Always kept'} end={<TextButton title="Change" label="Change home country" onPress={() => setChoosing('country')} />} />
+            <Row title={full(home)} note={town.mb ? `First download ${size(town.mb)}, always kept` : 'Always kept'} end={<TextButton title="Change" label="Change home country" onPress={() => setChoosing('country')} />} />
             <Row title={town.name} note="These streets download first" end={<TextButton title="Change" label="Change home area" onPress={() => setChoosing('area')} />} />
           </> : <Row title="Choose your home country" note="Its map is always kept on this phone" onPress={() => setChoosing('country')} />}
         </View>
       )}
 
-      <View style={{ gap: 8 }}>
-        <Field label={adding ? 'Search countries' : 'Add more countries (optional)'} placeholder="Country or city" value={q} onChangeText={setQ} autoCorrect={false} />
-        {picked.map((c) => {
-          const t = firstTown(c, town);
-          return <Row key={c.code} title={c.name} note={`${t.name} first, ${size(t.mb)}`} checked={extra.includes(c)}
-            onPress={() => setExtra((x) => (x.includes(c) ? x.filter((e) => e !== c) : [...x, c]))} />;
-        })}
-        {!picked.length && <Body mute>{q.trim() ? `Nothing found for “${q.trim()}”.` : 'You have every country.'}</Body>}
-      </View>
+      {list}
       <Toggle label="Download on Wi-Fi only" value={prefs.wifiOnly} onChange={(wifiOnly) => void maps.setPrefs({ wifiOnly })} />
     </Screen>
   );
+}
+
+// One row for a country that comes in states
+function States({ of, onPress }: { of: Group; onPress: () => void }) {
+  return <Row title={of.name} note="Choose a state" end={<Chevron />} onPress={onPress} />;
 }
