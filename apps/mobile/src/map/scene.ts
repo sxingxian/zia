@@ -12,6 +12,7 @@ import { makePeople, type Marker, type People, type Placed } from './people.ts';
 import { makeLine, type Point } from './line.ts';
 import { makeSigns, type Sign, type Signs } from './signs.ts';
 import { litPart, moonAt, sunAt, toward, type Spot } from './sky.ts';
+import { detailed, farTree, nearTree, skyLow, skyTop, sunGlow, toLight } from './surfaces.ts';
 import { openBlock, openTile, readUnpacked, type Block, type Tile } from './tile.ts';
 
 export type Seen = View & { missing: string[]; seen: Set<string> }; // archive files not here yet, and those in view
@@ -27,12 +28,14 @@ export type Deps = {
   onSpeed?(fps: number): void;
 };
 export type Pin = Spot & { home: boolean };
-type Shown = { lod: Lod; i: number; j: number; x: number; y: number; group: THREE.Group; bytes: number; used: number };
+type Shown = { lod: Lod; i: number; j: number; x: number; y: number; group: THREE.Group; trees: [number, number, number][]; bytes: number; used: number };
 
 const KEEP = 160e6; // bytes of tiles kept ready, in and out of view
 const BLOCKS = 4; // opened files kept, up to 8 MB each
 const JOBS = 2;
 const REBASE = 4_000;
+const DETAILED = new Set(['SG']); // maps drawn with the detailed look
+const LEAFY = { within: 220, most: 800 }; // around the middle, trees with a full crown
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 const key = (lod: Lod, i: number, j: number) => `${lod},${i},${j}`;
 // looking along the streets close up, down on the map from high above
@@ -59,11 +62,16 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
   sun.shadow.normalBias = 0.6;
   sun.shadow.autoUpdate = false; // the city stands still: redraw shadows only after a real move
   const camera = new THREE.PerspectiveCamera(45, 1, 1, 1000);
-  const material = makeMaterials();
+  const looks = { simple: makeMaterials(), detailed: makeMaterials(detailed) };
+  let rich = false;
+  const material: (name: string, cover?: Cover) => THREE.Material = (name, cover) => (rich ? looks.detailed : looks.simple)(name, cover);
   // packs leave out tiles that are only open sea, so the sea lies under everything
   const sea = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), material('water'));
   scene.add(air, sun, sun.target, sea);
   const crown = new THREE.IcosahedronGeometry(2.6, 0).translate(0, 4.4, 0);
+  const leafy = { far: farTree(), near: new THREE.InstancedMesh(nearTree(), looks.detailed('tree'), LEAFY.most) };
+  Object.assign(leafy.near, { frustumCulled: false, receiveShadow: true, visible: false, count: 0 });
+  scene.add(leafy.near);
 
   const goal = { x: 0, y: 0, distance: 900, turn: 0.6 };
   const now = { ...goal };
@@ -110,6 +118,9 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
     covers?.area.dispose(); covers?.island.dispose();
     tiles = new Map(); loading = new Set(); blocks = new Map(); ready = [];
     levels = new Levels(m);
+    rich = DETAILED.has(m.country);
+    sea.material = material('water');
+    leafy.near.visible = rich;
     box = levels.bounds();
     covers = { area: new Cover(`area${m.country}${m.version}`, levels.tile('street')), island: new Cover(`island${m.country}${m.version}`, levels.tile('area')) };
     have = new Set(blocksHere);
@@ -151,7 +162,7 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
         const p = openTile(b.entry(tile.file));
         const u = await deps.unpack(p.bin, p.specs, x, -y);
         const { scale, meshes } = readUnpacked(u);
-        put = () => all.set(k, { lod: w.lod, i: w.i, j: w.j, x, y, bytes: u.length, used: last, group: build(w.lod, scale, meshes, p.materials, tile, x, y) });
+        put = () => all.set(k, { lod: w.lod, i: w.i, j: w.j, x, y, bytes: u.length, used: last, trees: (w.lod === 'street' && tile.trees) || [], group: build(w.lod, scale, meshes, p.materials, tile, x, y) });
       }
     } catch (e) {
       console.warn(`map tile ${w.archive.file} ${k}:`, e);
@@ -177,10 +188,10 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
       group.add(mesh);
     });
     if (lod === 'street' && tile.trees?.length) {
-      const mesh = new THREE.InstancedMesh(crown, material('tree'), tile.trees.length);
+      const mesh = new THREE.InstancedMesh(rich ? leafy.far : crown, material('tree'), tile.trees.length);
       const m = new THREE.Matrix4();
       const s = new THREE.Vector3();
-      tile.trees.forEach(([tx, ty, size], i) => mesh.setMatrixAt(i, m.makeRotationY(i).scale(s.setScalar(size)).setPosition(tx - x, 0, y - ty)));
+      tile.trees.forEach(([tx, ty, size], i) => mesh.setMatrixAt(i, m.makeRotationY(tx).scale(s.setScalar(size)).setPosition(tx - x, 0, y - ty)));
       mesh.computeBoundingSphere();
       mesh.castShadow = true;
       group.add(mesh);
@@ -237,6 +248,7 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
         else for (const o of t.group.children) (o as THREE.Mesh).material = material(o.name, c ? covers[lod] : undefined); // these levels have no trees
       }
     }
+    if (rich) crowns();
     if (shown.street.length !== streets) { streets = shown.street.length; shadowAt.x = Infinity; }
     dirty = true;
     pump();
@@ -245,6 +257,23 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
     const seen = new Set<string>();
     for (const { archive: a } of wanted) (have.has(a.sha256) ? seen : missing).add(a.file);
     deps.onView({ ...planned, missing: [...missing], seen });
+  }
+
+  // The full crowns around the trees nearest to the middle
+  function crowns() {
+    const near: [number, number, number, number][] = [];
+    for (const t of tiles.values()) if (t?.group.visible) {
+      for (const [x, y, size] of t.trees) {
+        const away = Math.hypot(x - goal.x, y - goal.y);
+        if (away < LEAFY.within) near.push([away, x, y, size]);
+      }
+    }
+    near.sort((a, b) => a[0] - b[0]).splice(LEAFY.most);
+    const m = new THREE.Matrix4();
+    const s = new THREE.Vector3();
+    near.forEach(([, x, y, size], i) => leafy.near.setMatrixAt(i, m.makeRotationY(x).scale(s.setScalar(size)).setPosition(x - origin.x, 0, origin.y - y)));
+    leafy.near.count = near.length;
+    leafy.near.instanceMatrix.needsUpdate = true;
   }
 
   function pump() {
@@ -264,6 +293,7 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
     covers?.area.move(origin.x, origin.y);
     covers?.island.move(origin.x, origin.y);
     for (const t of tiles.values()) t?.group.position.set(t.x - origin.x, 0, origin.y - t.y);
+    if (rich) crowns();
     shadowAt.x = Infinity;
   }
 
@@ -318,10 +348,16 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
     fog.color.copy(sky);
     air.color.copy(colour(0xe4f0ff, 0xffd9c0, 0x5a6788, day, dusk));
     air.groundColor.copy(colour(0x8a8273, 0x6b5a5c, 0x1a2030, day, dusk));
-    air.intensity = 0.5 + 0.4 * day;
+    const bright = rich ? 1.3 : 1; // its colours are deeper
+    air.intensity = (0.5 + 0.4 * day) * bright;
     sun.color.copy(colour(0xfff0d8, 0xffa565, 0xa9b8e0, day, dusk));
-    sun.intensity = byMoon ? 0.15 + 0.35 * moon : 0.3 + 2.1 * day;
+    sun.intensity = (byMoon ? 0.15 + 0.35 * moon : 0.3 + 2.1 * day) * bright;
     night.value = 1 - day;
+    toLight.value.copy(toSun);
+    skyLow.value.set(sky.r, sky.g, sky.b);
+    const top = colour(0x4f86c0, 0x7d7f9f, 0x070c18, day, dusk);
+    skyTop.value.set(top.r, top.g, top.b);
+    sunGlow.value.set(sun.color.r, sun.color.g, sun.color.b).multiplyScalar(byMoon ? 0.1 : day);
     deps.onDark(day < 0.5);
     litAt = { x: now.x, y: now.y };
     shadowAt.x = Infinity;
@@ -507,8 +543,8 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
       people?.dispose();
       signs?.dispose();
       route.dispose();
-      crown.dispose(); sea.geometry.dispose();
-      material.dispose();
+      crown.dispose(); leafy.far.dispose(); leafy.near.geometry.dispose(); leafy.near.dispose(); sea.geometry.dispose();
+      looks.simple.dispose(); looks.detailed.dispose();
       renderer.dispose();
     },
   };

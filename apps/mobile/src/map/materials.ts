@@ -3,7 +3,7 @@ import { abs, attribute, cross, dot, float, floor, fract, fwidth, mix, modelScal
 
 // Window pattern per wall style, as in zia-maps tests/render_check.py:
 // along-wall period, glass from, to, floor height, glass from, to, glass colour.
-const WINDOWS: Record<string, [number, number, number, number, number, number, number[]]> = {
+export const WINDOWS: Record<string, [number, number, number, number, number, number, number[]]> = {
   tower: [1.6, 0.05, 0.95, 3.8, 0.08, 0.96, [0.1, 0.16, 0.2]],
   office: [2.6, 0.15, 0.85, 3.6, 0.25, 0.85, [0.12, 0.16, 0.2]],
   residential: [3.0, 0.25, 0.75, 3.0, 0.3, 0.8, [0.14, 0.16, 0.18]],
@@ -19,7 +19,7 @@ const FLAT: Record<string, [number, number, number]> = {
 };
 
 // 1 inside [from, to] of each period, with edges softened by the pixel size so far walls do not shimmer.
-function band(at: THREE.Node<'float'>, period: number, from: number, to: number) {
+export function band(at: THREE.Node<'float'>, period: number, from: number, to: number) {
   const x = at.div(period);
   const w = fwidth(x).max(0.001);
   const d = abs(fract(x).sub((from + to) / 2)).sub((to - from) / 2);
@@ -27,10 +27,10 @@ function band(at: THREE.Node<'float'>, period: number, from: number, to: number)
   return mix(sharp, float(to - from), smoothstep(0.35, 0.9, w)); // too far to resolve: use the average
 }
 
-const color = () => attribute<'vec4'>('color', 'vec4').rgb; // roofs and walls carry their own
+export const color = () => attribute<'vec4'>('color', 'vec4').rgb; // roofs and walls carry their own
 // every node material reads emissiveNode, but the types only list it on the standard one
-const glow = (m: THREE.MeshLambertNodeMaterial, emissiveNode: THREE.Node) => Object.assign(m, { emissiveNode });
-const WARM = vec3(1, 0.7, 0.38);
+export const glow = (m: THREE.MeshLambertNodeMaterial, emissiveNode: THREE.Node) => Object.assign(m, { emissiveNode });
+export const WARM = vec3(1, 0.7, 0.38);
 
 // 0 by day, 1 at night
 export const night = uniform(0);
@@ -77,7 +77,7 @@ function wall(style: string) {
   return m;
 }
 
-function flat(name: string) {
+export function flat(name: string) {
   const m = new THREE.MeshLambertNodeMaterial();
   const c = FLAT[name];
   m.colorNode = c ? vec3(...c) : color();
@@ -85,14 +85,16 @@ function flat(name: string) {
   return m;
 }
 
+const simple = (name: string) => (name.startsWith('wall_') ? wall(name.slice(5)) : flat(name));
+
 // Materials by name; `cover` gives the version that leaves out what a finer level shows.
-export function makeMaterials() {
+export function makeMaterials(draw: (name: string) => THREE.MeshLambertNodeMaterial = simple) {
   const made = new Map<string, THREE.Material>();
   const material = (name: string, cover?: Cover) => {
     const key = cover ? `${name}/${cover.id}` : name;
     let m = made.get(key) as THREE.MeshLambertNodeMaterial | undefined;
     if (!m) {
-      m = name.startsWith('wall_') ? wall(name.slice(5)) : flat(name);
+      m = draw(name);
       if (cover) m.maskNode = cover.mask;
       made.set(key, m);
     }
