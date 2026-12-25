@@ -13,7 +13,7 @@ const stops: BusStop[] = ([['A', 103.8492, 1.2903], ['B', 103.8478, 1.2883], ['C
 const way = ['99994', '99990', '99992', '99993', '99991']; // E A C D B
 const routes: BusRoute[] = ['14', '65', '175'].flatMap((no) => [{ no, dir: 1, stops: way }, { no, dir: 2, stops: [...way].reverse() }]);
 // and one more line for the test with Zia closed (scripts/trial-emulator.sh): its bus is always where this phone is
-const seven: BusStop[] = Array.from({ length: 14 }, (_, i) => ({ code: `888${10 + i}`, name: `Test stop ${i + 1}`, road: 'Test Road', lon: 103.83 + i * 0.004, lat: 1.297 }));
+const seven: BusStop[] = Array.from({ length: 14 }, (_, i) => ({ code: `888${10 + i}`, name: `Test stop ${i + 1}`, road: 'Test Road', lon: 103.83 + i * 0.004, lat: 1.33 })); // far from the others, which are looked for by name
 let pocket: LonLat | null = null;
 export const trialHere = (h: LonLat) => { pocket = { lon: h.lon, lat: h.lat }; };
 const stopOf = (code: string) => stops.find((s) => s.code === code)!;

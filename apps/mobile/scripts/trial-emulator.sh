@@ -114,7 +114,7 @@ away=$(sent); echo "and swiped away: $((away - behind))"
 adb shell cmd statusbar expand-notifications; sleep 5; shot
 
 # A pretend bus 7, still swiped away: five minutes at its first stop, then along the line with a halt at each stop
-go() { adb emu geo fix "103.$1" 1.297 > /dev/null; sleep 5; }
+go() { adb emu geo fix "103.$1" 1.33 > /dev/null; sleep 5; }
 notices() { adb shell dumpsys notification --noredact > emulator/notices.txt; grep -q "$1" emulator/notices.txt; }
 rode() { adb logcat -d -s ReactNativeJS | grep -c 'sent while closed {"ride":{' || true; }
 adb shell cmd statusbar collapse
