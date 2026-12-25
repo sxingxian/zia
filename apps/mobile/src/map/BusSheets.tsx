@@ -17,12 +17,12 @@ const CREDIT: Record<string, [from: string, licence: string, url: string]> = {
   MY: ['data.gov.my, under', 'CC BY 4.0', 'https://creativecommons.org/licenses/by/4.0/'],
 };
 
-// Where no bus service publishes its times
+// Where Zia has no bus times
 export function NoBuses({ onClose }: { onClose: () => void }) {
   const { c, fonts } = useTheme();
   return (
     <Panel onClose={onClose}>
-      <Head title="No bus times here yet" note="Nobody publishes them for this area" />
+      <Head title="No bus times here yet" note="Zia has none for this area" />
       <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 15, lineHeight: 22 }}>Your family still sees each other move on the map, on a bus too.</Text>
     </Panel>
   );
