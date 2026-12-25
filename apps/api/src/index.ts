@@ -27,7 +27,7 @@ function deps(env: Bindings): Deps {
   const db = neonDb(env.DATABASE_URL);
   const dev = env.ENVIRONMENT === 'development';
   const key = keyring(db, env.KEYS_SECRET, dev ? { lta: env.LTA_ACCOUNT_KEY } : {});
-  const mail: Mailer = dev ? async (to, code) => console.log(`[dev] sign-in code for ${to}: ${code}`) : resendMailer(key('resend'), env.EMAIL_FROM);
+  const mail: Mailer = dev ? async (to, code, why) => console.log(`[dev] ${why} code for ${to}: ${code}`) : resendMailer(key('resend'), env.EMAIL_FROM);
   const maps = env.MAPS
     ? { store: r2Store(env.MAPS), source: githubSource(env.MAPS_REPO, key('github')), limitBytes: Number(env.MAPS_CACHE_LIMIT_BYTES) }
     : undefined;

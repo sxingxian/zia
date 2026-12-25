@@ -53,9 +53,10 @@ export function Field({ label, style, ref, ...p }: TextInputProps & { label: str
   );
 }
 
-export function Button({ title, onPress, busy, ghost, disabled, grow }: { title: string; onPress: () => void; busy?: boolean; ghost?: boolean; disabled?: boolean; grow?: number }) {
+export function Button({ title, onPress, busy, ghost, danger, disabled, grow }: { title: string; onPress: () => void; busy?: boolean; ghost?: boolean; danger?: boolean; disabled?: boolean; grow?: number }) {
   const { c, fonts, radius } = useTheme();
   const off = disabled || busy;
+  const [fill, ink] = danger ? [c.danger, '#FFFFFF'] : [c.accent, c.accentInk];
   return (
     <Pressable
       accessibilityRole="button"
@@ -63,16 +64,16 @@ export function Button({ title, onPress, busy, ghost, disabled, grow }: { title:
       disabled={off}
       onPress={onPress}
       style={({ pressed }) => ({
-        backgroundColor: ghost ? 'transparent' : c.accent,
-        borderColor: ghost ? c.line : c.accent, borderWidth: 1,
+        backgroundColor: ghost ? 'transparent' : fill,
+        borderColor: ghost ? c.line : fill, borderWidth: 1,
         borderRadius: radius.pill, minHeight: 52, paddingHorizontal: 22,
         alignItems: 'center', justifyContent: 'center',
         opacity: off ? 0.55 : 1, flexGrow: grow, flexBasis: grow ? 0 : undefined,
         transform: [{ scale: pressed ? 0.97 : 1 }],
       })}
     >
-      {busy ? <ActivityIndicator color={ghost ? c.ink : c.accentInk} /> : (
-        <Text style={{ color: ghost ? c.ink : c.accentInk, fontFamily: fonts.bold, fontSize: 16 }}>{title}</Text>
+      {busy ? <ActivityIndicator color={ghost ? c.ink : ink} /> : (
+        <Text style={{ color: ghost ? c.ink : ink, fontFamily: fonts.bold, fontSize: 16 }}>{title}</Text>
       )}
     </Pressable>
   );
@@ -90,12 +91,12 @@ export function ErrorText({ children }: { children?: string | null }) {
 }
 
 // A quiet text button for the end of a row
-export function TextButton({ title, onPress, plain, label }: { title: string; onPress: () => void; plain?: boolean; label?: string }) {
+export function TextButton({ title, onPress, plain, danger, label }: { title: string; onPress: () => void; plain?: boolean; danger?: boolean; label?: string }) {
   const { c, fonts } = useTheme();
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} hitSlop={8}
       style={({ pressed }) => ({ minHeight: 44, justifyContent: 'center', opacity: pressed ? 0.6 : 1 })}>
-      <Text style={{ color: plain ? c.ink : c.accentText, fontFamily: fonts.bold, fontSize: 15 }}>{title}</Text>
+      <Text style={{ color: danger ? c.dangerText : plain ? c.ink : c.accentText, fontFamily: fonts.bold, fontSize: 15 }}>{title}</Text>
     </Pressable>
   );
 }

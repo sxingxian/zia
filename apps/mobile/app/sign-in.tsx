@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { Platform, type TextInputInstance } from 'react-native';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { email as emailSchema, emailCode } from '@zia/shared';
 import { api, HttpError } from '../src/api';
 import { useSession } from '../src/session';
@@ -8,6 +8,7 @@ import { Body, Button, ErrorText, Field, HomeMark, Screen, Title } from '../src/
 
 export default function SignIn() {
   const { signedIn } = useSession();
+  const { to } = useLocalSearchParams<{ to?: string }>(); // delete: came from the website to delete the account
   const [step, setStep] = useState<'email' | 'code'>('email');
   const [email, setEmail] = useState('');
   const [code, setCode] = useState('');
@@ -34,7 +35,7 @@ export default function SignIn() {
     try {
       const r = await api<{ token?: string }>('/auth/verify', { body: { email, code, device: Platform.OS } });
       await signedIn(r.token);
-      router.replace('/home');
+      router.replace(to === 'delete' ? '/account/delete' : '/home');
     } catch (e) {
       setError(e instanceof HttpError ? e.message : 'Something went wrong.');
       setBusy(false);

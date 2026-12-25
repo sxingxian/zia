@@ -30,7 +30,7 @@ beforeEach(async () => {
   roomDown = 0;
   passes = [];
   const db = testDb(pg);
-  app = createApp(() => ({ db: { run: (...a) => { asked++; return db.run(...a); } }, pepper: 'p'.repeat(32), mail: async (to, code) => void (sent[to] = code),
+  app = createApp(() => ({ db: { run: (...a) => { asked++; return db.run(...a); } }, pepper: 'p'.repeat(32), mail: async (to, code, why) => void (sent[why === 'delete' ? `delete ${to}` : to] = code),
     rooms: {
       sync: async (_, rules) => { if (roomDown-- > 0) throw new Error('down'); room.push(rules); },
       connect: async (space, user) => Response.json({ space, user }),
@@ -297,5 +297,40 @@ describe('own photos', () => {
     expect(await put('A'.repeat(54_004))).toBe(400);
     expect(await put('A'.repeat(60_000))).toBe(413);
     expect((await call('/me', { token: t, method: 'PATCH', body: { avatar: `photo:${'a'.repeat(32)}` } })).status).toBe(400);
+  });
+});
+
+describe('deleting an account', () => {
+  it('needs its own code, tells the room, and ends every sign-in', async () => {
+    const [mum, tablet, dad] = [await signIn('mum@x.co'), await signIn('mum@x.co'), await signIn('dad@x.co')];
+    const { id } = (await call('/spaces', { token: mum, body: { name: 'Tans' } })).json;
+    const { code: invite } = (await call(`/spaces/${id}/invites`, { token: mum, body: { role: 'adult' } })).json;
+    await call('/invites/accept', { token: dad, body: { code: invite } });
+    const dadId = (await call('/me', { token: dad })).json.id;
+    await call('/auth/start', { body: { email: 'mum@x.co' } });
+    const go = (code: string, families: unknown = { [id]: dadId }) => call('/me/delete', { token: mum, body: { code, families } });
+    expect((await go(sent['mum@x.co']!)).json.error.code).toBe('expired'); // the code for signing in
+    expect((await call('/me/delete/code', { token: mum, body: {} })).status).toBe(200);
+    const code = sent['delete mum@x.co']!;
+    expect(code).toMatch(/^\d{6}$/);
+    expect((await go(code === '000000' ? '111111' : '000000')).json.error.code).toBe('wrong_code');
+    expect((await go(code, {})).json.error.code).toBe('heir_needed');
+    expect((await go(code, { [id]: 'dad' })).status).toBe(400);
+    roomDown = 2; // the third try gets through
+    expect((await go(code)).status).toBe(200);
+    expect(room.at(-1)!.people.map((p) => p.id)).toEqual([dadId]);
+    for (const token of [mum, tablet]) expect((await call('/me', { token })).status).toBe(401);
+    expect((await call('/spaces', { token: dad })).json[0]).toMatchObject({ role: 'owner', members: 1 });
+  });
+
+  it('succeeds when the room is down, and needs a session and the CSRF header', async () => {
+    const t = await signIn('a@b.co');
+    const { id } = (await call('/spaces', { token: t, body: { name: 'Alone' } })).json;
+    expect((await call('/me/delete/code', { body: {} })).status).toBe(401);
+    expect((await call('/me/delete/code', { token: t, body: {}, csrf: false })).status).toBe(403);
+    await call('/me/delete/code', { token: t, body: {} });
+    roomDown = 99;
+    expect((await call('/me/delete', { token: t, body: { code: sent['delete a@b.co'], families: { [id]: null } } })).status).toBe(200);
+    expect((await call('/me', { token: t })).status).toBe(401);
   });
 });

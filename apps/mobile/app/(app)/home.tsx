@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Linking, Platform, Text, View } from 'react-native';
+import { Platform, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { acceptInvite, spaceName, type Space } from '@zia/shared';
 import { api, HttpError } from '../../src/api';
 import { family } from '../../src/family/store';
-import { PRIVACY } from '../../src/links';
 import { useSession } from '../../src/session';
 import { useTheme } from '../../src/theme';
 import { useMaps } from '../../src/maps/maps';
@@ -15,7 +14,7 @@ const ROLE: Record<Space['role'], string> = { owner: 'Owner', guardian: 'Guardia
 const msg = (e: unknown) => (e instanceof HttpError ? e.message : 'Something went wrong.');
 
 export default function Home() {
-  const { me, signOut } = useSession();
+  const { me } = useSession();
   const { c, fonts } = useTheme();
   const [spaces, setSpaces] = useState<Space[] | null>(null);
   const [name, setName] = useState('');
@@ -95,8 +94,7 @@ export default function Home() {
       {map.home && <Button title="Open the map" onPress={() => router.push('/map')} />}
       {map.ready && <Row title="3D map" note={mapNote} end={<TextButton title={map.home ? 'Manage' : 'Set up'} label={map.home ? 'Manage maps' : 'Set up the map'} onPress={() => router.push(map.home ? '/maps' : '/maps/start')} />} />}
 
-      <Button ghost title="Sign out" onPress={async () => { await signOut(); router.replace('/sign-in'); }} />
-      <TextButton plain title="Privacy policy" onPress={() => void Linking.openURL(PRIVACY)} />
+      <Row title="Your account" note={me?.email} end={<TextButton title="Open" label="Open your account" onPress={() => router.push('/account')} />} />
     </Screen>
   );
 }
