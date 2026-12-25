@@ -9,6 +9,7 @@ import * as TaskManager from 'expo-task-manager';
 import type { Pass } from '@zia/shared';
 import { api, sendHere } from '../api';
 import { BACKGROUND } from '../background';
+import { TRIAL } from '../trial';
 import { Closed, EVERY, type Notice, type Saved, type Sharing } from './closed';
 import type { Family } from './family';
 
@@ -24,8 +25,11 @@ export const closed = new Closed({
   send: sendHere,
   allowed: async () => (await Location.getForegroundPermissionsAsync()).granted && (await Location.getBackgroundPermissionsAsync()).granted,
   begin: (n: Notice) => Location.startLocationUpdatesAsync(TASK, {
-    accuracy: Location.Accuracy.Balanced, // cell towers and Wi-Fi: about a street, and easy on the battery
-    timeInterval: EVERY, deferredUpdatesInterval: EVERY,
+    // Cell towers and Wi-Fi: about a street, and easy on the battery. An emulator has neither, so the trial uses satellites
+    accuracy: TRIAL ? Location.Accuracy.High : Location.Accuracy.Balanced,
+    timeInterval: EVERY,
+    distanceInterval: 0, // or a phone that lies still would say nothing (Expo asks for 100 m otherwise)
+    deferredUpdatesInterval: EVERY - 10_000, // a little less, or a position that comes a moment early waits for the next one
     pausesUpdatesAutomatically: false, showsBackgroundLocationIndicator: true, // iPhone
     foregroundService: { notificationTitle: n.title, notificationBody: n.body }, // Android
   }),

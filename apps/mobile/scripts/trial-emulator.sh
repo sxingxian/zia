@@ -43,6 +43,7 @@ adb shell settings put global hide_error_dialogs 1
 adb shell am force-stop com.google.android.apps.nexuslauncher
 sleep 60 # just after starting, Android's own system screens hang and restart, and taps get lost
 adb install -r apk/*.apk
+adb logcat -G 16M # the walk is counted from the log
 adb logcat -c
 adb shell monkey -p "$app" -c android.intent.category.LAUNCHER 1 > /dev/null
 tap 'Choose your home country|Change home country'
@@ -102,7 +103,7 @@ walk 5
 away=$(sent); echo "and swiped away: $((away - behind))"
 adb shell cmd statusbar expand-notifications; sleep 5; shot
 adb logcat -d > emulator/log.txt
-[ "$behind" -ge 2 ] && [ "$away" -gt "$behind" ]
+if [ "$behind" -lt 2 ] || [ "$away" -le "$behind" ]; then echo 'places are not sent while Zia is closed'; exit 1; fi
 # the app's own lines only: Android's "munmap: Invalid argument" is no failure of the map
 ! grep -E "FATAL EXCEPTION|Fatal signal|ReactNativeJS.*(map:|map tile)" emulator/log.txt
 
