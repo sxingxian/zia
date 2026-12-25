@@ -51,6 +51,9 @@ on_canvas(mark, 1024, 0.6).save(MOBILE / 'adaptive-foreground.png')
 Image.open(R / 'glass-light.png').convert('RGB').save(MOBILE / 'adaptive-background.png')
 a = on_canvas(mark, 1024, 0.6).getchannel('A').point(lambda v: 255 if v > 60 else 0)
 Image.merge('RGBA', (Image.new('L', a.size, 0),) * 3 + (a,)).save(MOBILE / 'adaptive-monochrome.png')
+# the Android notice while Zia shares in the background: white stones on nothing, as Android wants it
+n = on_canvas(mark, 1024, 1.0).getchannel('A').point(lambda v: 255 if v > 60 else 0).resize((96, 96), Image.LANCZOS)
+Image.merge('RGBA', (Image.new('L', n.size, 255),) * 3 + (n,)).save(MOBILE / 'notice.png')
 # splash and in-app logo: the stones alone, no background
 on_canvas(mark, 512, 0.9).save(MOBILE / 'splash-icon.png')
 logo.resize((256, 256), Image.LANCZOS).save(MOBILE / 'mark.png')

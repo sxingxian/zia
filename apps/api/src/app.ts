@@ -5,7 +5,7 @@ import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import { z } from 'zod';
 import * as s from '@zia/shared';
 import { hex, type Db } from './db';
-import { hmac, newEmailCode, newInviteCode, newSessionToken, sha256 } from './crypto';
+import { hmac, newEmailCode, newInviteCode, newSessionToken as newToken, sha256 } from './crypto';
 import type { Mailer } from './email';
 import { limiter, type BusSource } from './bus';
 import type { AskFeed } from './feeds';
@@ -18,6 +18,10 @@ export type Maps = { store: MapStore; source: MapSource; limitBytes: number };
 export type Rooms = {
   sync(space: string, rules: s.Rules): Promise<void>;
   connect(space: string, user: string, req: Request): Promise<Response>;
+  // sharing passes, by their hash. `session` is the sign-in a pass came from, and ends with
+  grant(space: string, user: string, session: string, pass: string, until: number): Promise<boolean>;
+  report(space: string, pass: string, fix: s.Fix): Promise<s.Told | null>;
+  end(space: string, session: string): Promise<void>;
 };
 export type Deps = { db: Db; mail: Mailer; pepper: string; maps?: Maps; rooms?: Rooms; bus?: Partial<Record<string, BusSource>>; feed?: AskFeed; plans?: Plans };
 type Env = { Variables: { deps: Deps; userId: string; tokenHash: string } };
@@ -128,7 +132,7 @@ export function createApp(getDeps: (env: unknown) => Deps) {
   app.post('/auth/verify', async (c) => {
     const { db, pepper } = c.get('deps');
     const { email, code, device } = await body(c, s.verifySignIn);
-    const token = newSessionToken();
+    const token = newToken();
     const [r] = await db.run<{ status: string; user_id: string | null }>(
       null,
       `select status, user_id from app.auth_verify_code($1, decode($2, 'hex'), decode($3, 'hex'), $4)`,
@@ -205,6 +209,20 @@ export function createApp(getDeps: (env: unknown) => Deps) {
     return c.body(f.bytes, 200, { 'content-type': 'application/x-protobuf', 'x-content-type-options': 'nosniff' });
   });
 
+  // ---------- a place from a phone where Zia is closed ----------
+  // It comes with a sharing pass instead of the session: the pass can only say where its owner is, to one family.
+  // The database is never asked, or every phone in every pocket would keep it awake. The family's room knows the
+  // pass and the rules (room.ts). `mac` lets us turn away made-up passes here, before they wake a room.
+  const macOf = async (c: Context<Env>, space: string, secret: string) => hex(await hmac(c.get('deps').pepper, `pass:${space}:${secret}`));
+  const noPass = () => new ApiError(401, 'pass_ended', 'Open Zia to go on sharing.');
+  app.post('/here', async (c) => {
+    const [, space, secret, mac] = /^Bearer ([0-9a-f-]{36})\.([\w-]{43})\.([0-9a-f]{64})$/.exec(c.req.header('authorization') ?? '') ?? [];
+    if (!space || !secret || mac !== (await macOf(c, space, secret))) throw noPass();
+    const told = await rooms(c).report(space, hex(await sha256(secret)), await body(c, s.fix));
+    if (!told) throw noPass();
+    return c.json(told);
+  });
+
   // ---------- everything below needs a session ----------
   app.use('*', async (c, next) => {
     await session(c);
@@ -214,7 +232,12 @@ export function createApp(getDeps: (env: unknown) => Deps) {
   const run = <T>(c: Context<Env>, text: string, params: unknown[] = []) => c.get('deps').db.run<T>(c.get('userId'), text, params);
 
   app.post('/auth/sign-out', async (c) => {
-    await c.get('deps').db.run(null, `select app.auth_sign_out(decode($1, 'hex'))`, [c.get('tokenHash')]);
+    const { db, rooms: r } = c.get('deps');
+    const mine = r ? await run<{ id: string }>(c, 'select space_id as id from app.space_members where user_id = app.uid()') : [];
+    await db.run(null, `select app.auth_sign_out(decode($1, 'hex'))`, [c.get('tokenHash')]);
+    // The sharing passes of this phone end with it. The phone forgets them too, so a room that is down keeps nobody signed in.
+    const end = (id: string) => r!.end(id, c.get('tokenHash'));
+    await Promise.all(mine.map(({ id }) => end(id).catch(() => end(id)).catch((e) => console.error('room:', (e as Error).message))));
     deleteCookie(c, SESSION_COOKIE, { path: '/', secure: true });
     return c.json({ ok: true });
   });
@@ -345,6 +368,17 @@ export function createApp(getDeps: (env: unknown) => Deps) {
     await run(c, 'select app.start_sharing($1)', [id]);
     await syncRoom(c, id);
     return c.json({ ok: true });
+  });
+
+  // A sharing pass for this phone. Only someone who shares with this family gets one.
+  app.post('/spaces/:id/pass', async (c) => {
+    const id = spaceId(c);
+    await syncRoom(c, id);
+    const secret = newToken();
+    const until = Date.now() + s.PASS_MS;
+    // only its hash is kept; the pass itself is shown once
+    if (!(await rooms(c).grant(id, c.get('userId'), c.get('tokenHash'), hex(await sha256(secret)), until))) throw new ApiError(403, 'not_sharing', 'Turn on sharing first.');
+    return c.json({ pass: `${id}.${secret}.${await macOf(c, id, secret)}`, until } satisfies s.Pass, 201);
   });
 
   app.post('/spaces/:id/members/:user/pause', async (c) => {

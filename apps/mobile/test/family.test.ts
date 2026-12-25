@@ -180,7 +180,9 @@ describe('words', () => {
     expect(status(p({ pausedUntil: t - 1 }, {}), home, t)).toBe('At home');
     expect(status(p({}, null), home, t)).toBe('No place yet');
     expect(status(p({}, { lat: 1.4, moving: true }), home, t)).toBe('Moving');
-    expect(status(p({}, { at: t - 40 * 60_000 }), home, t)).toBe('40 min ago');
+    expect(status(p({}, { at: t - 40 * 60_000 }), home, t)).toBe('At home'); // a phone that lies still reports every half hour
+    expect(status(p({}, { at: t - 50 * 60_000 }), home, t)).toBe('50 min ago');
+    expect(status(p({}, { lat: 1.4, moving: true, at: t - 20 * 60_000 }), home, t)).toBe('20 min ago');
     expect(status(p({}, {}), home, t, 'Malaysia')).toBe('Malaysia');
   });
   it('writes times, distances, names and directions', () => {

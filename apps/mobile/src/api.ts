@@ -2,7 +2,7 @@ import { Platform } from 'react-native';
 import Constants from 'expo-constants';
 import * as SecureStore from 'expo-secure-store';
 import { fetch as streamingFetch } from 'expo/fetch';
-import type { ApiError } from '@zia/shared';
+import type { ApiError, Fix, Told } from '@zia/shared';
 import { TRIAL, trialApi, trialSocket, trialUrl } from './trial';
 
 // Web runs on the same origin as the API and signs in with an http-only cookie.
@@ -35,9 +35,10 @@ const refused = (status: number, json: unknown) => {
   return new HttpError(status, e?.code ?? 'server', e?.message ?? 'Something went wrong.');
 };
 
-export async function api<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
+// `as`: other headers than the session's
+export async function api<T>(path: string, init: { method?: string; body?: unknown; as?: Record<string, string> } = {}): Promise<T> {
   if (TRIAL) return trialApi<T>(path, init.body);
-  const headers: Record<string, string> = { 'x-zia-csrf': '1', ...(await auth()) };
+  const headers: Record<string, string> = { 'x-zia-csrf': '1', ...(init.as ?? (await auth())) };
   if (init.body !== undefined) headers['content-type'] = 'application/json';
   let res: Response;
   try {
@@ -54,6 +55,10 @@ export async function api<T>(path: string, init: { method?: string; body?: unkno
   if (!res.ok) throw refused(res.status, json);
   return json as T;
 }
+
+// Where this phone is, with a sharing pass instead of the session. Null: the pass has ended.
+export const sendHere = (pass: string, fix: Fix) =>
+  api<Told>('/here', { body: fix, as: { authorization: `Bearer ${pass}` } }).catch((e) => { if (e instanceof HttpError && e.status === 401) return null; throw e; });
 
 // A file, with progress. Gives up as soon as more than `max` bytes arrive.
 export async function download(path: string, signal: AbortSignal, max: number, onBytes?: (n: number) => void) {

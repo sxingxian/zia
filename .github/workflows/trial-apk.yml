@@ -20,6 +20,7 @@ jobs:
     timeout-minutes: 60
     env:
       EXPO_PUBLIC_MAP_TRIAL: '1'
+      EXPO_PUBLIC_BACKGROUND: '1' # sharing while Zia is closed; store builds do not have it yet
       EXPO_NO_TELEMETRY: '1'
     steps:
       - uses: actions/checkout@v5
@@ -47,7 +48,7 @@ jobs:
     needs: build
     if: ${{ !cancelled() && (needs.build.result == 'success' || github.event.label.name == 'trial-open') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     permissions:
       contents: write # to put the app on the release page
       actions: read

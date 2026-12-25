@@ -1,6 +1,6 @@
 // Trial builds (EXPO_PUBLIC_MAP_TRIAL=1) work before our own server exists: nobody signs in, the family is made up, and the
 // maps come straight from the public releases of zia-maps. Every other build never runs this and only talks to our server.
-import type { BusLine, BusRoute, BusStop, BusTimes, Live, LonLat, Me, Member, Place, Ride, Riding, RoomMessage, Space } from '@zia/shared';
+import { PASS_MS, type BusLine, type BusRoute, type BusStop, type BusTimes, type Live, type LonLat, type Me, type Member, type Pass, type Place, type Ride, type Riding, type RoomMessage, type Space, type Told } from '@zia/shared';
 import { newer } from './maps/pack';
 
 export const TRIAL = process.env.EXPO_PUBLIC_MAP_TRIAL === '1';
@@ -88,6 +88,11 @@ const told = new Set<() => void>();
 export function trialApi<T>(path: string, body?: unknown): T {
   if (path === '/bus/MY/plan') return planned as T;
   if (path.startsWith('/bus/')) return buses(path) as T;
+  if (path === '/spaces/trial/pass') return { pass: 'trial', until: Date.now() + PASS_MS } satisfies Pass as T;
+  if (path === '/here') { // the emulator test looks for this line (scripts/trial-emulator.sh)
+    console.log('trial: sent while closed', JSON.stringify(body));
+    return { pausedUntil: seen(family[0]!).pausedUntil } satisfies Told as T;
+  }
   const [, , , , id, what] = path.split('/');
   const m = family.find((p) => p.id === id);
   if (m && what === 'pause') { const { hours } = body as { hours: number }; m.pausedUntil = hours ? Date.now() + hours * HOUR : null; }

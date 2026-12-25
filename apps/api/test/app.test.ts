@@ -11,6 +11,8 @@ let sent: Record<string, string>;
 let app: ReturnType<typeof createApp>;
 let room: Rules[]; // what the live room was told
 let roomDown: number; // how many calls to it fail
+let passes: { space: string; user: string; session: string; pass: string; until: number }[];
+let asked: number; // queries to the database
 
 const testDb = (pg: PGlite): Db => ({
   run: (userId, text, params = []) =>
@@ -26,10 +28,19 @@ beforeEach(async () => {
   sent = {};
   room = [];
   roomDown = 0;
-  app = createApp(() => ({ db: testDb(pg), pepper: 'p'.repeat(32), mail: async (to, code) => void (sent[to] = code),
+  passes = [];
+  const db = testDb(pg);
+  app = createApp(() => ({ db: { run: (...a) => { asked++; return db.run(...a); } }, pepper: 'p'.repeat(32), mail: async (to, code) => void (sent[to] = code),
     rooms: {
       sync: async (_, rules) => { if (roomDown-- > 0) throw new Error('down'); room.push(rules); },
       connect: async (space, user) => Response.json({ space, user }),
+      grant: async (space, user, session, pass, until) => {
+        const ok = !!room.at(-1)?.people.some((p) => p.id === user && p.sharing);
+        if (ok) passes.push({ space, user, session, pass, until });
+        return ok;
+      },
+      report: async (space, pass) => (passes.some((p) => p.space === space && p.pass === pass) ? { pausedUntil: null } : null),
+      end: async (_, session) => { if (roomDown-- > 0) throw new Error('down'); passes = passes.filter((p) => p.session !== session); },
     },
   }));
 });
@@ -204,6 +215,41 @@ describe('live location', () => {
     expect((await call(`/spaces/${id}/members/${ids.owner}/pause`, { token: mum, body: { hours: 1 } })).status).toBe(200);
     roomDown = 2;
     expect((await call(`/spaces/${id}/members/${ids.owner}/pause`, { token: mum, body: { hours: 1 } })).status).toBe(500);
+  });
+
+  it('gives a pass that can only tell one family where its owner is, without the database', async () => {
+    const { mum, kid, other, id, ids } = await family();
+    const spot = { lon: 103.85, lat: 1.29, acc: 12, moving: true, battery: 62 };
+    const ask = (token: string) => call(`/spaces/${id}/pass`, { token, body: {} });
+    expect((await ask(kid)).json.error.code).toBe('not_sharing');
+    expect((await ask(other)).status).toBe(403);
+    await call(`/spaces/${id}/sharing`, { token: kid, body: {} });
+    const got = await ask(kid);
+    expect(got.status).toBe(201);
+    expect(got.json.until - Date.now()).toBeGreaterThan(13.9 * 86400e3);
+    expect(passes[0]).toMatchObject({ space: id, user: ids.child });
+    expect(got.json.pass).not.toContain(passes[0]!.pass); // the room only knows its hash
+
+    asked = 0;
+    const pass = got.json.pass as string;
+    expect((await call('/here', { token: pass, body: spot })).json).toEqual({ pausedUntil: null });
+    const [space, secret, mac] = pass.split('.') as [string, string, string];
+    for (const bad of ['', kid, `${space}.${secret}`, `${space}.${secret}.${'0'.repeat(64)}`, `${ids.child}.${secret}.${mac}`, `${space}.${'A'.repeat(43)}.${mac}`]) {
+      expect((await call('/here', { token: bad, body: spot })).json.error.code).toBe('pass_ended');
+    }
+    expect((await call('/here', { token: pass, body: { ...spot, lat: 99 } })).status).toBe(400);
+    expect((await call('/here', { token: pass, body: spot, csrf: false })).status).toBe(403);
+    expect(asked).toBe(0);
+    // it opens nothing else
+    for (const path of ['/me', '/spaces', `/spaces/${id}/members`]) expect((await call(path, { token: pass })).status).toBe(401);
+    expect((await live(id, { authorization: `Bearer ${pass}` })).status).toBe(401);
+
+    // signing out on this phone ends it, on another one does not, and one hiccup of the room is tried again
+    await call('/auth/sign-out', { token: mum, body: {} });
+    expect((await call('/here', { token: pass, body: spot })).status).toBe(200);
+    roomDown = 1;
+    await call('/auth/sign-out', { token: kid, body: {} });
+    expect((await call('/here', { token: pass, body: spot })).status).toBe(401);
   });
 
   it('shows who looked, and keeps the home for guardians to set', async () => {
