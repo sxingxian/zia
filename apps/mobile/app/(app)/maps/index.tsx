@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { Linking, Pressable, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { byCode, countryAt, groupOf } from '../../../src/maps/countries';
 import { useFamily } from '../../../src/family/store';
@@ -105,6 +105,12 @@ export default function MapsOnThisPhone() {
       <Toggle label="Keep maps up to date" note="New versions come out monthly" value={s.prefs.autoUpdate} onChange={(autoUpdate) => void maps.setPrefs({ autoUpdate })} />
       <Body mute>A map you don’t open for {UNUSED_DAYS} days is removed. Your home map stays.</Body>
       <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 12, lineHeight: 18 }}>Map data © OpenStreetMap contributors. Town names from GeoNames.</Text>
+      {!!s.countries.SG?.version && ( // the notice this licence asks for; a map's version starts with the day its data was fetched
+        <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 12, lineHeight: 18 }}>
+          Singapore’s map contains information from LTA Lane Marking, LTA Kerb Line and HDB Property Information accessed on {s.countries.SG.version.split('-')[0]} from data.gov.sg, which is made available under the terms of the{' '}
+          <Text accessibilityRole="link" onPress={() => void Linking.openURL('https://data.gov.sg/open-data-licence').catch(() => undefined)} style={{ color: c.accentText, fontFamily: fonts.semibold }}>Singapore Open Data Licence version 1.0</Text>.
+        </Text>
+      )}
     </Screen>
   );
 }
