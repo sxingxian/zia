@@ -4,7 +4,7 @@ import { router } from 'expo-router';
 import { byCode, countryAt, groupOf } from '../../../src/maps/countries';
 import { useFamily } from '../../../src/family/store';
 import { nameOf } from '../../../src/family/say';
-import { LIMITS, UNUSED_DAYS, WHOLE_MAX, type Country } from '../../../src/maps/engine';
+import { LIMITS, UNUSED_DAYS, WHOLE_MAX, updates, type Country } from '../../../src/maps/engine';
 import { maps, useMaps } from '../../../src/maps/maps';
 import { amount, mb } from '../../../src/maps/pack';
 import { useTheme } from '../../../src/theme';
@@ -28,6 +28,8 @@ export default function MapsOnThisPhone() {
     const cc = p.id !== f.me && p.place && countryAt(p.place)?.code;
     if (cc) (there[cc] ??= new Set()).add(nameOf(p));
   }
+  const news = updates(s);
+  const ready = (cc: string) => !!news?.codes.includes(cc) || !!s.countries[cc]?.whole;
   const shades = [c.accent, c.glow, c.mute];
   const list = Object.entries(s.countries).sort(([a], [b]) => Number(b === s.home) - Number(a === s.home));
 
@@ -36,7 +38,7 @@ export default function MapsOnThisPhone() {
     if (cc === s.home) {
       const whole = (byCode.get(cc)?.mb ?? Infinity) * 1e6;
       const offer = !k.all && whole <= WHOLE_MAX;
-      return <Row key={cc} inside={inside} title={k.name} note={bytes[cc] ? `Home, ${have}. Always kept.` : 'Home. Not downloaded yet.'} end={
+      return <Row key={cc} inside={inside} title={k.name} note={bytes[cc] ? `Home, ${have}. ${ready(cc) ? 'New map out.' : 'Always kept.'}` : 'Home. Not downloaded yet.'} end={
         offer ? <TextButton title={`Get all, ${mb(whole)}`} label={`Download all of ${k.name}`} onPress={() => { void maps.addAll(cc); router.push('/maps/progress'); }} />
           : <TextButton title="Change" label="Change home" onPress={() => router.push('/maps/start')} />} />;
     }
@@ -47,7 +49,7 @@ export default function MapsOnThisPhone() {
     }
     const goes = k.used + UNUSED_DAYS * DAY;
     const soon = goes - Date.now() < SOON * DAY;
-    return <Row key={cc} inside={inside} title={k.name} note={soon ? `${have}. Not opened since ${day(k.used)}, so it goes on ${day(goes)}.` : have} end={
+    return <Row key={cc} inside={inside} title={k.name} note={soon ? `${have}. Not opened since ${day(k.used)}, so it goes on ${day(goes)}.` : ready(cc) ? `${have}. New map out.` : have} end={
       soon ? <TextButton title="Keep" label={`Keep ${k.name}`} onPress={() => void maps.keep(cc)} />
         : <TextButton plain title="Remove" label={`Remove ${k.name}`} onPress={() => void maps.remove(cc)} />} />;
   }
@@ -80,7 +82,16 @@ export default function MapsOnThisPhone() {
         <Body mute>The least used parts go first when it is full. Home stays.</Body>
       </Card>
 
-      {s.status !== 'idle' && <Row title={s.status === 'running' ? 'Downloading' : 'Download waiting'} note={s.total ? amount(s.got, s.total) : undefined}
+      {news && !(news.began && s.status === 'full') ? (
+        <View style={{ borderRadius: 16, borderWidth: 1, borderColor: c.accent, backgroundColor: c.card, paddingHorizontal: 16 }}>
+          <Row inside title={!news.began || s.status === 'wifi' ? `${news.codes.length === 1 ? '1 update' : `${news.codes.length} updates`}, ${news.began ? '' : 'about '}${mb(news.bytes)}` : `${s.status === 'running' ? 'Updating' : 'Update waiting'}, ${amount(s.got, s.total)}`}
+            note={s.status === 'running' && news.began ? 'You can keep using the map' : s.prefs.autoUpdate && s.prefs.wifiOnly && !s.paused ? 'Comes by itself on Wi-Fi' : 'The maps you have still work'}
+            end={news.began && s.status === 'running' ? <TextButton plain title="Pause" label="Pause the update" onPress={() => void maps.pause()} />
+              : news.began && s.paused ? <TextButton title="Resume" label="Resume the update" onPress={() => void maps.resume()} />
+              : <TextButton title="Update now" onPress={() => void maps.updateNow()} />} />
+          {news.began && s.status === 'running' && <View style={{ height: 8, borderRadius: 4, overflow: 'hidden', backgroundColor: c.line, marginBottom: 14 }}><View style={{ width: `${s.total ? (s.got / s.total) * 100 : 0}%`, height: 8, borderRadius: 4, backgroundColor: c.accent }} /></View>}
+        </View>
+      ) : s.status !== 'idle' && <Row title={s.status === 'running' ? 'Downloading' : 'Download waiting'} note={s.total ? amount(s.got, s.total) : undefined}
         end={<TextButton title="See" label="See the download" onPress={() => router.push('/maps/progress')} />} />}
       <View style={{ gap: 8 }}>
         {list.map((x) => {
@@ -101,8 +112,8 @@ export default function MapsOnThisPhone() {
       {s.home ? <Button ghost title="Add a map" onPress={() => router.push('/maps/start?add=1')} />
         : <Button title="Choose your home map" onPress={() => router.push('/maps/start')} />}
 
-      <Toggle label="Download on Wi-Fi only" value={s.prefs.wifiOnly} onChange={(wifiOnly) => void maps.setPrefs({ wifiOnly })} />
-      <Toggle label="Keep maps up to date" note="New versions come out monthly" value={s.prefs.autoUpdate} onChange={(autoUpdate) => void maps.setPrefs({ autoUpdate })} />
+      <Toggle label="Download on Wi-Fi only" note="Mobile data is used only when you say so" value={s.prefs.wifiOnly} onChange={(wifiOnly) => void maps.setPrefs({ wifiOnly })} />
+      <Toggle label="Keep maps up to date" note="New versions come by themselves" value={s.prefs.autoUpdate} onChange={(autoUpdate) => void maps.setPrefs({ autoUpdate })} />
       <Body mute>A map you don’t open for {UNUSED_DAYS} days is removed. Your home map stays.</Body>
       <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 12, lineHeight: 18 }}>Map data © OpenStreetMap contributors. Town names from GeoNames.</Text>
       {!!s.countries.SG?.version && ( // the notice this licence asks for; a map's version starts with the day its data was fetched
