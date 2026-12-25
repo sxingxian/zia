@@ -5,6 +5,7 @@ import { liveFeeds, type LiveFeeds } from './feeds';
 import { neonDb } from './db';
 import { resendMailer, type Mailer } from './email';
 import { keyring } from './keys';
+import { busSwitches } from './switches';
 import { githubSource, r2Store } from './maps';
 import { durableRooms, type FamilyRoom } from './room';
 
@@ -36,7 +37,7 @@ function deps(env: Bindings): Deps {
   const maps = env.MAPS
     ? { store: r2Store(env.MAPS), source, limitBytes: Number(env.MAPS_CACHE_LIMIT_BYTES) }
     : undefined;
-  cached = { env, deps: { db, mail, pepper: env.AUTH_PEPPER, maps, rooms: durableRooms(env.ROOMS), bus: { SG: ltaSource(key('lta'), edgeKeep), HK: hkSource(edgeKeep), GB: tflSource(key('tfl'), edgeKeep) }, feed: liveFeeds(env.FEEDS), plans } };
+  cached = { env, deps: { db, mail, pepper: env.AUTH_PEPPER, maps, rooms: durableRooms(env.ROOMS), bus: { SG: ltaSource(key('lta'), edgeKeep), HK: hkSource(edgeKeep), GB: tflSource(key('tfl'), edgeKeep) }, feed: liveFeeds(env.FEEDS), plans, switches: busSwitches(db, edgeKeep) } };
   return cached.deps;
 }
 

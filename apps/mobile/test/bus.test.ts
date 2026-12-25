@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { BusLine, BusStop } from '@zia/shared';
+import type { BusLine, BusOff, BusStop } from '@zia/shared';
 import { Bus } from '../src/bus/bus';
 import { find, fresh, minutes, nearest, note, sorted, when } from '../src/bus/say';
 import { clock } from '../src/family/say';
@@ -44,12 +44,13 @@ describe('what the bus screens say', () => {
 
 function setup() {
   const pages = [[stop('00001', 0, 0)], [stop('00002', 0, 0)], []];
-  const w = { asked: [] as string[], disk: {} as Record<string, string>, now: NOW, down: false, timers: [] as { f: () => void; off: boolean }[] };
+  const w = { asked: [] as string[], disk: {} as Record<string, string>, now: NOW, down: false, off: null as BusOff | null, timers: [] as { f: () => void; off: boolean }[] };
   const make = () => new Bus({
     bytes: async () => new Uint8Array(),
     api: async <T>(path: string) => {
+      if (w.down) { w.asked.push(path); throw new Error('down'); }
+      if (path.endsWith('/off')) return { off: w.off } as T;
       w.asked.push(path);
-      if (w.down) throw new Error('down');
       const [, , , what, which = ''] = path.split('/');
       return (what === 'stops' ? pages[Number(which)] : Object.fromEntries(which.split(',').map((k) => [k, [line('14', 3)]]))) as T;
     },
@@ -66,11 +67,28 @@ describe('buses on this phone', () => {
     const pages = [[{ no: '14', dir: 1, stops: ['1', '2'] }], [{ no: '14', dir: 1, stops: ['3'] }, { no: '14', dir: 2, stops: ['3'] }], []];
     const disk: Record<string, string> = {};
     let asked = 0;
-    const make = () => new Bus({ bytes: async () => new Uint8Array(), api: async (p) => (p.includes('/stops/') ? [] : (asked++, structuredClone(pages[Number(p.split('/').at(-1))]))) as never, load: async (n) => disk[n] ?? null, save: async (n, t) => { disk[n] = t; }, now: () => NOW, later: () => () => undefined });
+    const make = () => new Bus({ bytes: async () => new Uint8Array(), api: async (p) => (p.includes('/stops/') || p.endsWith('/off') ? [] : (asked++, structuredClone(pages[Number(p.split('/').at(-1))]))) as never, load: async (n) => disk[n] ?? null, save: async (n, t) => { disk[n] = t; }, now: () => NOW, later: () => () => undefined });
     const a = make(); await a.open('SG'); await Promise.all([a.route(), a.route()]);
     expect(a.get().routes).toEqual([{ no: '14', dir: 1, stops: ['1', '2', '3'] }, { no: '14', dir: 2, stops: ['3'] }]);
     const b = make(); await b.open('SG'); await b.route();
     expect([b.get().routes?.length, asked]).toEqual([2, 3]);
+  });
+  it('shows nothing of a country that an admin turned off, until it is on again', async () => {
+    const { w, make, rest, tick } = setup();
+    const b = make();
+    await b.open('SG'); await rest();
+    b.save('00001'); b.watch(['00001']); await rest();
+    w.off = { place: 'Singapore', why: 'service' };
+    w.now += 6 * min;
+    await tick();
+    expect(b.get()).toMatchObject({ off: w.off, stops: [], routes: null, saved: ['00001'] });
+    await b.open('SG'); await b.route(); // moving the map brings nothing back
+    expect(b.get()).toMatchObject({ stops: [], routes: null });
+    w.off = null;
+    w.now += 6 * min;
+    b.around({ lon: 0, lat: 0 }); await rest();
+    expect(b.get().off).toBeNull();
+    expect(b.get().stops).toHaveLength(2);
   });
   it('fetches all stops once a week, and works without a connection after that', async () => {
     const { w, make } = setup();

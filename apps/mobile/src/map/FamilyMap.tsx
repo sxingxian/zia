@@ -466,7 +466,7 @@ export default function FamilyMap() {
           : stop ? <StopSheet stop={stop} room={size.current.height * 0.3} line={line} onLine={(l) => setLineNo(l.no)} onBoard={own.ride || !f.me ? undefined : setBoarding} onClose={() => bus.pick(null)} />
           : asking ? <BoardSheet line={{ no: asking.way.no, to: asking.way.stops.at(-1)!.code }} stop={asking.way.stops[0]!} found={asking} spaces={f.spaces} people={f.people} me={f.me} room={size.current.height * 0.4}
               onClose={noticing.no} onBoard={() => show(f.me)} />
-          : buses && (!hasBuses || b.nobody) ? <NoBuses onClose={() => showBuses(false)} />
+          : buses && (!hasBuses || b.nobody || b.off) ? <NoBuses off={hasBuses && !b.nobody ? b.off : null} onClose={() => showBuses(false)} />
           : riding ? <NearSheet around={around} here={byMe} room={size.current.height * 0.3} onPick={(x) => bus.pick(x.code)} onClose={() => showBuses(false)} />
           : myself && f.allowed && shut.allowed === false && shut.on.includes(group!.id) ? <OnlyWhileOpen space={group!} me={myself} />
           : <>

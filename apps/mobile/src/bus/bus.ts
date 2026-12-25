@@ -1,7 +1,7 @@
 // Buses on this phone: the stops of a country, the times at the stops being looked at, and the saved stops.
 // Everything it touches (network, storage, clock) comes in through Deps, so it is tested in Node (test/bus.test.ts).
-import { BUS_PLANNED, BUS_STOPS_AT_ONCE, type LonLat, type BusLine, type BusRoute, type BusStop, type BusTimes } from '@zia/shared';
-import { Plans } from './plans.ts';
+import { BUS_PLANNED, BUS_STOPS_AT_ONCE, type BusOff, type LonLat, type BusLine, type BusRoute, type BusStop, type BusTimes } from '@zia/shared';
+import { LOOK, Plans } from './plans.ts';
 
 export type Deps = {
   api<T>(path: string): Promise<T>;
@@ -25,6 +25,7 @@ export type Snapshot = {
   planned: boolean; // stops and lines come from files on this phone
   asks: boolean; // a service tells the times, and there is no timetable
   nobody: boolean; // no timetable covers the place looked at
+  off: BusOff | null; // an admin turned bus times off there
 };
 
 const WEEK = 7 * 86_400_000;
@@ -32,7 +33,7 @@ const EVERY = 20_000;
 const why = (e: unknown) => (e as Error).message || 'Something went wrong.';
 
 export class Bus {
-  private s: Snapshot = { cc: null, stops: [], stopsFailed: null, routes: null, routesFailed: false, times: {}, failed: null, saved: [], picked: null, planned: false, asks: true, nobody: false };
+  private s: Snapshot = { cc: null, stops: [], stopsFailed: null, routes: null, routesFailed: false, times: {}, failed: null, saved: [], picked: null, planned: false, asks: true, nobody: false, off: null };
   private listeners = new Set<() => void>();
   private watched: string[] = [];
   private round = 0; // counts changes of what is watched; answers to an earlier question are kept but start nothing
@@ -51,10 +52,12 @@ export class Bus {
   // The stops of a country: from this phone, and once a week afresh
   open(cc: string) {
     if (this.s.cc === cc && (this.opening || this.s.stops.length)) return this.opening ?? Promise.resolve();
+    if (this.s.cc === cc && this.s.off && !this.plans) return this.check();
     if (this.s.cc !== cc) {
       const planned = BUS_PLANNED.includes(cc);
       this.plans = planned ? new Plans(cc, this.d) : undefined;
-      this.set({ cc, stops: [], routes: null, times: {}, saved: [], picked: null, planned, asks: !planned, nobody: false });
+      this.set({ cc, stops: [], routes: null, times: {}, saved: [], picked: null, planned, asks: !planned, nobody: false, off: null });
+      this.asked = -Infinity;
     }
     this.set({ stopsFailed: null });
     const mine = this.read(cc).finally(() => { if (this.opening === mine) this.opening = undefined; });
@@ -64,7 +67,8 @@ export class Bus {
     const [kept, saved] = await Promise.all([this.json<{ at: number; stops: BusStop[] }>(`stops-${cc}`), this.json<string[]>(`saved-${cc}`)]);
     if (this.s.cc !== cc) return;
     if (this.plans) { this.set({ saved: Array.isArray(saved) ? saved : [] }); return this.cover(true); }
-    this.set({ saved: Array.isArray(saved) ? saved : [], stops: kept?.stops ?? [] });
+    this.set({ saved: Array.isArray(saved) ? saved : [], stops: this.s.off ? [] : kept?.stops ?? [] });
+    void this.check();
     if (kept?.stops && this.d.now() - kept.at < WEEK) return;
     try {
       const stops: BusStop[] = [];
@@ -73,7 +77,7 @@ export class Bus {
         if (!more.length) break;
         stops.push(...more);
       }
-      if (this.s.cc !== cc || !stops.length) return;
+      if (this.s.cc !== cc || !stops.length || this.s.off) return;
       this.set({ stops });
       await this.d.save(`stops-${cc}`, JSON.stringify({ at: this.d.now(), stops })).catch(() => undefined); // full phone: ask again next time
     } catch (e) {
@@ -81,15 +85,27 @@ export class Bus {
     }
   }
   // Where someone looks: a country has many timetables, and a phone fetches those of the places it is shown
-  around(at: LonLat) { this.at = at; if (this.plans && !this.opening) void this.cover(); }
+  around(at: LonLat) { this.at = at; if (!this.opening) void (this.plans ? this.cover() : this.check()); }
+  // Is this country turned off? Where the stops come in files, their list says so
+  private asked = -Infinity;
+  private async check() {
+    const { cc } = this.s;
+    if (!cc || this.plans || this.d.now() - this.asked < LOOK) return;
+    this.asked = this.d.now();
+    const got = await this.d.api<{ off: BusOff | null }>(`/bus/${cc}/off`).catch(() => null); // no connection: as it was
+    if (!got || this.s.cc !== cc || !got.off === !this.s.off) return;
+    if (got.off) return this.set({ off: got.off, stops: [], routes: null, times: {} });
+    this.set({ off: null });
+    void this.open(cc);
+  }
   private async cover(again = false) {
     const [plans, at] = [this.plans, this.at];
     if (!plans || !at) return;
     try {
-      const { covered, news } = await plans.near(at, again);
+      const { covered, news, off } = await plans.near(at, again);
       if (this.plans !== plans) return;
       if (news) this.set({ stops: plans.stops, routes: plans.routes, asks: plans.asks });
-      if (this.at === at && (this.s.nobody === covered || this.s.stopsFailed)) this.set({ nobody: !covered, stopsFailed: null });
+      if (this.at === at && (this.s.nobody === covered || this.s.stopsFailed || off?.place !== this.s.off?.place || off?.why !== this.s.off?.why)) this.set({ nobody: !covered, stopsFailed: null, off });
       if (news) this.again();
     } catch (e) { if (this.plans === plans && this.at === at) this.set({ nobody: false, stopsFailed: why(e) }); }
   }
@@ -98,7 +114,7 @@ export class Bus {
   route() {
     const { cc, routes } = this.s;
     if (this.plans) return this.cover();
-    if (!cc || routes || this.routing) return this.routing ?? Promise.resolve();
+    if (!cc || routes || this.s.off || this.routing) return this.routing ?? Promise.resolve();
     this.set({ routesFailed: false });
     const mine = this.readRoutes(cc).finally(() => { if (this.routing === mine) this.routing = undefined; });
     return (this.routing = mine);
@@ -146,6 +162,7 @@ export class Bus {
   private async look(round: number) {
     const { cc } = this.s;
     if (!cc || !this.watched.length || !this.awake) return;
+    void (this.plans ? this.cover() : this.check());
     let failed: string | null = null;
     try {
       const got = await this.timesOf(cc, this.watched);

@@ -34,7 +34,7 @@ const noticer = new Noticer({
     const b = bus.get();
     // not while someone looks at a stop in another country
     if (Date.now() - fetched > 60_000 && (b.cc === cc || !b.picked)) { fetched = Date.now(); void fetchWay(cc, here).catch(() => undefined); }
-    return b.cc === cc && b.stops.length && b.routes ? { cc, stops: b.stops, routes: b.routes } : null;
+    return b.cc === cc && !b.off && b.stops.length && b.routes ? { cc, stops: b.stops, routes: b.routes } : null;
   },
   times: (cc, stops) => bus.timesOf(cc, stops),
   now: Date.now,

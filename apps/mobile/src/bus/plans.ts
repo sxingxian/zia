@@ -1,16 +1,16 @@
 // The timetables of a country on this phone. The country is cut into the areas of its bus companies; only those
 // around the places someone looks at are fetched, and they stay here for use without a connection.
-import type { BusLine, BusRoute, BusStop, BusTimes, LonLat } from '@zia/shared';
+import type { BusLine, BusOff, BusRoute, BusStop, BusTimes, LonLat } from '@zia/shared';
 import type { Deps } from './bus.ts';
 import { vehicles, type Vehicle } from './feed.ts';
 import { km } from '../maps/pack.ts';
 import { board, covers, fnv1a, type Timetable } from './timetable.ts';
 
-type Area = { name: string; file: string; box: Timetable['box']; live: boolean; times?: boolean; bytes: number }; // live: its buses send their positions; times: no timetable, a service tells the times
+type Area = { name: string; file: string; box: Timetable['box']; live: boolean; times?: boolean; bytes: number; off?: BusOff }; // off: an admin turned it off. // live: its buses send their positions; times: no timetable, a service tells the times
 type Index = { version: string; areas: Area[] };
 type Loaded = { area: Area; version: string; t: Timetable };
 
-const DAY = 86_400_000;
+export const LOOK = 5 * 60_000; // for a newer list, which also says what is turned off
 const AGAIN = 60_000; // after a failure
 const MOST = 32 * 1024 * 1024;
 const FEED = 4 * 1024 * 1024;
@@ -33,15 +33,26 @@ export class Plans {
   constructor(private cc: string, private d: Deps) {}
 
   // Fetches what covers this place. news: there are more stops than before
-  async near(at: LonLat, again = false): Promise<{ covered: boolean; news: boolean }> {
+  async near(at: LonLat, again = false): Promise<{ covered: boolean; news: boolean; off: BusOff | null }> {
     if (again) this.tried.clear();
     const { index } = await this.once('index', () => this.readIndex());
-    const here = index.areas.filter((a) => covers(a, at));
+    const all = index.areas.filter((a) => covers(a, at));
+    const here = all.filter((a) => !a.off);
+    const gone = this.drop(index.areas.filter((a) => a.off));
     const before = this.have.size;
     const failed: unknown[] = [];
     await Promise.all(here.map((a) => this.have.has(a.name) || this.once(a.name, () => this.read(a, index.version)).catch((e: unknown) => failed.push(e))));
     if (failed.length && !here.some((a) => this.have.has(a.name))) throw failed[0];
-    return { covered: here.length > 0, news: this.have.size > before };
+    return { covered: all.length > 0, news: gone || this.have.size > before, off: here.length ? null : all[0]?.off ?? null };
+  }
+  // What was turned off is not shown any more; its file stays for when it is on again
+  private drop(areas: Area[]) {
+    if (!areas.some((a) => this.have.has(a.name))) return false;
+    for (const a of areas) this.have.delete(a.name);
+    const left = [...this.have.values()];
+    this.stops = []; this.routes = null; this.have.clear(); this.where.clear(); this.codes.clear();
+    for (const { area, version, t } of left) this.add(area, version, t);
+    return true;
   }
   private once<T>(name: string, f: () => Promise<T>): Promise<T> {
     const now = this.coming.get(name) as Promise<T> | undefined;
@@ -55,7 +66,7 @@ export class Plans {
   }
   private async readIndex() {
     this.index ??= (await this.json<{ at: number; index: Index }>(`plan-${this.cc}`)) ?? undefined;
-    if (this.index && (this.d.now() - this.index.at < DAY || !this.may('index'))) return this.index;
+    if (this.index && (this.d.now() - this.index.at < LOOK || !this.may('index'))) return this.index;
     try {
       const index = await this.d.api<Index>(`/bus/${this.cc}/plan`);
       this.index = { at: this.d.now(), index };

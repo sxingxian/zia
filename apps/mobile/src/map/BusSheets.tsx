@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { Linking, Pressable, ScrollView, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import Svg, { Path } from 'react-native-svg';
-import type { BusLine, BusStop, LonLat } from '@zia/shared';
+import { BUS_OFF_WHY, type BusLine, type BusOff, type BusStop, type LonLat } from '@zia/shared';
 import { coming, fresh, nearest, note, sorted, STALE, walk, when } from '../bus/say';
 import { bus, useBus } from '../bus/store';
 import { clock, far } from '../family/say';
@@ -19,13 +19,13 @@ const CREDIT: Record<string, [from: string, licence: string, url: string]> = {
   MY: ['data.gov.my, under', 'CC BY 4.0', 'https://creativecommons.org/licenses/by/4.0/'],
 };
 
-// Where Zia has no bus times
-export function NoBuses({ onClose }: { onClose: () => void }) {
+// Where Zia has no bus times, or an admin turned them off
+export function NoBuses({ off, onClose }: { off?: BusOff | null; onClose: () => void }) {
   const { c, fonts } = useTheme();
   return (
     <Panel onClose={onClose}>
-      <Head title="No bus times here yet" note="Zia has none for this area" />
-      <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 15, lineHeight: 22 }}>Your family still sees each other move on the map, on a bus too.</Text>
+      <Head title={off ? `No bus times in ${off.place} right now` : 'No bus times here yet'} note={off ? BUS_OFF_WHY[off.why] ?? BUS_OFF_WHY.off : 'Zia has none for this area'} />
+      <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 15, lineHeight: 22 }}>{off ? 'Your saved stops are kept for when they are back. ' : ''}Your family still sees each other move on the map, on a bus too.</Text>
     </Panel>
   );
 }
