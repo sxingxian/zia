@@ -29,6 +29,7 @@ import { Arriving, Below, Edge, Opening, Sheet } from './Sheets';
 import { Face, FamilyRow, FarAway, OnlyWhileOpen, PauseSheet, PersonCard } from './FamilySheets';
 import { BoardSheet, RideCard } from './RideSheets';
 import { gestures } from './gestures';
+import { space as earthPictures } from '../maps/space';
 import { Names, type Moved } from './Names';
 import type { Placed } from './people';
 import { startScene, type Scene, type Seen } from './scene';
@@ -125,6 +126,7 @@ export default function FamilyMap() {
       onLand: () => landRef.current(),
       onDark: setDark,
       onGlobe: (at) => { middle.current = at; setUnder(countryAt(at)); },
+      sharp: earthPictures,
       onMoved: (p) => moved.current?.(p),
       onPlaced: setPlaced,
       onSpeed: TRIAL ? setFps : undefined,
