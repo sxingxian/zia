@@ -156,7 +156,7 @@ export function StopSheet({ stop, room, line, onLine, onBoard, onClose }: { stop
       )}
       {lines.length > 0 ? (
         <ScrollView accessibilityRole="radiogroup" style={{ maxHeight: room, flexGrow: 0, marginHorizontal: -8 }}>
-          {lines.map((l, i) => <Line key={l.no + l.to} line={l} picked={l.no === line?.no && l.to === line.to} onPress={() => onLine(l)} now={now} to={name.get(l.to)} first={!i} live={live} planned={planned} />)}
+          {lines.map((l, i) => <Line key={l.no + l.to} line={l} picked={l.no === line?.no && l.to === line.to} onPress={() => onLine(l)} now={now} to={name.get(l.to)?.replace(/ (Bus Terminus|Public Transport Interchange)$/, '')} first={!i} live={live} planned={planned} />)}
         </ScrollView>
       ) : !!t && <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 15, lineHeight: 22 }}>{planned ? 'No bus is planned here in the next 6 hours.' : 'No bus is on its way here right now.'}</Text>}
       <View style={{ flexDirection: 'row', gap: 10 }}>
