@@ -1,4 +1,0 @@
-{
-  "platforms": ["android"],
-  "android": { "modules": ["studio.midnightpoetry.phone.ZiaPhoneModule"] }
-}
