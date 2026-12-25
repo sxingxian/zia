@@ -1,11 +1,14 @@
 // A way over the roads: asking Valhalla for one, and what to say on it. Pure, tested in Node.
-import type { LonLat } from '@zia/shared';
+import type { BusStop, LonLat } from '@zia/shared';
 import { km } from '../maps/pack.ts';
 
-export type Mode = 'walk' | 'drive';
-export type Turn = 'ahead' | 'left' | 'right' | 'slightLeft' | 'slightRight' | 'sharpLeft' | 'sharpRight' | 'back' | 'round' | 'stairs' | 'lift' | 'end';
+export type Mode = 'walk' | 'drive' | 'bus';
+export type Turn = 'ahead' | 'left' | 'right' | 'slightLeft' | 'slightRight' | 'sharpLeft' | 'sharpRight' | 'back' | 'round' | 'stairs' | 'lift' | 'on' | 'off' | 'end'; // on, off: a bus
 export type Step = { turn: Turn; text: string; at: number; seconds: number }; // at: metres from the start; seconds: from here to the next step
-export type Way = { mode: Mode; points: LonLat[]; at: number[]; metres: number; seconds: number; steps: Step[] }; // at: metres at each point
+export type Way = { mode: Mode; points: LonLat[]; at: number[]; metres: number; seconds: number; steps: Step[]; bus?: ByBus }; // at: metres at each point
+
+// The part by bus. end: the last stop of the line; stops: from on to off, and at how many metres each is; walks: seconds, before and after; leaves: when it goes, as known at first
+export type ByBus = { cc: string; no: string; dir: number; end: string; stops: BusStop[]; at: number[]; walks: [number, number]; leaves: number };
 
 // Only the two ends of the way are in it, and it never leaves the phone
 export const question = (mode: Mode, from: LonLat, to: LonLat, heading?: number) => JSON.stringify({
@@ -99,9 +102,10 @@ export const part = (w: Line, from: number, to: number) => [point(w, from), ...w
 
 // Where on the way someone is, and how far beside it, metres. A way can pass the same spot twice, so near where they were
 // before is looked at first.
-export function locate(w: Line, p: LonLat, before: number, good: number) {
-  const near = nearest(w, p, before - 60, before + 250);
-  return near && near.off <= good ? near : nearest(w, p, -1, Infinity)!;
+// `within`: only this part of it, from and to
+export function locate(w: Line, p: LonLat, before: number, good: number, [from, to] = [-1, Infinity]) {
+  const near = nearest(w, p, Math.max(from, before - 60), Math.min(to, before + 250));
+  return near && near.off <= good ? near : nearest(w, p, from, to)!;
 }
 function nearest(w: Line, p: LonLat, from: number, to: number) {
   const [kx, ky] = [Math.cos(p.lat * rad) * 111_320, 110_574];
@@ -117,8 +121,10 @@ function nearest(w: Line, p: LonLat, from: number, to: number) {
   return best;
 }
 
+// Getting on stays the next thing while someone waits, and getting off until they walk away
+export const STAYS: Partial<Record<Turn, number>> = { on: 60, off: 15 }; // metres
 // The next thing to do, by its number, and the time that is left
-export const nextStep = (w: Way, along: number) => { const i = w.steps.findIndex((s) => s.at > along + 3); return i < 0 ? w.steps.length - 1 : i; };
+export const nextStep = (w: Way, along: number) => { const i = w.steps.findIndex((s) => s.at + (STAYS[s.turn] ?? 0) > along + 3); return i < 0 ? w.steps.length - 1 : i; };
 export function left(w: Way, along: number) {
   const n = nextStep(w, along);
   const here = w.steps[n - 1];

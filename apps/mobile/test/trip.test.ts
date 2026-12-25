@@ -4,7 +4,7 @@ import ways from './ways.json';
 import { Trip, type Fix } from '../src/roads/trip.ts';
 import { left, locate, metres, minutes, parseWay, part, point, question, spoken, type Mode } from '../src/roads/way.ts';
 
-const answer = (m: Mode) => JSON.stringify(ways[m]); // real ones, in Toa Payoh and down to Marina Bay
+const answer = (m: Exclude<Mode, 'bus'>) => JSON.stringify(ways[m]); // real ones, in Toa Payoh and down to Marina Bay
 const walk = parseWay(answer('walk'), 'walk')!;
 const drive = parseWay(answer('drive'), 'drive')!;
 
@@ -40,7 +40,7 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
 function setup() {
   const w = { now: 0, said: [] as string[], awake: false, watching: 0, asked: [] as [Mode, LonLat, LonLat, number | undefined][], tell: (_: Fix) => {}, refuse: false, none: false };
   const trip = new Trip({
-    route: async (m, from, to, turn) => { w.asked.push([m, from, to, turn]); return w.none ? null : m === 'walk' ? walk : drive; },
+    route: async (m, from, to, turn) => { if (m === 'bus') return null; w.asked.push([m, from, to, turn]); return w.none ? null : m === 'walk' ? walk : drive; },
     watch: async (on) => { if (w.refuse) throw new Error('no'); w.watching++; w.tell = on; return () => void w.watching--; },
     say: (t) => void w.said.push(t), awake: (on) => { w.awake = on; }, now: () => w.now,
   });
@@ -54,7 +54,7 @@ describe('on the way', () => {
   it('offers both ways, says each turn once, and knows when it is there', async () => {
     const { w, trip, go } = setup();
     await trip.open(lena, start); await tick();
-    expect(Object.keys(trip.get().ways)).toEqual(['walk', 'drive']);
+    expect(Object.keys(trip.get().ways)).toEqual(['walk', 'drive', 'bus']);
     trip.start();
     expect(w.awake).toBe(true);
     for (let m = 0; m <= walk.metres; m += 6) go(point(walk, m));
