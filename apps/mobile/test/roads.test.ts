@@ -6,16 +6,17 @@ const bytes = (s: string) => new TextEncoder().encode(s);
 const sha = (b: Uint8Array) => createHash('sha256').update(b).digest('hex');
 const TILE = 'sg_roads_2_526735.gph.gz';
 function setup() {
-  const w = { version: '2026.12.25-3', files: { [TILE]: 'roads', 'sg_names_526735.json.gz': 'names' } as Record<string, string>, bad: '', free: 1e9, asked: [] as string[], disk: new Map<string, Uint8Array>(), extra: {} as object };
+  const w = { version: '2026.12.25-3', files: { [TILE]: 'roads', 'sg_names_526735.json.gz': 'names' } as Record<string, string>, bad: '', free: 1e9, asked: [] as string[], disk: new Map<string, Uint8Array>(), gone: 0, extra: {} as object };
   const make = () => new Roads({
     get: async (path) => {
       w.asked.push(path);
+      if (w.gone-- > 0) throw new Error('no connection');
       const name = path.split('/')[4];
       if (!name) return bytes(JSON.stringify({ version: w.version }));
       if (name === 'manifest.json') return bytes(JSON.stringify({ format: 1, kind: 'roads', country: 'SG', version: w.version, archives: Object.entries(w.files).map(([file, x]) => ({ file, bytes: x.length, sha256: sha(bytes(x)) })), ...w.extra }));
       return bytes(name === w.bad ? 'wrong' : w.files[name]!);
     },
-    sha256: async (b) => sha(b), checkSignature: async () => undefined, free: async () => w.free,
+    sha256: async (b) => sha(b), checkSignature: async () => undefined, free: async () => w.free, wait: async () => undefined,
     files: {
       list: async (f) => [...new Set([...w.disk.keys()].filter((k) => k.startsWith(`${f}/`)).map((k) => k.split('/')[1]!))],
       size: async (n) => w.disk.get(n)?.length ?? null, read: async (n) => w.disk.get(n) ?? null,
@@ -63,6 +64,17 @@ it('tells of newer ones for a few bytes, and tells again when Wi-Fi goes on the 
   expect(r.get()).toMatchObject({ news: { version: '2027.01.04-4' }, held: { SG: { version: '2026.12.25-3' } } });
   await r.fetch('SG');
   expect(r.get()).toMatchObject({ news: null, held: { SG: { version: '2027.01.04-4' } } });
+});
+it('goes on when the connection is lost for a moment, and says so when it stays away', async () => {
+  const { w, make } = setup();
+  const r = make();
+  w.gone = 2;
+  await r.fetch('SG');
+  expect(r.get()).toMatchObject({ held: { SG: { bytes: 10 } }, error: null });
+  await r.clear();
+  w.gone = 99;
+  await r.fetch('SG');
+  expect(r.get()).toMatchObject({ held: {}, error: expect.stringMatching('didn’t arrive') });
 });
 it('refuses a damaged file, and goes on from there the next time', async () => {
   const { w, make } = setup();

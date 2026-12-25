@@ -6,7 +6,7 @@ import * as Location from 'expo-location';
 import * as Speech from 'expo-speech';
 import { download } from '../api';
 import { free } from '../maps/disk';
-import { checks, maps } from '../maps/maps';
+import { checks, maps, wait } from '../maps/maps';
 import { TRIAL, trialSpot } from '../trial';
 import { files, path } from './disk';
 import engine from './engine.json';
@@ -18,7 +18,7 @@ const native = requireOptionalNativeModule<{ route(config: string, question: str
 export const canRoute = !!native; // Android only so far (modules/zia-roads)
 
 export const roads = new Roads({
-  get: download, ...checks, free,
+  get: download, ...checks, free, wait,
   files: { ...files, async remove(name) { await native?.close(); await files.remove(name); } },
 });
 

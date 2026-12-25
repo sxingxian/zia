@@ -35,15 +35,17 @@ export async function net() {
   return { online: n.isConnected !== false, mobile: Platform.OS !== 'web' && n.type !== WIFI && n.type !== ETHERNET };
 }
 
+export const wait = (ms: number, signal: AbortSignal) => new Promise<void>((done) => {
+  const t = setTimeout(done, ms);
+  signal.addEventListener('abort', () => { clearTimeout(t); done(); }, { once: true });
+});
+
 export const maps = new Maps({
   get: download,
   ...checks, net,
   free, load, save, files: disk,
   now: Date.now,
-  wait: (ms, signal) => new Promise((done) => {
-    const t = setTimeout(done, ms);
-    signal.addEventListener('abort', () => { clearTimeout(t); done(); }, { once: true });
-  }),
+  wait,
 });
 
 // Runs while someone is signed in. Returns how to stop listening.

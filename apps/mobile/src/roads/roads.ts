@@ -23,6 +23,7 @@ export type Deps = {
   sha256(b: Uint8Array): Promise<string>;
   checkSignature(manifest: Uint8Array, get: () => Promise<Uint8Array>): Promise<void>;
   free(): Promise<number>;
+  wait(ms: number, signal: AbortSignal): Promise<void>; // resolves early when stopped
   files: { // names are paths such as SG/2026.12.25-3/manifest.json
     list(folder: string): Promise<string[]>;
     size(name: string): Promise<number | null>;
@@ -32,6 +33,7 @@ export type Deps = {
   };
 };
 
+const TRIES = [2_000, 8_000, 20_000]; // ms: phones lose their connection for a moment all the time
 const SPARE = 100e6; // always left free on the phone
 const VERSION = /^\d{4}\.\d{2}\.\d{2}-\d+$/;
 const text = (b: Uint8Array) => new TextDecoder().decode(b);
@@ -92,6 +94,13 @@ export class Roads {
     return n;
   }
 
+  private async again(path: string, signal: AbortSignal, max: number, onBytes?: (n: number) => void) {
+    for (const ms of TRIES) {
+      try { return await this.d.get(path, signal, max, onBytes); } catch { await this.d.wait(ms, signal); signal.throwIfAborted(); }
+    }
+    return this.d.get(path, signal, max, onBytes);
+  }
+
   // Where the route finder finds them
   folder(area: string) { const h = this.s.held[area]; return h && `${area}/${h.version}`; }
 
@@ -104,7 +113,7 @@ export class Roads {
     }
   }
   private async newest(area: string, signal: AbortSignal) {
-    const { version } = JSON.parse(text(await this.d.get(`/roads/${area}`, signal, 10_000))) as { version: string };
+    const { version } = JSON.parse(text(await this.again(`/roads/${area}`, signal, 10_000))) as { version: string };
     if (!VERSION.test(version)) throw new Error('bad version');
     return version;
   }
@@ -123,8 +132,8 @@ export class Roads {
       const had = this.s.held[area];
       if (had && !newer(version, had.version)) return;
       const at = `${area}/${version}`;
-      const body = await this.d.get(`/roads/${at}/manifest.json`, signal, 1e6);
-      await this.d.checkSignature(body, () => this.d.get(`/roads/${at}/manifest.sig`, signal, 1000));
+      const body = await this.again(`/roads/${at}/manifest.json`, signal, 1e6);
+      await this.d.checkSignature(body, () => this.again(`/roads/${at}/manifest.sig`, signal, 1000));
       const files = parse(body, area, version);
       const total = files.reduce((n, f) => n + f.bytes, 0);
       if ((await this.d.free()) < total + SPARE) throw Object.assign(new Error('Your phone is full. Make some room and try again.'), { told: true });
@@ -136,7 +145,7 @@ export class Roads {
         const here = (await this.d.files.size(name)) === f.bytes ? await this.d.files.read(name) : null; // from the time before
         if (!here || !(await same(here))) {
           let told = 0;
-          const b = await this.d.get(`/roads/${at}/${f.file}`, signal, f.bytes, (n) => { if (n - told > 250_000) { told = n; tell(n); } });
+          const b = await this.again(`/roads/${at}/${f.file}`, signal, f.bytes, (n) => { if (n - told > 250_000) { told = n; tell(n); } });
           if (!(await same(b))) throw new Error(`${f.file} arrived damaged`);
           signal.throwIfAborted();
           await this.d.files.write(name, b);
