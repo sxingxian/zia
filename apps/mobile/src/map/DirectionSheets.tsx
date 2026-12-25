@@ -217,7 +217,7 @@ export function There({ person, home, onHome, onClose }: { person?: Person; home
     <Panel onClose={onClose}>
       <Head face={faceOf(person)} title={person ? `You’re with ${t.goal!.name}` : 'You’re there'} note={`${metres(t.there!.metres)} in ${minutes(t.there!.seconds)}`} />
       <View style={{ flexDirection: 'row', gap: 10 }}>
-        {home && <Button ghost grow={1.2} title="Way back home" onPress={onHome} />}
+        {home && <Button ghost grow={1.7} title="Way back home" onPress={onHome} />}
         <Button grow={1} title="Done" onPress={onClose} />
       </View>
     </Panel>

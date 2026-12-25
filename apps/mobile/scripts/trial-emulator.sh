@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Opens the trial on a running emulator the way a person would: choose Singapore, download it, open the map,
 # keep sharing when Zia is closed. Then closes it, walks about, and restarts the phone.
-# With ONLY=directions it walks a pretend way to someone instead, and stops there.
+# With ONLY=look it stops at the globe; with ONLY=directions it walks a pretend way to someone, and stops there.
 # Keeps screenshots and the log. Fails if the app crashed or the map did not open.
 set -euo pipefail
 app=studio.midnightpoetry.zia.trial
@@ -104,6 +104,11 @@ shot
 for _ in 1 2 3 4 5 6 7; do tap 'Zoom out'; done # to the globe
 sleep 60; shot
 adb shell pidof "$app"
+if [ "${ONLY:-}" = look ]; then
+  adb logcat -d > emulator/log.txt
+  ! grep -E "FATAL EXCEPTION|Fatal signal|ReactNativeJS.*(map:|map tile|globe:)" emulator/log.txt
+  exit
+fi
 
 # --- Zia closed ---
 sent() { adb logcat -d -s ReactNativeJS | grep -c 'trial: sent while closed' || true; }

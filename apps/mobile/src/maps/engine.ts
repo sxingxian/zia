@@ -349,15 +349,31 @@ export class Maps {
     return version;
   }
 
+  private async fetchManifest(cc: string, version: string, signal: AbortSignal) {
+    const body = await this.retry(() => this.d.get(`/maps/${cc}/${version}/manifest.json`, signal, MAX_MANIFEST), signal);
+    await this.d.checkSignature(body, () => this.d.get(`/maps/${cc}/${version}/manifest.sig`, signal, 1000));
+    return body;
+  }
+  private async fetchArchive(cc: string, version: string, a: Pick<Archive, 'file' | 'bytes' | 'sha256'>, signal: AbortSignal, onBytes?: (n: number) => void) {
+    const b = await this.d.get(`/maps/${cc}/${version}/${a.file}`, signal, a.bytes, onBytes);
+    if (b.length !== a.bytes || (await this.d.sha256(b)) !== a.sha256) throw new Error(`${a.file} arrived damaged`);
+    return b;
+  }
+
+  // A pack that is nobody's country (the Earth from space): checked like the others, kept by whoever asks
+  async pack(cc: string) {
+    const signal = AbortSignal.timeout(60_000);
+    const version = await this.newest(cc, signal);
+    const m = parseManifest(text(await this.fetchManifest(cc, version, signal)), cc, version);
+    return { archives: m.archives, get: (a: Archive) => this.fetchArchive(cc, version, a, AbortSignal.timeout(60_000)) };
+  }
+
   private async planCountry(cc: string, c: Country, signal: AbortSignal) {
     const found = await this.newest(cc, signal);
     const held = c.next ?? c.version;
     const version = held && newer(held, found) ? held : found; // never go back to an older map
     let body = held === version ? await this.d.files.read(manifestFile(cc, version)) : null;
-    if (!body) {
-      body = await this.retry(() => this.d.get(`/maps/${cc}/${version}/manifest.json`, signal, MAX_MANIFEST), signal);
-      await this.d.checkSignature(body, () => this.d.get(`/maps/${cc}/${version}/manifest.sig`, signal, 1000));
-    }
+    body ??= await this.fetchManifest(cc, version, signal);
     const m = parseManifest(text(body), cc, version);
     if (held !== version) {
       await this.d.files.write(manifestFile(cc, version), body);
@@ -408,11 +424,10 @@ export class Maps {
     if (!c) return;
     await this.retry(async () => {
       let seen = 0;
-      const b = await this.d.get(`/maps/${i.cc}/${c.next ?? c.version}/${i.file}`, signal, i.bytes, (n) => {
+      const b = await this.fetchArchive(i.cc, (c.next ?? c.version)!, { file: i.file, bytes: i.bytes, sha256: i.sha }, signal, (n) => {
         this.partial.set(i.sha, n);
         if (n - seen > 250_000) { seen = n; this.emit(); }
       });
-      if (b.length !== i.bytes || (await this.d.sha256(b)) !== i.sha) throw new Error(`${i.file} arrived damaged`);
       signal.throwIfAborted();
       await this.d.files.write(`${i.sha}.zip`, b);
     }, signal);
