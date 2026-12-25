@@ -22,7 +22,8 @@ export type Snapshot = {
   failed: string | null; // why the last look at the times failed
   saved: string[]; // stop codes in this country
   picked: string | null; // the stop that is open
-  planned: boolean; // timetables on this phone, not a service that tells the times
+  planned: boolean; // stops and lines come from files on this phone
+  asks: boolean; // a service tells the times, and there is no timetable
   nobody: boolean; // no timetable covers the place looked at
 };
 
@@ -31,7 +32,7 @@ const EVERY = 20_000;
 const why = (e: unknown) => (e as Error).message || 'Something went wrong.';
 
 export class Bus {
-  private s: Snapshot = { cc: null, stops: [], stopsFailed: null, routes: null, routesFailed: false, times: {}, failed: null, saved: [], picked: null, planned: false, nobody: false };
+  private s: Snapshot = { cc: null, stops: [], stopsFailed: null, routes: null, routesFailed: false, times: {}, failed: null, saved: [], picked: null, planned: false, asks: true, nobody: false };
   private listeners = new Set<() => void>();
   private watched: string[] = [];
   private round = 0; // counts changes of what is watched; answers to an earlier question are kept but start nothing
@@ -53,7 +54,7 @@ export class Bus {
     if (this.s.cc !== cc) {
       const planned = BUS_PLANNED.includes(cc);
       this.plans = planned ? new Plans(cc, this.d) : undefined;
-      this.set({ cc, stops: [], routes: null, times: {}, saved: [], picked: null, planned, nobody: false });
+      this.set({ cc, stops: [], routes: null, times: {}, saved: [], picked: null, planned, asks: !planned, nobody: false });
     }
     this.set({ stopsFailed: null });
     const mine = this.read(cc).finally(() => { if (this.opening === mine) this.opening = undefined; });
@@ -87,7 +88,7 @@ export class Bus {
     try {
       const { covered, news } = await plans.near(at, again);
       if (this.plans !== plans) return;
-      if (news) this.set({ stops: plans.stops, routes: plans.routes });
+      if (news) this.set({ stops: plans.stops, routes: plans.routes, asks: plans.asks });
       if (this.at === at && (this.s.nobody === covered || this.s.stopsFailed)) this.set({ nobody: !covered, stopsFailed: null });
       if (news) this.again();
     } catch (e) { if (this.plans === plans && this.at === at) this.set({ nobody: false, stopsFailed: why(e) }); }
@@ -150,6 +151,7 @@ export class Bus {
       const got = await this.timesOf(cc, this.watched);
       if (this.s.cc !== cc) return;
       const at = this.d.now();
+      if (this.s.asks && this.watched.some((k) => !got[k])) failed = 'The bus service is not answering. Try again in a moment.';
       this.set({ times: { ...this.s.times, ...Object.fromEntries(Object.entries(got).map(([k, lines]) => [k, { lines, at }])) } });
     } catch (e) { failed = why(e); }
     if (round !== this.round) return;
