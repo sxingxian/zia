@@ -92,7 +92,10 @@ tap 'Close'
 tap 'Zoom out'; tap 'Zoom out'
 sleep 30; shot
 tap 'Buses' # the pretend ones: the nearest stops, then the times at one
-sleep 45; shot
+sleep 45
+# the question whether you are on a bus leaves by itself, and the buttons move down with it: the tap may have missed
+if [ -z "$(where 'Buses near you')" ]; then tap 'Buses'; sleep 45; fi
+shot
 tap 'Opposite High Street Centre'
 sleep 45; shot
 tap 'I.m on bus' # share a ride, look at it, and end it
