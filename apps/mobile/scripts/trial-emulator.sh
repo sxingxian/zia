@@ -72,7 +72,8 @@ sleep 60; shot
 if [ "${ONLY:-}" = directions ]; then
   tap 'Directions$'; sleep 5; shot
   tap 'Get them, '; sleep 10; shot
-  tap 'Walk, [0-9]' # the roads are here and a way was found, on the phone itself
+  # 41 MB take minutes on a machine this slow. Then a way is found, on the phone itself
+  tap 'Walk, [0-9]' || tap 'Walk, [0-9]' || tap 'Walk, [0-9]' || tap 'Walk, [0-9]'
   sleep 30; shot
   tap 'Steps'; sleep 5; shot
   tap 'Hide steps'
