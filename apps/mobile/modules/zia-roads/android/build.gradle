@@ -11,6 +11,5 @@ android {
 }
 
 dependencies {
-  // Only the route finder itself: the JSON models it comes with are for its own Kotlin interface, which is not used
-  implementation('io.github.rallista:valhalla-mobile:0.6.6@aar')
+  implementation('io.github.rallista:valhalla-mobile:0.6.6')
 }
