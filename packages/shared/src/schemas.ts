@@ -19,6 +19,9 @@ export const createSpace = z.object({ name: spaceName });
 export const createInvite = z.object({ role, uses: z.number().int().min(1).max(20).default(1) });
 export const acceptInvite = z.object({ code: inviteCode });
 
+// for each family you own: who takes over, or null to delete it
+export const deleteMe = z.object({ code: emailCode, families: z.record(z.uuid(), z.uuid().nullable()).default({}) });
+
 export type Space = { id: string; name: string; role: 'owner' | 'guardian' | 'adult' | 'child'; members: number; home: LonLat | null };
 export type Me = { id: string; email: string; displayName: string | null; avatar: string | null };
 export type ApiError = { error: { code: string; message: string } };

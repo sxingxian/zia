@@ -44,7 +44,15 @@ const DB_ERRORS: Record<string, [ApiError['status'], string]> = {
   plan_required: [402, 'Owning another space needs Zia Plus.'],
   too_many_invites: [409, 'This space already has 10 open invites.'],
   rate_limited: [429, 'Too many tries. Wait a while and try again.'],
+  heir_needed: [409, 'Your families have changed. Please choose again who takes over.'],
 };
+
+// what a code can answer other than ok
+function checkCode(status?: string) {
+  if (status === 'expired') throw new ApiError(400, 'expired', 'That code has expired. Ask for a new one.');
+  if (status === 'locked') throw new ApiError(429, 'locked', 'Too many wrong codes. Ask for a new one.');
+  if (status !== 'ok') throw new ApiError(400, 'wrong_code', 'That code is not right.');
+}
 
 async function body<T extends z.ZodType>(c: Context, schema: T): Promise<z.infer<T>> {
   const json = await c.req.json().catch(() => {
@@ -113,18 +121,21 @@ export function createApp(getDeps: (env: unknown) => Deps) {
   });
 
   // ---------- sign-in ----------
+  const ipHash = async (c: Context<Env>) => {
+    const ip = c.req.header('cf-connecting-ip');
+    return ip ? hex(await hmac(c.get('deps').pepper, `ip:${ip}`)) : null;
+  };
   app.post('/auth/start', async (c) => {
     const { db, mail, pepper } = c.get('deps');
     const { email } = await body(c, s.startSignIn);
     const code = newEmailCode();
-    const ip = c.req.header('cf-connecting-ip');
     const [r] = await db.run<{ status: string }>(null, `select app.auth_issue_code($1, decode($2, 'hex'), decode($3, 'hex')) as status`, [
       email,
       hex(await hmac(pepper, `email:${email}:${code}`)),
-      ip ? hex(await hmac(pepper, `ip:${ip}`)) : null,
+      await ipHash(c),
     ]);
     if (r?.status === 'rate_limited') throw new ApiError(429, 'rate_limited', DB_ERRORS.rate_limited![1]);
-    await mail(email, code);
+    await mail(email, code, 'sign_in');
     // same answer whether or not the email has an account
     return c.json({ ok: true });
   });
@@ -138,9 +149,7 @@ export function createApp(getDeps: (env: unknown) => Deps) {
       `select status, user_id from app.auth_verify_code($1, decode($2, 'hex'), decode($3, 'hex'), $4)`,
       [email, hex(await hmac(pepper, `email:${email}:${code}`)), hex(await sha256(token)), device ?? null],
     );
-    if (r?.status === 'expired') throw new ApiError(400, 'expired', 'That code has expired. Ask for a new one.');
-    if (r?.status === 'locked') throw new ApiError(429, 'locked', 'Too many wrong codes. Ask for a new one.');
-    if (r?.status !== 'ok') throw new ApiError(400, 'wrong_code', 'That code is not right.');
+    checkCode(r?.status);
     if (isNative(c)) return c.json({ token });
     setCookie(c, SESSION_COOKIE, token, { path: '/', secure: true, httpOnly: true, sameSite: 'Strict', maxAge: MAX_AGE });
     return c.json({ ok: true });
@@ -257,6 +266,32 @@ export function createApp(getDeps: (env: unknown) => Deps) {
       [v.displayName !== undefined, v.displayName ?? null, v.avatar !== undefined, v.avatar ?? null],
     );
     return c.json(me);
+  });
+
+  // Deleting your account (rules: 0007_delete_account.sql). First a code by email, for this only
+  const deleteCode = async (c: Context<Env>, code: string) => hex(await hmac(c.get('deps').pepper, `delete:${c.get('userId')}:${code}`));
+  app.post('/me/delete/code', async (c) => {
+    const code = newEmailCode();
+    const [r] = await run<{ status: string; email: string }>(c, `select * from app.issue_delete_code(decode($1, 'hex'), decode($2, 'hex'))`, [await deleteCode(c, code), await ipHash(c)]);
+    if (r?.status !== 'sent') throw new ApiError(429, 'rate_limited', DB_ERRORS.rate_limited![1]);
+    await c.get('deps').mail(r.email, code, 'delete');
+    return c.json({ ok: true });
+  });
+
+  app.post('/me/delete', async (c) => {
+    const { code, families } = await body(c, s.deleteMe);
+    const [r] = await run<{ status: string; rooms: { space: string; rules: s.Rules }[] | null }>(
+      c, `select * from app.delete_me(decode($1, 'hex'), $2::jsonb)`, [await deleteCode(c, code), JSON.stringify(families)]);
+    checkCode(r?.status);
+    // The live rooms still know the last place and the sharing passes. The account is gone by now, so a room that does
+    // not answer is no reason to say that it failed; it forgets both by itself (24 hours, 14 days).
+    const live = c.get('deps').rooms;
+    if (live) await Promise.all(r!.rooms!.map(async ({ space, rules }) => {
+      const tell = () => live.sync(space, rules);
+      await tell().catch(tell).catch(tell).catch((e) => console.error('room:', (e as Error).message));
+    }));
+    deleteCookie(c, SESSION_COOKIE, { path: '/', secure: true });
+    return c.json({ ok: true });
   });
 
   // Your own photo as your marker. It goes away again when you choose an animal or a hobby.

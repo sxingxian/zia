@@ -90,7 +90,7 @@ describe('services', () => {
     expect(await tryKey('resend', 'k', answers(401, '{"message":"API key is invalid"}'))).toBe('refused');
   });
   it('tells a refused email key from a refused address', async () => {
-    const send = (r: () => Promise<Response>) => resendMailer((ask) => ask('k'), 'Zia <a@b.co>', r)('mum@example.com', '123456');
+    const send = (r: () => Promise<Response>) => resendMailer((ask) => ask('k'), 'Zia <a@b.co>', r)('mum@example.com', '123456', 'sign_in');
     await expect(send(answers(400, '{"message":"API key is invalid"}'))).rejects.toThrow(KeyRefused);
     await expect(send(answers(403, '{"message":"The domain is not verified."}'))).rejects.not.toThrow(KeyRefused);
     await send(answers(200));

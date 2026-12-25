@@ -1,7 +1,5 @@
 ---
-import '@fontsource/plus-jakarta-sans/latin-400.css';
-import '@fontsource/plus-jakarta-sans/latin-700.css';
-import '@fontsource/plus-jakarta-sans/latin-800.css';
+import Text from '../layouts/Text.astro';
 
 // While this is true the page says it is a draft and search engines leave it alone. Turn it off once the owner has
 // checked every line, filled in CONTACT and set DATE.
@@ -9,88 +7,63 @@ const DRAFT = true;
 const CONTACT = '[email address to be added]';
 const DATE = '[date to be added]';
 ---
-<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Privacy policy · Zia</title>
-    <meta name="description" content="What Zia collects, who sees it, how long it is kept, and how to stop it." />
-    {DRAFT && <meta name="robots" content="noindex" />}
-    <link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png" />
-    <script is:inline src="/theme.js"></script>
-  </head>
-  <body>
-    <main>
-      <a class="home" href="/"><img src="/zia-mark.webp" alt="" width="40" height="40" />Zia</a>
-      {DRAFT && <p class="draft" role="note"><strong>This is a draft.</strong> It is not in force yet, and Zia is not open to the public yet.</p>}
-      <h1>Privacy policy</h1>
-      <p class="mute">Zia, by Midnight Poetry Studio, Singapore. In force from {DATE}.</p>
-      <p class="lead">Zia shows families where they are to each other. We collect what that needs, show it only to the family you chose, and never sell it or use it for advertising.</p>
+<Text title="Privacy policy" description="What Zia collects, who sees it, how long it is kept, and how to stop it." hidden={DRAFT}>
+  {DRAFT && <p class="draft" role="note"><strong>This is a draft.</strong> It is not in force yet, and Zia is not open to the public yet.</p>}
+  <h1>Privacy policy</h1>
+  <p class="mute">Zia, by Midnight Poetry Studio, Singapore. In force from {DATE}.</p>
+  <p class="lead">Zia shows families where they are to each other. We collect what that needs, show it only to the family you chose, and never sell it or use it for advertising.</p>
 
-      <h2>Your location</h2>
-      <p><strong>Zia collects your location to show you on your family’s map, even when the app is closed or not in use, if you agree to that.</strong> We ask you in the app first, and then your phone asks you too. You can say no and still use Zia.</p>
-      <ul>
-        <li><strong>What:</strong> your position, how exact it is, whether you are moving, your battery level and the time.</li>
-        <li><strong>How often:</strong> every few seconds while Zia is open and you move. While it is closed, at most every two minutes when you move, and about every half hour when you do not.</li>
-        <li><strong>Who sees it:</strong> only the members of the family space you share with. They can see who is in that space, and so can you.</li>
-        <li><strong>How long:</strong> we keep only your latest place, not a history. A new place replaces the old one, and a place older than 24 hours is deleted.</li>
-        <li><strong>What else for:</strong> nothing. Not for advertising, not for profiles, not for sale.</li>
-      </ul>
-      <h3>How to pause or stop</h3>
-      <ul>
-        <li>Pause in the app for up to 8 hours. Your latest place is deleted at once, your family sees that you paused, and sharing starts again by itself.</li>
-        <li>In the app, choose to share only while Zia is open. Or take the permission away in your phone’s settings.</li>
-        <li>Leave the family space, or sign out. Both end sharing from that phone.</li>
-        <li>On Android, a notice stays on your phone while Zia shares in the background. On iPhone, the system shows its own sign.</li>
-      </ul>
+  <h2>Your location</h2>
+  <p><strong>Zia collects your location to show you on your family’s map, even when the app is closed or not in use, if you agree to that.</strong> We ask you in the app first, and then your phone asks you too. You can say no and still use Zia.</p>
+  <ul>
+    <li><strong>What:</strong> your position, how exact it is, whether you are moving, your battery level and the time.</li>
+    <li><strong>How often:</strong> every few seconds while Zia is open and you move. While it is closed, at most every two minutes when you move, and about every half hour when you do not.</li>
+    <li><strong>Who sees it:</strong> only the members of the family space you share with. They can see who is in that space, and so can you.</li>
+    <li><strong>How long:</strong> we keep only your latest place, not a history. A new place replaces the old one, and a place older than 24 hours is deleted.</li>
+    <li><strong>What else for:</strong> nothing. Not for advertising, not for profiles, not for sale.</li>
+  </ul>
+  <h3>How to pause or stop</h3>
+  <ul>
+    <li>Pause in the app for up to 8 hours. Your latest place is deleted at once, your family sees that you paused, and sharing starts again by itself.</li>
+    <li>In the app, choose to share only while Zia is open. Or take the permission away in your phone’s settings.</li>
+    <li>Leave the family space, or sign out. Both end sharing from that phone.</li>
+    <li>On Android, a notice stays on your phone while Zia shares in the background. On iPhone, the system shows its own sign.</li>
+  </ul>
 
-      <h2>Children</h2>
-      <p>A child joins with an invitation from a parent or guardian. A guardian can keep a child’s sharing on, so that the child cannot pause it. The child’s own phone says so.</p>
+  <h2>Children</h2>
+  <p>A child joins with an invitation from a parent or guardian. A guardian can keep a child’s sharing on, so that the child cannot pause it. A guardian can also have a child’s bus rides shared without asking the child each time. The child’s own phone says so.</p>
 
-      <h2>What else we collect</h2>
-      <ul>
-        <li><strong>Your email address</strong>, to sign you in. We send a code to it. Other members do not see it.</li>
-        <li><strong>Your name and marker</strong> as you choose them: an animal, a hobby or your own photo. Your family sees them. We take hidden data, such as where a photo was taken, out of it.</li>
-        <li><strong>Your family space:</strong> its name, its members and their roles, the home place if a guardian sets one, and pauses.</li>
-        <li><strong>Who looked at your place</strong>, for 30 days, so that you can see it too.</li>
-        <li><strong>A security record</strong> of actions such as signing in, inviting, pausing and leaving, with the time. It holds no places.</li>
-        <li><strong>Your internet address</strong>, scrambled so that we cannot read it back, for one day, to stop people from guessing sign-in codes.</li>
-      </ul>
+  <h2>What else we collect</h2>
+  <ul>
+    <li><strong>Your email address</strong>, to sign you in. We send a code to it. Other members do not see it.</li>
+    <li><strong>Your name and marker</strong> as you choose them: an animal, a hobby or your own photo. Your family sees them. We take hidden data, such as where a photo was taken, out of it.</li>
+    <li><strong>Your family space:</strong> its name, its members and their roles, the home place if a guardian sets one, and pauses.</li>
+    <li><strong>Your current bus ride</strong>, if you share it: the bus, the stops and when you should arrive. Your phone works out the bus by itself and asks you first, unless you, or a guardian for a child, chose otherwise. Only your family sees it. It is deleted soon after you arrive, and we keep no list of rides.</li>
+    <li><strong>Who looked at your place</strong>, for 30 days, so that you can see it too.</li>
+    <li><strong>A security record</strong> of actions such as signing in, inviting, pausing and leaving, with the time. It holds no places.</li>
+    <li><strong>Your internet address</strong>, scrambled so that we cannot read it back, for one day, to stop people from guessing sign-in codes.</li>
+  </ul>
 
-      <h2>Who works for us</h2>
-      <p>These companies store or carry data for us, on our instructions only:</p>
-      <ul>
-        <li><strong>Cloudflare</strong> runs our servers and holds the latest places.</li>
-        <li><strong>Neon</strong> holds the database, in Singapore.</li>
-        <li><strong>Resend</strong> sends the sign-in emails.</li>
-      </ul>
-      <p>Their computers can be outside Singapore. If you tap “Directions” for someone, your phone’s map app (Google or Apple) learns that one place. We give data to authorities only when the law makes us.</p>
+  <h2>Who works for us</h2>
+  <p>These companies store or carry data for us, on our instructions only:</p>
+  <ul>
+    <li><strong>Cloudflare</strong> runs our servers and holds the latest places.</li>
+    <li><strong>Neon</strong> holds the database, in Singapore.</li>
+    <li><strong>Resend</strong> sends the sign-in emails.</li>
+  </ul>
+  <p>Their computers can be outside Singapore. If you tap “Directions” for someone, your phone’s map app (Google or Apple) learns that one place. We give data to authorities only when the law makes us.</p>
 
-      <h2>How we protect it</h2>
-      <p>Everything travels encrypted. Sign-in codes and keys are stored scrambled. The database itself lets each person read only their own families. The key your phone uses while Zia is closed can only report your own place to one family. It opens nothing else and ends when you sign out.</p>
+  <h2>How we protect it</h2>
+  <p>Everything travels encrypted. Sign-in codes and keys are stored scrambled. The database itself lets each person read only their own families. The key your phone uses while Zia is closed can only report your own place to one family. It opens nothing else and ends when you sign out.</p>
 
-      <h2>Your rights</h2>
-      <p>You can ask us for a copy of your data, to correct it, to delete it with your account, or to stop using it. Write to {CONTACT}. We answer within 30 days. In Singapore you can also turn to the Personal Data Protection Commission.</p>
+  <h2 id="delete">Deleting your account</h2>
+  <p>You can delete your account yourself at any time: in the app under Your account, or <a href="/delete-account">on this website</a>. Your email address, name, marker, photo, latest place, memberships, invitations and the list of who looked at whom are deleted at once. If you own a family space, you first choose who takes it over, or delete it.</p>
+  <p><strong>What stays:</strong> the security record of dates and actions. It then holds only a random number for you, which leads to nobody.</p>
+  <p><strong>Emergency copies:</strong> so that they can repair a failure, the companies that run our servers can bring back earlier states of what they hold: Neon for 6 hours, Cloudflare for 30 days. This covers earlier places too. We use it for repairs only, and it runs out by itself.</p>
 
-      <h2>Changes</h2>
-      <p>If we change what we collect or why, we tell you in the app and ask again before it starts.</p>
-    </main>
-  </body>
-</html>
-<style>
-  :global(html) { color-scheme: light dark; font-family: 'Plus Jakarta Sans', system-ui, sans-serif; background: light-dark(#F7F5F1, #0C0D16); color: light-dark(#15161D, #F4F2EF); }
-  :global(html[data-theme='light']) { color-scheme: light; }
-  :global(html[data-theme='dark']) { color-scheme: dark; }
-  :global(body) { margin: 0; }
-  main { max-width: 68ch; margin: 0 auto; padding: 32px 24px 96px; font-size: 17px; line-height: 1.65; }
-  .home { display: inline-flex; align-items: center; gap: 10px; color: inherit; font-weight: 800; font-size: 20px; text-decoration: none; }
-  .draft { margin: 28px 0 0; padding: 14px 18px; border-radius: 16px; background: light-dark(#FFE9CF, #3A2A17); }
-  h1 { font-size: clamp(34px, 6vw, 48px); line-height: 1.1; letter-spacing: -0.02em; font-weight: 800; margin: 40px 0 8px; }
-  h2 { font-size: 24px; letter-spacing: -0.01em; font-weight: 800; margin: 44px 0 8px; }
-  h3 { font-size: 18px; margin: 24px 0 4px; }
-  .mute { color: light-dark(#5B5E6B, #A9ABBA); margin: 0; }
-  .lead { font-size: 20px; line-height: 1.55; }
-  ul { padding-left: 22px; }
-  li { margin: 8px 0; }
-</style>
+  <h2>Your rights</h2>
+  <p>You can ask us for a copy of your data, to correct it, or to stop using it. Write to {CONTACT}. We answer within 30 days. In Singapore you can also turn to the Personal Data Protection Commission.</p>
+
+  <h2>Changes</h2>
+  <p>If we change what we collect or why, we tell you in the app and ask again before it starts.</p>
+</Text>

@@ -10,6 +10,7 @@ type Session = {
   refresh: () => Promise<void>;
   signedIn: (token?: string) => Promise<void>;
   signOut: () => Promise<void>;
+  forget: () => Promise<void>; // the account is gone: nothing of it stays on this phone
 };
 
 const Ctx = createContext<Session | null>(null);
@@ -36,16 +37,21 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     await refresh();
   }, [refresh]);
 
-  const signOut = useCallback(async () => {
-    await forgetClosed(); // first, so that no place is sent while the server hears of it
-    await api('/auth/sign-out', { body: {} }).catch(() => undefined);
+  const forget = useCallback(async () => {
+    await forgetClosed();
     await tokenStore.clear();
     setMe(null);
     forgetPhotos();
     await maps.clear().catch((e) => console.warn('maps:', e));
   }, []);
 
-  return <Ctx.Provider value={{ me, refresh, signedIn, signOut }}>{children}</Ctx.Provider>;
+  const signOut = useCallback(async () => {
+    await forgetClosed(); // first, so that no place is sent while the server hears of it
+    await api('/auth/sign-out', { body: {} }).catch(() => undefined);
+    await forget();
+  }, [forget]);
+
+  return <Ctx.Provider value={{ me, refresh, signedIn, signOut, forget }}>{children}</Ctx.Provider>;
 }
 
 export function useSession() {
