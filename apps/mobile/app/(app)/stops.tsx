@@ -17,7 +17,7 @@ export default function Stops() {
     <Screen footer={<Button ghost grow={1} title="Back to the map" onPress={leave} />}>
       <Label>Buses</Label>
       <Title>Find a bus stop</Title>
-      <Field label={planned ? 'Name or number' : 'Name, road or number'} value={q} onChangeText={setQ} placeholder={cc === 'HK' ? 'Star Ferry' : planned ? 'Larkin Sentral' : 'Victoria St'} autoCorrect={false} maxLength={60} />
+      <Field label={planned ? 'Name or number' : 'Name, road or number'} value={q} onChangeText={setQ} placeholder={{ HK: 'Star Ferry', GB: 'Trafalgar Square', MY: 'Larkin Sentral' }[cc ?? ''] ?? 'Victoria St'} autoCorrect={false} maxLength={60} />
       {q.trim() ? (found.length ? found.map(row) : <Body mute>{planned ? 'No stop like that around here. Move the map to where you want to go, then search again.' : 'No stop like that. Try the road, or the 5-digit number on the bus stop.'}</Body>)
         : mine.length ? <><Label>Saved on this phone</Label>{mine.map(row)}</>
         : <Body mute>Save a stop on the map, and it waits for you here.</Body>}

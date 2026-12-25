@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createApp } from '../src/app';
-import { hkSource, limiter, ltaSource, type Keep } from '../src/bus';
+import { KeyRefused } from '../src/keys';
+import { hkSource, limiter, ltaSource, tflSource, type Keep } from '../src/bus';
 
 const none = { DestinationCode: '', EstimatedArrival: '', Monitored: 0, Latitude: '', Longitude: '', Load: '' };
 const answer = {
@@ -69,13 +70,32 @@ describe('Hong Kong', () => {
   });
 });
 
+describe('London', () => {
+  const london = (answer: () => Response) => { const asked: [string, Headers][] = []; return { asked, gb: tflSource((ask) => ask('secret'), straight, async (u, init) => { asked.push([String(u), new Headers(init?.headers)]); return answer(); }) }; };
+  const at = (m: number) => Date.UTC(2026, 11, 26, 12, m);
+  const row = (m: number, more = {}) => ({ lineId: 'n8', lineName: 'N8', direction: 'outbound', vehicleId: 'LX11AAA', expectedArrival: `2026-12-26T12:${m}:00Z`, ...more });
+  const bus = (m: number, live = true) => ({ at: at(m), live, load: null, place: null });
+  it('puts the buses of each line and direction in order', async () => {
+    const { asked, gb } = london(() => Response.json([row(40), row(12), row(30), row(20), row(15, { direction: 'inbound', vehicleId: '' }), row(11, { lineId: '24', lineName: '24', direction: undefined }), row(5, { expectedArrival: undefined })]));
+    expect(await gb.lines('490015832E')).toEqual([
+      { no: 'N8', to: 'n8:outbound:', times: [bus(12), bus(20), bus(30)] }, { no: 'N8', to: 'n8:inbound:', times: [bus(15, false)] }, { no: '24', to: '24:', times: [bus(11)] },
+    ]);
+    expect(asked[0]![0]).toBe('https://api.tfl.gov.uk/StopPoint/490015832E/Arrivals'); // the key is never in an address
+    expect([asked[0]![1].get('app_key'), asked[0]![1].get('user-agent')]).toEqual(['secret', 'bus-times/1.0']);
+  });
+  it('tells a wrong key from too many questions, and names no stop', async () => {
+    await expect(london(() => new Response('Invalid app_key is provided.', { status: 429 })).gb.lines('490015832E')).rejects.toThrow(KeyRefused);
+    await expect(london(() => new Response('{"message":"Rate limit is exceeded."}', { status: 429 })).gb.lines('490015832E')).rejects.toThrow(/^tfl 429$/);
+  });
+});
+
 describe('bus routes', () => {
   const setup = (on = true) => {
     const seen = { sessions: 0, stops: [] as string[], fail: false };
     const app = createApp(() => ({
       db: { run: async (_u, _t, p) => { seen.sessions++; return [{ uid: p?.[0] ? '00000000-0000-4000-8000-000000000001' : null }] as never; } },
       mail: async () => undefined, pepper: 'p'.repeat(32),
-      bus: on ? { SG: { stops: async () => [], routes: async () => [], lines: async (k) => { if (seen.fail) throw new Error('lta 500'); seen.stops.push(k); return []; } }, HK: { lines: async (k) => { if (k[0] === 'C') throw new Error('hk C 500'); return []; } } } : {},
+      bus: on ? { GB: { lines: async () => [] }, SG: { stops: async () => [], routes: async () => [], lines: async (k) => { if (seen.fail) throw new Error('lta 500'); seen.stops.push(k); return []; } }, HK: { lines: async (k) => { if (k[0] === 'C') throw new Error('hk C 500'); return []; } } } : {},
     }));
     const get = (path: string, token: string | null = 't') => app.request('/api/v1/bus' + path, { headers: token ? { authorization: `Bearer ${token}` } : {} });
     return { seen, get };
@@ -102,6 +122,7 @@ describe('bus routes', () => {
     const { get } = setup();
     expect(await (await get('/HK/times/KA3ADFCDF8487ADB9,C001027')).json()).toEqual({ KA3ADFCDF8487ADB9: [] });
     expect((await get('/HK/times/C001027')).status).toBe(503);
+    for (const bad of ['490015832e', 'A', Array(4).fill('490015832E').join()]) expect((await get(`/GB/times/${bad}`)).status).toBe(400);
     for (const bad of ['03031', 'K..', 'KA3ADFCDF8487ADB9,', 'X1', Array(10).fill('N1').join()]) expect((await get(`/HK/times/${bad}`)).status).toBe(400);
     expect((await get('/HK/stops/0')).status).toBe(404); // they come in a file
   });

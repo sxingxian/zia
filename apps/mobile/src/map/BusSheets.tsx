@@ -15,6 +15,7 @@ export const BUS_PATH = 'M7 4h10a3 3 0 013 3v7a3 3 0 01-3 3H7a3 3 0 01-3-3V7a3 3
 const CREDIT: Record<string, [from: string, licence: string, url: string]> = {
   SG: ['LTA DataMall, under the', 'Singapore Open Data Licence', 'https://data.gov.sg/open-data-licence'],
   HK: ['KMB, Citybus and New Lantao Bus via DATA.GOV.HK, under its', 'terms of use', 'https://data.gov.hk/en/terms-and-conditions'],
+  GB: ['Transport for London (Powered by TfL Open Data; contains OS data © Crown copyright and database rights 2016 and Geomni UK Map data © and database rights 2019), under its', 'terms', 'https://tfl.gov.uk/corporate/terms-and-conditions/transport-data-service'],
   MY: ['data.gov.my, under', 'CC BY 4.0', 'https://creativecommons.org/licenses/by/4.0/'],
 };
 

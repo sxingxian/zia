@@ -97,12 +97,17 @@ describe('Hong Kong: stops in a file, times from a service', () => {
     await b.open('HK');
     return { b, asked };
   };
-  const [star, , mei, tai] = ['KA', 'KB', 'KC', 'N1'].map((i) => codeOf('hk', i));
+  const [star, park, mei, tai] = ['KA', 'KB', 'KC', 'N1'].map((i) => codeOf('hk', i));
   it('asks every company at the stop, and puts a line they share together', async () => {
     const { b, asked } = await open({ KA: [{ no: '102', to: 'K102:O:1', times: [bus(1), bus(9)] }, { no: '102', to: 'K102:I:1', times: [bus(2)] }, { no: 'X1', to: 'KX1:O:1', times: [bus(3)] }], C1: [{ no: '102', to: 'C102:O', times: [bus(5, false), bus(12)] }] });
     expect(b.get()).toMatchObject({ planned: true, asks: true });
     expect(await b.timesOf('HK', [star!])).toEqual({ [star!]: [{ no: '102', to: mei, times: [bus(1), bus(5, false), bus(9)] }, { no: 'X1', to: '', times: [bus(3)] }] }); // the other way it ends here
     expect(asked.at(-1)).toBe('/bus/HK/times/KA,C1');
+  });
+  it('takes the longest way of a London line that calls at the stop', async () => {
+    file.lines.push(...[['n8:inbound:1', [2, 1, 0]], ['n8:outbound:1', [0, 1, 2]], ['n8:outbound:2', [1, 3]]].map(([route, stops]) => ({ no: 'N8', to: '', route, stops, runs: [], trips: [], ids: [] })) as never[]);
+    const { b } = await open({ KB: [{ no: 'N8', to: 'n8:outbound:', times: [bus(1)] }] });
+    expect(await b.timesOf('HK', [park!])).toEqual({ [park!]: [{ no: 'N8', to: mei, times: [bus(1)] }] });
   });
   it('finds the way of a line that does not name it, and says when nobody answers', async () => {
     const { b } = await open({ N1: [{ no: '1', to: 'N1:', times: [bus(1)] }] });
