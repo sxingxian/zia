@@ -40,7 +40,6 @@ const AHEAD = 900; // ms: how far ahead of a moving map tiles are fetched
 const BLOCKS = 4; // opened files kept, up to 8 MB each
 const JOBS = 2;
 const REBASE = 4_000;
-const DETAILED = new Set(['SG']); // maps drawn with the detailed look
 const LEAFY = { within: 220, most: 800 }; // around the middle, trees with a full crown
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 const TURN = 0.006; // radians a point, as in Zorix
@@ -70,15 +69,12 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
   sun.shadow.normalBias = 0.6;
   sun.shadow.autoUpdate = false; // the city stands still: redraw shadows only after a real move
   const camera = new THREE.PerspectiveCamera(45, 1, 1, 1000);
-  const looks = { simple: makeMaterials(), detailed: makeMaterials(detailed) };
-  let rich = false; // a detailed map is in view
-  const material = (cc: string, name: string, cover?: Cover): THREE.Material => (DETAILED.has(cc) ? looks.detailed : looks.simple)(name, cover);
+  const material = makeMaterials(detailed);
   // packs leave out tiles that are only open sea, so the sea lies under everything
-  const sea = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), looks.simple('water'));
+  const sea = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), material('water'));
   scene.add(air, sun, sun.target, sea);
-  const crown = new THREE.IcosahedronGeometry(2.6, 0).translate(0, 4.4, 0);
   const leafy = { far: farTree(), near: new THREE.InstancedMesh(nearTree(), detailed('tree'), LEAFY.most) };
-  Object.assign(leafy.near, { frustumCulled: false, receiveShadow: true, visible: false, count: 0 });
+  Object.assign(leafy.near, { frustumCulled: false, receiveShadow: true, count: 0 });
   scene.add(leafy.near);
 
   const goal = { x: 0, y: 0, distance: 900, turn: 0.6, tip: 0 };
@@ -220,7 +216,7 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
         const [px, py] = from.middle(w.lod, w.i, w.j);
         const trees = w.lod === 'street' && tile.trees ? tile.trees : [];
         put = () => all.set(k, { land: from, lod: w.lod, i: w.i, j: w.j, x: px, y: py, bytes: u.length, used: last,
-          trees: DETAILED.has(w.cc) ? trees.map(([tx, ty, size]) => [tx * from.by + from.x, ty * from.by + from.y, size * from.by]) : [],
+          trees: trees.map(([tx, ty, size]) => [tx * from.by + from.x, ty * from.by + from.y, size * from.by]),
           top: w.lod === 'street' ? tops(meshes.filter((_, n) => /^(roof|plant)/.test(p.materials[n]!)), scale, t) : null,
           ...build(from, w.lod, scale, meshes, p.materials, trees, x, y, px, py) });
       }
@@ -243,7 +239,7 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
       g.setAttribute('normal', new THREE.BufferAttribute(m.normals, 4, true));
       g.setAttribute('color', new THREE.BufferAttribute(m.colors, 4, true));
       g.setIndex(new THREE.BufferAttribute(m.indices, 1));
-      const mesh = new THREE.Mesh(g, material(from.cc, names[n]!));
+      const mesh = new THREE.Mesh(g, material(names[n]!));
       mesh.name = names[n]!;
       mesh.scale.setScalar(scale);
       mesh.frustumCulled = false; // a tile is drawn or left out as a whole
@@ -256,7 +252,7 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
       group.add(mesh);
     });
     if (trees.length) {
-      const mesh = new THREE.InstancedMesh(DETAILED.has(from.cc) ? leafy.far : crown, material(from.cc, 'tree'), trees.length);
+      const mesh = new THREE.InstancedMesh(leafy.far, material('tree'), trees.length);
       const m = new THREE.Matrix4();
       const s = new THREE.Vector3();
       trees.forEach(([tx, ty, size], i) => mesh.setMatrixAt(i, m.makeRotationY(tx).scale(s.setScalar(size)).setPosition(tx - x, 0, y - ty)));
@@ -330,16 +326,13 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
           const c = count.get(l.key(lod, i, j)) ?? 0;
           if (c === n * n) t.shown = false; // wholly covered
           else for (const o of t.group.children as THREE.Mesh[]) { // these levels have no trees
-            const m = material(l.cc, o.name, c ? covers[lod] : undefined);
+            const m = material(o.name, c ? covers[lod] : undefined);
             if (o.material !== m) { o.material = m; t.group.needsUpdate = true; }
           }
         }
       }
     }
-    const was = rich;
-    rich = view.some((w) => DETAILED.has(w.cc));
-    if (rich !== was) { sea.material = (rich ? looks.detailed : looks.simple)('water'); leafy.near.visible = rich; }
-    if (rich) crowns();
+    crowns();
     if (streetsNow !== streets) { streets = streetsNow; shadowAt.x = Infinity; }
     dirty = true;
     pump();
@@ -386,7 +379,7 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
     origin = { x: now.x, y: now.y };
     for (const l of lands.values()) for (const c of Object.values(l.covers)) c.move(origin.x - l.x, origin.y - l.y);
     for (const t of tiles.values()) if (t) { t.group.position.set(t.x - origin.x, 0, origin.y - t.y); t.group.needsUpdate = true; }
-    if (rich) crowns();
+    crowns();
     shadowAt.x = Infinity;
   }
 
@@ -465,8 +458,8 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
   const colour = (day: number, evening: number, dark: number, t: number, dusk: number) =>
     new THREE.Color(dark).lerp(new THREE.Color(day), t).lerp(new THREE.Color(evening), dusk);
   let power = [1, 1]; // of the air and the sun
-  let bright = 1; // the colours of a detailed map are deeper, so it is lit more
-  function shine() { air.intensity = power[0]! * bright; sun.intensity = power[1]! * bright; }
+  const BRIGHT = 1.3;
+  function shine() { air.intensity = power[0]! * BRIGHT; sun.intensity = power[1]! * BRIGHT; }
   function light() {
     if (!base) return;
     const time = Date.now();
@@ -560,13 +553,10 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
     const p = Math.min(1, dt / 150);
     pace.x += ((goal.x - pace.fromX) / dt - pace.x) * p; pace.y += ((goal.y - pace.fromY) / dt - pace.y) * p;
     pace.fromX = goal.x; pace.fromY = goal.y;
-    const lit = rich ? 1.3 : 1;
-    const fading = bright !== lit;
-    if (fading) { bright = Math.abs(lit - bright) < 0.01 ? lit : bright + (lit - bright) * Math.min(1, dt / 300); shine(); }
     const off = Math.hypot(goal.x - planned.x, goal.y - planned.y);
     if (replan || off > 60 + size / 12 || Math.abs(Math.log(size / planned.distance)) > 0.08) plan();
     const walking = [people?.step(dt), signs?.step(dt)].some(Boolean);
-    if (!moving && !dirty && !walking && !fading) { speed = []; return; }
+    if (!moving && !dirty && !walking) { speed = []; return; }
     dirty = moving || walking; // one more frame after the last move, exactly on the spot
     place();
     route.place(camera, origin, canvas.clientHeight);
@@ -728,8 +718,8 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
       people?.dispose();
       signs?.dispose();
       route.dispose();
-      crown.dispose(); leafy.far.dispose(); leafy.near.geometry.dispose(); (leafy.near.material as THREE.Material).dispose(); leafy.near.dispose(); sea.geometry.dispose();
-      looks.simple.dispose(); looks.detailed.dispose();
+      leafy.far.dispose(); leafy.near.geometry.dispose(); (leafy.near.material as THREE.Material).dispose(); leafy.near.dispose(); sea.geometry.dispose();
+      material.dispose();
       renderer.dispose();
     },
   };
