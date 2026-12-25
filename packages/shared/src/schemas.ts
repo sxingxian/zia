@@ -64,7 +64,8 @@ export const SEND_GAP_MS = 5_000; // the room ignores anything faster
 export const CLOSED = { again: 4000, out: 4001 } as const; // connect again; you are no longer in this family
 
 // ---------- buses (apps/api/src/bus.ts) ----------
-export const BUS_COUNTRIES: readonly string[] = ['SG'];
+export const BUS_COUNTRIES: readonly string[] = ['SG']; // a service tells the times
+export const BUS_PLANNED: readonly string[] = ['MY']; // timetables on the phone, and positions of the buses where they are published
 export const BUS_STOPS_AT_ONCE = 3;
 export const busStops = z.string().regex(/^\d{5}(,\d{5}){0,2}$/); // up to 3 stop codes
 export type BusStop = LonLat & { code: string; name: string; road: string };
@@ -72,16 +73,16 @@ export type BusStop = LonLat & { code: string; name: string; road: string };
 export type BusTime = { at: number; live: boolean; load: 'seats' | 'standing' | 'full' | null; place: LonLat | null };
 export type BusLine = { no: string; to: string; times: BusTime[] }; // to: code of the last stop
 export type BusTimes = Record<string, BusLine[]>; // by stop
-export type BusRoute = { no: string; dir: number; stops: string[] }; // stop codes in driving order; a page may begin or end inside one
+export type BusRoute = { no: string; dir: number; stops: string[]; road?: string }; // stop codes in driving order; a page may begin or end inside one. road: an encoded polyline
 
 // The bus someone says they are on. Only codes and times: names come from the list of stops, so no text of one
 // phone is shown on another. The room (room.ts) keeps it while it lasts, and there is never a list of rides.
-const busCode = z.string().regex(/^\d{5}$/);
+const busCode = z.string().regex(/^\d{1,10}$/); // Singapore's own numbers, elsewhere a hash (plans.ts of the app)
 const moment = z.number().int().min(0).max(1e14);
 export const ride = z.object({
   cc: z.string().regex(/^[A-Z]{2}$/),
-  no: z.string().regex(/^[A-Za-z0-9]{1,6}$/),
-  dir: z.number().int().min(1).max(9).nullable(), // null: the route is not known
+  no: z.string().regex(/^[A-Za-z0-9-]{1,10}$/),
+  dir: z.number().int().min(1).max(99).nullable(), // null: the route is not known
   from: busCode, // got on
   off: busCode.nullable(), // gets off
   on: moment, // since when; also tells one ride from the next

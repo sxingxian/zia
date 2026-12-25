@@ -1,9 +1,11 @@
 // Buses on this phone: the stops of a country, the times at the stops being looked at, and the saved stops.
 // Everything it touches (network, storage, clock) comes in through Deps, so it is tested in Node (test/bus.test.ts).
-import { BUS_STOPS_AT_ONCE, type BusLine, type BusRoute, type BusStop, type BusTimes } from '@zia/shared';
+import { BUS_PLANNED, BUS_STOPS_AT_ONCE, type LonLat, type BusLine, type BusRoute, type BusStop, type BusTimes } from '@zia/shared';
+import { Plans } from './plans.ts';
 
 export type Deps = {
   api<T>(path: string): Promise<T>;
+  bytes(path: string, max: number): Promise<Uint8Array>;
   load(name: string): Promise<string | null>;
   save(name: string, text: string): Promise<void>;
   now(): number;
@@ -20,6 +22,8 @@ export type Snapshot = {
   failed: string | null; // why the last look at the times failed
   saved: string[]; // stop codes in this country
   picked: string | null; // the stop that is open
+  planned: boolean; // timetables on this phone, not a service that tells the times
+  nobody: boolean; // no timetable covers the place looked at
 };
 
 const WEEK = 7 * 86_400_000;
@@ -27,13 +31,15 @@ const EVERY = 20_000;
 const why = (e: unknown) => (e as Error).message || 'Something went wrong.';
 
 export class Bus {
-  private s: Snapshot = { cc: null, stops: [], stopsFailed: null, routes: null, routesFailed: false, times: {}, failed: null, saved: [], picked: null };
+  private s: Snapshot = { cc: null, stops: [], stopsFailed: null, routes: null, routesFailed: false, times: {}, failed: null, saved: [], picked: null, planned: false, nobody: false };
   private listeners = new Set<() => void>();
   private watched: string[] = [];
   private round = 0; // counts changes of what is watched; answers to an earlier question are kept but start nothing
   private cancel?: () => void;
   private awake = true;
   private opening?: Promise<void>;
+  private plans?: Plans;
+  private at?: LonLat;
 
   constructor(private d: Deps) {}
 
@@ -44,7 +50,11 @@ export class Bus {
   // The stops of a country: from this phone, and once a week afresh
   open(cc: string) {
     if (this.s.cc === cc && (this.opening || this.s.stops.length)) return this.opening ?? Promise.resolve();
-    if (this.s.cc !== cc) this.set({ cc, stops: [], routes: null, times: {}, saved: [], picked: null });
+    if (this.s.cc !== cc) {
+      const planned = BUS_PLANNED.includes(cc);
+      this.plans = planned ? new Plans(cc, this.d) : undefined;
+      this.set({ cc, stops: [], routes: null, times: {}, saved: [], picked: null, planned, nobody: false });
+    }
     this.set({ stopsFailed: null });
     const mine = this.read(cc).finally(() => { if (this.opening === mine) this.opening = undefined; });
     return (this.opening = mine);
@@ -52,6 +62,7 @@ export class Bus {
   private async read(cc: string) {
     const [kept, saved] = await Promise.all([this.json<{ at: number; stops: BusStop[] }>(`stops-${cc}`), this.json<string[]>(`saved-${cc}`)]);
     if (this.s.cc !== cc) return;
+    if (this.plans) { this.set({ saved: Array.isArray(saved) ? saved : [] }); return this.cover(true); }
     this.set({ saved: Array.isArray(saved) ? saved : [], stops: kept?.stops ?? [] });
     if (kept?.stops && this.d.now() - kept.at < WEEK) return;
     try {
@@ -68,10 +79,24 @@ export class Bus {
       if (this.s.cc === cc && !this.s.stops.length) this.set({ stopsFailed: why(e) }); // last week's stops are still good
     }
   }
+  // Where someone looks: a country has many timetables, and a phone fetches those of the places it is shown
+  around(at: LonLat) { this.at = at; if (this.plans && !this.opening) void this.cover(); }
+  private async cover(again = false) {
+    const [plans, at] = [this.plans, this.at];
+    if (!plans || !at) return;
+    try {
+      const { covered, news } = await plans.near(at, again);
+      if (this.plans !== plans) return;
+      if (news) this.set({ stops: plans.stops, routes: plans.routes });
+      if (this.at === at && (this.s.nobody === covered || this.s.stopsFailed)) this.set({ nobody: !covered, stopsFailed: null });
+      if (news) this.again();
+    } catch (e) { if (this.plans === plans && this.at === at) this.set({ nobody: false, stopsFailed: why(e) }); }
+  }
   // Where the buses of this country go. Some 100 kB, so only for someone who wants to know, and once a week.
   private routing?: Promise<void>;
   route() {
     const { cc, routes } = this.s;
+    if (this.plans) return this.cover();
     if (!cc || routes || this.routing) return this.routing ?? Promise.resolve();
     this.set({ routesFailed: false });
     const mine = this.readRoutes(cc).finally(() => { if (this.routing === mine) this.routing = undefined; });
@@ -122,7 +147,7 @@ export class Bus {
     if (!cc || !this.watched.length || !this.awake) return;
     let failed: string | null = null;
     try {
-      const got = await this.d.api<BusTimes>(`/bus/${cc}/times/${this.watched.join()}`);
+      const got = await this.timesOf(cc, this.watched);
       if (this.s.cc !== cc) return;
       const at = this.d.now();
       this.set({ times: { ...this.s.times, ...Object.fromEntries(Object.entries(got).map(([k, lines]) => [k, { lines, at }])) } });
@@ -130,6 +155,10 @@ export class Bus {
     if (round !== this.round) return;
     this.set({ failed });
     this.cancel = this.d.later(EVERY, () => void this.look(round));
+  }
+
+  timesOf(cc: string, codes: string[]): Promise<BusTimes> {
+    return this.plans && cc === this.s.cc ? this.plans.times(codes) : this.d.api<BusTimes>(`/bus/${cc}/times/${codes.join()}`);
   }
 
   pick(code: string | null) { this.set({ picked: code }); }

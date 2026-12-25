@@ -7,18 +7,18 @@ import { Body, Button, Field, Label, Row, Screen, Title } from '../../src/ui';
 
 // Saved bus stops, and a search through all of them. The one tapped opens on the map this lies over.
 export default function Stops() {
-  const { stops, saved } = useBus();
+  const { stops, saved, planned } = useBus();
   const [q, setQ] = useState('');
   const found = useMemo(() => find(stops, q), [stops, q]);
   const mine = stops.filter((s) => saved.includes(s.code));
   const leave = () => (router.canGoBack() ? router.back() : router.replace('/map'));
-  const row = (s: BusStop) => <Row key={s.code} title={s.name} note={`${s.road}, stop ${s.code}`} onPress={() => { bus.pick(s.code); leave(); }} />;
+  const row = (s: BusStop) => <Row key={s.code} title={s.name} note={planned ? s.road || 'Bus stop' : `${s.road}, stop ${s.code}`} onPress={() => { bus.pick(s.code); leave(); }} />;
   return (
     <Screen footer={<Button ghost grow={1} title="Back to the map" onPress={leave} />}>
       <Label>Buses</Label>
       <Title>Find a bus stop</Title>
-      <Field label="Name, road or number" value={q} onChangeText={setQ} placeholder="Victoria St" autoCorrect={false} maxLength={60} />
-      {q.trim() ? (found.length ? found.map(row) : <Body mute>No stop like that. Try the road, or the 5-digit number on the bus stop.</Body>)
+      <Field label={planned ? 'Name or number' : 'Name, road or number'} value={q} onChangeText={setQ} placeholder={planned ? 'Larkin Sentral' : 'Victoria St'} autoCorrect={false} maxLength={60} />
+      {q.trim() ? (found.length ? found.map(row) : <Body mute>{planned ? 'No stop like that around here. Move the map to where you want to go, then search again.' : 'No stop like that. Try the road, or the 5-digit number on the bus stop.'}</Body>)
         : mine.length ? <><Label>Saved on this phone</Label>{mine.map(row)}</>
         : <Body mute>Save a stop on the map, and it waits for you here.</Body>}
     </Screen>
