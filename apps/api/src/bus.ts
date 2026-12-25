@@ -2,7 +2,7 @@
 // Each country's service gets a BusSource that answers in Zia's own words (BusStop, BusLine in @zia/shared), so
 // the app is the same everywhere. Which stops a family opens says where they are: never log a stop.
 import type { BusLine, BusRoute, BusStop, BusTime } from '@zia/shared';
-import { KeyRefused, type WithKey } from './keys';
+import { KeyRefused, tflRefuses, type WithKey } from './keys';
 
 export type BusSource = {
   lines(stop: string): Promise<BusLine[]>;
@@ -94,6 +94,36 @@ export function hkSource(keep: Keep, f: typeof fetch = fetch): BusSource {
         const live = co === 'N' ? Number(b.departed) === 1 && Number(b.noGPS) !== 1 : Number(b.noGPS) !== 1 && !/schedul/i.test(b.rmk_en ?? b.rmk ?? '');
         const line = lines.get(to) ?? { no: b.route, to, times: [] };
         line.times.push({ at, live, load: null, place: null });
+        lines.set(to, line);
+      }
+      for (const l of lines.values()) l.times.sort((x, y) => x.at - y.at).splice(3);
+      return [...lines.values()];
+    }),
+  };
+}
+
+// ---------- London: Transport for London ----------
+// Stops and lines come from zia-maps too (bus/london.py), where one direction of a line can have several ways: "24:outbound:1"
+type TflBus = { lineId: string; lineName: string; direction?: string; vehicleId?: string; expectedArrival?: string };
+
+export function tflSource(withKey: WithKey, keep: Keep, f: typeof fetch = fetch): BusSource {
+  return {
+    lines: (stop) => keep(`gb/lines/${stop}`, 20, async () => {
+      const buses = await withKey(async (key) => {
+        // It refuses callers without a name
+        const res = await f(`https://api.tfl.gov.uk/StopPoint/${stop}/Arrivals`, { headers: { app_key: key, accept: 'application/json', 'user-agent': 'bus-times/1.0' }, signal: AbortSignal.timeout(8_000) });
+        if (res.ok) return res.json() as Promise<TflBus[]>;
+        if (await tflRefuses(res)) throw new KeyRefused('tfl key');
+        throw new Error(`tfl ${res.status}`); // without the address: it names the stop
+      });
+      if (!Array.isArray(buses)) throw new Error('tfl: no list');
+      const lines = new Map<string, BusLine>();
+      for (const b of buses) {
+        const at = Date.parse(b.expectedArrival ?? '');
+        if (Number.isNaN(at)) continue;
+        const to = `${b.lineId}:${b.direction ? `${b.direction}:` : ''}`;
+        const line = lines.get(to) ?? { no: b.lineName, to, times: [] };
+        line.times.push({ at, live: !!b.vehicleId, load: null, place: null }); // it never says how full, nor where
         lines.set(to, line);
       }
       for (const l of lines.values()) l.times.sort((x, y) => x.at - y.at).splice(3);

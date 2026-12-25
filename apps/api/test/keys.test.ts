@@ -86,6 +86,11 @@ describe('services', () => {
     expect(await tryKey('lta', 'k', answers(503))).toBe('down');
     expect(await tryKey('lta', 'k', answers(429))).toBe('down');
     expect(await tryKey('lta', 'k', async () => { throw new Error('offline'); })).toBe('down');
+    // Transport for London uses the same number for a wrong key and for too many questions
+    expect(await tryKey('tfl', 'k', answers(429, 'Invalid app_key is provided.'))).toBe('refused');
+    expect(await tryKey('tfl', 'k', answers(429, '{"statusCode":429,"message":"Rate limit is exceeded."}'))).toBe('down');
+    expect(await tryKey('tfl', 'k', answers(403))).toBe('down');
+    expect(await tryKey('tfl', 'k', answers(200))).toBe('works');
     expect(await tryKey('resend', 'k', answers(401, '{"message":"This API key is restricted to only send emails."}'))).toBe('works');
     expect(await tryKey('resend', 'k', answers(401, '{"message":"API key is invalid"}'))).toBe('refused');
   });

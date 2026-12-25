@@ -15,6 +15,7 @@ export const BUS_PATH = 'M7 4h10a3 3 0 013 3v7a3 3 0 01-3 3H7a3 3 0 01-3-3V7a3 3
 const CREDIT: Record<string, [from: string, licence: string, url: string]> = {
   SG: ['LTA DataMall, under the', 'Singapore Open Data Licence', 'https://data.gov.sg/open-data-licence'],
   HK: ['KMB, Citybus and New Lantao Bus via DATA.GOV.HK, under its', 'terms of use', 'https://data.gov.hk/en/terms-and-conditions'],
+  GB: ['Transport for London (Powered by TfL Open Data; contains OS data © Crown copyright and database rights 2016 and Geomni UK Map data © and database rights 2019), under its', 'terms', 'https://tfl.gov.uk/corporate/terms-and-conditions/transport-data-service'],
   MY: ['data.gov.my, under', 'CC BY 4.0', 'https://creativecommons.org/licenses/by/4.0/'],
 };
 
@@ -156,7 +157,7 @@ export function StopSheet({ stop, room, line, onLine, onBoard, onClose }: { stop
       )}
       {lines.length > 0 ? (
         <ScrollView accessibilityRole="radiogroup" style={{ maxHeight: room, flexGrow: 0, marginHorizontal: -8 }}>
-          {lines.map((l, i) => <Line key={l.no + l.to} line={l} picked={l.no === line?.no && l.to === line.to} onPress={() => onLine(l)} now={now} to={name.get(l.to)?.replace(/ (Bus Terminus|Public Transport Interchange)$/, '')} first={!i} live={live} planned={planned} />)}
+          {lines.map((l, i) => <Line key={l.no + l.to} line={l} picked={l.no === line?.no && l.to === line.to} onPress={() => onLine(l)} now={now} to={name.get(l.to)?.replace(/ (Bus Terminus|Public Transport Interchange)$| \/ .*$/, '')} first={!i} live={live} planned={planned} />)}
         </ScrollView>
       ) : !!t && <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 15, lineHeight: 22 }}>{planned ? 'No bus is planned here in the next 6 hours.' : 'No bus is on its way here right now.'}</Text>}
       <View style={{ flexDirection: 'row', gap: 10 }}>

@@ -116,7 +116,7 @@ export class Plans {
       const place = (i: number) => ({ lon: t.stops[i]![2] / 1e5, lat: t.stops[i]![3] / 1e5 });
       const lines: (BusLine & { end?: number })[] = [];
       for (const l of answers) {
-        const same = t.lines.filter((x) => x.route === l.to || (l.to.endsWith(':') && x.route.startsWith(l.to))); // New Lantao Bus does not say which way
+        const same = t.lines.filter((x) => x.route === l.to || (l.to.endsWith(':') && x.route.startsWith(l.to))); // New Lantao Bus does not say which way, London not which of several ways
         const on = same.find((x) => x.stops.slice(0, -1).includes(at));
         if (same.length && !on) continue; // it ends here
         const no = plainNo(l.no) || '-';
