@@ -86,6 +86,9 @@ if [ "${ONLY:-}" = directions ]; then
   tap 'End$'; tap 'Find a place'; sleep 10
   adb shell input text library; sleep 20; shot # above the keyboard
   tap '.*Library.*'; tap 'Save to your places'; sleep 30; shot
+  tap 'Back'; tap 'Find a place'; sleep 5; adb shell input text clarke%squay; sleep 20
+  tap 'Clarke Quay.*'; tap 'Bus, [0-9].*'; sleep 30; shot # with the pretend bus times
+  tap 'Tell my family'; tap 'Start$'; sleep 60; shot
   adb shell pidof "$app"
   adb logcat -d > emulator/log.txt
   ! grep -E "FATAL EXCEPTION|Fatal signal|ReactNativeJS.*(map:|map tile|way:|places:)" emulator/log.txt

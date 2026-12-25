@@ -161,7 +161,7 @@ function Legs({ way, to, now, room }: { way: Way; to: string; now: number; room:
         <View key={x.text} accessible style={{ flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 9, borderTopWidth: i ? 1 : 0, borderColor: c.line }}>
           <View style={{ width: 48, alignItems: 'center' }}>{x.mark}</View>
           <View style={{ flex: 1 }}>
-            <Text numberOfLines={1} style={{ color: c.ink, fontFamily: fonts.bold, fontSize: 15, lineHeight: 21 }}>{x.text}</Text>
+            <Text numberOfLines={2} style={{ color: c.ink, fontFamily: fonts.bold, fontSize: 15, lineHeight: 21 }}>{x.text}</Text>
             <Text numberOfLines={1} style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 13, lineHeight: 18 }}>{x.note}</Text>
           </View>
           <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 14, fontVariant: ['tabular-nums'] }}>{x.end}</Text>
@@ -203,7 +203,7 @@ export function ChooseWay({ person, now, room, tells, onTell, onClose }: { perso
       {steps && way && !way.bus && <Steps way={way} along={0} room={room} />}
       <View style={{ flexDirection: 'row', gap: 10 }}>
         {!way?.bus ? <Button ghost grow={1} title={steps ? 'Hide steps' : 'Steps'} disabled={!way} onPress={() => setSteps(!steps)} />
-          : tells !== undefined && <Button ghost grow={1.2} title={tells ? 'Don’t tell them' : 'Tell my family'} onPress={onTell} />}
+          : tells !== undefined && <Button ghost grow={1.4} title={tells ? 'Don’t tell' : 'Tell my family'} onPress={onTell} />}
         <Button grow={1.6} title="Start" disabled={!way} onPress={() => trip.start()} />
       </View>
       <Small>{t.mode === 'drive' ? 'The time is for clear roads. Always follow the signs. ' : ''}{way?.bus && tells ? 'Once you are on the bus, your family sees which one, the next stop and when you get off.' : way?.bus ? 'Worked out on this phone. Zia only asks for the bus times near you.' : 'Worked out on this phone. Zia tells nobody where you are going.'}</Small>
