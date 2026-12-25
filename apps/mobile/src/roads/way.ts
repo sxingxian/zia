@@ -45,7 +45,7 @@ const TURNS: Record<number, Turn> = {
   4: 'end', 5: 'end', 6: 'end', 9: 'slightRight', 10: 'right', 11: 'sharpRight', 12: 'back', 13: 'back', 14: 'sharpLeft', 15: 'left', 16: 'slightLeft', 18: 'slightRight', 19: 'slightLeft',
   20: 'slightRight', 21: 'slightLeft', 23: 'slightRight', 24: 'slightLeft', 26: 'round', 27: 'round', 37: 'slightRight', 38: 'slightLeft', 39: 'lift', 40: 'stairs', 41: 'stairs',
 };
-const plain = (s: string) => s.trim().replace(/\.$/, '');
+const plain = (s: string) => s.trim().replace(/\.$/, '').replace('You have arrived at your destination', 'You arrive');
 type Line = Pick<Way, 'points' | 'at'>;
 // The road only changes its name: nothing to do
 const asIs = (w: Line, m: Maneuver): Step[] => (m.type === 7 ? [] : [{ turn: TURNS[m.type] ?? 'ahead', text: plain(m.instruction), at: w.at[m.begin_shape_index]!, seconds: m.time }]);

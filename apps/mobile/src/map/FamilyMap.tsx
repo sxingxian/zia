@@ -195,6 +195,8 @@ export default function FamilyMap() {
   // where the person shares that they are; nothing new once they pause
   const met = people.find((p) => p.id === t.goal?.person)?.place;
   useEffect(() => { if (met) trip.follow(met); }, [met?.lon, met?.lat, t.goal?.person]);
+  const covered = foot - (t.going ? 0 : tools); // by the card at the bottom
+  const tall = foot > size.current.height - inset.top - 76; // a card that leaves no room for the buttons
   const onWay = t.going && way ? point(way, t.along) : null;
   useEffect(() => { // on the way: from behind, along the next stretch
     if (!scene || !manifest || !way || !onWay || Date.now() - hands.current < HANDS) return;
@@ -207,8 +209,12 @@ export default function FamilyMap() {
     const all = way.points.map((p) => spot(manifest, p));
     const [xs, ys] = [all.map((p) => p[0]), all.map((p) => p[1])];
     const [w, e, s0, n] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
-    scene.fly({ x: (w + e) / 2, y: (s0 + n) / 2, distance: Math.max(400, (n - s0) / 0.3, (e - w) / 0.3), turn: 0, tip: -0.5 });
-  }, [scene, manifest, way, t.going]);
+    // inside what the card, the bar and the buttons leave free; a metre at this distance is this many points (45 degrees of view)
+    const { width, height } = size.current;
+    const metre = height / (2 * Math.tan(Math.PI / 8));
+    const free = { across: width - 150, up: Math.max(80, height - covered - inset.top - 200) };
+    scene.fly({ x: (w + e) / 2, y: (s0 + n) / 2, distance: Math.max(400, ((n - s0) * metre) / free.up, ((e - w) * metre) / free.across), turn: 0, tip: -0.5 });
+  }, [scene, manifest, way, t.going, covered]);
 
   const crowd = manifest ? people.flatMap((p) => {
     const at1 = p.id === f.me && t.goal ? onWay ?? t.here ?? p.place : p.place;
@@ -218,7 +224,6 @@ export default function FamilyMap() {
   }) : [];
   useEffect(() => scene?.people(crowd), [scene, JSON.stringify(crowd)]);
 
-  const covered = foot - (t.going ? 0 : tools); // by the card at the bottom
   useEffect(() => { if (scene && foot && (tools || t.going)) scene.cover(inset.top + (t.going ? 130 : 72), covered); }, [scene, foot, tools, t.going, inset.top]);
 
   // --- the buses ---
@@ -490,7 +495,7 @@ export default function FamilyMap() {
 
       <View pointerEvents="box-none" onLayout={(e) => setFoot(e.nativeEvent.layout.height)} style={[s1.bottom, { paddingBottom: inset.bottom + 12 }]}>
         {!failed && manifest && !t.going && (
-          <View onLayout={(e) => setTools(e.nativeEvent.layout.height + 10)} style={[s1.tools, card]}>
+          <View onLayout={(e) => setTools(e.nativeEvent.layout.height + 10)} {...(tall && { pointerEvents: 'none' as const, accessibilityElementsHidden: true, importantForAccessibility: 'no-hide-descendants' as const })} style={[s1.tools, card, tall && { opacity: 0 }]}>
             {!space && <Icon label={buses ? 'Hide buses' : 'Buses'} on={buses} path={BUS_PATH} onPress={() => showBuses(!buses)} />}
             <Icon label="Zoom in" path="M12 5v14M5 12h14" onPress={() => scene?.zoom(1.8)} />
             <Icon label="Zoom out" path="M5 12h14" onPress={() => scene?.zoom(1 / 1.8)} />

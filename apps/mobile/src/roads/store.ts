@@ -49,10 +49,11 @@ export const trip: Trip = new Trip({
 async function trialTrip(on: (f: Fix) => void, granted: boolean): ReturnType<Deps['watch']> {
   const real = granted ? await Location.getLastKnownPositionAsync().catch(() => null) : null;
   if (real && areaOf({ lon: real.coords.longitude, lat: real.coords.latitude })) return where(on);
+  const start = trialSpot(); // the pretend family rides buses: stay where the way begins
   const t = setInterval(() => {
     const { going, along, mode } = trip.get();
     const speed = mode === 'walk' ? 6 : 20;
-    on({ ...(going && trip.way ? point(trip.way, along + speed) : trialSpot()), acc: 5, speed });
+    on({ ...(going && trip.way ? point(trip.way, along + speed) : start), acc: 5, speed });
   }, 1_000);
   return () => clearInterval(t);
 }

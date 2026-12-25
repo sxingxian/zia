@@ -1,10 +1,15 @@
 # Builds the 3D map as an Android app that installs beside Zia and needs no sign-in, opens it on an emulator
-# and puts it on the release page "map-trial".
+# and puts it on the release page "map-trial", or "directions-trial" when only the directions are tried.
 # Run it by hand, or put the label "trial-apk" on a pull request. The label "trial-open" repeats
 # only the emulator part with the newest app already built.
 name: Trial APK
 on:
   workflow_dispatch:
+    inputs:
+      only:
+        description: Try only this on the emulator
+        type: choice
+        options: ['', directions]
   pull_request:
     types: [labeled]
 permissions:
@@ -54,6 +59,8 @@ jobs:
       actions: read
     env:
       GH_TOKEN: ${{ github.token }}
+      ONLY: ${{ inputs.only }}
+      PAGE: ${{ inputs.only || 'map' }}-trial
     steps:
       - uses: actions/checkout@v5
       - name: Get the app this run built, or for "trial-open" the newest one
@@ -78,5 +85,5 @@ jobs:
         if: always()
         run: |
           mv apk/*.apk zia-map-trial.apk
-          gh release view map-trial > /dev/null || gh release create map-trial --prerelease --title "3D map trial" --notes "Test app for the 3D map. Open zia-map-trial.apk on an Android phone to install it beside Zia."
-          gh release upload map-trial --clobber zia-map-trial.apk emulator/*
+          gh release view "$PAGE" > /dev/null || gh release create "$PAGE" --prerelease --title "3D map trial${ONLY:+: $ONLY}" --notes "Test app for the 3D map. Open zia-map-trial.apk on an Android phone to install it beside Zia."
+          gh release upload "$PAGE" --clobber zia-map-trial.apk emulator/*
