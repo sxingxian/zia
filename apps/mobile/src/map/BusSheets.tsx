@@ -1,0 +1,142 @@
+import type { ReactNode } from 'react';
+import { Linking, Pressable, ScrollView, Text, View } from 'react-native';
+import { router } from 'expo-router';
+import Svg, { Path } from 'react-native-svg';
+import type { BusLine, BusStop, LonLat } from '@zia/shared';
+import { coming, fresh, nearest, note, sorted, STALE, walk, when } from '../bus/say';
+import { bus, useBus } from '../bus/store';
+import { clock, far } from '../family/say';
+import { useNow } from '../family/store';
+import { useTheme } from '../theme';
+import { Button } from '../ui';
+import { Panel } from './FamilySheets';
+
+export const BUS_PATH = 'M7 4h10a3 3 0 013 3v7a3 3 0 01-3 3H7a3 3 0 01-3-3V7a3 3 0 013-3zM4 11h16M8 17v2.5M16 17v2.5M8 14.2h.01M16 14.2h.01';
+const LICENCE = 'https://data.gov.sg/open-data-licence';
+
+function Head({ title, note: under, end }: { title: string; note: string; end?: ReactNode }) {
+  const { c, fonts } = useTheme();
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+      <View style={{ flex: 1, gap: 2 }}>
+        <Text accessibilityRole="header" style={{ color: c.ink, fontFamily: fonts.bold, fontSize: 19 }}>{title}</Text>
+        <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 13, lineHeight: 18 }}>{under}</Text>
+      </View>
+      {end}
+    </View>
+  );
+}
+
+function Number({ no, live, small }: { no: string; live: boolean; small?: boolean }) {
+  const { c, fonts } = useTheme();
+  return (
+    <View style={{ minWidth: small ? 40 : 54, minHeight: small ? 26 : 34, paddingHorizontal: 8, borderRadius: small ? 8 : 11, alignItems: 'center', justifyContent: 'center', backgroundColor: live ? c.accent : c.line }}>
+      <Text style={{ color: live ? c.accentInk : c.ink, fontFamily: fonts.heavy, fontSize: small ? 13 : 17 }}>{no}</Text>
+    </View>
+  );
+}
+
+function Credit() {
+  const { c, fonts } = useTheme();
+  return (
+    <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 12, lineHeight: 17 }}>
+      Contains bus data from LTA DataMall, under the{' '}
+      <Text accessibilityRole="link" onPress={() => void Linking.openURL(LICENCE).catch(() => undefined)} style={{ color: c.accentText, fontFamily: fonts.semibold }}>Singapore Open Data Licence</Text>.
+    </Text>
+  );
+}
+
+// The stops around someone, with the buses that come next
+export function NearSheet({ around, here, room, onPick, onClose }: { around: LonLat | null; here: boolean; room: number; onPick: (s: BusStop) => void; onClose: () => void }) {
+  const { c, fonts } = useTheme();
+  const s = useBus();
+  const now = useNow(10_000);
+  const near = around ? nearest(s.stops, around, 3) : [];
+  const title = here ? 'Buses near you' : 'Buses around here';
+  const under = !s.stops.length ? s.stopsFailed ?? 'Getting the bus stops.' : !near.length ? 'No bus stop within 1 km. Move the map to look elsewhere.' : s.failed ?? 'Tap a stop for its times';
+  return (
+    <Panel onClose={onClose}>
+      <Head title={title} note={under} />
+      {near.length > 0 && (
+        <ScrollView style={{ maxHeight: room, flexGrow: 0 }}>
+          {near.map(({ stop, km }, i) => {
+            const lines = sorted(s.times[stop.code]?.lines ?? [], now);
+            return (
+              <Pressable key={stop.code} accessibilityRole="button" accessibilityLabel={`${stop.name}, ${here ? walk(km) : stop.road}. ${lines.length ? `Buses ${lines.map((l) => l.no).join(', ')}` : ''}`} onPress={() => onPick(stop)}
+                style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 60, paddingVertical: 8, borderTopWidth: i ? 1 : 0, borderColor: c.line, opacity: pressed ? 0.6 : 1 })}>
+                <Svg width={24} height={24} viewBox="0 0 24 24"><Path d={BUS_PATH} stroke={c.accentText} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" fill="none" /></Svg>
+                <View style={{ flex: 1, gap: 2 }}>
+                  <Text numberOfLines={1} style={{ color: c.ink, fontFamily: fonts.bold, fontSize: 15 }}>{stop.name}</Text>
+                  <Text numberOfLines={1} style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 13 }}>{here && around ? `${far(around, stop)}, ${walk(km)}` : stop.road}</Text>
+                </View>
+                <View style={{ flexDirection: 'row', gap: 5 }}>
+                  {lines.slice(0, 3).map((l) => <Number key={l.no + l.to} small no={l.no} live={false} />)}
+                  {lines.length > 3 && <Text style={{ alignSelf: 'center', color: c.mute, fontFamily: fonts.semibold, fontSize: 13 }}>+{lines.length - 3}</Text>}
+                </View>
+              </Pressable>
+            );
+          })}
+        </ScrollView>
+      )}
+      <View style={{ flexDirection: 'row', gap: 10 }}>
+        {!!s.stopsFailed && !!s.cc && <Button ghost grow={1} title="Try again" onPress={() => void bus.open(s.cc!)} />}
+        {s.stops.length > 0 && <Button ghost grow={1} title={s.saved.length ? 'Saved and search' : 'Find a stop'} onPress={() => router.push('/stops')} />}
+      </View>
+      <Credit />
+    </Panel>
+  );
+}
+
+function Line({ line, now, to, first, live }: { line: BusLine; now: number; to?: string; first: boolean; live: boolean }) {
+  const { c, fonts } = useTheme();
+  const w = when(line, now);
+  const says = note(line, now);
+  const on = live && !!coming(line, now)[0]?.live;
+  return (
+    <View accessible accessibilityLabel={`Bus ${line.no}${to ? ` to ${to}` : ''}, ${w.first}${w.then ? `, ${w.then} minutes` : ''}. ${says}`}
+      style={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 58, paddingVertical: 8, borderTopWidth: first ? 0 : 1, borderColor: c.line }}>
+      <Number no={line.no} live={on} />
+      <View style={{ flex: 1, gap: 2 }}>
+        <Text numberOfLines={1} style={{ color: c.ink, fontFamily: fonts.bold, fontSize: 15 }}>{to ? `To ${to}` : `Bus ${line.no}`}</Text>
+        {!!says && <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 13 }}>{says}</Text>}
+      </View>
+      <View style={{ alignItems: 'flex-end' }}>
+        <Text style={{ color: c.ink, fontFamily: fonts.heavy, fontSize: 19, fontVariant: ['tabular-nums'] }}>{w.first}</Text>
+        {!!w.then && <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 13, fontVariant: ['tabular-nums'] }}>{w.then}</Text>}
+      </View>
+    </View>
+  );
+}
+
+// `room`: how high the list may grow before it scrolls
+export function StopSheet({ stop, room, onClose }: { stop: BusStop; room: number; onClose: () => void }) {
+  const { c, fonts } = useTheme();
+  const s = useBus();
+  const now = useNow(10_000);
+  const t = s.times[stop.code];
+  const lines = sorted(t?.lines ?? [], now);
+  const name = new Map(s.stops.map((x) => [x.code, x.name]));
+  const live = !!t && now - t.at < STALE;
+  const saved = s.saved.includes(stop.code);
+  const says = !t ? s.failed ?? 'Getting the times.' : s.failed && !live ? `Can’t get new times. These are from ${clock(t.at)}.` : fresh(t.at, now);
+  return (
+    <Panel onClose={onClose}>
+      <Head title={stop.name} note={`${stop.road}, stop ${stop.code}\n${says}`} end={live && lines.some((l) => coming(l, now)[0]?.live) ? (
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: c.accent }} />
+          <Text style={{ color: c.accentText, fontFamily: fonts.bold, fontSize: 13 }}>Live</Text>
+        </View>
+      ) : undefined} />
+      {lines.length > 0 ? (
+        <ScrollView style={{ maxHeight: room, flexGrow: 0 }}>
+          {lines.map((l, i) => <Line key={l.no + l.to} line={l} now={now} to={name.get(l.to)} first={!i} live={live} />)}
+        </ScrollView>
+      ) : !!t && <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 15, lineHeight: 22 }}>No bus is on its way here right now.</Text>}
+      <View style={{ flexDirection: 'row', gap: 10 }}>
+        <Button ghost grow={1} title={saved ? 'Saved' : 'Save this stop'} onPress={() => bus.save(stop.code)} />
+        {!!s.failed && <Button grow={1} title="Try again" onPress={() => bus.again()} />}
+      </View>
+      <Credit />
+    </Panel>
+  );
+}

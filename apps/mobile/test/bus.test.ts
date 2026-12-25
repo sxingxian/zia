@@ -1,0 +1,128 @@
+import { describe, expect, it } from 'vitest';
+import type { BusLine, BusStop } from '@zia/shared';
+import { Bus } from '../src/bus/bus';
+import { find, fresh, minutes, nearest, note, sorted, when } from '../src/bus/say';
+
+const stop = (code: string, lon: number, lat: number, name = `Stop ${code}`, road = 'Main Rd'): BusStop => ({ code, name, road, lon, lat });
+const NOW = 1_800_000_000_000;
+const min = 60_000;
+const line = (no: string, ...at: number[]): BusLine => ({ no, to: '1', times: at.map((m) => ({ at: NOW + m * min, live: true, load: 'seats', place: null })) });
+
+describe('what the bus screens say', () => {
+  it('finds the nearest stops, and none too far away', () => {
+    const all = [stop('far', 104, 1.3), stop('b', 103.802, 1.3), stop('a', 103.8, 1.3005), stop('c', 103.8, 1.3095)];
+    expect(nearest(all, { lon: 103.8, lat: 1.3 }, 3).map((s) => s.stop.code)).toEqual(['a', 'b']);
+    // far north a degree of longitude is short
+    expect(nearest([stop('n', 25.015, 65)], { lon: 25, lat: 65 }, 3)).toHaveLength(1);
+  });
+  it('counts minutes down and drops buses that have left', () => {
+    const l = line('14', -2, 0.2, 5.9, 12);
+    expect(when(l, NOW)).toEqual({ first: 'Now', then: 'then 5, 12' });
+    expect(when(line('14', 2), NOW)).toEqual({ first: '2 min', then: '' });
+    expect(minutes(l.times[0]!, NOW)).toBe(0);
+    expect(sorted([line('65', 3), line('NR1', 3), line('14A', 1), line('14', 9), line('7', -5)], NOW).map((x) => x.no)).toEqual(['14', '14A', '65', 'NR1']);
+  });
+  it('is plain about times that are only the timetable', () => {
+    const l = line('14', 3);
+    expect(note(l, NOW)).toBe('Seats free');
+    l.times[0]!.live = false;
+    expect(note(l, NOW)).toBe('Timetable only');
+    expect(note(line('14', -5), NOW)).toBe('');
+  });
+  it('says how old the times are', () => {
+    expect([fresh(NOW, NOW + 3_000), fresh(NOW, NOW + 40_000), fresh(NOW, NOW + 130_000)]).toEqual(['Updated now', 'Updated 40 sec ago', 'Updated 2 min ago']);
+  });
+  it('searches name, road and number', () => {
+    const all = [stop('01012', 0, 0, 'Hotel Grand Pacific', 'Victoria St'), stop('17009', 0, 0, 'Clementi Int', 'Clementi Ave 3')];
+    expect(find(all, 'vic gra').map((s) => s.code)).toEqual(['01012']);
+    expect(find(all, '170').map((s) => s.code)).toEqual(['17009']);
+    expect(find(all, 'ementi')).toEqual([]);
+    expect(find(all, '  ')).toEqual([]);
+  });
+});
+
+function setup() {
+  const pages = [[stop('00001', 0, 0)], [stop('00002', 0, 0)], []];
+  const w = { asked: [] as string[], disk: {} as Record<string, string>, now: NOW, down: false, timers: [] as { f: () => void; off: boolean }[] };
+  const make = () => new Bus({
+    api: async <T>(path: string) => {
+      w.asked.push(path);
+      if (w.down) throw new Error('down');
+      const [, , , what, which = ''] = path.split('/');
+      return (what === 'stops' ? pages[Number(which)] : Object.fromEntries(which.split(',').map((k) => [k, [line('14', 3)]]))) as T;
+    },
+    load: async (n) => w.disk[n] ?? null, save: async (n, t) => { w.disk[n] = t; }, now: () => w.now,
+    later: (_, f) => { const t = { f, off: false }; w.timers.push(t); return () => { t.off = true; }; },
+  });
+  const rest = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
+  const tick = async () => { const now = w.timers.splice(0).filter((t) => !t.off); now.forEach((t) => t.f()); await rest(); return now.length; };
+  return { w, make, rest, tick };
+}
+
+describe('buses on this phone', () => {
+  it('fetches all stops once a week, and works without a connection after that', async () => {
+    const { w, make } = setup();
+    const a = make();
+    await a.open('SG');
+    expect(a.get().stops.map((s) => s.code)).toEqual(['00001', '00002']);
+    expect(w.asked).toHaveLength(3);
+    const b = make();
+    await b.open('SG');
+    expect(w.asked).toHaveLength(3);
+    w.now += 8 * 86_400_000; w.down = true;
+    const c = make();
+    await c.open('SG');
+    expect([c.get().stops.length, c.get().stopsFailed]).toEqual([2, null]);
+  });
+  it('says so when there are no stops to show, and can try again', async () => {
+    const { w, make } = setup();
+    const a = make();
+    w.down = true;
+    await a.open('SG');
+    expect(a.get().stopsFailed).toBe('down');
+    w.down = false;
+    await a.open('SG');
+    expect([a.get().stops.length, a.get().stopsFailed]).toEqual([2, null]);
+  });
+  it('asks again while someone looks, and stops when nobody does', async () => {
+    const { w, make, rest, tick } = setup();
+    const a = make();
+    await a.open('SG');
+    w.asked = [];
+    a.watch(['00001', '00002']); await rest();
+    a.watch(['00001', '00002']); await rest(); // the same again changes nothing
+    expect(w.asked).toEqual(['/bus/SG/times/00001,00002']);
+    await tick();
+    expect(w.asked).toHaveLength(2);
+    a.watch(['00001']); await rest();
+    expect(w.asked.at(-1)).toBe('/bus/SG/times/00001');
+    expect(await tick()).toBe(1); // one line of questions, not two
+    a.wake(false);
+    expect(await tick()).toBe(0);
+    a.wake(true); await rest();
+    a.watch([]);
+    expect(await tick()).toBe(0);
+  });
+  it('keeps the old times when a look fails, and goes on trying', async () => {
+    const { w, make, rest, tick } = setup();
+    const a = make();
+    await a.open('SG');
+    a.watch(['00001']); await rest();
+    w.down = true;
+    await tick();
+    expect([a.get().failed, a.get().times['00001']!.lines.length]).toEqual(['down', 1]);
+    w.down = false;
+    await tick();
+    expect(a.get().failed).toBeNull();
+  });
+  it('remembers saved stops for each country', async () => {
+    const { w, make } = setup();
+    const a = make();
+    await a.open('SG');
+    a.save('00001'); a.save('00002'); a.save('00001');
+    expect(w.disk['saved-SG']).toBe('["00002"]');
+    const b = make();
+    await b.open('SG');
+    expect(b.get().saved).toEqual(['00002']);
+  });
+});

@@ -1,4 +1,5 @@
 import { createApp, type Deps } from './app';
+import { edgeKeep, ltaSource } from './bus';
 import { neonDb } from './db';
 import { resendMailer, type Mailer } from './email';
 import { githubSource, r2Store } from './maps';
@@ -15,6 +16,7 @@ export type Bindings = {
   MAPS_REPO: string; // GitHub repo whose releases hold the packs
   MAPS_GITHUB_TOKEN?: string; // optional: raises the GitHub API limit for the version check
   MAPS_CACHE_LIMIT_BYTES: string;
+  LTA_ACCOUNT_KEY?: string; // Singapore bus times (LTA DataMall); without it they are off
 };
 
 let cached: { env: Bindings; deps: Deps } | undefined;
@@ -29,7 +31,7 @@ function deps(env: Bindings): Deps {
   const maps = env.MAPS
     ? { store: r2Store(env.MAPS), source: githubSource(env.MAPS_REPO, env.MAPS_GITHUB_TOKEN), limitBytes: Number(env.MAPS_CACHE_LIMIT_BYTES) }
     : undefined;
-  cached = { env, deps: { db: neonDb(env.DATABASE_URL), mail, pepper: env.AUTH_PEPPER, maps, rooms: durableRooms(env.ROOMS) } };
+  cached = { env, deps: { db: neonDb(env.DATABASE_URL), mail, pepper: env.AUTH_PEPPER, maps, rooms: durableRooms(env.ROOMS), bus: env.LTA_ACCOUNT_KEY ? { SG: ltaSource(env.LTA_ACCOUNT_KEY, edgeKeep) } : {} } };
   return cached.deps;
 }
 

@@ -9,6 +9,7 @@ import { FAR, makeGlobe, NEAR, whole, type Globe, type GlobeView } from './globe
 import { FURTHEST, Levels, NEAREST, reach, type View, type Want } from './levels.ts';
 import { Cover, makeMaterials, night } from './materials.ts';
 import { makePeople, type Marker, type People, type Placed } from './people.ts';
+import { makeSigns, type Sign, type Signs } from './signs.ts';
 import { litPart, moonAt, sunAt, toward, type Spot } from './sky.ts';
 import { openBlock, openTile, readUnpacked, type Block, type Tile } from './tile.ts';
 
@@ -21,7 +22,7 @@ export type Deps = {
   onLand(): void; // zoomed in on the globe: call open or land
   onDark(dark: boolean): void; // whether it is dark at this place
   onGlobe(at: Spot): void; // what the globe shows in the middle
-  onPlaced(p: Placed[] | null): void; // where people stand on the screen while the map rests; null while it moves
+  onPlaced(p: Placed[] | null): void; // where people and buses stand on the screen while the map rests; null while it moves
   onSpeed?(fps: number): void;
 };
 export type Pin = Spot & { home: boolean };
@@ -93,8 +94,11 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
   let speed: number[] = [];
   let people: People | null = null;
   let crowd: Marker[] = [];
+  let signs: Signs | null = null;
+  let posts: Sign[] = [];
   let resting = false; // the names are out
   let told = 0; // when they were last placed
+  const lift = { now: 0, goal: 0 }; // points the middle of the map stands above the middle of the screen, clear of the card below
 
   // --- tiles ---
 
@@ -271,7 +275,7 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
     const far = d + reach('island', d);
     camera.near = d / 40;
     camera.far = far * 1.2;
-    camera.updateProjectionMatrix();
+    camera.setViewOffset(canvas.clientWidth, canvas.clientHeight, 0, lift.now, canvas.clientWidth, canvas.clientHeight); // also updates the projection
     fog.near = d * 1.3 + 1_000;
     fog.far = far;
     sea.position.set(x, -Math.max(0.6, d / 400), z);
@@ -368,17 +372,18 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
 
     ready.shift()?.();
     const size = goal.distance;
-    const moving = Math.hypot(goal.x - now.x, goal.y - now.y) > size / 5_000 || Math.abs(goal.distance - now.distance) > size / 5_000 || Math.abs(goal.turn - now.turn) > 1e-4;
+    const moving = Math.hypot(goal.x - now.x, goal.y - now.y) > size / 5_000 || Math.abs(goal.distance - now.distance) > size / 5_000 || Math.abs(goal.turn - now.turn) > 1e-4 || Math.abs(lift.goal - lift.now) > 0.5;
     const k = moving ? 1 - Math.exp(-dt / ease) : 1;
     if (moving) for (const p of ['x', 'y', 'distance', 'turn'] as const) now[p] += (goal[p] - now[p]) * k;
     else Object.assign(now, goal);
+    lift.now = moving ? lift.now + (lift.goal - lift.now) * k : lift.goal;
     const off = Math.hypot(goal.x - planned.x, goal.y - planned.y);
     if (replan || off > 60 + size / 12 || Math.abs(Math.log(size / planned.distance)) > 0.08) plan();
-    const walking = !!people?.step(dt);
+    const walking = [people?.step(dt), signs?.step(dt)].some(Boolean);
     if (!moving && !dirty && !walking) { speed = []; return; }
     dirty = moving || walking; // one more frame after the last move, exactly on the spot
     place();
-    const placed = people?.place(camera, origin, canvas.clientHeight) ?? [];
+    const placed = [...(people?.place(camera, origin, canvas.clientHeight) ?? []), ...(signs?.place(camera, origin, canvas.clientHeight) ?? [])];
     // the names stay out while people walk on a map that rests, and keep up with them ten times a second
     if (moving) { if (resting) deps.onPlaced(null); } else if (!dirty || time - told > 100) { told = time; deps.onPlaced(placed); }
     resting = !moving;
@@ -432,7 +437,7 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
       if (space) { aim.turn += angle; return rise(aim.distance / scale); }
       if (scale < 1 && goal.distance / scale > FURTHEST) deps.onLeave();
       const d = clamp(goal.distance / scale, NEAREST, FURTHEST);
-      const g = ground(px, py);
+      const g = ground(px, py + lift.now);
       const by = d / goal.distance;
       const [s, c] = [Math.sin(angle), Math.cos(angle)];
       goal.distance = d;
@@ -457,6 +462,8 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
       if (by < 1 && goal.distance / by > FURTHEST) deps.onLeave();
       api.fly({ distance: goal.distance / by });
     },
+    // points covered at the top and at the bottom: what is flown to stands in the middle of the rest
+    cover(top: number, bottom: number) { lift.goal = (bottom - top) / 2; },
     turned: () => (goal.turn * 180) / Math.PI, // degrees the map is turned
     north() {
       if (!space) return api.fly({ turn: 0 });
@@ -477,6 +484,13 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
       dirty = true;
     },
     hit: (x: number, y: number) => (space ? undefined : people?.hit(x, y)),
+    // bus stops, and the buses on their way to one
+    signs(list: Sign[]) {
+      posts = list;
+      signs?.set(list);
+      dirty = true;
+    },
+    hitStop: (x: number, y: number) => (space ? undefined : signs?.hit(x, y)),
     pins(list: Pin[]) { pins = list; space?.pins(list); dirty = true; },
     stop() {
       stopped = true;
@@ -485,6 +499,7 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
       covers?.area.dispose(); covers?.island.dispose();
       void globe?.then((g) => g.dispose(), () => undefined);
       people?.dispose();
+      signs?.dispose();
       crown.dispose(); sea.geometry.dispose();
       material.dispose();
       renderer.dispose();
@@ -500,6 +515,13 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
     p.set(crowd);
     dirty = true;
   }, (e) => console.warn('map: no markers', e));
+  makeSigns().then((p) => {
+    if (stopped) return p.dispose();
+    signs = p;
+    scene.add(p.root);
+    p.set(posts);
+    dirty = true;
+  }, (e) => console.warn('map: no bus signs', e));
   return api;
 }
 export type Scene = Awaited<ReturnType<typeof startScene>>;

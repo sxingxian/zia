@@ -38,7 +38,7 @@ For the API locally, copy `apps/api/.dev.vars.example` to `apps/api/.dev.vars`, 
 - Build command: `pnpm install --frozen-lockfile && pnpm db:migrate && pnpm --filter @zia/mobile build`
 - Deploy command: `cd apps/api && npx wrangler deploy --env=""`
 - Build variable (secret): `DATABASE_URL_MIGRATE` = Neon owner connection string. Migrations only run when the branch is `main`.
-- Worker secrets (Settings → Variables and secrets): `DATABASE_URL` (the `zia_api` connection string from the Neon console, pooled host), `AUTH_PEPPER` (`openssl rand -hex 32`), `RESEND_API_KEY`.
+- Worker secrets (Settings → Variables and secrets): `DATABASE_URL` (the `zia_api` connection string from the Neon console, pooled host), `AUTH_PEPPER` (`openssl rand -hex 32`), `RESEND_API_KEY`, and `LTA_ACCOUNT_KEY` for Singapore bus times (free, from [LTA DataMall](https://datamall.lta.gov.sg); without it bus times stay off).
 
 **Worker `zia-landing`**: build `pnpm install --frozen-lockfile && pnpm --filter @zia/landing build`, deploy `cd apps/landing && npx wrangler deploy`.
 
