@@ -13,9 +13,7 @@ describe('countries that come in states', () => {
     expect(names(listed('usa'))[0]).toBe('United States >');
   });
   it('finds a state by its name or a town in it, names first', () => {
-    const found = names(listed('new '));
-    expect(found.slice(0, 5)).toEqual(['New Caledonia', 'New Hampshire, United States', 'New Jersey, United States', 'New York, United States', 'New Zealand']
-      .filter((n) => found.includes(n)).slice(0, 5));
+    expect(names(listed('new ')).slice(0, 6)).toEqual(['New Caledonia', 'New Hampshire, United States', 'New Jersey, United States', 'New Mexico, United States', 'New York, United States', 'New Zealand']);
     expect(names(listed('Buffalo'))).toContain('New York, United States');
     expect(names(listed('Singapore'))).toEqual(['Singapore']);
   });
