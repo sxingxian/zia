@@ -17,6 +17,7 @@ type Html = ReturnType<typeof html>;
 
 const SERVICES: Record<KeyName, { title: string; from: string; why: string; hint: string; url: string; optional?: boolean }> = {
   lta: { title: 'Singapore bus times', from: 'LTA DataMall', why: 'Bus times stay off without it.', hint: 'Request an account key for free. LTA sends it by email.', url: 'https://datamall.lta.gov.sg' },
+  tfl: { title: 'London bus times', from: 'Transport for London', why: 'Bus times in London stay off without it.', hint: 'Register for free, subscribe to the product with 500 requests a minute, and copy its key.', url: 'https://api-portal.tfl.gov.uk' },
   resend: { title: 'Sign-in emails', from: 'Resend', why: 'Nobody can sign in to the app without it.', hint: 'Make a key with “Sending access” only. It is all Zia needs.', url: 'https://resend.com/api-keys' },
   github: { title: 'Map update checks', from: 'GitHub', why: 'Only raises the hourly limit.', hint: 'Make a fine-grained token for public repositories, with no other permissions.', url: 'https://github.com/settings/personal-access-tokens', optional: true },
 };

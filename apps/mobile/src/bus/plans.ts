@@ -1,11 +1,12 @@
 // The timetables of a country on this phone. The country is cut into the areas of its bus companies; only those
 // around the places someone looks at are fetched, and they stay here for use without a connection.
-import type { BusRoute, BusStop, BusTimes, LonLat } from '@zia/shared';
+import type { BusLine, BusRoute, BusStop, BusTimes, LonLat } from '@zia/shared';
 import type { Deps } from './bus.ts';
 import { vehicles, type Vehicle } from './feed.ts';
+import { km } from '../maps/pack.ts';
 import { board, covers, fnv1a, type Timetable } from './timetable.ts';
 
-type Area = { name: string; file: string; box: Timetable['box']; live: boolean; bytes: number }; // live: its buses send their positions
+type Area = { name: string; file: string; box: Timetable['box']; live: boolean; times?: boolean; bytes: number }; // live: its buses send their positions; times: no timetable, a service tells the times
 type Index = { version: string; areas: Area[] };
 type Loaded = { area: Area; version: string; t: Timetable };
 
@@ -13,6 +14,7 @@ const DAY = 86_400_000;
 const AGAIN = 60_000; // after a failure
 const MOST = 32 * 1024 * 1024;
 const FEED = 4 * 1024 * 1024;
+const SAME_END = 0.6; // km: two companies that run one line stop at their own signs at its end
 
 // Numbers of stops are only unique within one company. The hash is the same on every phone, and short enough to send.
 export const codeOf = (area: string, id: string) => String(fnv1a(`${area}:${id}`));
@@ -24,6 +26,7 @@ export class Plans {
   private index?: { at: number; index: Index };
   private have = new Map<string, Loaded>();
   private where = new Map<string, [area: string, id: string]>(); // by code
+  private codes = new Map<string, string>(); // by area and place in its list
   private tried = new Map<string, number>();
   private coming = new Map<string, Promise<unknown>>();
 
@@ -83,8 +86,9 @@ export class Plans {
   private add(area: Area, version: string, t: Timetable) {
     t.lines = t.lines.map((l) => ({ ...l, no: plainNo(l.no) || '-' }));
     this.have.set(area.name, { area, version, t });
-    const codes = t.stops.map(([id]) => codeOf(area.name, id));
+    const codes = t.stops.map(([id]) => codeOf(area.name, area.times ? id.split('+')[0]! : id)); // a stop of two companies keeps its code when the second one changes
     this.stops = [...this.stops, ...t.stops.map(([id, name, lon, lat, sign], i) => { this.where.set(codes[i]!, [area.name, id]); return { code: codes[i]!, name, road: sign ? `Stop ${sign}` : '', lon: lon / 1e5, lat: lat / 1e5 }; })];
+    codes.forEach((code, i) => this.codes.set(`${area.name}:${i}`, code));
     const dirs = new Map<string, number>();
     this.routes = [...(this.routes ?? []), ...t.lines.map((l) => {
       const dir = Math.min(99, (dirs.get(l.no) ?? 0) + 1);
@@ -93,9 +97,38 @@ export class Plans {
     })];
   }
 
-  // Always answers: without the positions of the buses, with the times as planned
+  get asks() { return [...this.have.values()].some((h) => h.area.times); }
+
+  // With a timetable it always answers: without the positions of the buses, with the times as planned
   async times(codes: string[]): Promise<BusTimes> {
-    const asked = codes.flatMap((code) => { const w = this.where.get(code); return w ? [{ code, area: w[0], id: w[1] }] : []; });
+    const all = codes.flatMap((code) => { const w = this.where.get(code); return w ? [{ code, area: w[0], id: w[1] }] : []; });
+    const [told, asked] = [all.filter((a) => this.have.get(a.area)!.area.times), all.filter((a) => !this.have.get(a.area)!.area.times)];
+    return { ...(told.length ? await this.ask(told) : {}), ...(await this.plan(asked)) };
+  }
+  // The service calls a line "K1A:O:1"; the file says where that one ends
+  private async ask(stops: { code: string; area: string; id: string }[]): Promise<BusTimes> {
+    const got = await this.d.api<BusTimes>(`/bus/${this.cc}/times/${[...new Set(stops.flatMap((s) => s.id.split('+')))].join()}`);
+    return Object.fromEntries(stops.flatMap(({ code, area, id }) => {
+      const { t } = this.have.get(area)!;
+      const answers = id.split('+').flatMap((i) => got[i] ?? []);
+      if (!id.split('+').some((i) => got[i])) return []; // nobody answered for this stop
+      const at = t.stops.findIndex((s) => s[0] === id);
+      const place = (i: number) => ({ lon: t.stops[i]![2] / 1e5, lat: t.stops[i]![3] / 1e5 });
+      const lines: (BusLine & { end?: number })[] = [];
+      for (const l of answers) {
+        const same = t.lines.filter((x) => x.route === l.to || (l.to.endsWith(':') && x.route.startsWith(l.to))); // New Lantao Bus does not say which way, London not which of several ways
+        const on = same.find((x) => x.stops.slice(0, -1).includes(at));
+        if (same.length && !on) continue; // it ends here
+        const no = plainNo(l.no) || '-';
+        const end = on?.stops.at(-1);
+        const line = lines.find((x) => x.no === no && (x.end === end || (x.end !== undefined && end !== undefined && km(place(x.end), place(end)) < SAME_END)));
+        if (line) line.times = [...line.times, ...l.times].sort((x, y) => x.at - y.at).slice(0, 3);
+        else lines.push({ no, to: end === undefined ? '' : this.codes.get(`${area}:${end}`)!, times: l.times, end });
+      }
+      return [[code, lines.map(({ no, to, times }) => ({ no, to, times }))] as const];
+    }));
+  }
+  private async plan(asked: { code: string; area: string; id: string }[]): Promise<BusTimes> {
     const feeds = new Map<string, Vehicle[]>();
     await Promise.all([...new Set(asked.map((a) => a.area))].map(async (name) => {
       if (!this.have.get(name)!.area.live) return;

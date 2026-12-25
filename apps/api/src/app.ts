@@ -173,10 +173,11 @@ export function createApp(getDeps: (env: unknown) => Deps) {
   });
   const bus = async <T>(c: Context<Env>, ask: (b: BusSource) => Promise<T>) => {
     const cc = c.req.param('country') ?? '';
-    if (!s.BUS_COUNTRIES.includes(cc)) throw new ApiError(404, 'no_buses', 'No bus times for this country yet.');
+    if (!Object.hasOwn(s.BUS_STOP_IDS, cc)) throw new ApiError(404, 'no_buses', 'No bus times for this country yet.');
     const b = c.get('deps').bus?.[cc];
     if (!b) throw new ApiError(503, 'bus_off', 'Bus times are not set up on this server yet.');
     try { return await ask(b); } catch (e) {
+      if (e instanceof ApiError) throw e;
       if (e instanceof KeyMissing) throw new ApiError(503, 'bus_off', 'Bus times are not set up on this server yet.');
       console.error('bus:', (e as Error).message);
       throw new ApiError(503, 'bus_down', 'The bus service is not answering. Try again in a moment.');
@@ -185,13 +186,21 @@ export function createApp(getDeps: (env: unknown) => Deps) {
   app.get('/bus/:country/:what{stops|routes}/:page', async (c) => {
     const { page, what } = c.req.param();
     if (!/^\d{1,2}$/.test(page)) throw new ApiError(404, 'not_found', 'No such page.');
-    return c.json(await bus<unknown[]>(c, (b) => (what === 'stops' ? b.stops(Number(page)) : b.routes(Number(page)))));
+    if (!s.BUS_COUNTRIES.includes(c.req.param('country'))) throw new ApiError(404, 'no_buses', 'The stops of this country come in a file.');
+    return c.json(await bus<unknown[]>(c, async (b) => (await b[what as 'stops' | 'routes']?.(Number(page))) ?? []));
   });
   app.get('/bus/:country/times/:stops', async (c) => {
-    const stops = s.busStops.safeParse(c.req.param('stops'));
-    if (!stops.success) throw new ApiError(400, 'invalid', 'Ask for up to 3 bus stops.');
-    const codes = [...new Set(stops.data.split(','))];
-    return c.json(await bus(c, async (b): Promise<s.BusTimes> => Object.fromEntries(await Promise.all(codes.map(async (k) => [k, await b.lines(k)] as const)))));
+    const { stops, country } = c.req.param();
+    const codes = [...new Set(stops.split(','))];
+    return c.json(await bus(c, async (b): Promise<s.BusTimes> => {
+      if (!s.BUS_STOP_IDS[country]!.test(stops)) throw new ApiError(400, 'invalid', 'Ask for up to 3 bus stops.');
+      const got = await Promise.allSettled(codes.map(async (k) => [k, await b.lines(k)] as const));
+      const good = got.flatMap((g) => (g.status === 'fulfilled' ? [g.value] : []));
+      const bad = got.find((g) => g.status === 'rejected');
+      if (bad && !good.length) throw bad.reason;
+      if (bad) console.error('bus:', (bad.reason as Error).message);
+      return Object.fromEntries(good); // one company may be down while another answers: the phone sees which stop is missing
+    }));
   });
 
   // Timetables for countries without a service that tells the times (see plans.ts)
