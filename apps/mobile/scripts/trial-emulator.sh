@@ -12,26 +12,28 @@ shot() { n=$((n + 1)); adb exec-out screencap -p > "emulator/$ONLY$n.png"; [ -s 
 finish() { shot || true; adb logcat -d >> "emulator/${ONLY}log.txt" || true; }
 trap finish EXIT
 
-# Prints the middle of whatever has this text or label, or nothing
+# Prints the middle of whatever has this text or label, or nothing. With "last": the last one, as a switch comes after its text
 where() {
   # it gives up while the screen is busy: without a new list there is no answer, never one from the list before
   adb shell 'rm -f /sdcard/ui.xml; uiautomator dump /sdcard/ui.xml' > /dev/null 2>&1 || true
   adb exec-out 'cat /sdcard/ui.xml 2> /dev/null' | python3 -c '
 import re, sys
 want = re.compile(sys.argv[1])
+at = None
 for node in re.findall(r"<node [^>]*>", sys.stdin.read()):
     a = dict(re.findall(r"([\w-]+)=\"([^\"]*)\"", node))
     if want.match(a.get("text", "")) or want.match(a.get("content-desc", "")):
         x0, y0, x1, y1 = map(int, re.findall(r"-?\d+", a["bounds"]))
-        print((x0 + x1) // 2, (y0 + y1) // 2)
-        break' "$1"
+        at = ((x0 + x1) // 2, (y0 + y1) // 2)
+        if sys.argv[2:] != ["last"]: break
+if at: print(*at)' "$@"
 }
 
 # Waits until it is on screen and has stopped moving (the keyboard pushes buttons about), then taps it
 tap() {
   local at before=
   for _ in $(seq 1 40); do
-    at=$(where "$1")
+    at=$(where "$@")
     # shellcheck disable=SC2086
     if [ -n "$at" ] && [ "$at" = "$before" ]; then echo "tap $1 at $at"; adb shell input tap $at; return; fi
     before=${at:-$before}
@@ -44,6 +46,7 @@ tap() {
 adb shell settings put global hide_error_dialogs 1
 adb shell am force-stop com.google.android.apps.nexuslauncher
 sleep 60 # just after starting, Android's own system screens hang and restart, and taps get lost
+for _ in $(seq 30); do adb shell cmd wifi status | grep -q 'Wifi is connected' && break; sleep 2; done # maps wait for it
 adb install -r apk/*.apk
 adb logcat -G 16M # the walk is counted from the log
 adb logcat -c
@@ -57,8 +60,9 @@ page 'family/closed?space=trial'
 tap 'Keep sharing$'
 sleep 5; shot
 page 'family/rides?space=trial'
-tap 'Also when Zia is closed'
+tap 'Also when Zia is closed' last
 sleep 10; shot
+adb shell input keyevent 3; sleep 3 # while the list of open apps is all that covers it, Android calls it open
 adb shell input keyevent 187; sleep 5
 adb shell input swipe 540 1200 540 100 200; sleep 5; shot # swiped away
 # A pretend bus 7: five minutes at its first stop, then along the line with a halt at each stop
@@ -78,7 +82,7 @@ for i in $(seq 0 117); do
     adb shell cmd statusbar collapse
   fi
 done
-rides=$(rode); echo "rides sent: $rides"
+rides=$(rode); echo "rides sent: $rides, and $(adb logcat -d -s ReactNativeJS | grep -c 'sent while closed {"lon' || true) places"
 notices 'on bus 7' && echo 'the notice is still there after the ride'
 adb logcat -d > emulator/ridelog.txt
 if [ -z "$asked" ] || [ "$before" != 0 ] || [ "$rides" -lt 2 ]; then echo 'the bus ride was not noticed, or shared too early'; exit 1; fi
