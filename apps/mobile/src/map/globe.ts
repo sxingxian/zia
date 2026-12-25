@@ -52,6 +52,7 @@ export async function makeGlobe(shown?: THREE.ColorRepresentation) {
   const sunny = smoothstep(-0.1, 0.16, dot(normal, toSun));
 
   const drift = uniform(0);
+  const cloudy = uniform(1); // the clouds thin out near the ground: their picture is too coarse for that, and they hide the land
   // The ground of the whole globe, or of a square of it. `by`: where in the pictures of the whole Earth it lies.
   function ground(dayPic: THREE.Texture, lightPic: THREE.Texture, by?: THREE.UniformNode<'vec4', THREE.Vector4>) {
     const m = new THREE.MeshBasicNodeMaterial();
@@ -72,7 +73,7 @@ export async function makeGlobe(shown?: THREE.ColorRepresentation) {
     const lean = east.mul(high(step, 0).sub(high(-step, 0))).add(up3.mul(high(0, -step).sub(high(0, step))));
     const rough = normalize(normal.sub(lean.mul(2.6)));
     const sun3 = max(dot(rough, toSun), 0);
-    const sky = (p: THREE.Node<'vec2'>) => smoothstep(0.03, 0.8, texture(clouds, p.add(vec2(drift, 0))).r);
+    const sky = (p: THREE.Node<'vec2'>) => smoothstep(0.03, 0.8, texture(clouds, p.add(vec2(drift, 0))).r).mul(cloudy);
     const white = sky(at);
     const shade = sky(at.add(vec2(dot(toSun, east), dot(toSun, up3).negate()).mul(0.0022))); // their shadows fall away from the sun
     const puffs = clamp(white.sub(shade).mul(0.9).add(0.92), 0.55, 1.15); // and their sunny sides are brighter
@@ -209,6 +210,7 @@ export async function makeGlobe(shown?: THREE.ColorRepresentation) {
       camera.lookAt(0, 0, 0);
       camera.updateMatrixWorld();
       eye.value.copy(camera.position);
+      cloudy.value = Math.min(1, Math.max(0, (v.distance - 0.2) / 1));
       drift.value = (now / (shown ? 1_200_000 : 518_400_000)) % 1; // round in six days, or in twenty minutes where they are all that moves
       if (shown) { // the light comes from the upper left, wherever on the Earth this is
         toSun.value.copy(n).multiplyScalar(0.8).addScaledVector(side, -0.45).addScaledVector(up, 0.4).normalize();
