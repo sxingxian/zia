@@ -29,6 +29,7 @@ const TIMES = 3; // fixes in a row beside the way before it counts
 const AGAIN = 8_000; // ms between two new ways
 const MOVED = { walk: 80, drive: 200 }; // metres
 const VAGUE = 100;
+const WALKS = 30_000; // metres: beyond that it goes round by some far bridge, and nobody wants it
 const none: Snapshot = { goal: null, mode: 'walk', here: null, ways: {}, going: false, along: 0, finding: false, there: null, moved: null, loud: true, error: null };
 
 export class Trip {
@@ -82,7 +83,7 @@ export class Trip {
     this.last = this.d.now();
     this.set({ finding: true });
     const ask = async (m: Mode) => {
-      const way = await this.d.route(m, here, goal, turn).catch((e: Error) => { console.warn('way:', e.message); return null; });
+      const way = await this.d.route(m, here, goal, turn).catch((e: Error) => { console.warn('way:', e.message); return null; }).then((w) => (w && m === 'walk' && w.metres > WALKS ? null : w));
       if (n !== this.asked) return;
       if (going && !way) return; // stay with the old one
       if (m === this.s.mode) this.fresh();
