@@ -5,7 +5,7 @@ import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import { z } from 'zod';
 import * as s from '@zia/shared';
 import { hex, type Db } from './db';
-import { hmac, newEmailCode, newInviteCode, newSessionToken as newToken, sha256 } from './crypto';
+import { hmac, newEmailCode, newInviteCode, newNikoCode, newSessionToken as newToken, sha256 } from './crypto';
 import type { Mailer } from './email';
 import { limiter, type BusSource } from './bus';
 import type { AskFeed } from './feeds';
@@ -13,6 +13,7 @@ import { KeyMissing } from './keys';
 import { PLAN_FILE, type Plans } from './plans';
 import { ROAD_AREAS, ROAD_FILE, type Roads } from './roads';
 import { plainJpeg } from './jpeg';
+import { inWords, named } from './niko';
 import { COUNTRY, FILE, RECHECK_MS, VERSION, archiveIndex, key, type Archive, type MapSource, type MapStore } from './maps';
 
 export type Maps = { store: MapStore; source: MapSource; limitBytes: number };
@@ -23,6 +24,7 @@ export type Rooms = {
   grant(space: string, user: string, session: string, pass: string, until: number): Promise<boolean>;
   report(space: string, pass: string, fix: s.Fix): Promise<s.Told | null>;
   end(space: string, session: string): Promise<void>;
+  live(space: string): Promise<s.Live[]>; // everyone's latest, by the same rules as on the map
 };
 export type Deps = { db: Db; mail: Mailer; pepper: string; maps?: Maps; rooms?: Rooms; bus?: Partial<Record<string, BusSource>>; feed?: AskFeed; plans?: Plans; roads?: Roads; switches?: () => Promise<s.BusSwitches> };
 type Env = { Variables: { deps: Deps; userId: string; tokenHash: string } };
@@ -256,6 +258,55 @@ export function createApp(getDeps: (env: unknown) => Deps) {
     return c.json(told);
   });
 
+  // ---------- Superior Niko, with its own token (0011_superior_niko.sql, niko.ts) ----------
+  const codeHash = async (c: Context<Env>, code: string) => hex(await hmac(c.get('deps').pepper, `niko:${code}`));
+  app.post('/niko/exchange', async (c) => {
+    const { code } = await body(c, s.nikoCode);
+    const token = newToken();
+    const [r] = await c.get('deps').db.run<{ r: boolean }>(null, `select app.niko_exchange(decode($1, 'hex'), decode($2, 'hex')) as r`, [await codeHash(c, code), hex(await sha256(token))]);
+    if (!r!.r) throw new ApiError(400, 'wrong_code', 'That code is not right, or it has run out.');
+    return c.json({ token }, 201); // shown once; only its hash is kept
+  });
+  const niko = new Hono<Env>();
+  niko.use('*', async (c, next) => {
+    const [, token] = /^Bearer ([\w-]{43})$/.exec(c.req.header('authorization') ?? '') ?? [];
+    const [r] = token ? await c.get('deps').db.run<{ uid: string | null }>(null, `select app.niko_user(decode($1, 'hex')) as uid`, [hex(await sha256(token))]) : [];
+    if (!r?.uid) throw new ApiError(401, 'ended', 'This link has ended.');
+    c.set('userId', r.uid);
+    await next();
+  });
+  // Asking counts as looking: everyone named in the answer can see it, as when their place is opened on the map.
+  niko.post('/where', async (c) => {
+    const { who } = await body(c, s.nikoWho);
+    const people = await run<{ space: string; family: string; home: s.LonLat | null; id: string; name: string | null; me: boolean }>(c,
+      `select s.id as space, s.name as family, case when s.home_lon is not null then json_build_object('lon', s.home_lon, 'lat', s.home_lat) end as home,
+              u.id, u.display_name as name, u.id = app.uid() as me
+         from app.space_members mine join app.spaces s on s.id = mine.space_id join app.space_members m on m.space_id = s.id join app.users u on u.id = m.user_id
+        where mine.user_id = app.uid() order by mine.joined_at, m.joined_at`);
+    const asked = who === null ? people.filter((p) => !p.me) : named(people, who);
+    const families: s.NikoFamily[] = [];
+    for (const space of new Set(asked.map((p) => p.space))) {
+      const here = asked.filter((p) => p.space === space);
+      await syncRoom(c, space);
+      const live = await rooms(c).live(space);
+      for (const p of here) if (!p.me) await run(c, 'select app.note_look($1, $2)', [space, p.id]);
+      families.push({ name: here[0]!.family, people: here.map((p) => inWords(p, live.find((l) => l.id === p.id), p.home)) });
+    }
+    return c.json({ families });
+  });
+  // Only ever the person's own location, in every family they share it with.
+  niko.post('/pause', async (c) => {
+    const { hours } = await body(c, s.nikoPause);
+    const mine = await run<{ id: string; name: string }>(c, `select s.id, s.name from app.space_members m join app.spaces s on s.id = m.space_id where m.user_id = app.uid() and m.sharing_at is not null order by m.joined_at`);
+    for (const { id } of mine) {
+      await run(c, 'select app.pause_sharing($1, app.uid(), $2)', [id, hours]);
+      await syncRoom(c, id);
+    }
+    return c.json({ families: mine.map((m) => m.name) });
+  });
+  niko.delete('/', async (c) => { await run(c, 'select app.niko_end()'); return c.json({ ok: true }); });
+  app.route('/niko', niko);
+
   // ---------- everything below needs a session ----------
   app.use('*', async (c, next) => {
     await session(c);
@@ -393,6 +444,18 @@ export function createApp(getDeps: (env: unknown) => Deps) {
     // the plain code is shown once and never stored
     return c.json({ code, expiresAt: r!.expires_at }, 201);
   });
+
+  // Superior Niko, from the account page: make a code, see whether it is linked, end it
+  app.get('/me/niko', async (c) => {
+    const [r] = await run<{ at: number | null; may: boolean }>(c, 'select floor(extract(epoch from linked_at) * 1000)::float8 as at, may from app.niko_link()');
+    return c.json({ linkedAt: r!.at, may: r!.may } satisfies s.NikoLink);
+  });
+  app.post('/me/niko', async (c) => {
+    const code = newNikoCode();
+    await run(c, `select app.niko_code(decode($1, 'hex'))`, [await codeHash(c, code)]);
+    return c.json({ code }, 201); // shown once and never stored
+  });
+  app.delete('/me/niko', async (c) => { await run(c, 'select app.niko_end()'); return c.json({ ok: true }); });
 
   app.post('/invites/accept', async (c) => {
     const { code } = await body(c, s.acceptInvite);

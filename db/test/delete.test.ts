@@ -40,6 +40,7 @@ describe('deleting an account', () => {
     await asUser(db, gran, 'select app.note_look($1, $2)', [space, mum]);
     await asUser(db, mum, `select app.set_photo('\\xffd8'::bytea)`);
     await asUser(db, mum, 'select app.accept_invite($1)', [h('nonsense')]);
+    await asUser(db, mum, 'select app.niko_code($1)', [h('niko')]);
     expect(await ask(mum)).toEqual([{ status: 'sent', email: 'mum@x.co' }]);
     expect((await traces(mum, 'mum@x.co')).length).toBeGreaterThan(8); // the search does find things
     const before = Number((await all('select rules_rev r from app.spaces'))[0].r);
