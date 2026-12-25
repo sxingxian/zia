@@ -6,6 +6,7 @@ A private family app: spaces, chat, shared calendar, live map, photos on the map
 | --- | --- | --- |
 | Landing page | zia.midnightpoetry.studio | `apps/landing` (Astro, static assets Worker) |
 | App (web) + API | ziaapp.midnightpoetry.studio | `apps/mobile` (Expo web export) served by `apps/api` (Hono Worker, `/api/v1`) |
+| Admin portal | zia.midnightpoetry.studio/admin | `apps/admin` (Hono Worker behind Cloudflare Access) |
 | Phone apps | App Store / Play | `apps/mobile` (Expo, built with EAS) |
 | Database | Neon Postgres (Singapore) | `db/migrations` |
 | Shared | | `packages/shared` (zod schemas, design tokens) |
@@ -28,6 +29,7 @@ For the API locally, copy `apps/api/.dev.vars.example` to `apps/api/.dev.vars`, 
 - Sign-in by 6-digit email code (passkeys come later). Codes are stored as HMAC-SHA256 with a secret pepper, expire in 10 minutes, lock after 5 wrong tries and are rate limited per email and per IP.
 - Sessions: random 256-bit token, stored as SHA-256. Web uses a `__Host-` cookie (HttpOnly, Secure, SameSite=Strict) plus a required `x-zia-csrf` header on writes. Phones keep a bearer token in the Keychain / Keystore.
 - The API connects as `zia_api`, a member of `app_user`: Postgres row-level security keeps families apart even if a query is wrong. Sign-in tables are not readable by it at all.
+- Keys for outside services are added in the admin portal, tested, encrypted (AES-256-GCM) and stored in Postgres. Only the two Workers hold the secret that opens them, nobody can read a key back, and every change is in the audit log.
 - Audit log is hash-chained and append-only.
 - Strict Content-Security-Policy on both sites, no inline scripts, fonts self-hosted.
 
@@ -38,8 +40,16 @@ For the API locally, copy `apps/api/.dev.vars.example` to `apps/api/.dev.vars`, 
 - Build command: `pnpm install --frozen-lockfile && pnpm db:migrate && pnpm --filter @zia/mobile build`
 - Deploy command: `cd apps/api && npx wrangler deploy --env=""`
 - Build variable (secret): `DATABASE_URL_MIGRATE` = Neon owner connection string. Migrations only run when the branch is `main`.
-- Worker secrets (Settings → Variables and secrets): `DATABASE_URL` (the `zia_api` connection string from the Neon console, pooled host), `AUTH_PEPPER` (`openssl rand -hex 32`), `RESEND_API_KEY`, and `LTA_ACCOUNT_KEY` for Singapore bus times (free, from [LTA DataMall](https://datamall.lta.gov.sg); without it bus times stay off).
+- Worker secrets (Settings → Variables and secrets): `DATABASE_URL` (the `zia_api` connection string from the Neon console, pooled host), `AUTH_PEPPER` (`openssl rand -hex 32`), and `KEYS_SECRET` (another `openssl rand -hex 32`).
 
 **Worker `zia-landing`**: build `pnpm install --frozen-lockfile && pnpm --filter @zia/landing build`, deploy `cd apps/landing && npx wrangler deploy`.
+
+**Worker `zia-admin`** (deploy it after `zia-app`, which runs the migrations):
+
+1. In Neon's SQL editor, make its login: `create role zia_admin login password '...' in role app_admin;` with a long random password. It can add keys and read their history, nothing else.
+2. In Cloudflare Zero Trust, under Access controls, add a self-hosted application with the two addresses `zia.midnightpoetry.studio/admin` and `zia.midnightpoetry.studio/admin/*`, a policy that allows only your own email address, and multi-factor authentication required. Until this is there, the portal answers everyone with "Only for admins".
+3. Build `pnpm install --frozen-lockfile`, deploy `cd apps/admin && npx wrangler deploy --env=""`.
+4. Worker secrets: `DATABASE_URL` (the `zia_admin` connection string, pooled host) and `KEYS_SECRET` (the same value as in `zia-app`). If this secret is lost or changed, add the keys again.
+5. Open the portal and add the keys for Resend (needed for sign-in) and [LTA DataMall](https://datamall.lta.gov.sg) (bus times).
 
 Email is sent with Resend (free tier: 3,000 emails a month). Verify the `midnightpoetry.studio` domain in Resend first.

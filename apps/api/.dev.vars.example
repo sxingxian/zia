@@ -2,5 +2,6 @@
 # use a Neon branch made for development, never production
 DATABASE_URL=postgres://zia_api:...@...neon.tech/zia?sslmode=require
 AUTH_PEPPER=change-me-to-64-random-hex-characters-from-openssl-rand-hex-32
+KEYS_SECRET=change-me-to-64-random-hex-characters-from-openssl-rand-hex-32
 # optional: Singapore bus times, a free key from datamall.lta.gov.sg
 LTA_ACCOUNT_KEY=

@@ -1,0 +1,129 @@
+// The admin portal: plain pages and forms made here, with no script in the browser at all.
+// Cloudflare Access signs admins in before a request gets here, and this checks that it did.
+import { Hono } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
+import { csrf } from 'hono/csrf';
+import { html } from 'hono/html';
+import { secureHeaders } from 'hono/secure-headers';
+import type { Db } from '@zia/api/src/db';
+import { KEY_NAMES, seal, type KeyName, type tryKey } from '@zia/api/src/keys';
+import { css } from './style';
+
+export type Deps = { db: Db; secret: string; tryKey: (name: KeyName, key: string) => ReturnType<typeof tryKey> };
+type Env = { Variables: { deps: Deps; email: string } };
+type Saved = { name: string; ends: string; added_at: string | Date; refused_at: string | Date | null };
+type Change = { at: string | Date; action: string; name: string; by: string | null };
+type Html = ReturnType<typeof html>;
+
+const SERVICES: Record<KeyName, { title: string; from: string; why: string; hint: string; url: string; optional?: boolean }> = {
+  lta: { title: 'Singapore bus times', from: 'LTA DataMall', why: 'Bus times stay off without it.', hint: 'Request an account key for free. LTA sends it by email.', url: 'https://datamall.lta.gov.sg' },
+  resend: { title: 'Sign-in emails', from: 'Resend', why: 'Nobody can sign in to the app without it.', hint: 'Make a key with “Sending access” only. It is all Zia needs.', url: 'https://resend.com/api-keys' },
+  github: { title: 'Map update checks', from: 'GitHub', why: 'Only raises the hourly limit.', hint: 'Make a fine-grained token for public repositories, with no other permissions.', url: 'https://github.com/settings/personal-access-tokens', optional: true },
+};
+const DONE: Record<string, string> = { key_added: 'key added', key_replaced: 'key replaced', key_works: 'key works again', key_refused: 'key stopped working' };
+const isName = (s: string): s is KeyName => (KEY_NAMES as readonly string[]).includes(s);
+const time = new Intl.DateTimeFormat('en-SG', { timeZone: 'Asia/Singapore', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+const day = new Intl.DateTimeFormat('en-SG', { timeZone: 'Asia/Singapore', day: 'numeric', month: 'short', year: 'numeric' });
+
+export function createAdmin(getDeps: (env: unknown) => Deps, files: Record<string, ArrayBuffer>) {
+  const app = new Hono<Env>().basePath('/admin');
+
+  app.use(secureHeaders({
+    contentSecurityPolicy: { defaultSrc: ["'none'"], styleSrc: ["'self'"], fontSrc: ["'self'"], imgSrc: ["'self'"], formAction: ["'self'"], baseUri: ["'none'"], frameAncestors: ["'none'"] },
+    referrerPolicy: 'same-origin', // the check below needs the browser to name this site
+  }));
+  app.use(async (c, next) => {
+    // Only there when Access has let this very request in. A person has an email address, a machine's token has none.
+    let ctx: ExecutionContext | undefined;
+    try { ctx = c.executionCtx as unknown as ExecutionContext; } catch { /* none outside Cloudflare */ }
+    const email = (await ctx?.access?.getIdentity())?.email;
+    if (!email) return c.text('Only for admins.', 403);
+    c.set('email', email);
+    c.header('cache-control', 'no-store');
+    await next();
+  });
+  app.use(csrf());
+  app.use(bodyLimit({ maxSize: 4 * 1024 }));
+  app.use(async (c, next) => { c.set('deps', getDeps(c.env)); await next(); });
+
+  app.get('/style.css', (c) => c.body(css, 200, { 'content-type': 'text/css; charset=utf-8', 'cache-control': 'private, max-age=300' }));
+  app.get('/files/:file', (c) => {
+    const file = Object.hasOwn(files, c.req.param('file')) ? files[c.req.param('file')] : undefined;
+    return file ? c.body(file, 200, { 'content-type': c.req.path.endsWith('.webp') ? 'image/webp' : 'font/woff2', 'cache-control': 'private, max-age=86400' }) : c.notFound();
+  });
+
+  const page = (email: string, title: string, here: 'keys' | 'history', content: Html | Promise<Html>, over: Html | Promise<Html> | '' = '') => html`<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+<title>${title} · Zia admin</title><link rel="icon" href="/admin/files/mark.webp"><link rel="stylesheet" href="/admin/style.css"></head>
+<body><header class="side"><div class="brand"><img src="/admin/files/mark.webp" alt="">zia<span>admin</span></div>
+<nav aria-label="Admin"><a href="/admin"${here === 'keys' ? html` aria-current="page"` : ''}>Keys</a><a href="/admin/history"${here === 'history' ? html` aria-current="page"` : ''}>Key history</a></nav>
+<p class="who">Signed in as ${email}</p></header>
+<main${over ? html` class="behind" inert` : ''}>${content}</main>${over}</body></html>`;
+
+  const changes = (list: Change[]) => list.length
+    ? html`<ul class="card">${list.map((h) => html`<li class="log"><time datetime="${new Date(h.at).toISOString()}">${time.format(new Date(h.at))}</time><b>${isName(h.name) ? SERVICES[h.name].title : h.name}: ${DONE[h.action] ?? h.action}</b><span>${h.by ?? 'Noticed by Zia'}</span></li>`)}</ul>`
+    : html`<p class="sub">Nothing yet.</p>`;
+  const history = (db: Db, n: number) => db.run<Change>(null, 'select * from app.service_key_history($1)', [n]);
+
+  async function keysPage(db: Db, news: Html | Promise<Html> | '' = '') {
+    const [saved, last] = await Promise.all([db.run<Saved>(null, 'select name, ends, added_at, refused_at from app.service_keys'), history(db, 5)]);
+    return html`<h1>Keys</h1><p class="sub">Keys for the services Zia uses. Once saved, a key is locked and nobody can read it here again.</p>${news}
+<ul class="card">${KEY_NAMES.map((name) => {
+      const [s, k] = [SERVICES[name], saved.find((x) => x.name === name)];
+      const [look, says] = k ? (k.refused_at ? ['refused', 'Not working'] : ['works', 'Working']) : s.optional ? ['optional', 'Optional'] : ['missing', 'Not added'];
+      const note = !k ? s.why : k.refused_at ? `Ends in ${k.ends}. Stopped working ${day.format(new Date(k.refused_at))}, so please replace it.` : `Ends in ${k.ends}, added ${day.format(new Date(k.added_at))}.`;
+      return html`<li class="key"><div><h2>${s.title}</h2><p class="note">${s.from}. ${note}</p></div><span class="pill ${look}">${says}</span><a class="button${!k && !s.optional ? ' main' : ''}" href="/admin/keys/${name}" aria-label="${k ? 'Replace' : 'Add'} the key for ${s.title}">${k ? 'Replace' : 'Add key'}</a></li>`;
+    })}</ul>
+<h2>Kept in Cloudflare</h2><p class="sub">The database address, the sign-in pepper and the lock for these keys can’t be changed here. Zia needs them before it can open this page’s keys.</p>
+<h2>Latest changes</h2>${changes(last)}`;
+  }
+
+  const form = (name: KeyName, problem?: [string, string]) => {
+    const s = SERVICES[name];
+    return html`<div class="over"><form class="dialog" method="post" action="/admin/keys/${name}" autocomplete="off">
+<h1>${s.title}</h1><p class="sub">${s.hint}</p><p><a href="${s.url}" target="_blank" rel="noopener noreferrer">Get a key from ${s.from}</a></p>
+<label for="key">Key</label><input id="key" name="key" type="password" required minlength="8" maxlength="300" autocomplete="off" autocapitalize="off" spellcheck="false" autofocus aria-describedby="says">
+${problem ? html`<div class="box refused" id="says" role="alert"><b>${problem[0]}</b>${problem[1]}</div>` : html`<div class="box" id="says">Zia first tries the key with ${s.from}, and saves it only if it works. A first key is in use within a minute, a new one in place of an old one within an hour.</div>`}
+<div class="two"><a class="button" href="/admin">Cancel</a><button class="button main">${problem ? 'Try again' : 'Test and save'}</button></div></form></div>`;
+  };
+
+  app.get('/', async (c) => {
+    const saved = c.req.query('saved') ?? '';
+    const news = isName(saved) ? html`<div class="box works" role="status"><b>${SERVICES[saved].title}: the key works and is saved</b></div>` : '';
+    return c.html(page(c.get('email'), 'Keys', 'keys', await keysPage(c.get('deps').db, news)));
+  });
+  app.get('/history', async (c) => c.html(page(c.get('email'), 'Key history', 'history',
+    html`<h1>Key history</h1><p class="sub">The last 200 changes, in Singapore time. Nobody can edit or remove them here.</p>${changes(await history(c.get('deps').db, 200))}`)));
+
+  app.get('/keys/:name', async (c) => {
+    const name = c.req.param('name');
+    if (!isName(name)) return c.notFound();
+    return c.html(page(c.get('email'), SERVICES[name].title, 'keys', await keysPage(c.get('deps').db), form(name)));
+  });
+  app.post('/keys/:name', async (c) => {
+    const name = c.req.param('name');
+    if (!isName(name)) return c.notFound();
+    const { db, secret, tryKey } = c.get('deps');
+    const sent = (await c.req.parseBody()).key;
+    const key = typeof sent === 'string' ? sent.trim() : '';
+    const again = async (status: 422 | 503, title: string, text: string) =>
+      c.html(page(c.get('email'), title, 'keys', await keysPage(db), form(name, [title, text])), status);
+
+    if (!/^[\x21-\x7e]{8,300}$/.test(key)) return again(422, 'This doesn’t look like a key', 'Nothing was saved. Copy the key again, without spaces or line breaks in it.');
+    const from = SERVICES[name].from;
+    const found = await tryKey(name, key);
+    if (found === 'refused') return again(422, `${from} didn’t accept this key`, 'Nothing was saved. Check that you copied all of it, or wait a few minutes if it is new.');
+    if (found === 'down') return again(503, `${from} isn’t answering`, 'Nothing was saved, because the key could not be tested. Try again in a few minutes.');
+    const { iv, sealed } = await seal(secret, name, key);
+    await db.run(null, "select app.save_service_key($1, decode($2, 'hex'), decode($3, 'hex'), $4, $5)", [name, iv, sealed, key.slice(-4), c.get('email')]);
+    return c.redirect(`/admin?saved=${name}`, 303);
+  });
+
+  app.notFound((c) => c.text('There is nothing here.', 404));
+  app.onError((e, c) => {
+    if ('getResponse' in e) return (e as Error & { getResponse(): Response }).getResponse();
+    console.error('admin:', e.message); // never the request: it may hold a key
+    return c.text('Something went wrong. Nothing was saved. Please try again.', 500);
+  });
+  return app;
+}

@@ -17,7 +17,7 @@ const straight: Keep = (_, __, make) => make();
 describe('LTA', () => {
   it('turns its answer into bus lines', async () => {
     let asked: { url: string; key: string | null } | undefined;
-    const lta = ltaSource('secret', straight, async (url, init) => { asked = { url: String(url), key: new Headers(init?.headers).get('AccountKey') }; return Response.json(answer); });
+    const lta = ltaSource((ask) => ask('secret'), straight, async (url, init) => { asked = { url: String(url), key: new Headers(init?.headers).get('AccountKey') }; return Response.json(answer); });
     expect(await lta.lines('03031')).toEqual([{ no: '14', to: '17009', times: [
       { at: Date.UTC(2026, 11, 24, 8, 12), live: true, load: 'seats', place: { lat: 1.2874, lon: 103.8478 } },
       { at: Date.UTC(2026, 11, 24, 8, 21), live: false, load: 'full', place: null },
@@ -26,12 +26,12 @@ describe('LTA', () => {
   });
   it('reads stops page by page', async () => {
     let url = '';
-    const lta = ltaSource('k', straight, async (u) => { url = String(u); return Response.json({ value: [{ BusStopCode: '01012', RoadName: 'Victoria St', Description: 'Hotel Grand Pacific', Latitude: 1.29685, Longitude: 103.853 }] }); });
+    const lta = ltaSource((ask) => ask('k'), straight, async (u) => { url = String(u); return Response.json({ value: [{ BusStopCode: '01012', RoadName: 'Victoria St', Description: 'Hotel Grand Pacific', Latitude: 1.29685, Longitude: 103.853 }] }); });
     expect(await lta.stops(2)).toEqual([{ code: '01012', name: 'Hotel Grand Pacific', road: 'Victoria St', lon: 103.853, lat: 1.29685 }]);
     expect(url).toMatch(/BusStops\?\$skip=1000$/);
   });
   it('says nothing about the stop or the key when it fails', async () => {
-    const lta = ltaSource('secret', straight, async () => new Response('no', { status: 500 }));
+    const lta = ltaSource((ask) => ask('secret'), straight, async () => new Response('no', { status: 500 }));
     await expect(lta.lines('03031')).rejects.toThrow(/^lta 500$/);
   });
 });
