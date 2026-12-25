@@ -131,6 +131,7 @@ export function trialApi<T>(path: string, body?: unknown): T {
   if (body) for (const f of told) f();
   const answers: Record<string, unknown> = {
     '/me': { ...me }, '/spaces': [space], '/spaces/trial/members': family.map((p) => ({ ...p })),
+    '/me/niko': body ? { code: 'M4HT9WKC' } : { linkedAt: null, may: true },
     '/spaces/trial/looks': [{ viewerId: 'lena', at: Date.now() - 10 * 60_000 }],
   };
   return (answers[path] ?? { ok: true }) as T;

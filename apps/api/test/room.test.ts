@@ -34,7 +34,7 @@ let n = 0;
 const newRoom = () => `/room-${n++}`;
 const sync = (room: string, rev: number, people: Rules['people']) =>
   mf.dispatchFetch(`http://x${room}`, { method: 'POST', body: JSON.stringify({ rev, people }) });
-const pass = async (room: string, ...call: [what: 'grant' | 'report' | 'end', ...args: unknown[]]) =>
+const pass = async (room: string, ...call: [what: 'grant' | 'report' | 'end' | 'live', ...args: unknown[]]) =>
   (await mf.dispatchFetch(`http://x${room}`, { method: 'PUT', body: JSON.stringify(call) })).json();
 const on = (id: string, pausedUntil: number | null = null) => ({ id, sharing: true, pausedUntil });
 const here1 = { lon: 103.85, lat: 1.29, acc: 12, moving: true, battery: 62 };
@@ -177,6 +177,16 @@ describe('the live room', () => {
     lena.say({ ride: null });
     await until(() => !mum.seen.lena!.ride);
     expect(mum.seen.lena!.place).toBeTruthy();
+  });
+
+  it('tells the server what the map shows, for Superior Niko', async () => {
+    const r = newRoom();
+    await sync(r, 1, [on('mum'), on('gran')]);
+    (await join(r, 'gran')).say(here1);
+    await quiet();
+    expect((await pass(r, 'live') as Live[]).find((p) => p.id === 'gran')).toMatchObject({ sharing: true, place: { lon: 103.85, moving: true } });
+    await sync(r, 2, [on('mum'), on('gran', Date.now() + 3_600_000)]);
+    expect((await pass(r, 'live') as Live[]).find((p) => p.id === 'gran')!.place).toBeNull();
   });
 
   it('ends a ride with a pause, and takes none from those who do not share', async () => {

@@ -4,6 +4,7 @@ import { router } from 'expo-router';
 import { avatarById, avatarOf, isPhoto } from '../../../src/family/avatars';
 import { Face } from '../../../src/family/Face';
 import { PRIVACY } from '../../../src/links';
+import { useFamily } from '../../../src/family/store';
 import { useSession } from '../../../src/session';
 import { useTheme } from '../../../src/theme';
 import { Button, Card, Label, Screen, Title } from '../../../src/ui';
@@ -11,8 +12,10 @@ import { Button, Card, Label, Screen, Title } from '../../../src/ui';
 export default function Account() {
   const { c, fonts } = useTheme();
   const { me, signOut } = useSession();
+  const f = useFamily();
   const [busy, setBusy] = useState(false);
   if (!me) return null;
+  const roles = Object.values(f.people).flatMap((p) => p.filter((m) => m.id === me.id).map((m) => m.role));
   const face = avatarOf(me);
   const marker = () => router.push('/family/marker');
   return (
@@ -29,6 +32,7 @@ export default function Account() {
       <Card>
         <Line first title="Your name" value={me.displayName ?? 'Add one'} onPress={marker} />
         <Line title="Your marker" value={isPhoto(face) ? 'Photo' : avatarById(face).name} onPress={marker} />
+        {roles.length > 0 && !roles.includes('child') && <Line title="Superior Niko" value="Who is home, if you ask" onPress={() => router.push('/account/niko')} />}
         <Line title="Privacy policy" value="Opens the website" link onPress={() => void Linking.openURL(PRIVACY)} />
       </Card>
       <Card>

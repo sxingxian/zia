@@ -1,4 +1,4 @@
-import { INVITE_ALPHABET } from '@zia/shared';
+import { INVITE_ALPHABET, NIKO_CODE } from '@zia/shared';
 
 const enc = new TextEncoder();
 
@@ -26,6 +26,7 @@ function pick(alphabet: string, n: number) {
 
 export const newEmailCode = () => pick('0123456789', 6);
 export const newInviteCode = () => pick(INVITE_ALPHABET, 10);
+export const newNikoCode = () => pick(INVITE_ALPHABET, NIKO_CODE);
 
 export function newSessionToken() {
   const b = crypto.getRandomValues(new Uint8Array(32));

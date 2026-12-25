@@ -22,6 +22,7 @@ export const durableRooms = (ns: DurableObjectNamespace<FamilyRoom>): Rooms => (
   },
   grant: async (space, ...pass) => ns.get(ns.idFromName(space)).grant(...pass),
   report: async (space, pass, said) => ns.get(ns.idFromName(space)).report(pass, said),
+  live: async (space) => ns.get(ns.idFromName(space)).live(),
   end: async (space, session) => { await ns.get(ns.idFromName(space)).end(session); },
 });
 
@@ -101,6 +102,7 @@ export class FamilyRoom extends DurableObject {
     this.sql.exec('delete from passes where session = ?1 and pass not in (select pass from passes where session = ?1 order by until desc, rowid desc limit ?2)', session, PASSES);
     return true;
   }
+  live(): Live[] { return this.all(); }
   end(session: string) { this.sql.exec('delete from passes where session = ?', session); }
 
   // null: this pass is not, or no longer, good for anything

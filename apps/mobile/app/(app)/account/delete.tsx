@@ -62,6 +62,7 @@ export default function DeleteAccount() {
       <Card>
         <Goes first title="Your account">Email, name, marker and photo.</Goes>
         <Goes title="Your place">Your last place, and who looked at it. Sharing stops.</Goes>
+        <Goes title="Superior Niko">The link to it, if you made one.</Goes>
         {!!left.length && <Goes title={left.length > 1 ? 'Your families' : 'Your family'}>You leave {list(left)}. They see that you are gone.</Goes>}
         {!!alone.length && <Goes title={list(alone.map((s) => s.name))}>Nobody else is in {alone.length > 1 ? 'them, so they are' : 'it, so it is'} deleted too.</Goes>}
       </Card>
