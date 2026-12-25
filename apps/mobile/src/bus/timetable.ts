@@ -15,7 +15,8 @@ const MIN = 60_000;
 const DAY = 86_400_000;
 const NEAR = 0.4; // km a bus may be from its line and still count
 const FRESH = 5 * MIN; // an older position says nothing about now
-const LATE = 60 * MIN; // more than that off its plan: a mistake in the data
+const LATE = 60 * MIN; // more than that behind its plan, or
+const EARLY = 30 * MIN; // before it: a mistake in the data
 
 export function fnv1a(s: string) {
   let h = 0x811c9dc5;
@@ -42,39 +43,66 @@ export function around(t: Timetable, now: number): Day[] {
   });
 }
 
-type Going = { line: Line; trip: number; day: Day; along: number; seen: number; at: LonLat }; // along: minutes into its run
-// Which planned trip each bus is on, and how far into it
+type Going = { line: Line; trip: number; run: number[]; day: Day; along: number; seen: number; at: LonLat }; // along: minutes into its run
+// Which planned trip each bus is on, and how far into it. Where buses go every so many minutes, a bus says itself when it
+// began (bus.start): it takes the place of the planned one nearest to that, or of none (trip -1).
 export function running(t: Timetable, buses: Vehicle[], days: Day[], now: number): Going[] {
-  const trips = new Map<number, [Line, number]>();
-  const want = new Set(buses.map((b) => fnv1a(b.trip)));
-  for (const l of t.lines) l.ids.forEach((id, i) => { if (id && want.has(id)) trips.set(id, [l, i]); });
-  return buses.flatMap((b) => {
-    const found = b.trip && trips.get(fnv1a(b.trip));
-    if (!found || now - b.at > FRESH) return [];
-    const [line, trip] = found;
-    const along = progress(t, line, line.runs[line.trips[trip * 3 + 1]!]!, b);
-    if (along === null) return [];
-    // of the days it runs, the one on which it is closest to its plan
-    const off = (d: Day) => Math.abs(b.at - (d.start + (line.trips[trip * 3 + 2]! + along) * MIN));
-    const day = days.filter((d) => d.runs[line.trips[trip * 3]!]).sort((x, y) => off(x) - off(y))[0];
-    return day && off(day) < LATE ? [{ line, trip, day, along, seen: b.at, at: { lon: b.lon, lat: b.lat } }] : [];
+  const trips = new Map<number, [Line, number][]>();
+  for (const b of buses) if (b.trip) trips.set(fnv1a(b.trip), []);
+  for (const l of t.lines) l.ids.forEach((id, i) => { if (id) trips.get(id)?.push([l, i]); });
+  const fits: (Going & { off: number; places: number[]; bus: Vehicle })[] = [];
+  for (const bus of buses) {
+    if (!bus.trip || now - bus.at > FRESH) continue;
+    const same = trips.get(fnv1a(bus.trip))!;
+    for (const [line, trip] of bus.start === undefined ? same : same.slice(0, 1)) for (const day of days) {
+      const [service, run, first] = line.trips.slice(trip * 3) as [number, number, number];
+      if (!day.runs[service]) continue;
+      const starts = day.start + (bus.start ?? first) * MIN;
+      const plan = (bus.at - starts) / MIN; // how far it should be
+      if (plan < -EARLY / MIN || plan > 600) continue;
+      const along = progress(t, line, line.runs[run]!, bus, plan);
+      if (along === null) continue;
+      const late = bus.at - (starts + along * MIN);
+      const waits = along < 1 && late < 0; // still at its first stop: it leaves on time
+      if (!waits && (late > LATE || late < -EARLY)) continue;
+      const places = bus.start === undefined ? [trip] : near(line, service, bus.start);
+      fits.push({ line, trip: -1, places, run: line.runs[run]!, day, along, seen: waits ? starts + along * MIN : bus.at, at: { lon: bus.lon, lat: bus.lat }, off: Math.abs(late), bus });
+    }
+  }
+  const taken = new Set<unknown>();
+  return fits.sort((a, b) => a.off - b.off).filter((f) => {
+    if (taken.has(f.bus)) return false;
+    const key = (trip: number) => `${f.day.start}:${t.lines.indexOf(f.line)}:${trip}`;
+    f.trip = f.places.find((x) => !taken.has(key(x))) ?? -1;
+    if (f.trip < 0 && f.bus.start === undefined) return false; // two buses that say they are the same trip
+    taken.add(f.bus).add(key(f.trip));
+    return true;
   });
 }
-// Minutes into the run at the nearest point between two stops; null: not on this line
-function progress(t: Timetable, line: Line, run: number[], at: LonLat) {
+// The planned trips that began about then, the nearest first
+const near = (line: Line, service: number, start: number) => line.ids.map((_, i) => i)
+  .filter((i) => line.trips[i * 3] === service && Math.abs(line.trips[i * 3 + 2]! - start) <= 20)
+  .sort((a, b) => Math.abs(line.trips[a * 3 + 2]! - start) - Math.abs(line.trips[b * 3 + 2]! - start));
+// Minutes into the run at the nearest point between two stops; null: not on this line. A line often comes back along the
+// same road, so between two places that are about as near, the plan and the way the bus faces decide.
+function progress(t: Timetable, line: Line, run: number[], at: Vehicle, plan: number) {
   const kx = Math.cos((at.lat * Math.PI) / 180) * 111.32;
   const spot = (i: number) => { const s = t.stops[line.stops[i]!]!; return [(s[2] / 1e5 - at.lon) * kx, (s[3] / 1e5 - at.lat) * 110.574] as const; };
   let best = Infinity;
-  let min = 0;
+  let min: number | null = null;
   for (let i = 1; i < line.stops.length; i++) {
     const [[ax, ay], [bx, by]] = [spot(i - 1), spot(i)];
     const [dx, dy] = [bx - ax, by - ay];
     const n = dx * dx + dy * dy;
     const f = n ? Math.min(1, Math.max(0, -(ax * dx + ay * dy) / n)) : 0;
     const d = Math.max(0, Math.hypot(ax + dx * f, ay + dy * f) - 0.3 * Math.sqrt(n)); // roads bend between stops far apart
-    if (d < best) { best = d; min = run[i - 1]! + (run[i]! - run[i - 1]!) * f; }
+    if (d > NEAR) continue;
+    const here = run[i - 1]! + (run[i]! - run[i - 1]!) * f;
+    const back = at.bearing !== undefined && n > 0 && Math.cos((at.bearing * Math.PI) / 180 - Math.atan2(dx, dy)) < -0.3;
+    const cost = d + 0.005 * Math.min(60, Math.abs(here - plan)) + (back ? 0.2 : 0);
+    if (cost < best) { best = cost; min = here; }
   }
-  return best < NEAR ? min : null;
+  return min;
 }
 
 // The next buses at a stop. A bus whose position is known comes as late as it is now; the others as planned.
@@ -91,14 +119,11 @@ export function board(t: Timetable, stop: string, now: number, buses: Vehicle[] 
       const to = t.stops[line.stops.at(-1)!]![0];
       const all = out.get(key) ?? { no: line.no, to, times: [] };
       out.set(key, all);
+      const add = (at: number, bus?: Going) => { if (at > now - 30_000 && at < now + 6 * 60 * MIN) all.times.push({ at, live: !!bus, load: null, place: bus?.at ?? null }); };
+      const mine = going.filter((g) => g.line === line);
+      for (const g of mine) if (g.along <= g.run[k]! + 0.5) add(Math.max(now, g.seen + (g.run[k]! - g.along) * MIN), g); // not been here yet
       for (const day of days) for (let i = 0; i < line.trips.length; i += 3) {
-        if (!day.runs[line.trips[i]!]) continue;
-        const into = line.runs[line.trips[i + 1]!]![k]!;
-        const bus = going.find((g) => g.line === line && g.trip === i / 3 && g.day === day);
-        if (bus && bus.along > into + 0.5) continue; // it has been here
-        const at = bus ? bus.seen + (into - bus.along) * MIN : day.start + (line.trips[i + 2]! + into) * MIN;
-        if (at < now - 30_000 || at > now + 6 * 60 * MIN) continue;
-        all.times.push({ at: Math.max(at, bus ? now : 0), live: !!bus, load: null, place: bus?.at ?? null });
+        if (day.runs[line.trips[i]!] && !mine.some((g) => g.trip === i / 3 && g.day === day)) add(day.start + (line.trips[i + 2]! + line.runs[line.trips[i + 1]!]![k]!) * MIN);
       }
     });
   }

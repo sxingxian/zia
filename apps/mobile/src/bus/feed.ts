@@ -1,6 +1,10 @@
 // Live bus positions as transport services publish them: GTFS Realtime, in protobuf. Reads only what Zia uses and
 // skips the rest. Pure, tested in Node. https://gtfs.org/documentation/realtime/proto/
-export type Vehicle = { id: string; trip: string; route: string; lon: number; lat: number; at: number }; // at: ms, 0 if not said
+export type Vehicle = {
+  id: string; trip: string; route: string; lon: number; lat: number; at: number; // at: ms, 0 if not said
+  start?: number; // minutes after midnight when this run began, for trips that go every so many minutes
+  bearing?: number; // degrees; 0 is left out, as many buses send that when they don't know
+};
 
 type Field = { no: number; value: number; bytes?: Uint8Array };
 const text = new TextDecoder();
@@ -51,6 +55,11 @@ export function vehicles(feed: Uint8Array): Vehicle[] {
     const [trip, where, which] = [part(v, 1), part(v, 2), part(v, 8)];
     const [lat, lon] = [num(where, 1), num(where, 2)];
     if (!lat || !lon || Math.abs(lat) > 85 || Math.abs(lon) > 180) return []; // no position
-    return [{ id: say(which, 1) || say(entity, 1), trip: say(trip, 1), route: say(trip, 5), lon, lat, at: (num(v, 5) || made) * 1000 }];
+    const began = /^(\d{1,2}):(\d\d):\d\d$/.exec(say(trip, 2));
+    const bearing = num(where, 3);
+    return [{
+      id: say(which, 1) || say(entity, 1), trip: say(trip, 1), route: say(trip, 5), lon, lat, at: (num(v, 5) || made) * 1000,
+      ...(began && { start: Number(began[1]) * 60 + Number(began[2]) }), ...(bearing > 0 && bearing < 360 && { bearing }),
+    }];
   });
 }

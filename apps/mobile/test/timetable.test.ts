@@ -8,7 +8,7 @@ const msg = (no: number, ...b: number[][]) => { const x = b.flat(); return [...v
 const str = (no: number, s: string) => msg(no, [...new TextEncoder().encode(s)]);
 const int = (no: number, n: number) => [...varint(no * 8), ...varint(n)];
 const float = (no: number, n: number) => [...varint(no * 8 + 5), ...new Uint8Array(new Float32Array([n]).buffer)];
-const bus = (trip: string, lon: number, lat: number, at: number) => msg(2, str(1, 'e'), msg(4, msg(1, str(1, trip), str(5, 'R1')), msg(2, float(1, lat), float(2, lon), float(3, 90)), int(5, at / 1000), msg(8, str(1, 'WXY 1'))));
+const bus = (trip: string, lon: number, lat: number, at: number) => msg(2, str(1, 'e'), msg(4, msg(1, str(1, trip), str(2, '11:12:02'), str(5, 'R1')), msg(2, float(1, lat), float(2, lon), float(3, 90)), int(5, at / 1000), msg(8, str(1, 'WXY 1'))));
 
 describe('the feed of live positions', () => {
   it('reads buses and skips the rest', () => {
@@ -17,6 +17,7 @@ describe('the feed of live positions', () => {
     const all = vehicles(feed);
     expect(all).toHaveLength(1);
     expect(all[0]).toMatchObject({ id: 'WXY 1', trip: 't1', route: 'R1', at: t - 5_000 });
+    expect(all[0]).toMatchObject({ bearing: 90, start: 672 });
     expect(all[0]!.lon).toBeCloseTo(101.65, 4);
   });
   it('does not take an error page for a feed', () => {
@@ -67,6 +68,29 @@ describe('estimates from where the buses are', () => {
   it('trusts no old, far or unknown position', () => {
     for (const x of [v('t1', 3.105, at(7, 50)), v('t1', 3.105, at(8), 101.7), v('nobody', 3.105, at(8)), v('', 3.105, at(8))])
       expect(times('B', at(8), [x])[0]).toMatchObject({ at: at(8, 5), live: false });
+  });
+});
+
+describe('what real buses do', () => {
+  const v = (trip: string, lat: number, seen: number, more = {}) => ({ id: `${trip}${lat}`, trip, route: 'R1', lon: 101.6, lat, at: seen, ...more });
+  it('waits at the first stop until it is time', () => {
+    expect(times('B', at(7, 50), [v('t1', 3.1, at(7, 50))])[0]).toMatchObject({ at: at(8, 5), live: true });
+  });
+  // from A to D and back on the same road, 5 minutes a stop
+  const loop: Timetable = { ...t, lines: [{ ...t.lines[0]!, stops: [0, 1, 2, 3, 2, 1, 0], runs: [[0, 5, 10, 15, 20, 25, 30]], trips: [0, 0, 480], ids: [fnv1a('t1')] }] };
+  const back = (b: ReturnType<typeof v>, now: number) => board(loop, 'B', now, [b]).flatMap((l) => l.times.map((x) => x.at));
+  it('tells the way there from the way back, by the plan or by where the bus faces', () => {
+    expect(back(v('t1', 3.115, at(8, 8)), at(8, 8))).toEqual([at(8, 25) + 30_000]); // 30 seconds late, on the way there
+    expect(back(v('t1', 3.115, at(8, 22)), at(8, 22))).toEqual([at(8, 24) + 30_000]);
+    expect(back(v('t1', 3.115, at(8, 15), { bearing: 180 }), at(8, 15))).toEqual([at(8, 17) + 30_000]);
+    expect(back(v('t1', 3.115, at(8, 15), { bearing: 1 }), at(8, 15))).toEqual([at(8, 32) + 30_000]);
+  });
+  it('knows buses that go every so many minutes by when they began', () => {
+    const id = fnv1a('often');
+    const often: Timetable = { ...t, lines: [{ ...t.lines[0]!, trips: [0, 0, 480, 0, 0, 495, 0, 0, 510], ids: [id, id, id] }] };
+    const seen = [v('often', 3.105, at(8, 7), { start: 483 }), v('often', 3.1, at(8, 7), { start: 487 })];
+    // the first takes the place of 8:00, the second that of 8:15, and 8:30 is as planned
+    expect(board(often, 'C', at(8, 7), seen)[0]!.times).toMatchObject([{ at: at(8, 14) + 30_000, live: true }, { at: at(8, 17), live: true }, { at: at(8, 40), live: false }]);
   });
 });
 
