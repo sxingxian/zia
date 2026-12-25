@@ -1,0 +1,46 @@
+---
+import '@fontsource/plus-jakarta-sans/latin-400.css';
+import '@fontsource/plus-jakarta-sans/latin-700.css';
+import '@fontsource/plus-jakarta-sans/latin-800.css';
+
+// The frame of the plain text pages
+type Props = { title: string; description: string; hidden?: boolean }; // hidden: from search engines
+const { title, description, hidden } = Astro.props;
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title} · Zia</title>
+    <meta name="description" content={description} />
+    {hidden && <meta name="robots" content="noindex" />}
+    <link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png" />
+    <script is:inline src="/theme.js"></script>
+  </head>
+  <body>
+    <main>
+      <a class="home" href="/"><img src="/zia-mark.webp" alt="" width="40" height="40" />Zia</a>
+      <slot />
+    </main>
+  </body>
+</html>
+<style is:global>
+  html { color-scheme: light dark; font-family: 'Plus Jakarta Sans', system-ui, sans-serif; background: light-dark(#F7F5F1, #0C0D16); color: light-dark(#15161D, #F4F2EF); }
+  html[data-theme='light'] { color-scheme: light; }
+  html[data-theme='dark'] { color-scheme: dark; }
+  body { margin: 0; }
+  main { max-width: 68ch; margin: 0 auto; padding: 32px 24px 96px; font-size: 17px; line-height: 1.65; }
+  .home { display: inline-flex; align-items: center; gap: 10px; color: inherit; font-weight: 800; font-size: 20px; text-decoration: none; }
+  .draft { margin: 28px 0 0; padding: 14px 18px; border-radius: 16px; background: light-dark(#FFE9CF, #3A2A17); }
+  h1 { font-size: clamp(34px, 6vw, 48px); line-height: 1.1; letter-spacing: -0.02em; font-weight: 800; margin: 40px 0 8px; }
+  h2 { font-size: 24px; letter-spacing: -0.01em; font-weight: 800; margin: 44px 0 8px; }
+  h3 { font-size: 18px; margin: 24px 0 4px; }
+  .mute { color: light-dark(#5B5E6B, #A9ABBA); margin: 0; }
+  .lead { font-size: 20px; line-height: 1.55; }
+  main a:not(.home, .btn) { color: light-dark(#0B7A67, #5EE6C8); }
+  .btn { display: inline-block; margin: 12px 0; padding: 14px 26px; border-radius: 999px; background: light-dark(#0E8F79, #5EE6C8); color: light-dark(#FFFFFF, #062019); font-weight: 700; text-decoration: none; }
+  .btn:focus-visible, main a:focus-visible { outline: 3px solid currentColor; outline-offset: 3px; }
+  ul, ol { padding-left: 22px; }
+  li { margin: 8px 0; }
+</style>
