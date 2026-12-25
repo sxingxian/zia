@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createApp } from '../src/app';
-import { limiter, ltaSource, type Keep } from '../src/bus';
+import { hkSource, limiter, ltaSource, type Keep } from '../src/bus';
 
 const none = { DestinationCode: '', EstimatedArrival: '', Monitored: 0, Latitude: '', Longitude: '', Load: '' };
 const answer = {
@@ -46,13 +46,36 @@ describe('LTA', () => {
   });
 });
 
+describe('Hong Kong', () => {
+  const ask = (data: unknown) => { const asked: string[] = []; return { asked, hk: hkSource(straight, async (u) => { asked.push(String(u)); return Response.json({ data }); }) }; };
+  const at = (m: number) => Date.UTC(2026, 11, 25, 5, m);
+  const eta = (m: number) => `2026-12-25T13:${m}:00+08:00`;
+  const bus = (m: number, live: boolean) => ({ at: at(m), live, load: null, place: null });
+  it('reads KMB, where a bus comes once for each variant of its line', async () => {
+    const row = (service_type: number, m: number, rmk_en = '') => ({ co: 'KMB', route: '1A', dir: 'O', service_type, eta: eta(m), rmk_en });
+    const { asked, hk } = ask([row(2, 42), row(1, 42, 'Scheduled Bus'), row(1, 38), { ...row(1, 50), eta: null }, row(2, 55)]);
+    expect(await hk.lines('KA3ADFCDF8487ADB9')).toEqual([
+      { no: '1A', to: 'K1A:O:1', times: [bus(38, true), bus(42, false)] }, { no: '1A', to: 'K1A:O:2', times: [bus(55, true)] },
+    ]);
+    expect(asked).toEqual(['https://data.etabus.gov.hk/v1/transport/kmb/stop-eta/A3ADFCDF8487ADB9']);
+  });
+  it('reads Citybus and New Lantao Bus', async () => {
+    expect(await ask([10, 20, 30, 40].map((m) => ({ route: '1', dir: 'I', eta: eta(m), rmk: null, noGPS: null }))).hk.lines('C001027')).toEqual([{ no: '1', to: 'C1:I', times: [bus(10, true), bus(20, true), bus(30, true)] }]);
+    const nlb = ask([{ route: 'N1', dir: null, eta: '' }, { route: '1', dir: null, eta: eta(12), departed: '1', noGPS: '0' }, { route: '1', dir: null, eta: eta(25), departed: '0', noGPS: '0' }]);
+    expect(await nlb.hk.lines('N7')).toEqual([{ no: '1', to: 'N1:', times: [bus(12, true), bus(25, false)] }]);
+  });
+  it('does not name the stop when it fails', async () => {
+    await expect(hkSource(straight, async () => new Response('', { status: 429 })).lines('C001027')).rejects.toThrow(/^hk C 429$/);
+  });
+});
+
 describe('bus routes', () => {
   const setup = (on = true) => {
     const seen = { sessions: 0, stops: [] as string[], fail: false };
     const app = createApp(() => ({
       db: { run: async (_u, _t, p) => { seen.sessions++; return [{ uid: p?.[0] ? '00000000-0000-4000-8000-000000000001' : null }] as never; } },
       mail: async () => undefined, pepper: 'p'.repeat(32),
-      bus: on ? { SG: { stops: async () => [], routes: async () => [], lines: async (k) => { if (seen.fail) throw new Error('lta 500'); seen.stops.push(k); return []; } } } : {},
+      bus: on ? { SG: { stops: async () => [], routes: async () => [], lines: async (k) => { if (seen.fail) throw new Error('lta 500'); seen.stops.push(k); return []; } }, HK: { lines: async (k) => { if (k[0] === 'C') throw new Error('hk C 500'); return []; } } } : {},
     }));
     const get = (path: string, token: string | null = 't') => app.request('/api/v1/bus' + path, { headers: token ? { authorization: `Bearer ${token}` } : {} });
     return { seen, get };
@@ -74,6 +97,13 @@ describe('bus routes', () => {
     expect((await get('/SG/stops/x')).status).toBe(404);
     expect((await get('/FR/times/03031')).status).toBe(404);
     expect((await get('/constructor/times/03031')).status).toBe(404);
+  });
+  it('answers for the companies of Hong Kong that are up', async () => {
+    const { get } = setup();
+    expect(await (await get('/HK/times/KA3ADFCDF8487ADB9,C001027')).json()).toEqual({ KA3ADFCDF8487ADB9: [] });
+    expect((await get('/HK/times/C001027')).status).toBe(503);
+    for (const bad of ['03031', 'K..', 'KA3ADFCDF8487ADB9,', 'X1', Array(10).fill('N1').join()]) expect((await get(`/HK/times/${bad}`)).status).toBe(400);
+    expect((await get('/HK/stops/0')).status).toBe(404); // they come in a file
   });
   it('says so when bus times are off, down or asked too often', async () => {
     expect((await setup(false).get('/SG/times/03031')).status).toBe(503);

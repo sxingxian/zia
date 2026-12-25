@@ -80,6 +80,40 @@ describe('timetables on this phone', () => {
   });
 });
 
+describe('Hong Kong: stops in a file, times from a service', () => {
+  const file = {
+    format: 1, zone: 'Asia/Hong_Kong', until: 20991231, box: [114.1, 22.2, 114.2, 22.4], days: [],
+    stops: [['KA+C1', 'Star Ferry', 11417000, 2230000, 'TS1'], ['KB', 'Park', 11417000, 2231000, ''], ['KC+C3', 'Mei Foo', 11417000, 2232000, ''], ['N1', 'Tai O', 11412000, 2230000, '']],
+    lines: [['102', 'K102:O:1', [0, 1, 2]], ['102', 'C102:O', [0, 2]], ['102', 'K102:I:1', [2, 1, 0]], ['1', 'N1:7', [3, 0]]].map(([no, route, stops]) => ({ no, to: '', route, stops, runs: [], trips: [], ids: [] })),
+  };
+  const bus = (m: number, live = true) => ({ at: m, live, load: null, place: null });
+  const open = async (answer: Record<string, unknown>) => {
+    const asked: string[] = [];
+    const b = new Bus({
+      api: async <T>(p: string) => { asked.push(p); return (p.endsWith('/plan') ? { version: '1', areas: [{ name: 'hk', file: 'hk.json', box: file.box, live: false, times: true, bytes: 1 }] } : answer) as T; },
+      bytes: async () => new TextEncoder().encode(JSON.stringify(file)), load: async () => null, save: async () => undefined, now: () => 0, later: () => () => undefined,
+    });
+    b.around({ lon: 114.17, lat: 22.3 });
+    await b.open('HK');
+    return { b, asked };
+  };
+  const [star, , mei, tai] = ['KA', 'KB', 'KC', 'N1'].map((i) => codeOf('hk', i));
+  it('asks every company at the stop, and puts a line they share together', async () => {
+    const { b, asked } = await open({ KA: [{ no: '102', to: 'K102:O:1', times: [bus(1), bus(9)] }, { no: '102', to: 'K102:I:1', times: [bus(2)] }, { no: 'X1', to: 'KX1:O:1', times: [bus(3)] }], C1: [{ no: '102', to: 'C102:O', times: [bus(5, false), bus(12)] }] });
+    expect(b.get()).toMatchObject({ planned: true, asks: true });
+    expect(await b.timesOf('HK', [star!])).toEqual({ [star!]: [{ no: '102', to: mei, times: [bus(1), bus(5, false), bus(9)] }, { no: 'X1', to: '', times: [bus(3)] }] }); // the other way it ends here
+    expect(asked.at(-1)).toBe('/bus/HK/times/KA,C1');
+  });
+  it('finds the way of a line that does not name it, and says when nobody answers', async () => {
+    const { b } = await open({ N1: [{ no: '1', to: 'N1:', times: [bus(1)] }] });
+    expect(await b.timesOf('HK', [tai!, mei!])).toEqual({ [tai!]: [{ no: '1', to: star, times: [bus(1)] }] });
+    b.watch([tai!, mei!]);
+    await new Promise((r) => setTimeout(r, 5));
+    expect(b.get().failed).toMatch(/not answering/);
+    expect(Object.keys(b.get().times)).toEqual([tai]);
+  });
+});
+
 it('lays the way along the road', () => {
   const s = (lon: number, lat: number) => ({ code: '1', name: '', road: '', lon, lat });
   const corner = [{ lon: 0, lat: 0 }, { lon: 0.01, lat: 0 }, { lon: 0.01, lat: 0.01 }];

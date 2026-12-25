@@ -14,6 +14,7 @@ import { Panel } from './FamilySheets';
 export const BUS_PATH = 'M7 4h10a3 3 0 013 3v7a3 3 0 01-3 3H7a3 3 0 01-3-3V7a3 3 0 013-3zM4 11h16M8 17v2.5M16 17v2.5M8 14.2h.01M16 14.2h.01';
 const CREDIT: Record<string, [from: string, licence: string, url: string]> = {
   SG: ['LTA DataMall, under the', 'Singapore Open Data Licence', 'https://data.gov.sg/open-data-licence'],
+  HK: ['KMB, Citybus and New Lantao Bus via DATA.GOV.HK, under its', 'terms of use', 'https://data.gov.hk/en/terms-and-conditions'],
   MY: ['data.gov.my, under', 'CC BY 4.0', 'https://creativecommons.org/licenses/by/4.0/'],
 };
 
@@ -131,13 +132,14 @@ export function StopSheet({ stop, room, line, onLine, onBoard, onClose }: { stop
   const { c, fonts } = useTheme();
   const s = useBus();
   const now = useNow(10_000);
+  const planned = !s.asks;
   const t = s.times[stop.code];
   const lines = sorted(t?.lines ?? [], now);
   const name = new Map(s.stops.map((x) => [x.code, x.name]));
   const live = !!t && now - t.at < STALE;
   const saved = s.saved.includes(stop.code);
   const anyLive = live && lines.some((l) => coming(l, now)[0]?.live);
-  const says = !t ? s.failed ?? 'Getting the times.' : s.failed && !live ? `Can’t get new times. These are from ${clock(t.at)}.` : s.planned && !anyLive ? 'Timetable, works offline' : fresh(t.at, now);
+  const says = !t ? s.failed ?? 'Getting the times.' : s.failed && !live ? `Can’t get new times. These are from ${clock(t.at)}.` : planned && !anyLive ? 'Timetable, works offline' : fresh(t.at, now);
   return (
     <Panel onClose={onClose}>
       <Head title={stop.name} note={!stop.road ? says : `${stop.road}${s.planned ? '' : `, stop ${stop.code}`}\n${says}`} end={anyLive ? (
@@ -146,7 +148,7 @@ export function StopSheet({ stop, room, line, onLine, onBoard, onClose }: { stop
           <Text style={{ color: c.accentText, fontFamily: fonts.bold, fontSize: 13 }}>Live</Text>
         </View>
       ) : undefined} />
-      {s.planned && !anyLive && lines.length > 0 && (
+      {planned && !anyLive && lines.length > 0 && (
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, borderRadius: 14, backgroundColor: c.bg }}>
           <Svg width={22} height={22} viewBox="0 0 24 24"><Path d="M12 3a9 9 0 100 18 9 9 0 000-18zM12 7.5V12l3 2" stroke={c.ink} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" fill="none" /></Svg>
           <Text style={{ flex: 1, color: c.ink, fontFamily: fonts.regular, fontSize: 13, lineHeight: 19 }}>No live times right now. These are the planned ones, so come a little early.</Text>
@@ -154,9 +156,9 @@ export function StopSheet({ stop, room, line, onLine, onBoard, onClose }: { stop
       )}
       {lines.length > 0 ? (
         <ScrollView accessibilityRole="radiogroup" style={{ maxHeight: room, flexGrow: 0, marginHorizontal: -8 }}>
-          {lines.map((l, i) => <Line key={l.no + l.to} line={l} picked={l.no === line?.no && l.to === line.to} onPress={() => onLine(l)} now={now} to={name.get(l.to)} first={!i} live={live} planned={s.planned} />)}
+          {lines.map((l, i) => <Line key={l.no + l.to} line={l} picked={l.no === line?.no && l.to === line.to} onPress={() => onLine(l)} now={now} to={name.get(l.to)?.replace(/ (Bus Terminus|Public Transport Interchange)$/, '')} first={!i} live={live} planned={planned} />)}
         </ScrollView>
-      ) : !!t && <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 15, lineHeight: 22 }}>{s.planned ? 'No bus is planned here in the next 6 hours.' : 'No bus is on its way here right now.'}</Text>}
+      ) : !!t && <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 15, lineHeight: 22 }}>{planned ? 'No bus is planned here in the next 6 hours.' : 'No bus is on its way here right now.'}</Text>}
       <View style={{ flexDirection: 'row', gap: 10 }}>
         <Button ghost grow={1} title={saved ? 'Saved' : 'Save stop'} onPress={() => bus.save(stop.code)} />
         {!!s.failed && <Button grow={1} title="Try again" onPress={() => bus.again()} />}
