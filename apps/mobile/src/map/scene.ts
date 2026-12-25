@@ -45,6 +45,7 @@ const LEAFY = { within: 220, most: 800 }; // around the middle, trees with a ful
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 const TURN = 0.006; // radians a point, as in Zorix
 const TIP = 0.004;
+const AROUND = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]] as const;
 const ABOVE = 4; // metres the camera keeps over a roof
 export type Drive = { right: number; ahead: number; turn: number; zoom: number }; // held keys, each -1 to 1
 
@@ -117,6 +118,7 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
   const route = makeLine();
   scene.add(route.root);
   let keys: Drive | null = null;
+  const arm = { now: 1, goal: 1 }; // how much of its distance the camera keeps: it comes nearer when a building stands right before it
   const over = { now: 0, goal: 0 }; // metres the camera stands higher than it would, to clear a roof
   let resting = false; // the names are out
   let told = 0; // when they were last placed
@@ -380,7 +382,7 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
   // the highest roof about a place
   function roof(x: number, y: number, about: number) {
     let high = 0;
-    for (const [dx, dy] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]] as const) for (const l of lands.values()) {
+    for (const [dx, dy] of about ? AROUND : AROUND.slice(0, 1)) for (const l of lands.values()) {
       const [px, py] = [x + dx * about, y + dy * about];
       const t = tiles.get(l.key('street', ...l.cell('street', px, py)));
       if (t?.top && t.group.visible) high = Math.max(high, topAt(t.top, l.levels.tile('street'), (px - t.x) / l.by, (t.y - py) / l.by) * l.by);
@@ -406,9 +408,14 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
     const [x, z] = [now.x - origin.x, origin.y - now.y];
     const d = now.distance;
     const down = lean(d, now.tip);
-    const out = Math.sin(down) * d;
-    const [cx, cz, high] = [x + Math.sin(now.turn) * out, z + Math.cos(now.turn) * out, Math.cos(down) * d + 2];
-    over.goal = high < 400 ? Math.max(0, roof(cx + origin.x, origin.y - cz, d / 12) + ABOVE - high) : 0;
+    const [sx, sz] = [Math.sin(now.turn) * Math.sin(down), Math.cos(now.turn) * Math.sin(down)];
+    arm.goal = 1;
+    if (d < 1_500) for (let f = 0.6; f <= 1 && arm.goal === 1; f += 0.04) {
+      if (roof(now.x + sx * d * f, now.y - sz * d * f, 0) > Math.cos(down) * d * f) arm.goal = Math.max(0.6, f - 0.04);
+    }
+    const long = d * arm.now;
+    const [cx, cz, high] = [x + sx * long, z + sz * long, Math.cos(down) * long + 2];
+    over.goal = high < 400 ? Math.max(0, roof(cx + origin.x, origin.y - cz, long / 12) + ABOVE - high) : 0;
     camera.position.set(cx, high + over.now, cz);
     camera.lookAt(x, 0, z);
     const far = d + reach('island', d);
@@ -520,10 +527,11 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
 
     ready.shift()?.();
     const size = goal.distance;
-    const moving = Math.hypot(goal.x - now.x, goal.y - now.y) > size / 5_000 || Math.abs(goal.distance - now.distance) > size / 5_000 || Math.abs(goal.turn - now.turn) > 1e-4 || Math.abs(goal.tip - now.tip) > 1e-4 || Math.abs(over.goal - over.now) > 0.2 || Math.abs(lift.goal - lift.now) > 0.5;
+    const moving = Math.hypot(goal.x - now.x, goal.y - now.y) > size / 5_000 || Math.abs(goal.distance - now.distance) > size / 5_000 || Math.abs(goal.turn - now.turn) > 1e-4 || Math.abs(goal.tip - now.tip) > 1e-4 || Math.abs(over.goal - over.now) > 0.2 || Math.abs(arm.goal - arm.now) > 1e-3 || Math.abs(lift.goal - lift.now) > 0.5;
     const k = moving ? 1 - Math.exp(-dt / ease) : 1;
     if (moving) for (const p of ['x', 'y', 'distance', 'turn', 'tip'] as const) now[p] += (goal[p] - now[p]) * k;
     else Object.assign(now, goal);
+    arm.now += (arm.goal - arm.now) * (moving ? 1 - Math.exp(-dt / 200) : 1);
     over.now += (over.goal - over.now) * (moving ? 1 - Math.exp(-dt / 120) : 1);
     lift.now = moving ? lift.now + (lift.goal - lift.now) * k : lift.goal;
     const p = Math.min(1, dt / 150);
