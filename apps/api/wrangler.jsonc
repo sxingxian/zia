@@ -21,9 +21,9 @@
     "MAPS_CACHE_LIMIT_BYTES": "9000000000"
   },
   "r2_buckets": [{ "binding": "MAPS", "bucket_name": "zia-maps" }],
-  // Live places: one object per family (src/room.ts). The free plan has them with SQLite storage only.
-  "durable_objects": { "bindings": [{ "name": "ROOMS", "class_name": "FamilyRoom" }] },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["FamilyRoom"] }],
+  // Live places: one object per family (src/room.ts). Live bus positions: one per country (src/feeds.ts). The free plan has them with SQLite storage only.
+  "durable_objects": { "bindings": [{ "name": "ROOMS", "class_name": "FamilyRoom" }, { "name": "FEEDS", "class_name": "LiveFeeds" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["FamilyRoom"] }, { "tag": "v2", "new_sqlite_classes": ["LiveFeeds"] }],
   // No request log: map addresses say which streets a family looks at. Errors are still logged.
   "observability": { "logs": { "enabled": true, "invocation_logs": false } },
   "env": {
@@ -34,7 +34,7 @@
         "MAPS_REPO": "sxingxian/zia-maps",
         "MAPS_CACHE_LIMIT_BYTES": "1000000000"
       },
-      "durable_objects": { "bindings": [{ "name": "ROOMS", "class_name": "FamilyRoom" }] },
+      "durable_objects": { "bindings": [{ "name": "ROOMS", "class_name": "FamilyRoom" }, { "name": "FEEDS", "class_name": "LiveFeeds" }] },
       "r2_buckets": [{ "binding": "MAPS", "bucket_name": "zia-maps-dev" }]
     }
   }

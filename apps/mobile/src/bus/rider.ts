@@ -1,8 +1,7 @@
 // The app's one Rider, wired to this phone, and who is waited for
 import { useSyncExternalStore } from 'react';
 import { AppState } from 'react-native';
-import type { Ride, Riding } from '@zia/shared';
-import { api } from '../api';
+import type { LonLat, Ride, Riding } from '@zia/shared';
 import { paused } from '../family/say';
 import { family } from '../family/store';
 import { news, Rider, way, type Waiting } from './ride';
@@ -10,7 +9,7 @@ import { load, save } from './disk';
 import { bus } from './store';
 
 export const rider = new Rider({
-  times: (cc, stops) => api(`/bus/${cc}/times/${stops.join()}`),
+  times: (cc, stops) => bus.timesOf(cc, stops),
   say: (r) => family.ride(r),
   now: Date.now,
   later: (ms, f) => { const t = setTimeout(f, ms); return () => clearTimeout(t); },
@@ -21,7 +20,7 @@ export function wayOf(r: Ride) {
   const s = bus.get();
   return s.cc === r.cc && s.routes ? way(s.routes, s.stops, r, r.from) : null;
 }
-export const fetchWay = async (cc: string) => { await bus.open(cc); await bus.route(); };
+export const fetchWay = async (cc: string, at?: LonLat | null) => { if (at) bus.around(at); await bus.open(cc); await bus.route(); };
 
 export type Arrived = { person: string; name: string; avatar: string | null; ride: Riding | null };
 let waiting: Waiting = {};
@@ -75,7 +74,7 @@ export function startRides() {
   const offRider = rider.subscribe(() => {
     const { ride, way: w } = rider.get();
     if (ride && ride.on !== begun) { begun = ride.on; void save('ride', String(begun)).catch(() => undefined); }
-    if (ride && !w && !bus.get().routes && !bus.get().routesFailed) void fetchWay(ride.cc);
+    if (ride && !w && !bus.get().routes && !bus.get().routesFailed) void fetchWay(ride.cc, family.get().here);
   });
   const sub = AppState.addEventListener('change', (s) => rider.wake(s === 'active'));
   return () => { offFamily(); offBus(); offRider(); sub.remove(); rider.forget(); waiting = {}; arrived = []; };
