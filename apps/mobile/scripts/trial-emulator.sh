@@ -90,7 +90,9 @@ walk() { # minutes; about 1.3 m a second
 }
 adb shell input keyevent 3
 adb shell cmd statusbar expand-notifications; sleep 5; shot
-[ -n "$(where 'Sharing with The Tans')" ] || { echo 'the notice is not there'; exit 1; }
+# asked of Android itself: the list of what is on screen often fails on a machine this slow
+adb shell dumpsys notification --noredact > emulator/notices.txt
+grep -q 'Sharing with The Tans' emulator/notices.txt || { echo 'the notice is not there'; exit 1; }
 adb shell cmd statusbar collapse
 walk 5
 behind=$(sent); echo "sent from behind: $behind"
