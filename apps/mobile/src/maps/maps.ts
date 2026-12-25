@@ -1,6 +1,6 @@
 // The app's one Maps engine, wired to this phone's network, files and hashing
 import { useSyncExternalStore } from 'react';
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import Constants from 'expo-constants';
 import { CryptoDigestAlgorithm, digest } from 'expo-crypto';
 import * as Network from 'expo-network';
@@ -50,7 +50,8 @@ export const maps = new Maps({
 export function startMaps() {
   maps.start().catch((e) => console.warn('maps:', e));
   const sub = Network.addNetworkStateListener(() => void maps.netChanged());
-  return () => sub.remove();
+  const back = AppState.addEventListener('change', (now) => { if (now === 'active') void maps.check(); });
+  return () => { sub.remove(); back.remove(); };
 }
 
 export const useMaps = () => useSyncExternalStore(maps.subscribe, maps.get, maps.get);

@@ -6,7 +6,7 @@ import * as Location from 'expo-location';
 import * as Speech from 'expo-speech';
 import { download } from '../api';
 import { free } from '../maps/disk';
-import { checks, maps, net } from '../maps/maps';
+import { checks, maps } from '../maps/maps';
 import { TRIAL, trialSpot } from '../trial';
 import { files, path } from './disk';
 import engine from './engine.json';
@@ -58,13 +58,17 @@ async function trialTrip(on: (f: Fix) => void, granted: boolean): ReturnType<Dep
   return () => clearInterval(t);
 }
 
-// Newer roads come by themselves, on Wi-Fi and while nobody is on their way
-export async function freshRoads() {
-  const { prefs } = maps.get();
-  const n = await net();
-  if (!prefs.autoUpdate || !n.online || (n.mobile && prefs.wifiOnly)) return;
-  for (const area of Object.keys(roads.get().held)) if (!trip.get().goal) await roads.fetch(area);
-}
+// Newer roads come with newer maps: the same switch, the same question (maps/engine.ts). Not while someone is on their way.
+maps.with({
+  look: () => roads.check(),
+  news() {
+    const { news, held } = roads.get();
+    return news && held[news.area] && !trip.get().goal ? { codes: [news.area], key: `roads ${news.area} ${news.version}`, bytes: held[news.area]!.bytes } : null;
+  },
+  begin() { const { news } = roads.get(); if (news && !trip.get().goal) void roads.fetch(news.area); },
+  halt: () => void roads.halt(),
+  subscribe: (f) => void roads.subscribe(f),
+});
 export async function forgetRoads() { trip.close(); await roads.clear(); }
 
 export const useRoads = () => useSyncExternalStore(roads.subscribe, roads.get, roads.get);

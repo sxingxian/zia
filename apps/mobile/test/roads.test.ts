@@ -40,7 +40,7 @@ it('downloads, is still there after a restart, and swaps for newer ones', async 
   const { w, make } = setup();
   const r = make();
   await r.fetch('SG');
-  expect(r.get()).toEqual({ held: { SG: { version: '2026.12.25-3', bytes: 10 } }, getting: null, error: null });
+  expect(r.get()).toEqual({ held: { SG: { version: '2026.12.25-3', bytes: 10 } }, getting: null, error: null, news: null });
   const again = make(); await again.open();
   expect(again.folder('SG')).toBe('SG/2026.12.25-3');
   w.version = '2027.01.04-4';
@@ -48,6 +48,21 @@ it('downloads, is still there after a restart, and swaps for newer ones', async 
   expect([...w.disk.keys()].every((k) => k.startsWith('SG/2027.01.04-4/'))).toBe(true);
   await again.clear();
   expect(w.disk.size).toBe(0);
+});
+it('tells of newer ones for a few bytes, and tells again when Wi-Fi goes on the way', async () => {
+  const { w, make } = setup();
+  const r = make(); await r.fetch('SG'); await r.check();
+  expect(r.get().news).toBeNull();
+  w.version = '2027.01.04-4'; w.asked = [];
+  await r.check();
+  expect(r.get().news).toEqual({ area: 'SG', version: '2027.01.04-4' });
+  expect(w.asked).toEqual(['/roads/SG']);
+  const going = r.fetch('SG');
+  expect(r.get()).toMatchObject({ news: null, getting: null });
+  await r.halt(); await going;
+  expect(r.get()).toMatchObject({ news: { version: '2027.01.04-4' }, held: { SG: { version: '2026.12.25-3' } } });
+  await r.fetch('SG');
+  expect(r.get()).toMatchObject({ news: null, held: { SG: { version: '2027.01.04-4' } } });
 });
 it('refuses a damaged file, and goes on from there the next time', async () => {
   const { w, make } = setup();

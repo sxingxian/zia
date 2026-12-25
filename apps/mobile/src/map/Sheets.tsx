@@ -3,6 +3,7 @@ import { Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { firstTown, full, type Listed } from '../maps/countries';
 import { maps, useMaps } from '../maps/maps';
+import { updates } from '../maps/engine';
 import { amount, mb } from '../maps/pack';
 import { useTheme } from '../theme';
 import { Button, TextButton } from '../ui';
@@ -33,7 +34,7 @@ export function Sheet({ title, note, end, share, hint }: { title: string; note: 
 // Going somewhere new: what is on its way for the place in view. Nothing when all is here.
 export function Arriving({ place, onStop }: { place: string; onStop: () => void }) {
   const s = useMaps();
-  if (!s.queue.some((i) => !i.done)) return null;
+  if (!s.queue.some((i) => !i.done && !i.fresh)) return null; // an update comes quietly
   const share = s.total ? s.got / s.total : 0;
   const of = amount(s.got, s.total);
   const again = <TextButton plain title="Try again" onPress={() => void maps.resume()} />;
@@ -62,24 +63,45 @@ export function Below({ country, onOpen }: { country: Listed | null; onOpen: (co
     end={<TextButton title="Download" label={`Download ${country.name}`} onPress={() => void maps.add(country.code, country.name, { name: t.name, lon: t.lon, lat: t.lat })} />} />;
 }
 
-// The map ends at a country that is not on the phone
-export function Edge({ country, at, onClose }: { country: Listed; at: { lon: number; lat: number }; onClose: () => void }) {
-  const s = useMaps();
+// Two buttons under a few words
+function Ask({ title, note, no, yes, onNo, onYes }: { title: string; note: string; no: string; yes: string; onNo: () => void; onYes: () => void }) {
   const { c, fonts, radius } = useTheme();
-  if (s.countries[country.code]) return <Arriving place={country.name} onStop={() => void maps.remove(country.code)} />;
-  const t = firstTown(country, { name: '', ...at, mb: 0 });
   return (
     <View accessibilityLiveRegion="polite" style={{ backgroundColor: c.card, borderColor: c.line, borderWidth: 1, borderRadius: radius.md, padding: 16, gap: 14, maxWidth: 480, width: '100%', alignSelf: 'center' }}>
       <View style={{ gap: 4 }}>
-        <Text style={{ color: c.ink, fontFamily: fonts.bold, fontSize: 17 }}>{full(country)} isn’t on this phone</Text>
-        <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 14, lineHeight: 20 }}>Download it to keep going. The area around {t.name} comes first.</Text>
+        <Text style={{ color: c.ink, fontFamily: fonts.bold, fontSize: 17 }}>{title}</Text>
+        <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 14, lineHeight: 20 }}>{note}</Text>
       </View>
       <View style={{ flexDirection: 'row', gap: 10 }}>
-        <Button ghost grow={1} title="Not now" onPress={onClose} />
-        <Button grow={1.4} title={`Download, ${mb(t.mb * 1e6)}`} onPress={() => void maps.add(country.code, country.name, { name: t.name, lon: t.lon, lat: t.lat })} />
+        <Button ghost grow={1} title={no} onPress={onNo} />
+        <Button grow={1.4} title={yes} onPress={onYes} />
       </View>
     </View>
   );
+}
+const several = (names: string[]) => (names.length > 2 ? `${names[0]} and ${names.length - 1} more` : names.join(' and '));
+
+// A newer map is out, and this connection or the settings say to ask first
+export function Update() {
+  const s = useMaps();
+  const u = updates(s);
+  if (!u) return null;
+  const self = s.prefs.autoUpdate && s.prefs.wifiOnly;
+  return <Ask title="Your maps have an update" note={`${several(u.codes.map((x) => s.countries[x]?.name ?? 'Roads'))}, ${u.began ? '' : 'about '}${mb(u.bytes)}.${self ? ' It comes by itself on Wi-Fi.' : ''}`}
+    no={self ? 'On Wi-Fi' : 'Later'} yes="Update now" onNo={() => void maps.later()} onYes={() => void maps.updateNow()} />;
+}
+// It came while the map was open: change it when they say so
+export function NewMap({ names, onLater }: { names: string[]; onLater: () => void }) {
+  return <Ask title={`${several(names)} ${names.length > 1 ? 'have new maps' : 'has a new map'}`} note="It arrived while you were looking." no="Later" yes="Show it" onNo={onLater} onYes={() => void maps.show()} />;
+}
+
+// The map ends at a country that is not on the phone
+export function Edge({ country, at, onClose }: { country: Listed; at: { lon: number; lat: number }; onClose: () => void }) {
+  const s = useMaps();
+  if (s.countries[country.code]) return <Arriving place={country.name} onStop={() => void maps.remove(country.code)} />;
+  const t = firstTown(country, { name: '', ...at, mb: 0 });
+  return <Ask title={`${full(country)} isn’t on this phone`} note={`Download it to keep going. The area around ${t.name} comes first.`} no="Not now" yes={`Download, ${mb(t.mb * 1e6)}`}
+    onNo={onClose} onYes={() => void maps.add(country.code, country.name, { name: t.name, lon: t.lon, lat: t.lat })} />;
 }
 
 // The country's list of files is still on its way
