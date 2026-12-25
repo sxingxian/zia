@@ -30,6 +30,21 @@ for node in re.findall(r"<node [^>]*>", sys.stdin.read()):
 if at: print(*at)' "$@"
 }
 
+# Fails if the app crashed, or said one of these. Android's own tool for listing the screen crashes now and then too
+clean() { ! grep -E "FATAL EXCEPTION|Fatal signal$2" "$1" | grep -v 'FATAL EXCEPTION: UiAutomation'; }
+
+# Swipes the app off the list of open apps, and makes sure it is gone from there
+away() {
+  for _ in 1 2 3 4 5; do
+    adb shell input keyevent 3; sleep 3 # while that list is all that covers it, Android calls the app open
+    adb shell input keyevent 187; sleep 5
+    adb shell input swipe 540 1200 540 100 200; sleep 5
+    adb shell dumpsys activity recents > emulator/open.txt
+    grep -q "Task{.*$app" emulator/open.txt || { echo 'swiped away'; return; }
+  done
+  echo 'it could not be swiped away'; return 1
+}
+
 # Waits until it is on screen and has stopped moving (the keyboard pushes buttons about), then taps it
 tap() {
   local at before=
@@ -63,13 +78,11 @@ sleep 5; shot
 page 'family/rides?space=trial'
 tap 'Also when Zia is closed' last
 sleep 10; shot
-adb shell input keyevent 3; sleep 3 # while the list of open apps is all that covers it, Android calls it open
-adb shell input keyevent 187; sleep 5
-adb shell input swipe 540 1200 540 100 200; sleep 5; shot # swiped away
+away; shot
 # A pretend bus 7: five minutes at its first stop, then along the line with a halt at each stop
 go() { adb emu geo fix "103.$1" 1.33 > /dev/null; sleep 5; }
 notices() { adb shell dumpsys notification --noredact > emulator/notices.txt; grep -q "$1" emulator/notices.txt; }
-rode() { adb logcat -d -s ReactNativeJS | grep -c 'sent while closed {"ride":{' || true; }
+rode() { adb logcat -d -s ReactNativeJS | grep -c 'sent while closed.*{"ride":{' || true; }
 for _ in $(seq 60); do go 830000; done
 asked=
 for i in $(seq 0 117); do
@@ -83,11 +96,11 @@ for i in $(seq 0 117); do
     adb shell cmd statusbar collapse
   fi
 done
-rides=$(rode); echo "rides sent: $rides, and $(adb logcat -d -s ReactNativeJS | grep -c 'sent while closed {"lon' || true) places"
+rides=$(rode); echo "rides sent: $rides, and $(adb logcat -d -s ReactNativeJS | grep -c 'sent while closed.*{"lon' || true) places"
 notices 'on bus 7' && echo 'the notice is still there after the ride'
 adb logcat -d > emulator/ridelog.txt
 if [ -z "$asked" ] || [ "$before" != 0 ] || [ "$rides" -lt 2 ]; then echo 'the bus ride was not noticed, or shared too early'; exit 1; fi
-! grep -E 'FATAL EXCEPTION|Fatal signal' emulator/ridelog.txt
+clean emulator/ridelog.txt ''
 exit
 fi
 
@@ -130,7 +143,7 @@ if [ "${ONLY:-}" = directions ]; then
   sleep 60; shot
   adb shell pidof "$app"
   adb logcat -d > emulator/log.txt
-  ! grep -E "FATAL EXCEPTION|Fatal signal|ReactNativeJS.*(map:|map tile|way:)" emulator/log.txt
+  clean emulator/log.txt '|ReactNativeJS.*(map:|map tile|way:)'
   exit
 fi
 tap 'Close'
@@ -157,7 +170,7 @@ sleep 60; shot
 adb shell pidof "$app"
 if [ "${ONLY:-}" = look ]; then
   adb logcat -d > emulator/log.txt
-  ! grep -E "FATAL EXCEPTION|Fatal signal|ReactNativeJS.*(map:|map tile|globe:)" emulator/log.txt
+  clean emulator/log.txt '|ReactNativeJS.*(map:|map tile|globe:)'
   exit
 fi
 
@@ -175,15 +188,14 @@ grep -q 'Sharing with The Tans' emulator/notices.txt || { echo 'the notice is no
 adb shell cmd statusbar collapse
 walk 5
 behind=$(sent); echo "sent from behind: $behind"
-adb shell input keyevent 187; sleep 5; shot
-adb shell input swipe 540 1200 540 100 200; sleep 5; shot # swiped away
+away; shot
 walk 5
 away=$(sent); echo "and swiped away: $((away - behind))"
 adb shell cmd statusbar expand-notifications; sleep 5; shot
 adb logcat -d > emulator/log.txt
 if [ "$behind" -lt 2 ] || [ "$away" -le "$behind" ]; then echo 'places are not sent while Zia is closed'; exit 1; fi
 # the app's own lines only: Android's "munmap: Invalid argument" is no failure of the map
-! grep -E "FATAL EXCEPTION|Fatal signal|ReactNativeJS.*(map:|map tile)" emulator/log.txt
+clean emulator/log.txt '|ReactNativeJS.*(map:|map tile)'
 
 # After a restart Android itself decides how often a closed app hears where it is, so this only reports
 adb reboot
