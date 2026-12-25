@@ -19,6 +19,12 @@ size_t room(std::vector<uint8_t> &out, size_t bytes) {
 }
 
 int8_t snorm8(float v) { return int8_t(std::lround(std::fmin(1.f, std::fmax(-1.f, v)) * 127)); }
+// Colours are stored as whole numbers, not always marked as standing for 0 to 1: the largest number of each type
+float most(const draco::PointAttribute *a) {
+  if (!a || a->normalized()) return 1;
+  return a->data_type() == draco::DT_UINT8 ? 255 : a->data_type() == draco::DT_UINT16 ? 65535 : 1;
+}
+
 uint8_t unorm8(float v) { return uint8_t(std::lround(std::fmin(1.f, std::fmax(0.f, v)) * 255)); }
 }
 
@@ -57,6 +63,7 @@ std::vector<uint8_t> unpack(const uint8_t *bin, size_t size, const std::vector<S
     const auto *pos = m.GetAttributeByUniqueId(specs[k].position);
     const auto *nrm = m.GetAttributeByUniqueId(specs[k].normal);
     const auto *col = specs[k].color < 0 ? nullptr : m.GetAttributeByUniqueId(specs[k].color);
+    const float top = most(col);
     auto *op = reinterpret_cast<int16_t *>(out.data() + p);
     auto *on = reinterpret_cast<int8_t *>(out.data() + n);
     uint8_t *oc = out.data() + c;
@@ -71,7 +78,7 @@ std::vector<uint8_t> unpack(const uint8_t *bin, size_t size, const std::vector<S
       for (int a = 0; a < 3; a++) on[i * 4 + a] = snorm8(v[a]);
       v[0] = v[1] = v[2] = 1;
       if (col && !col->ConvertValue<float, 4>(col->mapped_index(at), v)) return {};
-      for (int a = 0; a < 3; a++) oc[i * 4 + a] = unorm8(v[a]);
+      for (int a = 0; a < 3; a++) oc[i * 4 + a] = col ? unorm8(v[a] / top) : 255;
       oc[i * 4 + 3] = 255;
     }
     for (uint32_t f = 0; f < m.num_faces(); f++) {

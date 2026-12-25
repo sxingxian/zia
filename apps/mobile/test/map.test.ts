@@ -1,4 +1,7 @@
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { describe, expect, it } from 'vitest';
+import { startDraco, unpackWith } from '../src/map/draco';
 import { FURTHEST, Levels, NEAREST, reach } from '../src/map/levels';
 import { openBlock, openTile, readUnpacked } from '../src/map/tile';
 import type { Lod, Manifest } from '../src/maps/pack';
@@ -63,4 +66,15 @@ describe('files', () => {
     expect(() => openTile(new Uint8Array(100))).toThrow();
     expect(() => readUnpacked(new Uint8Array())).toThrow();
   });
+});
+
+// a wall from a real Singapore map file: its colours are 16-bit numbers without the mark that says they stand for 0 to 1
+const WALL = 'RFJBQ08CAgEBAAAACAgCCAEBBwcBA++6Lv8BEYACgBX/AohAA/8AAAABAAEAAAEACQMAAAIBAQkDAAEDAQIEBAACAQEBAQARAwEYMwEIASAEAOgOggAAKXnG3gAAlTwAoGc5JS9QHQAAAAB/6vBZBgC4tQEAAAAA//8AAM3MDEEAAAAAM3tsRZmZUUEQAAMBAAsDATAbAQQBDAQAUmJMABoCAQIA0CsPECAAAP8DAAD/AQAACgEBAQAOAwE4KwEIAwCOhACA5Dn7AAAAAAC0egAA//8AAA==';
+// the builder painted it (0.72, 0.74, 0.76), which is 122, 130, 138 in linear light
+it('keeps the colours of the buildings', async () => {
+  const code = readFileSync(createRequire(import.meta.url).resolve('three/examples/jsm/libs/draco/gltf/draco_wasm_wrapper.js'), 'utf8');
+  const make = new Function('module', 'exports', 'require', '__dirname', '__filename', `${code};return DracoDecoderModule`)({}, {}, createRequire(import.meta.url), '', '');
+  const wasm = new Uint8Array(readFileSync(`${import.meta.dirname}/../public/draco/draco_decoder.wasm`));
+  const { meshes } = readUnpacked(unpackWith(await startDraco(make, wasm.buffer), new Uint8Array(Buffer.from(WALL, 'base64')), [0, 214, 0, 1, 2], 1000, 3000));
+  expect([...meshes[0]!.colors.subarray(0, 4)]).toEqual([122, 130, 138, 255]);
 });
