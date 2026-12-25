@@ -7,24 +7,35 @@
 // - The queue is saved after every archive: closing the app or losing signal costs only the few on their way.
 import { around, newer, parseManifest, type Archive, type Lod, type Manifest, type Place } from './pack.ts';
 
-export type Item = { cc: string; file: string; lod: Lod; sha: string; bytes: number; pin: boolean; done?: boolean; seen?: boolean }; // seen: asked for by looking there
+export type Item = { cc: string; file: string; lod: Lod; sha: string; bytes: number; pin: boolean; done?: boolean; seen?: boolean; fresh?: boolean }; // seen: asked for by looking there; fresh: part of a newer map
 export type Country = {
   name: string; places: Place[]; used: number;
   all?: boolean; // keep the whole country, not only around the places
   version?: string; // the map in use
+  update?: string; // a newer one that is out, not begun
   next?: string; // a newer one being downloaded; replaces `version` when complete
+  whole?: boolean; // `next` is complete, and waits because someone is looking at the map
   plan?: boolean; // its files still have to be worked out
 };
 export type Prefs = { wifiOnly: boolean; autoUpdate: boolean; limit: number };
 export type Saved = {
-  v: 1; home?: string; skipped?: boolean; paused?: boolean; checked: number; prefs: Prefs;
+  v: 1; home?: string; skipped?: boolean; moved?: boolean; paused?: boolean; later?: string; checked: number; prefs: Prefs;
   countries: Record<string, Country>;
   blocks: Record<string, { cc: string; file: string; bytes: number; used: number; pin: boolean }>;
   family?: string[]; // countries where someone of the family was last seen: never removed for being unused
   queue: Item[]; // the current download, finished items included, until the next one starts
 };
 export type Status = 'idle' | 'running' | 'paused' | 'wifi' | 'offline' | 'full' | 'error';
-export type Snapshot = Saved & { ready: boolean; broken: boolean; status: Status; got: number; total: number; short: number };
+// What is kept up to date together with the maps, under the same switch and in the same question: the roads (../roads)
+export type News = { codes: string[]; key: string; bytes: number };
+export type Side = {
+  look(): Promise<void>; // is there something newer? A few bytes
+  news(): News | null; // found and not begun
+  begin(): void;
+  halt(): void; // Wi-Fi is gone
+  subscribe(f: () => void): void;
+};
+export type Snapshot = Saved & { side?: News | null; ready: boolean; broken: boolean; status: Status; got: number; total: number; short: number };
 
 export type Deps = {
   // `max` stops a server from sending more than expected
@@ -61,6 +72,20 @@ const code = (e: unknown) => (e as { code?: string } | null)?.code;
 // Nothing to download now or next. Just after `add` the queue is still empty, but the country has a plan to make.
 export const nothingToGet = (s: Snapshot) => s.ready && s.status === 'idle' && !s.queue.length && !Object.values(s.countries).some((c) => c.plan);
 
+// Newer maps that wait for a yes or for Wi-Fi, or are on their way. Before the download begins its size is not known:
+// what the phone holds of those countries is a good guess, and costs no data to find out.
+export function updates(s: Snapshot) {
+  const left = s.queue.filter((i) => i.fresh && !i.done);
+  const found = Object.entries(s.countries).filter(([cc, c]) => c.update || left.some((i) => i.cc === cc));
+  const side = s.side;
+  if (!found.length && !side) return null;
+  const began = !side && !found.some(([, c]) => c.update);
+  const bytes = began ? left.reduce((n, i) => n + i.bytes, 0)
+    : Object.values(s.blocks).reduce((n, b) => n + (s.countries[b.cc]?.update ? b.bytes : 0), side?.bytes ?? 0);
+  const key = [...found.map(([cc, c]) => `${cc} ${c.update ?? c.next}`), ...(side ? [side.key] : [])].join();
+  return { codes: [...new Set([...found.map(([cc]) => cc), ...(side?.codes ?? [])])], key, bytes, began, ask: (!began || s.status === 'wifi') && s.later !== key };
+}
+
 const manifestFile = (cc: string, version: string) => `${cc}.${version}.json`;
 
 export class Maps {
@@ -68,6 +93,7 @@ export class Maps {
   private status: Status = 'idle';
   private ready = false;
   private broken = false; // the phone's storage could not be opened
+  private viewing = false; // the map is open
   private short = 0; // bytes to free up when the phone is full
   private partial = new Map<string, number>(); // bytes of the archives on their way
   private stop?: AbortController;
@@ -76,10 +102,13 @@ export class Maps {
   private listeners = new Set<() => void>();
   private snap!: Snapshot;
   private starting?: Promise<void>;
-  private opened?: Manifest; // the last one read: a big country's takes a while to parse
+  private opened = new Map<string, Manifest>(); // those read: a big country's takes a while to parse
   private saving: Promise<unknown> = Promise.resolve();
 
+  private side?: Side;
+
   constructor(private d: Deps) { this.emit(); }
+  with(side: Side) { this.side = side; side.subscribe(() => this.emit()); }
 
   subscribe = (f: () => void) => { this.listeners.add(f); return () => void this.listeners.delete(f); };
   get = () => this.snap;
@@ -89,7 +118,7 @@ export class Maps {
     let got = 0;
     let total = 0;
     for (const i of q) { total += i.bytes; got += i.done ? i.bytes : (this.partial.get(i.sha) ?? 0); }
-    this.snap = { ...this.s, ready: this.ready, broken: this.broken, status: this.status, got, total, short: this.short };
+    this.snap = { ...this.s, side: this.side?.news(), ready: this.ready, broken: this.broken, status: this.status, got, total, short: this.short };
     for (const f of this.listeners) f();
   }
 
@@ -117,6 +146,8 @@ export class Maps {
       if (c.version && !onDisk.has(manifestFile(cc, c.version))) { delete c.version; c.plan = true; }
       if (!c.version && c.next) { c.version = c.next; delete c.next; }
       if (c.next && !onDisk.has(manifestFile(cc, c.next))) { delete c.next; c.plan = true; }
+      if (!c.next) delete c.whole;
+      else if (!c.whole && !this.s.queue.some((i) => i.cc === cc && !i.done)) c.plan = true; // cut off just before the end
     }
     for (const [sha, b] of Object.entries(this.s.blocks)) {
       if (onDisk.get(`${sha}.zip`) === b.bytes) continue;
@@ -132,24 +163,59 @@ export class Maps {
     this.broken = false;
     this.ready = true;
     await this.save();
+    await this.show();
     if (this.s.paused) this.setStatus('paused');
-    else void this.update().then(() => this.resume());
+    void this.check().then(() => { if (!this.s.paused) return this.resume(); });
   }
 
-  // Look for newer maps once a day. A failed check is not worth telling anyone about.
+  // Now and then, while Zia is open: is there a newer map? If so, get it when that is allowed.
+  async check() {
+    if (!this.ready) return;
+    await this.update();
+    await this.begin();
+  }
+
+  // Ask once a day, on any connection: it is a few bytes for each country. A failed check is not worth telling anyone about.
   private async update() {
-    if (!this.s.prefs.autoUpdate || this.d.now() - this.s.checked < DAY) return;
-    const net = await this.d.net();
-    if (!net.online || (net.mobile && this.s.prefs.wifiOnly)) return;
+    if (this.d.now() - this.s.checked < DAY || !(await this.d.net()).online) return;
     try {
       for (const [cc, c] of Object.entries(this.s.countries)) {
         const version = await this.newest(cc, new AbortController().signal);
-        if (c.version && newer(version, c.next ?? c.version)) c.plan = true;
+        if (c.version && newer(version, c.next ?? c.version)) c.update = version;
       }
+      await this.side?.look();
       this.s.checked = this.d.now();
       await this.save();
-    } catch { /* tomorrow */ }
+    } catch { /* another time */ }
   }
+
+  private async begin(asked = false) {
+    const waiting = () => Object.values(this.s.countries).filter((c) => c.update);
+    if (!waiting().length && !this.side?.news()) return;
+    if (!asked) {
+      if (!this.s.prefs.autoUpdate || this.s.paused) return;
+      const net = await this.d.net();
+      if (!net.online || (net.mobile && this.s.prefs.wifiOnly)) return;
+    }
+    this.side?.begin();
+    if (!waiting().length) return;
+    for (const c of waiting()) { c.plan = true; delete c.update; }
+    await this.restart();
+  }
+
+  // "Update now": also on mobile data, this once
+  async updateNow() {
+    this.mobileOk = true;
+    this.s.paused = false;
+    await this.begin(true);
+    await this.resume(true);
+  }
+
+  // "On Wi-Fi" or "Later": do not ask again about these
+  later() { this.s.later = updates(this.snap)?.key; return this.save(); }
+
+  // The map is open or closed. A map changes under nobody's eyes: the newer one waits until it is closed, or for `show`.
+  async view(on: boolean) { this.viewing = on; if (!on) await this.show(); }
 
   // --- what people do ---
 
@@ -191,15 +257,20 @@ export class Maps {
   async manifest(cc: string): Promise<Manifest | null> {
     const version = this.s.countries[cc]?.version;
     if (!version) return null;
-    if (this.opened?.country === cc && this.opened.version === version) return this.opened;
+    const had = this.opened.get(cc);
+    if (had?.version === version) return had;
     const b = await this.d.files.read(manifestFile(cc, version));
-    return b && (this.opened = parseManifest(text(b), cc, version));
+    if (!b) return null;
+    const m = parseManifest(text(b), cc, version);
+    this.opened.set(cc, m);
+    return m;
   }
 
   read(sha: string) { return this.d.files.read(`${sha}.zip`); }
 
   // Someone is looking at these files: fetch the missing ones
   async look(cc: string, files: string[]) {
+    if (this.s.countries[cc]?.whole) return this.show(); // new parts come from the new map only
     const m = await this.manifest(cc);
     const c = this.s.countries[cc];
     if (!m || !c || c.next || c.plan) return; // an update or first download is on its way
@@ -240,6 +311,9 @@ export class Maps {
 
   skip() { this.s.skipped = true; return this.save(); }
 
+  // They have moved the map with two fingers: no need to say how any more
+  moved() { if (this.s.moved) return; this.s.moved = true; return this.save(); }
+
   async setPrefs(p: Partial<Prefs>) {
     Object.assign(this.s.prefs, p);
     await this.makeRoom();
@@ -265,7 +339,7 @@ export class Maps {
     await this.halt();
     for (const f of await this.d.files.list()) await this.d.files.remove(f.name);
     this.s = fresh();
-    this.opened = undefined;
+    this.opened.clear();
     this.starting = undefined;
     this.mobileOk = false;
     this.setStatus('idle');
@@ -274,10 +348,12 @@ export class Maps {
 
   // Called when Wi-Fi comes or goes
   async netChanged() {
+    if ((await this.blocked()) === 'wifi') this.side?.halt();
     if (this.status === 'running') {
       const why = await this.blocked();
       if (why) { await this.halt(); this.setStatus(why); }
     } else if (this.status === 'wifi' || this.status === 'offline') await this.resume();
+    if (this.ready) await this.begin();
   }
 
   // --- downloading ---
@@ -342,20 +418,37 @@ export class Maps {
     return version;
   }
 
+  private async fetchManifest(cc: string, version: string, signal: AbortSignal) {
+    const body = await this.retry(() => this.d.get(`/maps/${cc}/${version}/manifest.json`, signal, MAX_MANIFEST), signal);
+    await this.d.checkSignature(body, () => this.d.get(`/maps/${cc}/${version}/manifest.sig`, signal, 1000));
+    return body;
+  }
+  private async fetchArchive(cc: string, version: string, a: Pick<Archive, 'file' | 'bytes' | 'sha256'>, signal: AbortSignal, onBytes?: (n: number) => void) {
+    const b = await this.d.get(`/maps/${cc}/${version}/${a.file}`, signal, a.bytes, onBytes);
+    if (b.length !== a.bytes || (await this.d.sha256(b)) !== a.sha256) throw new Error(`${a.file} arrived damaged`);
+    return b;
+  }
+
+  // A pack that is nobody's country (the Earth from space): checked like the others, kept by whoever asks
+  async pack(cc: string) {
+    const signal = AbortSignal.timeout(60_000);
+    const version = await this.newest(cc, signal);
+    const m = parseManifest(text(await this.fetchManifest(cc, version, signal)), cc, version);
+    return { archives: m.archives, get: (a: Archive) => this.fetchArchive(cc, version, a, AbortSignal.timeout(60_000)) };
+  }
+
   private async planCountry(cc: string, c: Country, signal: AbortSignal) {
     const found = await this.newest(cc, signal);
     const held = c.next ?? c.version;
     const version = held && newer(held, found) ? held : found; // never go back to an older map
     let body = held === version ? await this.d.files.read(manifestFile(cc, version)) : null;
-    if (!body) {
-      body = await this.retry(() => this.d.get(`/maps/${cc}/${version}/manifest.json`, signal, MAX_MANIFEST), signal);
-      await this.d.checkSignature(body, () => this.d.get(`/maps/${cc}/${version}/manifest.sig`, signal, 1000));
-    }
+    body ??= await this.fetchManifest(cc, version, signal);
     const m = parseManifest(text(body), cc, version);
     if (held !== version) {
       await this.d.files.write(manifestFile(cc, version), body);
       if (c.next) await this.d.files.remove(manifestFile(cc, c.next));
       if (c.version) c.next = version; else c.version = version;
+      delete c.whole;
     }
     const near = new Set(around(m, c.places));
     // what this country already had, so an update refreshes that too
@@ -368,10 +461,11 @@ export class Maps {
       const pin = cc === this.s.home && (!!c.all || near.has(a));
       const b = this.s.blocks[a.sha256];
       if (b) { b.pin = pin; continue; }
-      if (!queued.has(a.sha256)) this.s.queue.push(item(cc, a, pin));
+      if (!queued.has(a.sha256)) this.s.queue.push(c.next ? { ...item(cc, a, pin), fresh: true } : item(cc, a, pin));
       queued.add(a.sha256);
     }
     delete c.plan;
+    delete c.update;
     await this.save();
   }
 
@@ -401,11 +495,10 @@ export class Maps {
     if (!c) return;
     await this.retry(async () => {
       let seen = 0;
-      const b = await this.d.get(`/maps/${i.cc}/${c.next ?? c.version}/${i.file}`, signal, i.bytes, (n) => {
+      const b = await this.fetchArchive(i.cc, (c.next ?? c.version)!, { file: i.file, bytes: i.bytes, sha256: i.sha }, signal, (n) => {
         this.partial.set(i.sha, n);
         if (n - seen > 250_000) { seen = n; this.emit(); }
       });
-      if (b.length !== i.bytes || (await this.d.sha256(b)) !== i.sha) throw new Error(`${i.file} arrived damaged`);
       signal.throwIfAborted();
       await this.d.files.write(`${i.sha}.zip`, b);
     }, signal);
@@ -430,10 +523,18 @@ export class Maps {
     }
   }
 
-  // Everything is here: switch to the newer map and drop the parts it no longer has.
   private async finish() {
+    for (const c of Object.values(this.s.countries)) if (c.next) c.whole = true;
+    await this.save();
+    if (!this.viewing) await this.show();
+  }
+
+  // Everything is here: switch to the newer map and drop the parts it no longer has.
+  async show() {
+    if (!this.ready || !Object.values(this.s.countries).some((c) => c.whole)) return;
     for (const [cc, c] of Object.entries(this.s.countries)) {
-      if (!c.next) continue;
+      if (!c.next || !c.whole) continue;
+      delete c.whole; // so that two calls at once do it once
       const m = parseManifest(text((await this.d.files.read(manifestFile(cc, c.next)))!), cc, c.next);
       const now = new Set(m.archives.map((a) => a.sha256));
       for (const [sha, b] of Object.entries(this.s.blocks)) if (b.cc === cc && !now.has(sha)) await this.forget(sha);

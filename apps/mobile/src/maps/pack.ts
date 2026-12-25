@@ -41,19 +41,27 @@ const iso = (phi: number) => {
 // A few maps cross the date line (Fiji, Kiribati, Alaska): the short way round is the right one
 const wrap = (lon: number) => (lon > 180 ? lon - 360 : lon < -180 ? lon + 360 : lon);
 
+const size = (p0: number) => (A * Math.cos(p0)) / Math.sqrt(1 - (E * Math.sin(p0)) ** 2);
+
 export function project([lon0, lat0]: [number, number], lon: number, lat: number): [number, number] {
   const p0 = lat0 * rad;
-  const k = (A * Math.cos(p0)) / Math.sqrt(1 - (E * Math.sin(p0)) ** 2);
+  const k = size(p0);
   return [wrap(lon - lon0) * rad * k, (iso(lat * rad) - iso(p0)) * k];
 }
 
 export function unproject([lon0, lat0]: [number, number], x: number, y: number): [number, number] {
   const p0 = lat0 * rad;
-  const k = (A * Math.cos(p0)) / Math.sqrt(1 - (E * Math.sin(p0)) ** 2);
+  const k = size(p0);
   const t = Math.exp(-(y / k + iso(p0)));
   let phi = Math.PI / 2 - 2 * Math.atan(t);
   for (let i = 0; i < 6; i++) { const es = E * Math.sin(phi); phi = Math.PI / 2 - 2 * Math.atan(t * ((1 - es) / (1 + es)) ** (E / 2)); }
   return [wrap(lon0 + x / k / rad), phi / rad];
+}
+// Where another country's map lies on this one, and how much bigger it is drawn. Every map is the same
+// Mercator, so this lines them up exactly.
+export function beside(base: Manifest, m: Manifest) {
+  const [x, y] = project(base.origin, ...m.origin);
+  return { x, y, by: size(base.origin[1] * rad) / size(m.origin[1] * rad) };
 }
 export const spot = (m: Manifest, p: { lon: number; lat: number }) => project(m.origin, p.lon, p.lat);
 

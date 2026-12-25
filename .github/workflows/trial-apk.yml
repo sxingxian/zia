@@ -1,10 +1,16 @@
 # Builds the 3D map as an Android app that installs beside Zia and needs no sign-in, opens it on an emulator
-# and puts it on the release page "map-trial".
+# and puts it on the release page "map-trial", or on "look-trial" or "directions-trial" when only how
+# the map looks or the directions are tried. The app is there first, the pictures of the emulator follow.
 # Run it by hand, or put the label "trial-apk" on a pull request. The label "trial-open" repeats
 # only the emulator part with the newest app already built.
 name: Trial APK
 on:
   workflow_dispatch:
+    inputs:
+      only:
+        description: Try only this on the emulator
+        type: choice
+        options: ['', look, directions]
   pull_request:
     types: [labeled]
 permissions:
@@ -54,6 +60,8 @@ jobs:
       actions: read
     env:
       GH_TOKEN: ${{ github.token }}
+      ONLY: ${{ inputs.only }}
+      PAGE: ${{ inputs.only || 'map' }}-trial
     steps:
       - uses: actions/checkout@v5
       - name: Get the app this run built, or for "trial-open" the newest one of this branch
@@ -61,11 +69,17 @@ jobs:
           id=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=zia-map-trial&per_page=100" --jq '.artifacts | (map(select(.workflow_run.id == (env.GITHUB_RUN_ID | tonumber)))[0] // (map(select(.workflow_run.head_branch == env.GITHUB_HEAD_REF)) | max_by(.created_at))).id')
           gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > app.zip
           unzip app.zip -d apk
+      - name: Put the app on the release page, where a phone can open it
+        run: |
+          cp apk/*.apk zia-map-trial.apk
+          gh release view "$PAGE" > /dev/null || gh release create "$PAGE" --prerelease --title "3D map trial${ONLY:+: $ONLY}" --notes "Test app for the 3D map. Open zia-map-trial.apk on an Android phone to install it beside Zia."
+          gh release upload "$PAGE" --clobber zia-map-trial.apk
       - name: Let the emulator use hardware virtualisation
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
       - name: A bus ride with Zia closed, on an emulator
+        if: ${{ !inputs.only }}
         env: { ONLY: ride }
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -85,9 +99,7 @@ jobs:
           profile: pixel_6
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -dns-server 1.1.1.1,8.8.8.8 # the runner can answer github.com with its own address
           script: bash apps/mobile/scripts/trial-emulator.sh
-      - name: Put the app and the pictures on the release page, where a phone can open them
+      - name: Put the pictures on the release page
         if: always()
         run: |
-          mv apk/*.apk zia-map-trial.apk
-          gh release view map-trial > /dev/null || gh release create map-trial --prerelease --title "3D map trial" --notes "Test app for the 3D map. Open zia-map-trial.apk on an Android phone to install it beside Zia."
-          gh release upload map-trial --clobber zia-map-trial.apk emulator/*
+          gh release upload "$PAGE" --clobber emulator/*

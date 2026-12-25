@@ -2,6 +2,7 @@
 # Opens the trial on a running emulator the way a person would: choose Singapore, download it, open the map,
 # keep sharing when Zia is closed. Then closes it, walks about, and restarts the phone.
 # With ONLY=ride it rides a pretend bus with Zia closed instead.
+# With ONLY=look it stops at the globe; with ONLY=directions it walks a pretend way to someone, and stops there.
 # Keeps screenshots and the log. Fails if the app crashed or the map did not open.
 set -euo pipefail
 app=studio.midnightpoetry.zia.trial
@@ -113,13 +114,32 @@ tap 'Allow$' # the notice
 sleep 60; shot
 tap 'Grandpa, ' # the pretend family: fly to him, with his card open. He has a photo
 sleep 60; shot
+if [ "${ONLY:-}" = directions ]; then
+  tap 'Directions$'; sleep 5; shot
+  tap 'Get them, '; sleep 10; shot
+  # 41 MB take minutes on a machine this slow. Then a way is found, on the phone itself
+  for _ in 1 2 3 4; do
+    if tap 'Walk, [0-9]'; then break; fi
+    shot
+    if [ -n "$(where 'Try again')" ]; then tap 'Try again'; fi # this machine loses its connection now and then
+  done
+  sleep 30; shot
+  tap 'Steps'; sleep 5; shot
+  tap 'Hide steps'
+  tap 'Start$'; sleep 45; shot
+  sleep 60; shot
+  adb shell pidof "$app"
+  adb logcat -d > emulator/log.txt
+  ! grep -E "FATAL EXCEPTION|Fatal signal|ReactNativeJS.*(map:|map tile|way:)" emulator/log.txt
+  exit
+fi
 tap 'Close'
 tap 'Zoom out'; tap 'Zoom out'
 sleep 30; shot
 tap 'Buses' # the pretend ones: the nearest stops, then the times at one
 sleep 45; shot
-[ -z "$(where 'Not on it')" ] || tap 'Not on it' # Zia may have noticed the pretend bus 14, and its question covers the list
-tap 'Trial stop A'
+[ -z "$(where 'Not on it')" ] || tap 'Not on it' # Zia may have noticed the pretend bus, and its question covers the list
+tap 'Opposite High Street Centre'
 sleep 45; shot
 tap 'I.m on bus' # share a ride, look at it, and end it
 tap 'Yes, share ride'
@@ -129,12 +149,17 @@ tap 'Hide buses'
 tap 'Lena, ' # she is on a pretend bus most of the time
 sleep 60; shot
 tap 'Close'
-adb shell input swipe 540 1500 540 700 3000
+adb shell input swipe 540 1500 540 700 3000 # one finger up: look towards the horizon
 sleep 20
 shot
 for _ in 1 2 3 4 5 6 7; do tap 'Zoom out'; done # to the globe
 sleep 60; shot
 adb shell pidof "$app"
+if [ "${ONLY:-}" = look ]; then
+  adb logcat -d > emulator/log.txt
+  ! grep -E "FATAL EXCEPTION|Fatal signal|ReactNativeJS.*(map:|map tile|globe:)" emulator/log.txt
+  exit
+fi
 
 # --- Zia closed ---
 sent() { adb logcat -d -s ReactNativeJS | grep -c 'trial: sent while closed' || true; }

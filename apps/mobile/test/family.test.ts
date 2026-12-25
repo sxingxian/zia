@@ -206,7 +206,10 @@ describe('on the map', () => {
     expect(labels([w('a', 100)], area)[0]!.left).toBe(134);
     expect(labels([w('a', 350)], area)[0]!.left).toBe(236); // no room on the right
     expect(labels([w('a', 100), w('b', 180)], area).map((l) => [l.key, l.left])).toEqual([['b', 214]]); // and none left of a at the edge
+    expect(labels([w('a', 230)], area, [], new Map([['a', 1]]))[0]).toMatchObject({ left: 116, side: 1 }); // stays on its side while it fits
+    expect(labels([w('a', 100)], area, [], new Map([['a', 1]]))[0]!.side).toBe(0);
     expect(labels([w('a', 100, 60)], area)).toEqual([]); // under the bar
+    expect(labels([w('a', -5)], area)).toEqual([]); // the picture has left the screen
     expect(labels([w('a', 230, 560)], { ...area, tools: 200 })[0]!.left).toBeLessThan(230); // the buttons are on the right
   });
   it('gives everyone a picture that exists', () => {

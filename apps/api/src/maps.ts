@@ -31,7 +31,8 @@ export type MapSource = {
 export const COUNTRY = /^([A-Z]{2}|US-[A-Z]{2})$/; // the United States comes state by state: US-NY
 export const VERSION = /^\d{4}\.\d{2}\.\d{2}-\d+$/;
 // archive: <cc>_<level>_<block size>_<block i>_<block j>.zip (see zia-maps package.py)
-export const FILE = /^(manifest\.json|manifest\.sig|[a-z]{2}(-[a-z]{2})?_(island|area|street)_\d{1,3}_-?\d{1,6}_-?\d{1,6}\.zip)$/;
+const ARCHIVE = /^[a-z]{2}(-[a-z]{2})?_(island|area|street)_\d{1,3}_-?\d{1,6}_-?\d{1,6}\.zip$/;
+export const FILE = new RegExp(`^manifest\\.(json|sig)$|${ARCHIVE.source}`);
 export const PACK = /^[a-z]{2}(-[a-z]{2})?_\d{1,3}\.pack$/;
 const MAX_ARCHIVE = 256 * 1024 * 1024;
 export const RECHECK_MS = 6 * 3600 * 1000;
@@ -39,9 +40,9 @@ export const key = (country: string, version: string, file = '') => `packs/${cou
 
 const tag = (country: string, version: string) => `${country.toLowerCase()}-${version}`;
 
-// Where each archive sits, from a manifest (format 4). Entries that don't look right are left out,
+// Where each archive sits, from a manifest (format 4; the roads have their own, see roads.ts). Entries that don't look right are left out,
 // so a bad manifest can't make the server fetch other files or huge ranges.
-export function archiveIndex(manifest: string): Map<string, Archive> {
+export function archiveIndex(manifest: string, format = 4, name = ARCHIVE): Map<string, Archive> {
   const out = new Map<string, Archive>();
   let m: { format?: number; archives?: { file: string; pack: string; offset: number; bytes: number }[] } | null;
   try {
@@ -49,9 +50,9 @@ export function archiveIndex(manifest: string): Map<string, Archive> {
   } catch {
     return out; // a broken manifest serves no archives
   }
-  if (m?.format !== 4 || !Array.isArray(m.archives)) return out;
+  if (m?.format !== format || !Array.isArray(m.archives)) return out;
   for (const a of m.archives) {
-    if (typeof a.file === 'string' && FILE.test(a.file) && a.file.endsWith('.zip') && typeof a.pack === 'string' && PACK.test(a.pack) &&
+    if (typeof a.file === 'string' && name.test(a.file) && typeof a.pack === 'string' && PACK.test(a.pack) &&
         Number.isSafeInteger(a.offset) && a.offset >= 0 && Number.isSafeInteger(a.bytes) && a.bytes > 0 && a.bytes <= MAX_ARCHIVE)
       out.set(a.file, { pack: a.pack, offset: a.offset, bytes: a.bytes });
   }
