@@ -26,6 +26,7 @@ export function labels(wants: Want[], area: { width: number; top: number; bottom
   const tools: Box = { x0: area.width - 72, y0: area.bottom - (area.tools ?? 0), x1: area.width, y1: area.bottom };
   const out: Label[] = [];
   wants.forEach((w, n) => {
+    if (w.x < 0 || w.x > area.width) return; // no name without its picture
     for (const side of before?.get(w.key) ? ([1, 0] as const) : ([0, 1] as const)) {
       const left = side ? w.x - w.half - 4 - w.width : w.x + w.half + 4;
       const b = { x0: left, y0: w.y - TALL / 2, x1: left + w.width, y1: w.y + TALL / 2 };
