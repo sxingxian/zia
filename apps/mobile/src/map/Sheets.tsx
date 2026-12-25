@@ -87,7 +87,7 @@ export function Update() {
   const u = updates(s);
   if (!u) return null;
   const self = s.prefs.autoUpdate && s.prefs.wifiOnly;
-  return <Ask title="Your maps have an update" note={`${several(u.codes.map((x) => s.countries[x]!.name))}, ${u.began ? '' : 'about '}${mb(u.bytes)}.${self ? ' It comes by itself on Wi-Fi.' : ''}`}
+  return <Ask title="Your maps have an update" note={`${several(u.codes.map((x) => s.countries[x]?.name ?? 'Roads'))}, ${u.began ? '' : 'about '}${mb(u.bytes)}.${self ? ' It comes by itself on Wi-Fi.' : ''}`}
     no={self ? 'On Wi-Fi' : 'Later'} yes="Update now" onNo={() => void maps.later()} onYes={() => void maps.updateNow()} />;
 }
 // It came while the map was open: change it when they say so

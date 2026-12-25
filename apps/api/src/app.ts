@@ -11,6 +11,7 @@ import { limiter, type BusSource } from './bus';
 import type { AskFeed } from './feeds';
 import { KeyMissing } from './keys';
 import { PLAN_FILE, type Plans } from './plans';
+import { ROAD_AREAS, ROAD_FILE, type Roads } from './roads';
 import { plainJpeg } from './jpeg';
 import { COUNTRY, FILE, RECHECK_MS, VERSION, archiveIndex, key, type Archive, type MapSource, type MapStore } from './maps';
 
@@ -23,7 +24,7 @@ export type Rooms = {
   report(space: string, pass: string, fix: s.Fix): Promise<s.Told | null>;
   end(space: string, session: string): Promise<void>;
 };
-export type Deps = { db: Db; mail: Mailer; pepper: string; maps?: Maps; rooms?: Rooms; bus?: Partial<Record<string, BusSource>>; feed?: AskFeed; plans?: Plans };
+export type Deps = { db: Db; mail: Mailer; pepper: string; maps?: Maps; rooms?: Rooms; bus?: Partial<Record<string, BusSource>>; feed?: AskFeed; plans?: Plans; roads?: Roads; switches?: () => Promise<s.BusSwitches> };
 type Env = { Variables: { deps: Deps; userId: string; tokenHash: string } };
 
 export const SESSION_COOKIE = '__Host-zia_session';
@@ -171,11 +172,19 @@ export function createApp(getDeps: (env: unknown) => Deps) {
     if (!mayAsk(c.get('userId'))) throw new ApiError(429, 'rate_limited', DB_ERRORS.rate_limited![1]);
     await next();
   });
+  // An admin can turn places off (apps/admin): then nothing of them is handed out, whatever the phone thinks
+  const off = async (c: Context<Env>, area?: string) => s.busOff((await c.get('deps').switches?.()) ?? {}, c.req.param('country') ?? '', area);
+  const refuseIfOff = async (c: Context<Env>, area?: string) => {
+    const o = await off(c, area);
+    if (o) throw new ApiError(503, 'bus_paused', `No bus times in ${o.place} right now. ${s.BUS_OFF_WHY[o.why]}`);
+  };
+  app.get('/bus/:country/off', async (c) => c.json({ off: await off(c) }));
   const bus = async <T>(c: Context<Env>, ask: (b: BusSource) => Promise<T>) => {
     const cc = c.req.param('country') ?? '';
     if (!Object.hasOwn(s.BUS_STOP_IDS, cc)) throw new ApiError(404, 'no_buses', 'No bus times for this country yet.');
     const b = c.get('deps').bus?.[cc];
     if (!b) throw new ApiError(503, 'bus_off', 'Bus times are not set up on this server yet.');
+    await refuseIfOff(c);
     try { return await ask(b); } catch (e) {
       if (e instanceof ApiError) throw e;
       if (e instanceof KeyMissing) throw new ApiError(503, 'bus_off', 'Bus times are not set up on this server yet.');
@@ -212,16 +221,22 @@ export function createApp(getDeps: (env: unknown) => Deps) {
     if (!got) throw new ApiError(503, 'bus_down', 'The timetables can’t be reached. Try again in a moment.');
     return got;
   };
-  app.get('/bus/:country/plan', async (c) => c.json(await plan(c, (p, cc) => p.index(cc))));
+  app.get('/bus/:country/plan', async (c) => {
+    const [index, switches] = [await plan(c, (p, cc) => p.index(cc)), (await c.get('deps').switches?.()) ?? {}];
+    const areas = (index.areas as { name: string }[]).map((a) => { const o = s.busOff(switches, c.req.param('country'), a.name); return o ? { ...a, off: o } : a; });
+    return c.json({ ...index, areas });
+  });
   app.get('/bus/:country/plan/:version/:file', async (c) => {
     const { version, file } = c.req.param();
     if (!VERSION.test(version) || !PLAN_FILE.test(file)) throw new ApiError(404, 'not_found', 'No such timetable.');
+    await refuseIfOff(c, file.replace(/\.json$/, ''));
     const f = await plan(c, (p, cc) => p.file(cc, version, file));
     return c.body(f.body!, 200, { 'content-type': 'application/json', 'cache-control': 'private, max-age=604800, immutable' });
   });
 
   // Where the buses are, as the service publishes it: the phone unpacks it
   app.get('/bus/:country/live/:feed', async (c) => {
+    await refuseIfOff(c, c.req.param('feed'));
     const f = await c.get('deps').feed?.(c.req.param('country'), c.req.param('feed'));
     if (!f) throw new ApiError(503, 'bus_down', 'The bus service is not answering. Try again in a moment.');
     return c.body(f.bytes, 200, { 'content-type': 'application/x-protobuf', 'x-content-type-options': 'nosniff' });
@@ -563,6 +578,23 @@ export function createApp(getDeps: (env: unknown) => Deps) {
     ]);
     for (let i = 0; i < gone.length; i += 1000) await m.store.delete(gone.slice(i, i + 1000).map((g) => key(g.country, g.version, g.file)));
   }
+
+  // ---------- roads for directions (see roads.ts) ----------
+  const roads = async <T>(c: Context<Env>, ask: (r: Roads, area: string) => Promise<T | null>) => {
+    const area = c.req.param('area') ?? '';
+    const r = c.get('deps').roads;
+    if (!ROAD_AREAS.includes(area)) throw new ApiError(404, 'no_roads', 'No directions for this country yet.');
+    const got = r && (await ask(r, area).catch((e) => { console.error('roads:', (e as Error).message); return null; }));
+    if (!got) throw new ApiError(503, 'roads_down', 'The roads can’t be reached. Try again in a moment.');
+    return got;
+  };
+  app.get('/roads/:area', async (c) => c.json({ version: await roads(c, (r, area) => r.version(area)) }));
+  app.get('/roads/:area/:version/:file', async (c) => {
+    const { version, file } = c.req.param();
+    if (!VERSION.test(version) || !ROAD_FILE.test(file)) throw new ApiError(404, 'not_found', 'No such file.');
+    const f = await roads(c, (r, area) => r.file(area, version, file));
+    return c.body(f.body!, 200, { 'content-type': f.headers.get('content-type')!, 'content-length': f.headers.get('content-length')!, 'cache-control': 'private, max-age=604800, immutable' });
+  });
 
   app.notFound((c) => c.json({ error: { code: 'not_found', message: 'Not found.' } }, 404));
   app.onError((err, c) => {

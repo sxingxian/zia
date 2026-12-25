@@ -87,6 +87,7 @@ function spot(): LonLat {
   const i = Math.min(Math.floor(t), way.length - 2);
   return along(i + Math.min(1, (t - i) * 1.6));
 }
+export const trialSpot = spot;
 export function trialWatch(on: (h: LonLat & { acc: number; speed: number | null }) => void) {
   const tell = () => on({ ...spot(), acc: 10, speed: null });
   const first = setTimeout(tell, 0);
@@ -168,15 +169,16 @@ let index: { of: string; packs: Map<string, { pack: string; offset: number; byte
 export async function trialUrl(path: string, signal: AbortSignal): Promise<{ url: string; headers?: Record<string, string> } | { json: unknown } | { bytes: Uint8Array }> {
   if (path.startsWith('/photos/')) return { bytes: Uint8Array.from(atob(BEACH), (x) => x.charCodeAt(0)) };
   if (path.startsWith('/bus/')) return { json: planned.file() };
-  const [, , cc = '', version, file = ''] = path.split('/');
-  const prefix = `refs/tags/${cc.toLowerCase()}-`;
+  const [, what, cc = '', version, file = ''] = path.split('/');
+  const name = `${what === 'roads' ? 'roads-' : ''}${cc.toLowerCase()}`;
+  const prefix = `refs/tags/${name}-`;
   if (!version) {
     const refs = await (await fetch(`https://api.github.com/repos/${REPO}/git/matching-${prefix}`, { signal })).json() as { ref: string }[];
     const newest = refs.map((r) => r.ref.slice(prefix.length)).reduce((a, b) => (newer(b, a) ? b : a));
     return { json: { country: cc, version: newest } };
   }
-  const release = `https://github.com/${REPO}/releases/download/${cc.toLowerCase()}-${version}`;
-  if (!file.endsWith('.zip')) return { url: `${release}/${file}` };
+  const release = `https://github.com/${REPO}/releases/download/${name}-${version}`;
+  if (!/\.(zip|gz)$/.test(file)) return { url: `${release}/${file}` };
   if (index?.of !== release) {
     const m = await (await fetch(`${release}/manifest.json`, { signal })).json() as { archives: { file: string; pack: string; offset: number; bytes: number }[] };
     index = { of: release, packs: new Map(m.archives.map((a) => [a.file, a])) };

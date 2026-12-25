@@ -26,7 +26,16 @@ export type Saved = {
   queue: Item[]; // the current download, finished items included, until the next one starts
 };
 export type Status = 'idle' | 'running' | 'paused' | 'wifi' | 'offline' | 'full' | 'error';
-export type Snapshot = Saved & { ready: boolean; broken: boolean; status: Status; got: number; total: number; short: number };
+// What is kept up to date together with the maps, under the same switch and in the same question: the roads (../roads)
+export type News = { codes: string[]; key: string; bytes: number };
+export type Side = {
+  look(): Promise<void>; // is there something newer? A few bytes
+  news(): News | null; // found and not begun
+  begin(): void;
+  halt(): void; // Wi-Fi is gone
+  subscribe(f: () => void): void;
+};
+export type Snapshot = Saved & { side?: News | null; ready: boolean; broken: boolean; status: Status; got: number; total: number; short: number };
 
 export type Deps = {
   // `max` stops a server from sending more than expected
@@ -68,12 +77,13 @@ export const nothingToGet = (s: Snapshot) => s.ready && s.status === 'idle' && !
 export function updates(s: Snapshot) {
   const left = s.queue.filter((i) => i.fresh && !i.done);
   const found = Object.entries(s.countries).filter(([cc, c]) => c.update || left.some((i) => i.cc === cc));
-  if (!found.length) return null;
-  const began = !found.some(([, c]) => c.update);
+  const side = s.side;
+  if (!found.length && !side) return null;
+  const began = !side && !found.some(([, c]) => c.update);
   const bytes = began ? left.reduce((n, i) => n + i.bytes, 0)
-    : Object.values(s.blocks).reduce((n, b) => n + (s.countries[b.cc]?.update ? b.bytes : 0), 0);
-  const key = found.map(([cc, c]) => `${cc} ${c.update ?? c.next}`).join();
-  return { codes: found.map(([cc]) => cc), key, bytes, began, ask: (!began || s.status === 'wifi') && s.later !== key };
+    : Object.values(s.blocks).reduce((n, b) => n + (s.countries[b.cc]?.update ? b.bytes : 0), side?.bytes ?? 0);
+  const key = [...found.map(([cc, c]) => `${cc} ${c.update ?? c.next}`), ...(side ? [side.key] : [])].join();
+  return { codes: [...new Set([...found.map(([cc]) => cc), ...(side?.codes ?? [])])], key, bytes, began, ask: (!began || s.status === 'wifi') && s.later !== key };
 }
 
 const manifestFile = (cc: string, version: string) => `${cc}.${version}.json`;
@@ -95,7 +105,10 @@ export class Maps {
   private opened = new Map<string, Manifest>(); // those read: a big country's takes a while to parse
   private saving: Promise<unknown> = Promise.resolve();
 
+  private side?: Side;
+
   constructor(private d: Deps) { this.emit(); }
+  with(side: Side) { this.side = side; side.subscribe(() => this.emit()); }
 
   subscribe = (f: () => void) => { this.listeners.add(f); return () => void this.listeners.delete(f); };
   get = () => this.snap;
@@ -105,7 +118,7 @@ export class Maps {
     let got = 0;
     let total = 0;
     for (const i of q) { total += i.bytes; got += i.done ? i.bytes : (this.partial.get(i.sha) ?? 0); }
-    this.snap = { ...this.s, ready: this.ready, broken: this.broken, status: this.status, got, total, short: this.short };
+    this.snap = { ...this.s, side: this.side?.news(), ready: this.ready, broken: this.broken, status: this.status, got, total, short: this.short };
     for (const f of this.listeners) f();
   }
 
@@ -170,6 +183,7 @@ export class Maps {
         const version = await this.newest(cc, new AbortController().signal);
         if (c.version && newer(version, c.next ?? c.version)) c.update = version;
       }
+      await this.side?.look();
       this.s.checked = this.d.now();
       await this.save();
     } catch { /* another time */ }
@@ -177,12 +191,14 @@ export class Maps {
 
   private async begin(asked = false) {
     const waiting = () => Object.values(this.s.countries).filter((c) => c.update);
-    if (!waiting().length) return;
+    if (!waiting().length && !this.side?.news()) return;
     if (!asked) {
       if (!this.s.prefs.autoUpdate || this.s.paused) return;
       const net = await this.d.net();
       if (!net.online || (net.mobile && this.s.prefs.wifiOnly)) return;
     }
+    this.side?.begin();
+    if (!waiting().length) return;
     for (const c of waiting()) { c.plan = true; delete c.update; }
     await this.restart();
   }
@@ -332,6 +348,7 @@ export class Maps {
 
   // Called when Wi-Fi comes or goes
   async netChanged() {
+    if ((await this.blocked()) === 'wifi') this.side?.halt();
     if (this.status === 'running') {
       const why = await this.blocked();
       if (why) { await this.halt(); this.setStatus(why); }

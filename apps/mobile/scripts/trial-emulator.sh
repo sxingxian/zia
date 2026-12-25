@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Opens the trial on a running emulator the way a person would: choose Singapore, download it, open the map,
 # keep sharing when Zia is closed. Then closes it, walks about, and restarts the phone.
-# With ONLY=look it stops at the globe. Keeps screenshots and the log. Fails if the app crashed or the map did not open.
+# With ONLY=look it stops at the globe; with ONLY=directions it walks a pretend way to someone, and stops there.
+# Keeps screenshots and the log. Fails if the app crashed or the map did not open.
 set -euo pipefail
 app=studio.midnightpoetry.zia.trial
 mkdir -p emulator
@@ -68,6 +69,25 @@ tap 'Allow$' # the notice
 sleep 60; shot
 tap 'Grandpa, ' # the pretend family: fly to him, with his card open. He has a photo
 sleep 60; shot
+if [ "${ONLY:-}" = directions ]; then
+  tap 'Directions$'; sleep 5; shot
+  tap 'Get them, '; sleep 10; shot
+  # 41 MB take minutes on a machine this slow. Then a way is found, on the phone itself
+  for _ in 1 2 3 4; do
+    if tap 'Walk, [0-9]'; then break; fi
+    shot
+    if [ -n "$(where 'Try again')" ]; then tap 'Try again'; fi # this machine loses its connection now and then
+  done
+  sleep 30; shot
+  tap 'Steps'; sleep 5; shot
+  tap 'Hide steps'
+  tap 'Start$'; sleep 45; shot
+  sleep 60; shot
+  adb shell pidof "$app"
+  adb logcat -d > emulator/log.txt
+  ! grep -E "FATAL EXCEPTION|Fatal signal|ReactNativeJS.*(map:|map tile|way:)" emulator/log.txt
+  exit
+fi
 tap 'Close'
 tap 'Zoom out'; tap 'Zoom out'
 sleep 30; shot

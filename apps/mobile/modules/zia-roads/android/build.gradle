@@ -1,0 +1,15 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'studio.midnightpoetry'
+version = '1.0.0'
+
+android {
+  namespace 'studio.midnightpoetry.roads'
+}
+
+dependencies {
+  implementation('io.github.rallista:valhalla-mobile:0.6.6')
+}

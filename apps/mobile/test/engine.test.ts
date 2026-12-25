@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Maps, UNUSED_DAYS, nothingToGet, updates, type Deps, type Status } from '../src/maps/engine';
 import { around, newer, parseManifest, project, type Lod } from '../src/maps/pack';
 
@@ -273,6 +273,29 @@ describe('looking after space', () => {
       w.now += 2 * 86400_000;
       await m.check();
       expect(updates(m.get())).toMatchObject({ began: false, ask: true });
+    });
+
+    it('takes the roads along: one question, one size, one yes', async () => {
+      let found: { codes: string[]; key: string; bytes: number } | null = null;
+      const side = { look: vi.fn(async () => { found = { codes: ['SG'], key: 'roads SG 2', bytes: 41e6 }; }), news: () => found, begin: vi.fn(() => { found = null; }), halt: vi.fn(), subscribe: () => undefined };
+      m.with(side);
+      w.mobile = true;
+      await news();
+      const maps = Object.values(m.get().blocks).filter((b) => b.cc === 'SG').reduce((n, b) => n + b.bytes, 0);
+      expect(updates(m.get())).toMatchObject({ codes: ['SG'], bytes: maps + 41e6, ask: true });
+      expect(side.begin).not.toHaveBeenCalled();
+      await m.updateNow();
+      expect(side.begin).toHaveBeenCalledOnce();
+      expect(updates(m.get())).toBeNull();
+      // only the roads are new
+      w.now += 2 * 86400_000;
+      await m.check();
+      expect(updates(m.get())).toMatchObject({ codes: ['SG'], bytes: 41e6, began: false, ask: true });
+      await m.netChanged();
+      expect(side.halt).toHaveBeenCalled();
+      w.mobile = false;
+      await m.netChanged();
+      expect(side.begin).toHaveBeenCalledTimes(2);
     });
 
     it('only says so when updates are off', async () => {

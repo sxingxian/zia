@@ -666,12 +666,13 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
       const g = ground(vx * ease, vy * ease);
       to(goal.x - g.x, goal.y - g.y);
     },
-    fly(v: Partial<View & { turn: number }>) {
+    fly(v: Partial<View & { turn: number; tip: number }>) {
       ease = 260;
       Object.assign(goal, { x: v.x ?? goal.x, y: v.y ?? goal.y });
       Object.assign(pace, { x: 0, y: 0, fromX: goal.x, fromY: goal.y });
       if (base && free(goal.x, goal.y)) safe = { x: goal.x, y: goal.y };
       if (v.distance) goal.distance = clamp(v.distance, NEAREST, FURTHEST);
+      if (v.tip !== undefined) goal.tip = tipped(goal.distance, 0, v.tip);
       if (v.turn !== undefined) goal.turn = v.turn + Math.round((goal.turn - v.turn) / (2 * Math.PI)) * 2 * Math.PI; // the short way round
     },
     zoom(by: number) {

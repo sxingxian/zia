@@ -3,6 +3,7 @@ import type { Me } from '@zia/shared';
 import { forgetClosed } from './family/closedStore';
 import { forgetPhotos } from './family/photos';
 import { maps } from './maps/maps';
+import { forgetRoads } from './roads/store';
 import { api, HttpError, tokenStore } from './api';
 
 type Session = {
@@ -42,6 +43,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     await tokenStore.clear();
     setMe(null);
     forgetPhotos();
+    await forgetRoads().catch((e) => console.warn('roads:', e));
     await maps.clear().catch((e) => console.warn('maps:', e));
   }, []);
 
