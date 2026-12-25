@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { BusLine, BusStop } from '@zia/shared';
-import { Bus } from '../src/bus/bus';
+import { Bus, withRoads } from '../src/bus/bus';
 import { find, fresh, minutes, nearest, note, sorted, when } from '../src/bus/say';
 import { clock } from '../src/family/say';
 
@@ -70,7 +70,15 @@ describe('buses on this phone', () => {
     const a = make(); await a.open('SG'); await Promise.all([a.route(), a.route()]);
     expect(a.get().routes).toEqual([{ no: '14', dir: 1, stops: ['1', '2', '3'] }, { no: '14', dir: 2, stops: ['3'] }]);
     const b = make(); await b.open('SG'); await b.route();
-    expect([b.get().routes?.length, asked]).toEqual([2, 3]);
+    expect([b.get().routes?.length, asked]).toEqual([2, 4]); // the pages, and the roads
+  });
+  it('gives each direction the road that begins and ends at its stops', () => {
+    const stop = (code: string, lon: number, lat: number) => ({ code, name: code, road: '', lon, lat });
+    const all = [stop('1', -120.2, 38.5), stop('2', -126.453, 43.252), stop('3', 0, 0)];
+    const there = '_p~iF~ps|U_ulLnnqC_mqNvxq`@', back = '_t~fGfzxbW~lqNwxq`@~tlLonqC'; // the example of the format, and the other way round
+    const routes = [{ no: '14', dir: 1, stops: ['1', '2'] }, { no: '14', dir: 2, stops: ['2', '1'] }, { no: '14', dir: 3, stops: ['1', '3'] }, { no: '65', dir: 1, stops: ['1', '2'] }];
+    withRoads(routes, all, { '14': [there, back] });
+    expect(routes.map((r) => (r as { road?: string }).road)).toEqual([there, back, undefined, undefined]);
   });
   it('fetches all stops once a week, and works without a connection after that', async () => {
     const { w, make } = setup();

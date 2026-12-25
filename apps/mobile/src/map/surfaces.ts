@@ -89,13 +89,14 @@ function wall(style: string) {
   const y01 = fract(up.div(ph));
   const shade = float(1).sub(smoothstep(h1 - 0.16, h1, y01).mul(0.55)); // darker under the lintel
 
+  const sheer = style === 'tower' || style === 'office'; // a curtain wall is one sheet of glass: its panes hardly differ
   // glass: rooms behind it, some with curtains, and the sky and the sun on it
   const eye = normalize(cameraPosition.sub(positionWorld));
-  const n = normalize(normalWorld.add(vec3(r.sub(0.5).mul(0.05), hash(cell.yx).sub(0.5).mul(0.05), bay.sub(0.5).mul(0.05)).mul(sharp)));
+  const n = normalize(normalWorld.add(vec3(r.sub(0.5), hash(cell.yx).sub(0.5), bay.sub(0.5)).mul(sheer ? 0.012 : 0.04).mul(sharp)));
   const mirrored = reflect(eye.negate(), n);
   const edge = float(1).sub(max(dot(eye, n), 0)).pow(3);
-  const curtain = step(0.72, r).mul(style === 'tower' || style === 'office' ? 0.25 : 0.6);
-  const room = mix(vec3(glass[0]! * 0.7, glass[1]! * 0.7, glass[2]! * 0.7), vec3(0.5, 0.47, 0.42), curtain).mul(shade).mul(r.mul(0.5).add(0.7));
+  const curtain = step(0.72, r).mul(sheer ? 0.05 : 0.5);
+  const room = mix(vec3(glass[0]! * 0.7, glass[1]! * 0.7, glass[2]! * 0.7), vec3(0.5, 0.47, 0.42), curtain).mul(shade).mul(sheer ? r.mul(0.14).add(0.95) : r.mul(0.4).add(0.75));
   const mirror = float(look.mirror).mul(edge.mul(0.75).add(0.25));
   const behind = smoothstep(-0.25, 0.1, mirrored.y); // towards the ground it mirrors other buildings
   const seen = mix(vec3(0.1, 0.105, 0.11), sky3(mirrored.y), behind).mul(float(1).sub(night.mul(0.85)));
@@ -146,6 +147,24 @@ function plain(style: string) {
   const dirt = grain(vec2(along, p.y.mul(0.25)), 12.5).r.mul(0.24).add(0.86);
   const line = style === 'gable' ? band(p.y.sub(3.2), 2.8, 0, 0.03).mul(0.14) : float(0);
   m.colorNode = color().mul(dirt).mul(float(1).sub(line)).mul(style === 'gable' ? smoothstep(-2, 9, p.y).mul(0.25).add(0.75) : 1);
+  return m;
+}
+
+// A stack of balconies: on every floor a parapet, the shade behind it and a glass door deep inside
+function balconies() {
+  const m = new THREE.MeshLambertNodeMaterial();
+  const p = inTile();
+  const along = p.dot(normalize(cross(normalWorld, vec3(0, 1, 0))));
+  const ph = 3;
+  const gap = band(p.y, ph, 0.42, 0.93);
+  const y01 = fract(p.y.div(ph));
+  const r = hash(vec2(floor(along.div(3.6)), floor(p.y.div(ph))));
+  const own = color();
+  const dirt = grain(vec2(along, p.y.mul(0.25)), 12.5).r.mul(0.2).add(0.88);
+  const inside = mix(vec3(0.1, 0.115, 0.125), own.mul(0.4), band(along, 1.8, 0, 0.3)).mul(float(1.1).sub(smoothstep(0.4, 0.95, y01).mul(0.7)));
+  const slab = band(p.y, ph, 0.93, 1.02).mul(0.18);
+  m.colorNode = mix(own.mul(dirt).mul(float(1).sub(slab)), inside, gap);
+  glow(m, WARM.mul(gap).mul(step(0.62, r)).mul(night).mul(0.8));
   return m;
 }
 
@@ -249,6 +268,7 @@ function leaves() {
 // The material for a name in the map file
 export function detailed(name: string) {
   if (name === 'wall_corridor') return corridor();
+  if (name === 'wall_balcony') return balconies();
   if (name === 'wall_gable' || name === 'wall_plain' || name === 'wall_dark') return plain(name);
   if (name.startsWith('wall_')) return wall(name.slice(5));
   if (name === 'water') return water();

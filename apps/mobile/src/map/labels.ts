@@ -12,24 +12,26 @@ export function group(spots: Spot2[], near: number): Spot2[][] {
 }
 
 export type Want = { key: string; x: number; y: number; half: number; width: number };
-export type Label = { key: string; left: number; top: number; width: number };
+export type Label = { key: string; left: number; top: number; width: number; side: 0 | 1 }; // side 1: left of the picture
 const TALL = 44;
 type Box = { x0: number; y0: number; x1: number; y1: number };
 const over = (a: Box, b: Box) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
 
 // A name goes right of its picture, or left if there is no room. Without room on both sides it is left out:
-// the row at the bottom of the map still names everyone. `keepOff`: pictures without a name.
-export function labels(wants: Want[], area: { width: number; top: number; bottom: number; tools?: number }, keepOff: Omit<Want, 'key' | 'width'>[] = []): Label[] {
+// the row at the bottom of the map still names everyone. `keepOff`: pictures without a name. `before`: the side each name
+// has now; it stays there while it fits, so names don't jump about while the map moves.
+export function labels(wants: Want[], area: { width: number; top: number; bottom: number; tools?: number }, keepOff: Omit<Want, 'key' | 'width'>[] = [], before?: ReadonlyMap<string, 0 | 1>): Label[] {
   const taken: Box[] = [...wants, ...keepOff].map((w) => ({ x0: w.x - w.half, y0: w.y - 26, x1: w.x + w.half, y1: w.y + 44 }));
   // the buttons stand on the right, just above the card
   const tools: Box = { x0: area.width - 72, y0: area.bottom - (area.tools ?? 0), x1: area.width, y1: area.bottom };
   const out: Label[] = [];
   wants.forEach((w, n) => {
-    for (const left of [w.x + w.half + 4, w.x - w.half - 4 - w.width]) {
+    for (const side of before?.get(w.key) ? ([1, 0] as const) : ([0, 1] as const)) {
+      const left = side ? w.x - w.half - 4 - w.width : w.x + w.half + 4;
       const b = { x0: left, y0: w.y - TALL / 2, x1: left + w.width, y1: w.y + TALL / 2 };
       if (b.x0 < 8 || b.x1 > area.width - 8 || b.y0 < area.top || b.y1 > area.bottom || over(b, tools) || taken.some((t, i) => i !== n && over(b, t))) continue;
       taken.push(b);
-      out.push({ key: w.key, left, top: b.y0, width: w.width });
+      out.push({ key: w.key, left, top: b.y0, width: w.width, side });
       return;
     }
   });

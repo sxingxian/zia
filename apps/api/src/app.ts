@@ -207,7 +207,7 @@ export function createApp(getDeps: (env: unknown) => Deps) {
   const plan = async <T>(c: Context<Env>, ask: (p: Plans, cc: string) => Promise<T | null>) => {
     const cc = c.req.param('country') ?? '';
     const p = c.get('deps').plans;
-    if (!s.BUS_PLANNED.includes(cc)) throw new ApiError(404, 'no_buses', 'No bus times for this country yet.');
+    if (![...s.BUS_PLANNED, ...s.BUS_ROADS].includes(cc)) throw new ApiError(404, 'no_buses', 'No bus times for this country yet.');
     const got = p && (await ask(p, cc).catch((e) => { console.error('timetables:', (e as Error).message); return null; }));
     if (!got) throw new ApiError(503, 'bus_down', 'The timetables can’t be reached. Try again in a moment.');
     return got;

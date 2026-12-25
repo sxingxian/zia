@@ -1,31 +1,46 @@
 // Trial builds (EXPO_PUBLIC_MAP_TRIAL=1) work before our own server exists: nobody signs in, the family is made up, and the
 // maps come straight from the public releases of zia-maps. Every other build never runs this and only talks to our server.
 import { PASS_MS, type BusLine, type BusRoute, type BusStop, type BusTimes, type Live, type LonLat, type Me, type Member, type Pass, type Place, type Ride, type Riding, type RoomMessage, type Space, type Told } from '@zia/shared';
+import { onRoad, road } from './bus/timetable';
 import { newer } from './maps/pack';
 
 export const TRIAL = process.env.EXPO_PUBLIC_MAP_TRIAL === '1';
 const REPO = 'sxingxian/zia-maps';
 
 
-// Pretend buses too: every 9 minutes, along the same five stops and back
-const stops: BusStop[] = ([['A', 103.8492, 1.2903], ['B', 103.8478, 1.2883], ['C', 103.8519, 1.2911], ['D', 103.8531, 1.2884], ['E', 103.8461, 1.2919]] as const)
-  .map(([n, lon, lat], i) => ({ code: `9999${i}`, name: `Trial stop ${n}`, road: 'Trial Road', lon, lat }));
-const way = ['99994', '99990', '99992', '99993', '99991']; // E A C D B
-const routes: BusRoute[] = ['14', '65', '175'].flatMap((no) => [{ no, dir: 1, stops: way }, { no, dir: 2, stops: [...way].reverse() }]);
-const stopOf = (code: string) => stops.find((s) => s.code === code)!;
+// Pretend times too, on a real piece of bus 195: its stops and the road it takes past them (© OpenStreetMap contributors)
+const stops: BusStop[] = ([['02051', 'The Float @ Marina Bay', 103.85905, 1.28957], ['02061', 'The Esplanade', 103.85644, 1.28991], ['04168', 'After City Hall Station Exit B', 103.85133, 1.29211], ['04251', 'Opposite High Street Centre', 103.84888, 1.28979], ['04211', 'Clarke Quay', 103.84713, 1.2904]] as const)
+  .map(([code, name, lon, lat]) => ({ code, name, road: 'Trial times', lon, lat }));
+const ROAD = "e{zF}a|xRY`NEt@W`AsHdJ}D|DmFvJ`ExBvCpAdNfHBJiAnB}@nBQhBe@|AmCrE";
+const way = stops.map((x) => x.code);
+const routes: BusRoute[] = ['195', '65', '175'].map((no) => ({ no, dir: 1, stops: way, road: ROAD }));
+const driven = onRoad(road(ROAD), stops)!;
+// Where a bus is that has passed so many stops: 1.5 is halfway from the second to the third, along the road
+function along(n: number): LonLat {
+  const i = Math.max(0, Math.min(Math.floor(n), way.length - 2));
+  const part = driven.points.slice(driven.at[i]!, driven.at[i + 1]! + 1);
+  const long = part.slice(1).map((p, k) => Math.hypot(p.lon - part[k]!.lon, p.lat - part[k]!.lat));
+  let left = Math.max(0, Math.min(1, n - i)) * long.reduce((x, y) => x + y, 0);
+  for (const [k, d] of long.entries()) {
+    if (left <= d && d) return { lon: part[k]!.lon + ((part[k + 1]!.lon - part[k]!.lon) * left) / d, lat: part[k]!.lat + ((part[k + 1]!.lat - part[k]!.lat) * left) / d };
+    left -= d;
+  }
+  return part.at(-1)!;
+}
 function lines(code: string): BusLine[] {
   const i = stops.findIndex((s) => s.code === code);
   const at = stops[i];
   if (!at) return [];
-  const to = code === way.at(-1) ? way[0]! : way.at(-1)!;
-  return ['14', '65', '175'].slice(0, 1 + ((i + 2) % 3)).map((no, n) => {
+  const to = way.at(-1)!;
+  if (code === to) return [];
+  return ['195', '65', '175'].slice(0, 1 + ((i + 2) % 3)).map((no, n) => {
     const gap = 9 * 60_000;
     const next = gap - ((Date.now() + (n * 4 + i) * 60_000) % gap);
     const live = n < 2;
-    const taken = no === '14' && aboard(Date.now()); // the bus this person is on, to be noticed
+    const taken = no === '195' && aboard(Date.now()); // the bus this person is on, to be noticed
     return { no, to, times: [0, 1, 2].map((k) => ({
       at: Date.now() + next + k * gap, live, load: live ? (['seats', 'standing', 'full'] as const)[(k + n) % 3]! : null,
-      place: k || !live ? null : taken ? spot() : aboard(Date.now()) ? null : { lon: at.lon + (n ? -1 : 1) * (next / gap) * 0.004, lat: at.lat + (next / gap) * 0.002 },
+      place: k || !live ? null : taken ? spot() : aboard(Date.now()) ? null : along(Math.max(0, i - (2 * next) / gap)),
     })) };
   });
 }
@@ -42,25 +57,25 @@ function buses(path: string): BusStop[] | BusRoute[] | BusTimes {
   const [, , , what, which = ''] = path.split('/');
   return what === 'times' ? Object.fromEntries(which.split(',').map((k) => [k, lines(k)])) : which !== '0' ? [] : what === 'stops' ? stops : routes;
 }
-// Lena rides bus 14 from E to B, near home, and then again: 6 minutes on the way, 1 minute there
+// Lena rides bus 195 to Clarke Quay, near home, and then again: 6 minutes on the way, 1 minute there
 const RIDE = 360_000;
 const started = Date.now() - 70_000;
 function lena(): { place: Place; ride: Riding } {
   const now = Date.now();
   const on = now - ((now - started) % (RIDE + 60_000));
   const done = now - on >= RIDE;
-  const along = done ? way.length - 1 : ((now - on) / RIDE) * (way.length - 1);
-  const i = Math.min(Math.floor(along), way.length - 2);
-  const [a, b] = [stopOf(way[i]!), stopOf(way[i + 1]!)];
+  const passed = done ? way.length - 1 : ((now - on) / RIDE) * (way.length - 1);
+  const i = Math.min(Math.floor(passed), way.length - 2);
+  const { lon, lat } = along(passed);
   const at = (n: number) => on + (n * RIDE) / (way.length - 1);
   return {
-    place: place(a.lon + (b.lon - a.lon) * (along - i), a.lat + (b.lat - a.lat) * (along - i), 0, !done),
-    ride: { cc: 'SG', no: '14', dir: 1, from: way[0]!, off: way.at(-1)!, on, next: way[i + 1]!, nextAt: at(i + 1), left: way.length - 2 - i, offAt: on + RIDE, done, at: now },
+    place: place(lon, lat, 0, !done),
+    ride: { cc: 'SG', no: '195', dir: 1, from: way[0]!, off: way.at(-1)!, on, next: way[i + 1]!, nextAt: at(i + 1), left: way.length - 2 - i, offAt: on + RIDE, done, at: now },
   };
 }
 let mine: Riding | undefined; // the ride started on this phone
 
-// This person waits at stop E, takes bus 14 to B two minutes after the start, and is back where they were after that
+// This person waits at the first stop, takes bus 195 to Clarke Quay two minutes after the start, and is back where they were after that
 const LEAVE = Date.now() + 120_000;
 const TAKES = 160_000;
 const aboard = (now: number) => now > LEAVE && now < LEAVE + TAKES;
@@ -70,9 +85,7 @@ function spot(): LonLat {
   // 25 seconds of driving, 15 at each stop
   const t = Math.max(0, Math.min(TAKES, now - LEAVE)) / (TAKES / (way.length - 1));
   const i = Math.min(Math.floor(t), way.length - 2);
-  const [a, b] = [stopOf(way[i]!), stopOf(way[i + 1]!)];
-  const part = Math.min(1, (t - i) * 1.6);
-  return { lon: a.lon + (b.lon - a.lon) * part, lat: a.lat + (b.lat - a.lat) * part };
+  return along(i + Math.min(1, (t - i) * 1.6));
 }
 export function trialWatch(on: (h: LonLat & { acc: number; speed: number | null }) => void) {
   const tell = () => on({ ...spot(), acc: 10, speed: null });
@@ -108,6 +121,7 @@ const seen = (m: Member): Live => {
 const told = new Set<() => void>();
 
 export function trialApi<T>(path: string, body?: unknown): T {
+  if (path === '/bus/SG/plan') return { version: '0', areas: [] } as T; // the roads are in the routes already
   if (path === '/bus/MY/plan') return planned as T;
   if (path.startsWith('/bus/')) return buses(path) as T;
   if (path === '/spaces/trial/pass') return { pass: 'trial', until: Date.now() + PASS_MS } satisfies Pass as T;

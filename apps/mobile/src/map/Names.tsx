@@ -1,0 +1,56 @@
+// The names beside the beacons. They are the phone's own text over the 3D picture, so every picture drawn moves them too,
+// without drawing the whole screen again: only a name that comes or goes does that.
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { Animated, StyleSheet, Text, View } from 'react-native';
+import { useTheme } from '../theme';
+import { labels, type Label } from './labels';
+import type { Placed } from './people';
+
+export type Moved = (placed: Placed[]) => void;
+type Said = { title: string; note: string };
+
+export function Names({ moved, naming, area }: { moved: RefObject<Moved | null>; naming: (ids: string[]) => Said | null; area: () => { width: number; top: number; bottom: number; tools: number } }) {
+  const { c, fonts, radius } = useTheme();
+  const [shown, setShown] = useState<(Said & { key: string })[]>([]);
+  const kept = useRef({ last: [] as Placed[], shows: '', at: new Map<string, Animated.ValueXY>(), side: new Map<string, Label['side']>(), wide: new Map<string, number>() }).current;
+
+  function follow(placed: Placed[]) {
+    kept.last = placed;
+    const said = new Map<string, Said>();
+    const wants = placed.flatMap((g) => {
+      const s = naming(g.ids);
+      if (!s) return [];
+      const key = g.ids.join();
+      said.set(key, s);
+      // as wide as it was drawn; a guess until then
+      return [{ key, x: g.x, y: g.y, half: g.half, width: kept.wide.get(`${s.title}|${s.note}`) ?? Math.min(190, 26 + 8 * Math.max(s.title.length, s.note.length)) }];
+    });
+    const now = labels(wants, area(), placed.filter((g) => !said.has(g.ids.join())), kept.side);
+    kept.side = new Map(now.map((l) => [l.key, l.side]));
+    for (const l of now) {
+      const at = kept.at.get(l.key);
+      if (at) at.setValue({ x: l.left, y: l.top }); else kept.at.set(l.key, new Animated.ValueXY({ x: l.left, y: l.top }));
+    }
+    const next = now.map((l) => ({ key: l.key, ...said.get(l.key)! }));
+    const shows = JSON.stringify(next);
+    if (shows !== kept.shows) { kept.shows = shows; setShown(next); }
+  }
+  const latest = useRef(follow);
+  latest.current = follow;
+  useEffect(() => { moved.current = (p) => latest.current(p); return () => { moved.current = null; }; }, [moved]);
+  useLayoutEffect(() => latest.current(kept.last)); // someone picked, a new note, or a card that opened below
+
+  return (
+    <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+      {shown.map((t) => (
+        <Animated.View key={t.key} style={[s1.tag, { backgroundColor: c.card, borderColor: c.line, borderRadius: radius.md, transform: kept.at.get(t.key)!.getTranslateTransform() }]}
+          onLayout={(e) => { const { width } = e.nativeEvent.layout; const k = `${t.title}|${t.note}`; if (kept.wide.get(k) !== width) { kept.wide.set(k, width); latest.current(kept.last); } }}>
+          <Text numberOfLines={1} style={{ color: c.ink, fontFamily: fonts.bold, fontSize: 13 }}>{t.title}</Text>
+          {!!t.note && <Text numberOfLines={1} style={{ color: c.mute, fontFamily: fonts.medium, fontSize: 12 }}>{t.note}</Text>}
+        </Animated.View>
+      ))}
+    </View>
+  );
+}
+
+const s1 = StyleSheet.create({ tag: { position: 'absolute', left: 0, top: 0, maxWidth: 190, borderWidth: 1, paddingHorizontal: 10, paddingVertical: 4 } });

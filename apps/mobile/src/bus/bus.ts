@@ -1,7 +1,8 @@
 // Buses on this phone: the stops of a country, the times at the stops being looked at, and the saved stops.
 // Everything it touches (network, storage, clock) comes in through Deps, so it is tested in Node (test/bus.test.ts).
-import { BUS_PLANNED, BUS_STOPS_AT_ONCE, type LonLat, type BusLine, type BusRoute, type BusStop, type BusTimes } from '@zia/shared';
+import { BUS_PLANNED, BUS_ROADS, BUS_STOPS_AT_ONCE, type LonLat, type BusLine, type BusRoute, type BusStop, type BusTimes } from '@zia/shared';
 import { Plans } from './plans.ts';
+import { road } from './timetable.ts';
 
 export type Deps = {
   api<T>(path: string): Promise<T>;
@@ -30,6 +31,23 @@ export type Snapshot = {
 const WEEK = 7 * 86_400_000;
 const EVERY = 20_000;
 const why = (e: unknown) => (e as Error).message || 'Something went wrong.';
+
+export type Roads = Record<string, string[]>; // the ways of each line, encoded (zia-maps: bus/lines.py)
+// Each route gets the way of its number that begins and ends nearest to its own first and last stop
+export function withRoads(routes: BusRoute[], stops: BusStop[], roads: Roads) {
+  const at = new Map(stops.map((x) => [x.code, x]));
+  const km = (a: LonLat, b: LonLat) => Math.hypot(a.lon - b.lon, a.lat - b.lat) * 111;
+  for (const r of routes) {
+    const [first, last] = [at.get(r.stops[0]!), at.get(r.stops.at(-1)!)];
+    if (!first || !last || !Object.hasOwn(roads, r.no)) continue;
+    let best = 1; // km, both ends together
+    for (const w of roads[r.no]!) {
+      const points = road(w);
+      const off = points.length > 1 ? km(points[0]!, first) + km(points.at(-1)!, last) : Infinity;
+      if (off < best) { best = off; r.road = w; }
+    }
+  }
+}
 
 export class Bus {
   private s: Snapshot = { cc: null, stops: [], stopsFailed: null, routes: null, routesFailed: false, times: {}, failed: null, saved: [], picked: null, planned: false, asks: true, nobody: false };
@@ -107,7 +125,8 @@ export class Bus {
     const kept = await this.json<{ at: number; routes: BusRoute[] }>(`routes-${cc}`);
     if (this.s.cc !== cc) return;
     if (kept?.routes) this.set({ routes: kept.routes });
-    if (kept?.routes && this.d.now() - kept.at < WEEK) return;
+    // without any road: kept before there were roads, or they could not be reached. Asked again the next day.
+    if (kept?.routes && this.d.now() - kept.at < (!BUS_ROADS.includes(cc) || kept.routes.some((r) => r.road) ? WEEK : WEEK / 7)) return;
     try {
       const routes: BusRoute[] = [];
       for (let page = 0; page < 100; page++) {
@@ -118,10 +137,18 @@ export class Bus {
         if (cut) last.stops.push(...more.shift()!.stops);
         routes.push(...more);
       }
+      const roads = BUS_ROADS.includes(cc) ? await this.roads(cc).catch(() => null) : null; // without them the stops still help
       if (this.s.cc !== cc || !routes.length) return;
+      if (roads) withRoads(routes, this.s.stops, roads);
       this.set({ routes });
       await this.d.save(`routes-${cc}`, JSON.stringify({ at: this.d.now(), routes })).catch(() => undefined);
     } catch { if (this.s.cc === cc && !this.s.routes) this.set({ routesFailed: true }); }
+  }
+  private async roads(cc: string) {
+    const { version, areas } = await this.d.api<{ version: string; areas: { file: string }[] }>(`/bus/${cc}/plan`);
+    if (!areas[0]) return null;
+    const got = JSON.parse(new TextDecoder().decode(await this.d.bytes(`/bus/${cc}/plan/${version}/${areas[0].file}`, 16 * 1024 * 1024))) as { format: number; roads: Roads };
+    return got.format === 1 ? got.roads : null;
   }
   private async json<T>(name: string): Promise<T | null> {
     try { return JSON.parse((await this.d.load(name)) ?? 'null') as T | null; } catch { return null; }
