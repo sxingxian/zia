@@ -1,5 +1,6 @@
 // What to say about buses and stops. Pure, tested in Node.
-import type { BusLine, BusStop, BusTime, LonLat } from '@zia/shared';
+import type { BusLine, BusStop, BusTime, LonLat, Ride, Riding } from '@zia/shared';
+import { clock } from '../family/say.ts';
 import { km } from '../maps/pack.ts';
 
 export const STALE = 90_000; // times older than this are no longer called live
@@ -48,5 +49,29 @@ export function find(stops: BusStop[], text: string, count = 30) {
     const its = plain(`${s.code} ${s.name} ${s.road}`).split(' ');
     if (words.every((w) => its.some((i) => i.startsWith(w))) && out.push(s) === count) break;
   }
+  return out;
+}
+
+// ---------- rides ----------
+const QUIET = 4 * 60_000; // the phone on the bus says something every two minutes
+export const heardLately = (r: Riding, now: number) => now - r.at < QUIET;
+// The line under "Lena is on bus 14". `at`: the stop's name; `home`: it is near home
+export function goingTo(r: Ride, at: string | undefined, home: boolean, end?: string) {
+  if (!r.off) return end ? `Towards ${end}` : 'Without a stop to get off at';
+  const where = home ? 'Near home' : at ? `At ${at}` : 'There';
+  return r.offAt ? `${where} about ${clock(r.offAt)}` : `Going to ${home ? 'a stop near home' : at ?? 'their stop'}`;
+}
+// What the ride card lists, from top to bottom
+export type Row = { kind: 'past' | 'next' | 'more' | 'last'; text: string; when: string };
+export function rows(r: Ride, name: (code: string) => string | undefined, now: number, fresh: boolean): Row[] {
+  const out: Row[] = [{ kind: 'past', text: `Got on at ${name(r.from) ?? `stop ${r.from}`}`, when: clock(r.on) }];
+  const last = r.off && name(r.off);
+  if (r.done) return [...out, { kind: 'last', text: `Arrived at ${name(r.next ?? '') ?? 'the stop'}`, when: clock(r.offAt ?? now) }];
+  if (fresh && r.next && r.next !== r.off) {
+    out.push({ kind: 'next', text: `Next: ${name(r.next) ?? `stop ${r.next}`}`, when: r.nextAt ? (r.nextAt - now < 60_000 ? 'Now' : `${Math.floor((r.nextAt - now) / 60_000)} min`) : '' });
+    const between = r.left - (r.off ? 1 : 0);
+    if (between > 0) out.push({ kind: 'more', text: `${between} more ${between === 1 ? 'stop' : 'stops'}`, when: '' });
+  }
+  if (r.off) out.push({ kind: r.next === r.off && fresh ? 'next' : 'last', text: `${r.next === r.off && fresh ? 'Next: ' : ''}${last ?? `Stop ${r.off}`}`, when: r.offAt ? clock(r.offAt) : '' });
   return out;
 }

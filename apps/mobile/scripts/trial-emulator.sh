@@ -75,7 +75,14 @@ tap 'Buses' # the pretend ones: the nearest stops, then the times at one
 sleep 45; shot
 tap 'Trial stop A'
 sleep 45; shot
+tap 'I.m on bus' # share a ride, look at it, and end it
+tap 'Yes, share ride'
+sleep 45; shot
+tap 'I got off'
 tap 'Hide buses'
+tap 'Lena, ' # she is on a pretend bus most of the time
+sleep 60; shot
+tap 'Close'
 adb shell input swipe 540 1500 540 700 3000
 sleep 20
 shot

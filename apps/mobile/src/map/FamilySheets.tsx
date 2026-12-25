@@ -66,7 +66,7 @@ export function FamilyRow({ spaces, space, people, me, says, onPick }: { spaces:
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -10 }} contentContainerStyle={{ flexGrow: 1, justifyContent: 'space-between' }}>
         {all.map((p) => {
           const name = p === mine ? 'You' : nameOf(p);
-          const says1 = paused(p, Date.now()) ? 'Paused' : p === mine && p.sharing ? 'Sharing' : says(p.id); // short: until when is on the card
+          const says1 = paused(p, Date.now()) ? 'Paused' : p === mine && p.sharing && !p.ride ? 'Sharing' : says(p.id); // short: until when is on the card
           return (
             <Pressable key={p.id} accessibilityRole="button" accessibilityLabel={`${name}, ${says1}`} onPress={() => onPick(p.id)}
               style={({ pressed }) => ({ width: 72, alignItems: 'center', gap: 2, paddingVertical: 4, opacity: pressed ? 0.6 : p.place ? 1 : 0.7 })}>

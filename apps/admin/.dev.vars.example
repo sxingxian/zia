@@ -1,0 +1,4 @@
+# copy to .dev.vars (git-ignored) for `pnpm --filter @zia/admin dev`
+# use a Neon branch made for development, never production
+DATABASE_URL=postgres://zia_admin:...@...neon.tech/zia?sslmode=require
+KEYS_SECRET=the-same-as-in-apps-api

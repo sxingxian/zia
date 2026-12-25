@@ -56,6 +56,21 @@ beforeEach(() => {
 });
 
 describe('sharing from this phone', () => {
+  it('sends a ride where the place goes, and again on a new line', async () => {
+    const ride = { cc: 'SG', no: '14', dir: 1, from: '00001', off: null, on: t, next: null, nextAt: null, left: 0, offAt: null, done: false };
+    const rides = () => places().filter((m) => 'ride' in m).map((m) => m.ride?.no ?? null);
+    await begin();
+    f.ride(ride);
+    expect(rides()).toEqual(['14']);
+    lines.at(-1)!.on.close(4000); await pass(1_000);
+    lines.at(-1)!.on.open(); await settle();
+    expect(rides()).toEqual(['14']);
+    await say({ all: [live('mum', { pausedUntil: t + 3_600_000 })] });
+    f.ride({ ...ride, left: 1 });
+    expect(rides()).toEqual(['14']); // paused: nothing goes out
+    f.ride(null);
+    expect(rides()).toEqual(['14', null]);
+  });
   it('sends where it is, but not every wobble', async () => {
     await begin();
     onHere!(at(1.3)); await settle();

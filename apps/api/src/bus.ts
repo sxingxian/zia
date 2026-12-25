@@ -1,28 +1,35 @@
 // Live bus times. Phones ask Zia, never the bus service: the key stays here, and the service never learns who asks.
 // Each country's service gets a BusSource that answers in Zia's own words (BusStop, BusLine in @zia/shared), so
 // the app is the same everywhere. Which stops a family opens says where they are: never log a stop.
-import type { BusLine, BusStop, BusTime } from '@zia/shared';
+import type { BusLine, BusRoute, BusStop, BusTime } from '@zia/shared';
+import { KeyRefused, type WithKey } from './keys';
 
 export type BusSource = {
   stops(page: number): Promise<BusStop[]>; // empty after the last page
+  routes(page: number): Promise<BusRoute[]>; // empty after the last page
   lines(stop: string): Promise<BusLine[]>;
 };
 export type Keep = <T>(key: string, seconds: number, make: () => Promise<T>) => Promise<T>;
 
 // ---------- Singapore: LTA DataMall ----------
 const LTA = 'https://datamall2.mytransport.sg/ltaodataservice';
-const PAGE = 500; // stops in one of its answers
+const PAGE = 500; // stops, or stops of routes, in one of its answers
+const ROUTE_PAGES = 2; // of its answers in one of ours: some 26,000 rows would take a phone too many calls
 const LOAD: Record<string, BusTime['load']> = { SEA: 'seats', SDA: 'standing', LSD: 'full' };
 
 type LtaStop = { BusStopCode: string; RoadName: string; Description: string; Latitude: number; Longitude: number };
+type LtaCall = { ServiceNo: string; Direction: number; BusStopCode: string };
 type LtaBus = { DestinationCode?: string; EstimatedArrival?: string; Monitored?: number; Latitude?: string; Longitude?: string; Load?: string };
 type LtaLine = { ServiceNo: string; NextBus?: LtaBus; NextBus2?: LtaBus; NextBus3?: LtaBus };
 
-export function ltaSource(key: string, keep: Keep, f: typeof fetch = fetch): BusSource {
+export function ltaSource(withKey: WithKey, keep: Keep, f: typeof fetch = fetch): BusSource {
   async function get<T>(path: string): Promise<T> {
-    const res = await f(`${LTA}/${path}`, { headers: { AccountKey: key, accept: 'application/json' }, signal: AbortSignal.timeout(8_000) });
-    if (!res.ok) throw new Error(`lta ${res.status}`); // without the path: it names the stop
-    return res.json() as Promise<T>;
+    return withKey(async (key) => {
+      const res = await f(`${LTA}/${path}`, { headers: { AccountKey: key, accept: 'application/json' }, signal: AbortSignal.timeout(8_000) });
+      if (res.status === 401) throw new KeyRefused('lta 401');
+      if (!res.ok) throw new Error(`lta ${res.status}`); // without the path: it names the stop
+      return res.json() as Promise<T>;
+    });
   }
   const time = (b?: LtaBus): BusTime[] => {
     const at = Date.parse(b?.EstimatedArrival ?? ''); // empty when there is no such bus
@@ -35,6 +42,16 @@ export function ltaSource(key: string, keep: Keep, f: typeof fetch = fetch): Bus
     stops: (page) => keep(`sg/stops/${page}`, 86_400, async () => {
       const { value } = await get<{ value: LtaStop[] }>(`BusStops?$skip=${page * PAGE}`);
       return value.map((s) => ({ code: s.BusStopCode, name: s.Description, road: s.RoadName, lon: s.Longitude, lat: s.Latitude }));
+    }),
+    routes: (page) => keep(`sg/routes/${page}`, 86_400, async () => {
+      const pages = await Promise.all(Array.from({ length: ROUTE_PAGES }, (_, i) => get<{ value: LtaCall[] }>(`BusRoutes?$skip=${(page * ROUTE_PAGES + i) * PAGE}`)));
+      const out: BusRoute[] = [];
+      for (const r of pages.flatMap((p) => p.value)) { // in driving order, one route after the other
+        const last = out.at(-1);
+        if (last?.no === r.ServiceNo && last.dir === r.Direction) last.stops.push(r.BusStopCode);
+        else out.push({ no: r.ServiceNo, dir: r.Direction, stops: [r.BusStopCode] });
+      }
+      return out;
     }),
     lines: (stop) => keep(`sg/lines/${stop}`, 20, async () => {
       const { Services } = await get<{ Services: LtaLine[] }>(`v3/BusArrival?BusStopCode=${stop}`);

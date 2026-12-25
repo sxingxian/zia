@@ -1,0 +1,22 @@
+// zia.midnightpoetry.studio/admin: the admin portal, in front of the landing page's Worker.
+// Cloudflare Access (Zero Trust) must protect this path. Without it the Worker answers nothing (src/app.ts).
+// Secrets: DATABASE_URL (the zia_admin login, a member of app_admin) and KEYS_SECRET (the same as zia-app's).
+// No static assets here: with them Cloudflare does not tell the Worker who signed in.
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "zia-admin",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "routes": [
+    { "pattern": "zia.midnightpoetry.studio/admin", "zone_name": "midnightpoetry.studio" },
+    { "pattern": "zia.midnightpoetry.studio/admin/*", "zone_name": "midnightpoetry.studio" }
+  ],
+  "workers_dev": false,
+  "preview_urls": false,
+  "rules": [{ "type": "Data", "globs": ["**/*.woff2", "**/*.webp"], "fallthrough": true }],
+  "observability": { "logs": { "enabled": true, "invocation_logs": false } },
+  "env": {
+    "dev": { "access": { "dev": { "aud": "dev", "identity": { "email": "admin@example.com" } } } }
+  }
+}

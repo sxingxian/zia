@@ -2,7 +2,7 @@
 // (network, position, clock) comes in through Deps, so it is tested without a phone (test/family.test.ts).
 //
 // Places are only shared while Zia is open: `start` when the app comes to the front, `stop` when it leaves.
-import { CLOSED, type Fix, type Live, type Look, type LonLat, type Member, type Place, type RoomMessage, type Rule, type Space } from '@zia/shared';
+import { CLOSED, type Fix, type Live, type Look, type LonLat, type Member, type Place, type Ride, type Riding, type RoomMessage, type Rule, type Space } from '@zia/shared';
 
 export type Here = LonLat & { acc: number; speed: number | null };
 export type Socket = { send(text: string): void; close(): void };
@@ -15,7 +15,7 @@ export type Deps = {
   now(): number;
   later(ms: number, f: () => void): () => void; // returns how to cancel
 };
-export type Person = Member & { place: Place | null };
+export type Person = Member & { place: Place | null; ride?: Riding };
 export type Snapshot = {
   me: string | null; ready: boolean; error: boolean;
   spaces: Space[]; people: Record<string, Person[]>;
@@ -44,6 +44,7 @@ export class Family {
   private watching = false;
   private wake?: () => void;
   private last?: Here & { at: number }; // the last place sent
+  private riding: Ride | null = null; // the bus this person is on
 
   constructor(private d: Deps) {}
 
@@ -63,6 +64,7 @@ export class Family {
 
   // Signed out, or the app went to the back
   stop(forget = false) {
+    if (forget) this.riding = null;
     this.run++;
     this.going = false;
     this.unwatch?.();
@@ -101,7 +103,7 @@ export class Family {
   // The room knows the rules a moment before the list does
   private merge(space: string, m: Person): Person {
     const l = this.live[space]?.[m.id];
-    return l ? { ...m, sharing: l.sharing, pausedUntil: l.pausedUntil, place: l.place } : m;
+    return l ? { ...m, sharing: l.sharing, pausedUntil: l.pausedUntil, place: l.place, ride: l.ride } : m;
   }
 
   // --- the live line ---
@@ -129,12 +131,13 @@ export class Family {
     };
     try {
       const socket = await this.d.socket(`/spaces/${space}/live`, {
-        open: () => { if (!mine()) return; line.open = true; line.tries = 0; line.heard = this.d.now(); ping(); void this.send(true); },
+        open: () => { if (!mine()) return; line.open = true; line.tries = 0; line.heard = this.d.now(); ping(); void this.send(true); this.tell(space); },
         message: (text) => { if (mine()) { line.heard = this.d.now(); this.hear(space, text); } },
         close: again,
       });
       if (!mine()) return socket.close();
       line.socket = socket;
+      if (line.open) this.tell(space); // it may open before it is handed over
     } catch { again(0); }
   }
 
@@ -155,6 +158,17 @@ export class Family {
   // --- this phone's place ---
 
   private mine(space: string) { return this.s.people[space]?.find((p) => p.id === this.s.me); }
+  // Which bus this phone is on; null: none any more. Goes where the place goes.
+  ride(r: Ride | null) {
+    this.riding = r;
+    for (const s of this.s.spaces) this.tell(s.id, true);
+  }
+  private tell(space: string, over = false) {
+    if (this.riding?.done && this.d.now() - this.riding.offAt! > 5 * 60_000) this.riding = null; // told by now, or too late
+    const l = this.lines.get(space);
+    if (!l?.open || !(this.riding ? this.sharingIn().some((s) => s.id === space) : over)) return;
+    l.socket?.send(JSON.stringify({ ride: this.riding }));
+  }
   private sharingIn() {
     return this.s.spaces.filter((s) => { const m = this.mine(s.id); return m?.sharing && (m.pausedUntil ?? 0) <= this.d.now(); });
   }
@@ -208,7 +222,7 @@ export class Family {
     for (const m of list) {
       const l = this.live[space]?.[m.id];
       const rule: Rule = { id: m.id, sharing: m.sharing, pausedUntil: m.pausedUntil };
-      if (l) this.live[space]![m.id] = { ...l, ...rule, place: m.sharing && !m.pausedUntil ? l.place : null };
+      if (l) this.live[space]![m.id] = { ...l, ...rule, ...(m.sharing && !m.pausedUntil ? { place: l.place, ride: l.ride } : { place: null, ride: undefined }) };
     }
     this.set({ people: { ...this.s.people, [space]: list.map((m) => this.merge(space, { ...m, place: null })) } });
     await this.look();

@@ -1,5 +1,8 @@
 import { useEffect } from 'react';
+import { View } from 'react-native';
 import { Redirect, Stack } from 'expo-router';
+import { startRides } from '../../src/bus/rider';
+import { Arrivals } from '../../src/family/Arrivals';
 import { startMaps } from '../../src/maps/maps';
 import { startClosed } from '../../src/family/closedStore';
 import { family, startFamily } from '../../src/family/store';
@@ -9,9 +12,15 @@ export default function SignedIn() {
   const { me } = useSession();
   const id = me?.id;
   useEffect(() => (id ? startMaps() : undefined), [id]);
+  useEffect(() => (id ? startRides() : undefined), [id]);
   useEffect(() => (id ? startFamily(id) : undefined), [id]);
   useEffect(() => (id ? startClosed(id, family) : undefined), [id]);
   if (me === null) return <Redirect href="/sign-in" />;
   if (me === undefined) return null;
-  return <Stack screenOptions={{ headerShown: false }} />;
+  return (
+    <View style={{ flex: 1 }}>
+      <Stack screenOptions={{ headerShown: false }} />
+      <Arrivals />
+    </View>
+  );
 }
