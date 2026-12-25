@@ -5,7 +5,7 @@ import { PixelRatio } from 'react-native';
 import type { RNCanvasContext } from 'react-native-webgpu';
 import * as THREE from 'three/webgpu';
 import { unproject, type Archive, type Lod, type Manifest } from '../maps/pack.ts';
-import { degrees, FAR, makeGlobe, NEAR, whole, type Globe, type GlobeView } from './globe.ts';
+import { degrees, FAR, LAND, makeGlobe, NEAR, whole, type Globe, type GlobeView, type Sharp } from './globe.ts';
 import { FURTHEST, Land, lean, NEAREST, pieces, reach, tipped, walk, type Piece, type View } from './levels.ts';
 import { Cover, makeMaterials, night } from './materials.ts';
 import { makePeople, type Marker, type People, type Placed } from './people.ts';
@@ -32,6 +32,7 @@ export type Deps = {
   onMoved(p: Placed[]): void; // the same with every picture drawn, so that the names go along
   onPlaced(p: Placed[] | null): void; // where people and buses stand on the screen while the map rests; null while it moves
   onSpeed?(fps: number): void;
+  sharp?: Sharp; // close pictures of the Earth
 };
 export type Pin = Spot & { home: boolean };
 type Shown = { land: Land; lod: Lod; i: number; j: number; x: number; y: number; group: THREE.BundleGroup; ball: THREE.Sphere; shown: boolean; trees: [number, number, number][]; top: Uint16Array | null; bytes: number; used: number };
@@ -524,6 +525,7 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
     for (const p of ['lon', 'lat', 'distance', 'turn'] as const) from[p] += (aim[p] - from[p]) * k;
     dirty = moving;
     space!.place(from, Date.now());
+    if (deps.sharp) space!.sharpen(from, deps.sharp, () => { dirty = true; });
     renderer.render(space!.scene, space!.camera);
     context.present?.();
   }
@@ -581,7 +583,7 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
 
   // nearer or further; the place under the fingers stays there
   function rise(d: number, px = 0, py = 0) {
-    if (d < NEAR * 0.8) deps.onLand();
+    if (d < LAND) deps.onLand();
     const by = clamp(d, NEAR, FAR) / aim.distance;
     const edge = canvas.clientHeight / (2 * Math.tan(Math.PI / 8)) / Math.max(1, aim.distance); // beside the globe there is no place
     const k = (1 - by) * Math.min(1, edge / (Math.hypot(px, py) || 1));
