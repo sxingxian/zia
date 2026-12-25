@@ -22,7 +22,7 @@ import { stateAt } from '../maps/states';
 import { km, spot, unproject, type Manifest } from '../maps/pack';
 import { useTheme } from '../theme';
 import { AREAS, areaOf, type Area } from '../roads/roads';
-import { canRoute, freshRoads, roads, spotName, trip, useTrip } from '../roads/store';
+import { canRoute, roads, spotName, trip, useTrip } from '../roads/store';
 import type { Goal } from '../roads/trip';
 import { heading, part, point } from '../roads/way';
 import { TRIAL } from '../trial';
@@ -31,7 +31,8 @@ import { onRoad, road } from '../bus/timetable';
 import { BUS_PATH, NearSheet, NoBuses, StopSheet } from './BusSheets';
 import { ChooseWay, GetRoads, NextTurn, OnTheWay, There, useReady } from './DirectionSheets';
 import { FindPlace, useKeyboard } from './FindPlace';
-import { Arriving, Below, Edge, Opening, Sheet } from './Sheets';
+import { Arriving, Below, Edge, NewMap, Opening, Sheet, Update } from './Sheets';
+import { updates } from '../maps/engine';
 import { Face, FamilyRow, FarAway, OnlyWhileOpen, otherApp, PauseSheet, PersonCard } from './FamilySheets';
 import { BoardSheet, RideCard } from './RideSheets';
 import { gestures } from './gestures';
@@ -115,6 +116,9 @@ export default function FamilyMap() {
   const says = (id: string) => { const p = people.find((q) => q.id === id)!; return status(p, group!.home, now, abroad(p)?.name); };
   const many = Object.keys(s.countries).length;
   const shas = Object.keys(s.blocks);
+  const arrived = Object.keys(s.countries).filter((x) => s.countries[x]!.whole); // newer maps, ready to be shown
+  const [kept, setKept] = useState(''); // "Later"
+  useEffect(() => { void maps.view(true); return () => void maps.view(false); }, []);
 
   useEffect(() => {
     let gone = false;
@@ -187,7 +191,7 @@ export default function FamilyMap() {
   const [seeking, setSeeking] = useState<Area | null>(null); // looking for a place by name
   const [pin, setPin] = useState<Spot | null>(null); // held under a finger, until its name is known
   const hands = useRef(0); // when a finger was last on the map
-  useEffect(() => { void roads.open(); return () => { trip.close(); void freshRoads(); }; }, []);
+  useEffect(() => { void roads.open(); return () => { trip.close(); void maps.check(); }; }, []);
   function goTo(goal: Goal) {
     const from = f.here ?? people.find((p) => p.id === f.me)?.place;
     const area = canRoute ? areaOf(goal, ...(from && !TRIAL ? [from] : [])) : undefined;
@@ -551,6 +555,8 @@ export default function FamilyMap() {
           : buses && (!hasBuses || b.nobody || b.off) ? <NoBuses off={hasBuses && !b.nobody ? b.off : null} onClose={() => showBuses(false)} />
           : riding ? <NearSheet around={around} here={byMe} room={size.current.height * 0.3} onPick={(x) => bus.pick(x.code)} onClose={() => showBuses(false)} />
           : myself && f.allowed && shut.allowed === false && shut.on.includes(group!.id) ? <OnlyWhileOpen space={group!} me={myself} />
+          : updates(s)?.ask ? <Update />
+          : arrived.length && kept !== arrived.join() ? <NewMap names={arrived.map((x) => s.countries[x]!.name)} onLater={() => setKept(arrived.join())} />
           : <>
               <Arriving place={place ?? country?.name ?? ''} onStop={() => { if (view) setStopped({ x: view.x, y: view.y }); void maps.stopLooking(); }} />
               {!!group && <FamilyRow spaces={f.spaces} space={group} people={people} me={f.me} says={says} onPick={show} />}

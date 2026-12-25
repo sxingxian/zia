@@ -16,6 +16,7 @@ export type Snapshot = {
   held: Record<string, { version: string; bytes: number }>;
   getting: { area: string; got: number; total: number } | null;
   error: string | null;
+  news: { area: string; version: string } | null; // newer ones are out, and not begun
 };
 export type Deps = {
   get(path: string, signal: AbortSignal, max: number, onBytes?: (n: number) => void): Promise<Uint8Array>;
@@ -55,7 +56,7 @@ function parse(body: Uint8Array, area: string, version: string): File[] {
 }
 
 export class Roads {
-  private s: Snapshot = { held: {}, getting: null, error: null };
+  private s: Snapshot = { held: {}, getting: null, error: null, news: null };
   private listeners = new Set<() => void>();
   private stopper?: AbortController;
   private busy?: Promise<void>;
@@ -94,6 +95,20 @@ export class Roads {
   // Where the route finder finds them
   folder(area: string) { const h = this.s.held[area]; return h && `${area}/${h.version}`; }
 
+  // Are there newer ones of what is here?
+  async check() {
+    await this.open();
+    for (const [area, { version }] of Object.entries(this.s.held)) {
+      const now = await this.newest(area, new AbortController().signal);
+      if (newer(now, version)) this.set({ news: { area, version: now } });
+    }
+  }
+  private async newest(area: string, signal: AbortSignal) {
+    const { version } = JSON.parse(text(await this.d.get(`/roads/${area}`, signal, 10_000))) as { version: string };
+    if (!VERSION.test(version)) throw new Error('bad version');
+    return version;
+  }
+
   // Download, or bring up to date. One at a time; asking again while it runs changes nothing.
   fetch(area: string): Promise<void> {
     return (this.busy ??= this.load(area).finally(() => { this.busy = undefined; }));
@@ -101,11 +116,10 @@ export class Roads {
   private async load(area: string) {
     const { signal } = (this.stopper = new AbortController());
     const quiet = !!this.s.held[area]; // an update is nobody's worry
-    this.set({ error: null, getting: quiet ? null : { area, got: 0, total: AREAS.find((a) => a.code === area)!.bytes } });
+    this.set({ error: null, news: null, getting: quiet ? null : { area, got: 0, total: AREAS.find((a) => a.code === area)!.bytes } });
     try {
       await this.open();
-      const { version } = JSON.parse(text(await this.d.get(`/roads/${area}`, signal, 10_000))) as { version: string };
-      if (!VERSION.test(version)) throw new Error('bad version');
+      const version = await this.newest(area, signal);
       const had = this.s.held[area];
       if (had && !newer(version, had.version)) return;
       const at = `${area}/${version}`;
@@ -143,12 +157,19 @@ export class Roads {
     }
   }
 
+  // Only an update: what someone asked for goes on
+  async halt() {
+    const { getting, news } = this.s;
+    if (!this.busy || getting || news) return;
+    await this.stop();
+    await this.check().catch(() => undefined);
+  }
   async stop() { this.stopper?.abort(); await this.busy; }
 
   async remove(area: string) {
     await this.stop();
     const { [area]: _, ...held } = this.s.held;
-    this.set({ held });
+    this.set({ held, news: null });
     await this.d.files.remove(area);
   }
   async clear() { for (const a of AREAS) await this.remove(a.code); }

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
-import { beforeEach, describe, expect, it } from 'vitest';
-import { Maps, UNUSED_DAYS, nothingToGet, type Deps, type Status } from '../src/maps/engine';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { Maps, UNUSED_DAYS, nothingToGet, updates, type Deps, type Status } from '../src/maps/engine';
 import { around, newer, parseManifest, project, type Lod } from '../src/maps/pack';
 
 const sha = (b: Uint8Array | string) => createHash('sha256').update(b).digest('hex');
@@ -244,6 +244,112 @@ describe('looking after space', () => {
     expect(w.calls.filter((c) => c.endsWith('.zip'))).toEqual(['/maps/SG/2026.12.09-3/sg_area_1_0_0.zip']);
     expect(blocksOnDisk()).toBe(6);
     expect([...w.disk.keys()].filter((k) => k.endsWith('.json')).sort()).toEqual(['MY.2026.12.01-1.json', 'SG.2026.12.09-3.json']);
+  });
+
+  describe('a newer map', () => {
+    const NEW = '2026.12.09-3';
+    const news = async () => { w.releases.SG![NEW] = build('sg', 'two'); w.now += 2 * 86400_000; w.calls = []; await m.check(); };
+    const zips = () => w.calls.filter((c) => c.endsWith('.zip')).length;
+
+    it('is noticed on mobile data, and waits for Wi-Fi', async () => {
+      w.mobile = true;
+      await news();
+      expect(updates(m.get())).toMatchObject({ codes: ['SG'], began: false, ask: true, bytes: Object.values(m.get().blocks).filter((b) => b.cc === 'SG').reduce((n, b) => n + b.bytes, 0) });
+      expect(w.calls).toEqual(['/maps/SG', '/maps/MY']); // no more data than that
+      await m.later();
+      expect(updates(m.get())).toMatchObject({ ask: false });
+      w.mobile = false;
+      await m.netChanged();
+      await expect.poll(() => m.get().countries.SG!.version).toBe(NEW);
+      expect(updates(m.get())).toBeNull();
+    });
+
+    it('comes on mobile data when told to, and only that once', async () => {
+      w.mobile = true;
+      await news();
+      await m.updateNow();
+      expect(m.get().countries.SG!.version).toBe(NEW);
+      w.releases.SG!['2026.12.20-9'] = build('sg', 'three');
+      w.now += 2 * 86400_000;
+      await m.check();
+      expect(updates(m.get())).toMatchObject({ began: false, ask: true });
+    });
+
+    it('takes the roads along: one question, one size, one yes', async () => {
+      let found: { codes: string[]; key: string; bytes: number } | null = null;
+      const side = { look: vi.fn(async () => { found = { codes: ['SG'], key: 'roads SG 2', bytes: 41e6 }; }), news: () => found, begin: vi.fn(() => { found = null; }), halt: vi.fn(), subscribe: () => undefined };
+      m.with(side);
+      w.mobile = true;
+      await news();
+      const maps = Object.values(m.get().blocks).filter((b) => b.cc === 'SG').reduce((n, b) => n + b.bytes, 0);
+      expect(updates(m.get())).toMatchObject({ codes: ['SG'], bytes: maps + 41e6, ask: true });
+      expect(side.begin).not.toHaveBeenCalled();
+      await m.updateNow();
+      expect(side.begin).toHaveBeenCalledOnce();
+      expect(updates(m.get())).toBeNull();
+      // only the roads are new
+      w.now += 2 * 86400_000;
+      await m.check();
+      expect(updates(m.get())).toMatchObject({ codes: ['SG'], bytes: 41e6, began: false, ask: true });
+      await m.netChanged();
+      expect(side.halt).toHaveBeenCalled();
+      w.mobile = false;
+      await m.netChanged();
+      expect(side.begin).toHaveBeenCalledTimes(2);
+    });
+
+    it('only says so when updates are off', async () => {
+      await m.setPrefs({ autoUpdate: false });
+      await news();
+      expect(zips()).toBe(0);
+      expect(updates(m.get())?.ask).toBe(true);
+      await m.setPrefs({ autoUpdate: true });
+      await expect.poll(() => m.get().countries.SG!.version).toBe(NEW);
+    });
+
+    it('does not start by itself while downloads are paused', async () => {
+      await m.pause();
+      await news();
+      expect(zips()).toBe(0);
+      await m.updateNow();
+      expect(m.get().countries.SG!.version).toBe(NEW);
+    });
+
+    it('asks again when Wi-Fi is lost on the way', async () => {
+      let open = () => {};
+      w.gate = new Promise((r) => { open = r; });
+      const going = news();
+      open(); w.gate = null;
+      await going;
+      await expect.poll(() => m.get().countries.SG!.version).toBe(NEW);
+      w.releases.SG!['2026.12.20-9'] = build('sg', 'three');
+      w.fail = (path) => { if (path.endsWith('.zip')) { w.mobile = true; w.fail = null; throw Object.assign(new Error('gone'), { status: 400 }); } };
+      w.now += 2 * 86400_000;
+      await m.check();
+      await until('wifi');
+      expect(updates(m.get())).toMatchObject({ codes: ['SG'], began: true, ask: true });
+    });
+
+    it('does not change a map someone is looking at', async () => {
+      await m.view(true);
+      await news();
+      await expect.poll(() => m.get().countries.SG!.whole).toBe(true);
+      expect(m.get().countries.SG!.version).toBe('2026.12.01-1');
+      expect(await m.read(Object.keys(m.get().blocks)[0]!)).not.toBeNull();
+      await m.view(false);
+      expect(m.get().countries.SG).toMatchObject({ version: NEW });
+      expect(m.get().countries.SG!.next).toBeUndefined();
+      expect(blocksOnDisk()).toBe(6);
+    });
+
+    it('is shown at the next start if Zia was closed first', async () => {
+      await m.view(true);
+      await news();
+      await expect.poll(() => m.get().countries.SG!.whole).toBe(true);
+      m = app();
+      await m.start();
+      expect(m.get().countries.SG!.version).toBe(NEW);
+    });
   });
 
   it('never swaps to an older map', async () => {
