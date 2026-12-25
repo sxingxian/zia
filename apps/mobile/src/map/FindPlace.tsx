@@ -65,7 +65,8 @@ export function FindPlace({ area, from, home, people, now, room, onGo, onClose }
     <Panel onClose={onClose}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, borderWidth: 2, borderColor: c.accent, borderRadius: radius.pill, paddingHorizontal: 16 }}>
         <Icon name="find" size={20} color={c.mute} />
-        <TextInput autoFocus value={typed} onChangeText={setTyped} maxLength={80} placeholder="Name, street or postcode" placeholderTextColor={c.mute} accessibilityLabel="Find a place"
+        {/* no value: given back late by a busy phone, it would swallow the letters typed meanwhile */}
+        <TextInput autoFocus onChangeText={setTyped} maxLength={80} placeholder="Name, street or postcode" placeholderTextColor={c.mute} accessibilityLabel="Find a place"
           autoCorrect={false} autoComplete="off" importantForAutofill="no" returnKeyType="search"
           style={{ flex: 1, minHeight: 48, color: c.ink, fontFamily: fonts.medium, fontSize: 17 }} />
       </View>
