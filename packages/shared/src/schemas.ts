@@ -57,7 +57,7 @@ export type Fix = z.infer<typeof fix>;
 export type Place = Fix & { at: number };
 export type Rule = { id: string; sharing: boolean; pausedUntil: number | null };
 export type Rules = { rev: number; people: Rule[] };
-export type Live = Rule & { place: Place | null };
+export type Live = Rule & { place: Place | null; ride?: Riding };
 export type RoomMessage = { all: Live[] } | { one: Live };
 export const STALE_MS = 24 * 3_600_000; // an older place is deleted
 export const SEND_GAP_MS = 5_000; // the room ignores anything faster
@@ -72,3 +72,27 @@ export type BusStop = LonLat & { code: string; name: string; road: string };
 export type BusTime = { at: number; live: boolean; load: 'seats' | 'standing' | 'full' | null; place: LonLat | null };
 export type BusLine = { no: string; to: string; times: BusTime[] }; // to: code of the last stop
 export type BusTimes = Record<string, BusLine[]>; // by stop
+export type BusRoute = { no: string; dir: number; stops: string[] }; // stop codes in driving order; a page may begin or end inside one
+
+// The bus someone says they are on. Only codes and times: names come from the list of stops, so no text of one
+// phone is shown on another. The room (room.ts) keeps it while it lasts, and there is never a list of rides.
+const busCode = z.string().regex(/^\d{5}$/);
+const moment = z.number().int().min(0).max(1e14);
+export const ride = z.object({
+  cc: z.string().regex(/^[A-Z]{2}$/),
+  no: z.string().regex(/^[A-Za-z0-9]{1,6}$/),
+  dir: z.number().int().min(1).max(9).nullable(), // null: the route is not known
+  from: busCode, // got on
+  off: busCode.nullable(), // gets off
+  on: moment, // since when; also tells one ride from the next
+  next: busCode.nullable(), nextAt: moment.nullable(),
+  left: z.number().int().min(0).max(300), // stops from the next one to the last
+  offAt: moment.nullable(),
+  done: z.boolean(), // arrived
+});
+export type Ride = z.infer<typeof ride>;
+export type Riding = Ride & { at: number }; // at: when the phone last said so
+export const rideSaid = z.object({ ride: ride.nullable() }); // null: it is over
+export const RIDE_MS = 3 * 3_600_000; // no ride lasts longer
+export const RIDE_QUIET_MS = 30 * 60_000; // nothing heard for so long, and past its time: it is over
+export const RIDE_DONE_MS = 10 * 60_000; // an arrival is kept this long, for phones that were closed

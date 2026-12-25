@@ -60,6 +60,16 @@ function setup() {
 }
 
 describe('buses on this phone', () => {
+  it('puts routes together that were cut between two pages, and keeps them', async () => {
+    const pages = [[{ no: '14', dir: 1, stops: ['1', '2'] }], [{ no: '14', dir: 1, stops: ['3'] }, { no: '14', dir: 2, stops: ['3'] }], []];
+    const disk: Record<string, string> = {};
+    let asked = 0;
+    const make = () => new Bus({ api: async (p) => (p.includes('/stops/') ? [] : (asked++, structuredClone(pages[Number(p.split('/').at(-1))]))) as never, load: async (n) => disk[n] ?? null, save: async (n, t) => { disk[n] = t; }, now: () => NOW, later: () => () => undefined });
+    const a = make(); await a.open('SG'); await Promise.all([a.route(), a.route()]);
+    expect(a.get().routes).toEqual([{ no: '14', dir: 1, stops: ['1', '2', '3'] }, { no: '14', dir: 2, stops: ['3'] }]);
+    const b = make(); await b.open('SG'); await b.route();
+    expect([b.get().routes?.length, asked]).toEqual([2, 3]);
+  });
   it('fetches all stops once a week, and works without a connection after that', async () => {
     const { w, make } = setup();
     const a = make();

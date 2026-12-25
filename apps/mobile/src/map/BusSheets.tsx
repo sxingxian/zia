@@ -27,7 +27,7 @@ function Head({ title, note: under, end }: { title: string; note: string; end?: 
   );
 }
 
-function Number({ no, live, small }: { no: string; live: boolean; small?: boolean }) {
+export function Number({ no, live, small }: { no: string; live: boolean; small?: boolean }) {
   const { c, fonts } = useTheme();
   return (
     <View style={{ minWidth: small ? 40 : 54, minHeight: small ? 26 : 34, paddingHorizontal: 8, borderRadius: small ? 8 : 11, alignItems: 'center', justifyContent: 'center', backgroundColor: live ? c.accent : c.line }}>
@@ -87,14 +87,14 @@ export function NearSheet({ around, here, room, onPick, onClose }: { around: Lon
   );
 }
 
-function Line({ line, now, to, first, live }: { line: BusLine; now: number; to?: string; first: boolean; live: boolean }) {
+function Line({ line, now, to, first, live, picked, onPress }: { line: BusLine; now: number; to?: string; first: boolean; live: boolean; picked: boolean; onPress: () => void }) {
   const { c, fonts } = useTheme();
   const w = when(line, now);
   const says = note(line, now);
   const on = live && !!coming(line, now)[0]?.live;
   return (
-    <View accessible accessibilityLabel={`Bus ${line.no}${to ? ` to ${to}` : ''}, ${w.first}${w.then ? `, ${w.then} minutes` : ''}. ${says}`}
-      style={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 58, paddingVertical: 8, borderTopWidth: first ? 0 : 1, borderColor: c.line }}>
+    <Pressable accessibilityRole="radio" accessibilityState={{ checked: picked }} onPress={onPress} accessibilityLabel={`Bus ${line.no}${to ? ` to ${to}` : ''}, ${w.first}${w.then ? `, ${w.then} minutes` : ''}. ${says}`}
+      style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 58, padding: 8, borderWidth: 2, borderRadius: 14, borderColor: picked ? c.accent : 'transparent', marginTop: first ? 0 : 2, opacity: pressed ? 0.6 : 1 })}>
       <Number no={line.no} live={on} />
       <View style={{ flex: 1, gap: 2 }}>
         <Text numberOfLines={1} style={{ color: c.ink, fontFamily: fonts.bold, fontSize: 15 }}>{to ? `To ${to}` : `Bus ${line.no}`}</Text>
@@ -104,12 +104,13 @@ function Line({ line, now, to, first, live }: { line: BusLine; now: number; to?:
         <Text style={{ color: c.ink, fontFamily: fonts.heavy, fontSize: 19, fontVariant: ['tabular-nums'] }}>{w.first}</Text>
         {!!w.then && <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 13, fontVariant: ['tabular-nums'] }}>{w.then}</Text>}
       </View>
-    </View>
+    </Pressable>
   );
 }
 
 // `room`: how high the list may grow before it scrolls
-export function StopSheet({ stop, room, onClose }: { stop: BusStop; room: number; onClose: () => void }) {
+// `line`: the bus whose way the map shows; "I’m on this bus" is about that one
+export function StopSheet({ stop, room, line, onLine, onBoard, onClose }: { stop: BusStop; room: number; line?: BusLine; onLine: (l: BusLine) => void; onBoard?: (l: BusLine) => void; onClose: () => void }) {
   const { c, fonts } = useTheme();
   const s = useBus();
   const now = useNow(10_000);
@@ -128,13 +129,14 @@ export function StopSheet({ stop, room, onClose }: { stop: BusStop; room: number
         </View>
       ) : undefined} />
       {lines.length > 0 ? (
-        <ScrollView style={{ maxHeight: room, flexGrow: 0 }}>
-          {lines.map((l, i) => <Line key={l.no + l.to} line={l} now={now} to={name.get(l.to)} first={!i} live={live} />)}
+        <ScrollView accessibilityRole="radiogroup" style={{ maxHeight: room, flexGrow: 0, marginHorizontal: -8 }}>
+          {lines.map((l, i) => <Line key={l.no + l.to} line={l} picked={l.no === line?.no && l.to === line.to} onPress={() => onLine(l)} now={now} to={name.get(l.to)} first={!i} live={live} />)}
         </ScrollView>
       ) : !!t && <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 15, lineHeight: 22 }}>No bus is on its way here right now.</Text>}
       <View style={{ flexDirection: 'row', gap: 10 }}>
-        <Button ghost grow={1} title={saved ? 'Saved' : 'Save this stop'} onPress={() => bus.save(stop.code)} />
+        <Button ghost grow={1} title={saved ? 'Saved' : 'Save stop'} onPress={() => bus.save(stop.code)} />
         {!!s.failed && <Button grow={1} title="Try again" onPress={() => bus.again()} />}
+        {!s.failed && line && onBoard && <Button grow={1.4} title={`I’m on bus ${line.no}`} onPress={() => onBoard(line)} />}
       </View>
       <Credit />
     </Panel>

@@ -1,33 +1,54 @@
 // Trial builds (EXPO_PUBLIC_MAP_TRIAL=1) work before our own server exists: nobody signs in, the family is made up, and the
 // maps come straight from the public releases of zia-maps. Every other build never runs this and only talks to our server.
-import type { BusLine, BusStop, BusTimes, Live, LonLat, Me, Member, Place, RoomMessage, Space } from '@zia/shared';
+import type { BusLine, BusRoute, BusStop, BusTimes, Live, LonLat, Me, Member, Place, Ride, Riding, RoomMessage, Space } from '@zia/shared';
 import { newer } from './maps/pack';
 
 export const TRIAL = process.env.EXPO_PUBLIC_MAP_TRIAL === '1';
 const REPO = 'sxingxian/zia-maps';
 
 
-// Pretend buses too: a bus every 9 minutes, coming down the road to each stop
+// Pretend buses too: every 9 minutes, along the same five stops and back
 const stops: BusStop[] = ([['A', 103.8492, 1.2903], ['B', 103.8478, 1.2883], ['C', 103.8519, 1.2911], ['D', 103.8531, 1.2884], ['E', 103.8461, 1.2919]] as const)
   .map(([n, lon, lat], i) => ({ code: `9999${i}`, name: `Trial stop ${n}`, road: 'Trial Road', lon, lat }));
+const way = ['99994', '99990', '99992', '99993', '99991']; // E A C D B
+const routes: BusRoute[] = ['14', '65', '175'].flatMap((no) => [{ no, dir: 1, stops: way }, { no, dir: 2, stops: [...way].reverse() }]);
+const stopOf = (code: string) => stops.find((s) => s.code === code)!;
 function lines(code: string): BusLine[] {
   const i = stops.findIndex((s) => s.code === code);
   const at = stops[i];
   if (!at) return [];
+  const to = code === way.at(-1) ? way[0]! : way.at(-1)!;
   return ['14', '65', '175'].slice(0, 1 + ((i + 2) % 3)).map((no, n) => {
     const gap = 9 * 60_000;
     const next = gap - ((Date.now() + (n * 4 + i) * 60_000) % gap);
     const live = n < 2;
-    return { no, to: stops[(i + n + 1) % 5]!.code, times: [0, 1, 2].map((k) => ({
+    return { no, to, times: [0, 1, 2].map((k) => ({
       at: Date.now() + next + k * gap, live, load: live ? (['seats', 'standing', 'full'] as const)[(k + n) % 3]! : null,
       place: live && !k ? { lon: at.lon + (n ? -1 : 1) * (next / gap) * 0.004, lat: at.lat + (next / gap) * 0.002 } : null,
     })) };
   });
 }
-function buses(path: string): BusStop[] | BusTimes {
+function buses(path: string): BusStop[] | BusRoute[] | BusTimes {
   const [, , , what, which = ''] = path.split('/');
-  return what === 'stops' ? (which === '0' ? stops : []) : Object.fromEntries(which.split(',').map((k) => [k, lines(k)]));
+  return what === 'times' ? Object.fromEntries(which.split(',').map((k) => [k, lines(k)])) : which !== '0' ? [] : what === 'stops' ? stops : routes;
 }
+// Lena rides bus 14 from E to B, near home, and then again: 6 minutes on the way, 1 minute there
+const RIDE = 360_000;
+const started = Date.now() - 70_000;
+function lena(): { place: Place; ride: Riding } {
+  const now = Date.now();
+  const on = now - ((now - started) % (RIDE + 60_000));
+  const done = now - on >= RIDE;
+  const along = done ? way.length - 1 : ((now - on) / RIDE) * (way.length - 1);
+  const i = Math.min(Math.floor(along), way.length - 2);
+  const [a, b] = [stopOf(way[i]!), stopOf(way[i + 1]!)];
+  const at = (n: number) => on + (n * RIDE) / (way.length - 1);
+  return {
+    place: place(a.lon + (b.lon - a.lon) * (along - i), a.lat + (b.lat - a.lat) * (along - i), 0, !done),
+    ride: { cc: 'SG', no: '14', dir: 1, from: way[0]!, off: way.at(-1)!, on, next: way[i + 1]!, nextAt: at(i + 1), left: way.length - 2 - i, offAt: on + RIDE, done, at: now },
+  };
+}
+let mine: Riding | undefined; // the ride started on this phone
 
 // A pretend family around the middle of Singapore, to try the markers with. Pauses and locks work, on this phone only.
 const HOUR = 3_600_000;
@@ -44,13 +65,14 @@ let step = 0;
 const places: Record<string, () => Place> = {
   trial: () => place(103.8515, 1.2895, 0),
   aiden: () => place(103.8478, 1.2874, 1),
-  lena: () => place(103.8492 + Math.sin(step / 8) * 0.0012, 1.2921 + Math.cos(step / 8) * 0.0008, 0, true),
+  lena: () => lena().place,
   grandpa: () => place(103.8541, 1.2932, 40),
   dad: () => place(103.7618, 1.4655, 4),
 };
 const seen = (m: Member): Live => {
   const pausedUntil = (m.pausedUntil ?? 0) > Date.now() ? m.pausedUntil : null;
-  return { id: m.id, sharing: true, pausedUntil, place: pausedUntil ? null : places[m.id]!() };
+  const ride = pausedUntil ? undefined : m.id === 'lena' ? lena().ride : m.id === 'trial' ? mine : undefined;
+  return { id: m.id, sharing: true, pausedUntil, place: pausedUntil ? null : places[m.id]!(), ...(ride && { ride }) };
 };
 const told = new Set<() => void>();
 
@@ -76,7 +98,13 @@ export async function trialSocket(on: { open(): void; message(text: string): voi
   told.add(all);
   const walk = setInterval(() => { step++; on.message(JSON.stringify({ one: seen(family[2]!) } satisfies RoomMessage)); }, 5_000);
   setTimeout(() => { on.open(); all(); }, 100);
-  return { send: () => undefined, close: () => { told.delete(all); clearInterval(walk); } };
+  const send = (text: string) => {
+    if (!text.startsWith('{"ride"')) return;
+    const { ride } = JSON.parse(text) as { ride: Ride | null };
+    mine = ride ? { ...ride, at: Date.now() } : undefined;
+    all();
+  };
+  return { send, close: () => { told.delete(all); clearInterval(walk); } };
 }
 
 // Grandpa chose a photo of the beach

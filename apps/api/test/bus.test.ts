@@ -30,6 +30,16 @@ describe('LTA', () => {
     expect(await lta.stops(2)).toEqual([{ code: '01012', name: 'Hotel Grand Pacific', road: 'Victoria St', lon: 103.853, lat: 1.29685 }]);
     expect(url).toMatch(/BusStops\?\$skip=1000$/);
   });
+  it('puts the stops of a route together, two of its pages at a time', async () => {
+    const asked: string[] = [];
+    const call = (ServiceNo: string, Direction: number, BusStopCode: string) => ({ ServiceNo, Direction, BusStopCode, StopSequence: 1, Distance: 0 });
+    const lta = ltaSource((ask) => ask('k'), straight, async (u) => {
+      asked.push(String(u).split('?')[1]!);
+      return Response.json({ value: asked.length === 1 ? [call('14', 1, '00001'), call('14', 1, '00002')] : [call('14', 1, '00003'), call('14', 2, '00003')] });
+    });
+    expect(await lta.routes(3)).toEqual([{ no: '14', dir: 1, stops: ['00001', '00002', '00003'] }, { no: '14', dir: 2, stops: ['00003'] }]);
+    expect(asked).toEqual(['$skip=3000', '$skip=3500']);
+  });
   it('says nothing about the stop or the key when it fails', async () => {
     const lta = ltaSource((ask) => ask('secret'), straight, async () => new Response('no', { status: 500 }));
     await expect(lta.lines('03031')).rejects.toThrow(/^lta 500$/);
@@ -42,7 +52,7 @@ describe('bus routes', () => {
     const app = createApp(() => ({
       db: { run: async (_u, _t, p) => { seen.sessions++; return [{ uid: p?.[0] ? '00000000-0000-4000-8000-000000000001' : null }] as never; } },
       mail: async () => undefined, pepper: 'p'.repeat(32),
-      bus: on ? { SG: { stops: async () => [], lines: async (k) => { if (seen.fail) throw new Error('lta 500'); seen.stops.push(k); return []; } } } : {},
+      bus: on ? { SG: { stops: async () => [], routes: async () => [], lines: async (k) => { if (seen.fail) throw new Error('lta 500'); seen.stops.push(k); return []; } } } : {},
     }));
     const get = (path: string, token: string | null = 't') => app.request('/api/v1/bus' + path, { headers: token ? { authorization: `Bearer ${token}` } : {} });
     return { seen, get };
@@ -71,7 +81,7 @@ describe('bus routes', () => {
     seen.fail = true;
     const down = await get('/SG/times/03031');
     expect([down.status, ((await down.json()) as any).error.code]).toEqual([503, 'bus_down']);
-    for (let i = 0; i < 39; i++) await get('/SG/times/03031');
+    for (let i = 0; i < 79; i++) await get('/SG/times/03031');
     expect((await get('/SG/times/03031')).status).toBe(429);
   });
   it('counts afresh every minute', () => {
