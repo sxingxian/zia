@@ -212,7 +212,7 @@ export default function FamilyMap() {
     // inside what the card, the bar and the buttons leave free; a metre at this distance is this many points (45 degrees of view)
     const { width, height } = size.current;
     const metre = height / (2 * Math.tan(Math.PI / 8));
-    const free = { across: width - 150, up: Math.max(80, height - covered - inset.top - 200) };
+    const free = { across: width - 200, up: Math.max(80, height - covered - inset.top - 200) };
     scene.fly({ x: (w + e) / 2, y: (s0 + n) / 2, distance: Math.max(400, ((n - s0) * metre) / free.up, ((e - w) * metre) / free.across), turn: 0, tip: -0.5 });
   }, [scene, manifest, way, t.going, covered]);
 
