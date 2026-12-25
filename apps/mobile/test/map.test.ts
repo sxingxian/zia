@@ -2,9 +2,9 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { describe, expect, it } from 'vitest';
 import { startDraco, unpackWith } from '../src/map/draco';
-import { FURTHEST, Levels, NEAREST, reach } from '../src/map/levels';
+import { FURTHEST, Land, Levels, NEAREST, pieces, reach, walk } from '../src/map/levels';
 import { openBlock, openTile, readUnpacked } from '../src/map/tile';
-import type { Lod, Manifest } from '../src/maps/pack';
+import { beside, project, type Lod, type Manifest } from '../src/maps/pack';
 
 const a = (lod: Lod, size: number, i: number, j: number) => ({ file: `sg_${lod}_${size}_${i}_${j}.zip`, lod, size, block: [i, j] as [number, number], bytes: 1, sha256: `${lod}${size}${i}${j}` });
 const m: Manifest = {
@@ -30,6 +30,39 @@ describe('levels', () => {
     expect([w[0]!.i, w[0]!.j]).toEqual([2, 2]);
     expect(w.every((x) => x.away <= reach('street', 500))).toBe(true);
     expect(w.length).toBeLessThan(25);
+  });
+});
+
+describe('countries side by side', () => {
+  const my: Manifest = { ...m, country: 'MY', origin: [109.5, 4.1], archives: [a('island', 256, -3, -2), a('island', 256, -3, -1), a('area', 256, -2, -1)] };
+  it('puts a place on the same spot in both', () => {
+    const at = beside(m, my);
+    for (const p of [[103.77, 1.45], [101.7, 3.1], [116, 6], [100.3, 6.5]] as [number, number][]) {
+      const [x, y] = project(m.origin, ...p);
+      const [u, v] = project(my.origin, ...p);
+      expect(Math.hypot(u * at.by + at.x - x, v * at.by + at.y - y)).toBeLessThan(0.001);
+    }
+  });
+  it('mixes the tiles of both, nearest first, and leaves out a country far away', () => {
+    const lands = [new Land(m, m), new Land(m, my)];
+    const [x, y] = project(m.origin, 103.77, 1.45);
+    const w = pieces(lands, { x, y, distance: 2_000 });
+    expect(new Set(w.map((p) => p.cc))).toEqual(new Set(['SG', 'MY']));
+    expect(w.every((p, i) => !i || p.away >= w[i - 1]!.away)).toBe(true);
+    expect(new Set(w.map((p) => p.key)).size).toBe(w.length);
+    const l = lands[1]!;
+    expect(l.cell('area', ...l.middle('area', -700, -150))).toEqual([-700, -150]);
+    const far = project(m.origin, -0.1, 51.5);
+    expect(pieces(lands, { x: far[0], y: far[1], distance: 2_000 })).toEqual([]);
+  });
+  it('stops at the edge, slides along it, and never jumps across', () => {
+    const free = (x: number) => x < 100;
+    expect(walk({ x: 0, y: 0 }, 50, 20, 25, free)).toEqual({ x: 50, y: 20, edge: null });
+    const at = walk({ x: 90, y: 0 }, 190, 80, 25, free);
+    expect(at.x).toBeLessThan(100);
+    expect(at.y).toBeCloseTo(80);
+    expect(at.edge!.x).toBeGreaterThan(100);
+    expect(walk({ x: 0, y: 0 }, 1_000, 0, 10, (x) => x < 100 || x > 200).x).toBeLessThan(100);
   });
 });
 

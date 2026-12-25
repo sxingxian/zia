@@ -5,7 +5,7 @@ import { firstTown, full, type Listed } from '../maps/countries';
 import { maps, useMaps } from '../maps/maps';
 import { amount, mb } from '../maps/pack';
 import { useTheme } from '../theme';
-import { TextButton } from '../ui';
+import { Button, TextButton } from '../ui';
 
 // The card at the bottom of the map
 export function Sheet({ title, note, end, share, hint }: { title: string; note: string; end?: ReactNode; share?: number; hint?: string }) {
@@ -60,6 +60,26 @@ export function Below({ country, onOpen }: { country: Listed | null; onOpen: (co
   const t = firstTown(country, home && { ...home, mb: 0 });
   return <Sheet title={full(country)} note={`${t.name} first, ${mb(t.mb * 1e6)}`}
     end={<TextButton title="Download" label={`Download ${country.name}`} onPress={() => void maps.add(country.code, country.name, { name: t.name, lon: t.lon, lat: t.lat })} />} />;
+}
+
+// The map ends at a country that is not on the phone
+export function Edge({ country, at, onClose }: { country: Listed; at: { lon: number; lat: number }; onClose: () => void }) {
+  const s = useMaps();
+  const { c, fonts, radius } = useTheme();
+  if (s.countries[country.code]) return <Arriving place={country.name} onStop={() => void maps.remove(country.code)} />;
+  const t = firstTown(country, { name: '', ...at, mb: 0 });
+  return (
+    <View accessibilityLiveRegion="polite" style={{ backgroundColor: c.card, borderColor: c.line, borderWidth: 1, borderRadius: radius.md, padding: 16, gap: 14, maxWidth: 480, width: '100%', alignSelf: 'center' }}>
+      <View style={{ gap: 4 }}>
+        <Text style={{ color: c.ink, fontFamily: fonts.bold, fontSize: 17 }}>{full(country)} isn’t on this phone</Text>
+        <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 14, lineHeight: 20 }}>Download it to keep going. The area around {t.name} comes first.</Text>
+      </View>
+      <View style={{ flexDirection: 'row', gap: 10 }}>
+        <Button ghost grow={1} title="Not now" onPress={onClose} />
+        <Button grow={1.4} title={`Download, ${mb(t.mb * 1e6)}`} onPress={() => void maps.add(country.code, country.name, { name: t.name, lon: t.lon, lat: t.lat })} />
+      </View>
+    </View>
+  );
 }
 
 // The country's list of files is still on its way

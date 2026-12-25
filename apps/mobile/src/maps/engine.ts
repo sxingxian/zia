@@ -76,7 +76,7 @@ export class Maps {
   private listeners = new Set<() => void>();
   private snap!: Snapshot;
   private starting?: Promise<void>;
-  private opened?: Manifest; // the last one read: a big country's takes a while to parse
+  private opened = new Map<string, Manifest>(); // those read: a big country's takes a while to parse
   private saving: Promise<unknown> = Promise.resolve();
 
   constructor(private d: Deps) { this.emit(); }
@@ -191,9 +191,13 @@ export class Maps {
   async manifest(cc: string): Promise<Manifest | null> {
     const version = this.s.countries[cc]?.version;
     if (!version) return null;
-    if (this.opened?.country === cc && this.opened.version === version) return this.opened;
+    const had = this.opened.get(cc);
+    if (had?.version === version) return had;
     const b = await this.d.files.read(manifestFile(cc, version));
-    return b && (this.opened = parseManifest(text(b), cc, version));
+    if (!b) return null;
+    const m = parseManifest(text(b), cc, version);
+    this.opened.set(cc, m);
+    return m;
   }
 
   read(sha: string) { return this.d.files.read(`${sha}.zip`); }
@@ -265,7 +269,7 @@ export class Maps {
     await this.halt();
     for (const f of await this.d.files.list()) await this.d.files.remove(f.name);
     this.s = fresh();
-    this.opened = undefined;
+    this.opened.clear();
     this.starting = undefined;
     this.mobileOk = false;
     this.setStatus('idle');

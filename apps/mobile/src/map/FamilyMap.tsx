@@ -18,13 +18,14 @@ import { bearing, far, isOld, list, nameOf, status } from '../family/say';
 import { family, useFamily, useNow } from '../family/store';
 import { byCode, countryAt, full, type Listed } from '../maps/countries';
 import { maps, useMaps } from '../maps/maps';
+import { stateAt } from '../maps/states';
 import { km, spot, unproject, type Manifest } from '../maps/pack';
 import { useTheme } from '../theme';
 import { TRIAL } from '../trial';
 import { Row, TextButton } from '../ui';
 import { onRoad, road } from '../bus/timetable';
 import { BUS_PATH, NearSheet, NoBuses, StopSheet } from './BusSheets';
-import { Arriving, Below, Opening, Sheet } from './Sheets';
+import { Arriving, Below, Edge, Opening, Sheet } from './Sheets';
 import { Face, FamilyRow, FarAway, OnlyWhileOpen, PauseSheet, PersonCard } from './FamilySheets';
 import { BoardSheet, RideCard } from './RideSheets';
 import { gestures } from './gestures';
@@ -39,6 +40,15 @@ const SETTLE = 700; // ms the view has to rest before anything downloads
 const AWAY = 1_500; // metres to move on before asking again after "Stop"
 const STOPS_FROM = 2_500; // camera distance, metres: from higher up the bus stops would cover the map
 
+// Asked at every move along an edge, so remembered for about each kilometre
+const known = new Map<string, Listed | null>();
+function nearby(at: Spot) {
+  const k = `${at.lon.toFixed(2)},${at.lat.toFixed(2)}`;
+  let x = known.get(k);
+  if (x === undefined) { if (known.size > 500) known.clear(); known.set(k, (x = countryAt(at))); }
+  return x;
+}
+
 export default function FamilyMap() {
   const s = useMaps();
   const { c, fonts, radius } = useTheme();
@@ -49,7 +59,9 @@ export default function FamilyMap() {
   const live = useRef<Scene | null>(null);
   const [scene, setScene] = useState<Scene | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
-  const [cc, setCc] = useState(s.home!);
+  const [cc, setCc] = useState(s.home!); // the country in the middle
+  const [base, setBase] = useState(s.home!); // the one opened first: its map is what places are measured on
+  const [edge, setEdge] = useState<{ country: Listed; at: Spot } | null>(null); // the map ends at this country
   const [manifest, setManifest] = useState<Manifest | null>(null);
   const [view, setView] = useState<Seen | null>(null);
   const [stopped, setStopped] = useState<{ x: number; y: number } | null>(null);
@@ -72,6 +84,8 @@ export default function FamilyMap() {
   const middle = useRef<Spot>({ lon: 0, lat: 0 });
   const landing = useRef<Spot | null>(null); // where to come down once the country's map is open
   const country = s.countries[cc];
+  const onPhone = useRef(s.countries);
+  onPhone.current = s.countries;
 
   // --- the family ---
   const f = useFamily();
@@ -90,7 +104,7 @@ export default function FamilyMap() {
   const abroad = (p: { place: Spot | null }) => { const c0 = p.place && countryAt(p.place); return c0 && c0.code !== s.home ? c0 : undefined; };
   const says = (id: string) => { const p = people.find((q) => q.id === id)!; return status(p, group!.home, now, abroad(p)?.name); };
   const many = Object.keys(s.countries).length;
-  const shas = Object.entries(s.blocks).filter(([, b]) => b.cc === cc).map(([sha]) => sha);
+  const shas = Object.keys(s.blocks);
 
   useEffect(() => {
     let gone = false;
@@ -100,7 +114,11 @@ export default function FamilyMap() {
     const began = startScene(context, {
       read: (a) => maps.read(a.sha256),
       unpack,
-      onView: (v) => { clearTimeout(wait); wait = setTimeout(() => setView(v), SETTLE); },
+      onView: (v) => { clearTimeout(wait); wait = setTimeout(() => { setView(v); setCc(v.cc); }, SETTLE); },
+      closed: (at) => { const x = nearby(at); return !!x && !onPhone.current[x.code]?.version; },
+      // two states' maps both show the strip along their border
+      owns: (code, at) => { const x = code.startsWith('US-') ? stateAt(at) : undefined; return !x || x === code || !onPhone.current[x]?.version; },
+      onEdge: (at) => { const x = nearby(at); if (x) setEdge((e) => (e?.country === x ? e : { country: x, at })); },
       onLeave: () => void leave(),
       onLand: () => landRef.current(),
       onDark: setDark,
@@ -117,20 +135,32 @@ export default function FamilyMap() {
 
   useEffect(() => {
     let gone = false;
-    maps.manifest(cc).then((m) => { if (!gone) setManifest(m); }, (e) => { console.warn('map:', e); if (!gone) setFailed('This map couldn’t be opened. Remove it and download it again.'); });
+    maps.manifest(base).then((m) => { if (!gone) setManifest(m); }, (e) => { console.warn('map:', e); if (!gone) setFailed('This map couldn’t be opened. Remove it and download it again.'); });
     return () => { gone = true; };
-  }, [cc, country?.version]);
+  }, [base, s.countries[base]?.version]);
+
+  // the other countries on the phone lie beside it
+  const held = Object.entries(s.countries).flatMap(([code, k]) => (k.version ? [`${code} ${k.version}`] : [])).join();
+  useEffect(() => {
+    let gone = false;
+    if (!scene || !manifest) return;
+    // one that cannot be read says so when it is opened
+    void Promise.all(Object.keys(onPhone.current).map((code) => maps.manifest(code).catch(() => null))).then((all) => { if (!gone) scene.beside(all.filter((m) => !!m)); });
+    return () => { gone = true; };
+  }, [scene, manifest, held]);
 
   // where each town of this country is on the map, to name what is in the middle
   const towns = useMemo(() => {
     if (!manifest) return [];
-    return [...(country?.places ?? []), ...(byCode.get(manifest.country)?.towns ?? [])].map((t) => ({ name: t.name, at: spot(manifest, t) }));
-  }, [manifest]);
+    return [...(country?.places ?? []), ...(byCode.get(cc)?.towns ?? [])].map((t) => ({ name: t.name, at: spot(manifest, t) }));
+  }, [manifest, cc]);
 
   useEffect(() => {
-    const home = country?.places[0];
-    if (!scene || !manifest || manifest.country !== cc || !home) return;
+    const home = s.countries[base]?.places[0];
+    if (!scene || !manifest || manifest.country !== base || !home) return;
     setView(null);
+    setCc(base);
+    setEdge(null);
     setStopped(null);
     scene.open(manifest, ...spot(manifest, landing.current ?? home), shas, !!landing.current);
     if (landing.current) arrive();
@@ -208,13 +238,13 @@ export default function FamilyMap() {
   }, [scene, manifest, track, space]);
 
   const signs = useMemo((): Sign[] => {
-    if ((!riding && !((ride || asking) && track)) || space || !manifest || manifest.country !== b.cc) return [];
+    if ((!riding && !((ride || asking) && track)) || space || !manifest || cc !== b.cc) return [];
     const post = (id: string, at: Spot, kind: Sign['kind']): Sign => { const [x, y] = spot(manifest, at); return { id, x, y, kind }; };
     if ((ride || asking) && track) return track.stops.flatMap((x, i) => (i && i < track.stops.length - 1 && view && view.distance > STOPS_FROM ? [] : [post(x.code, x, x.code === track.off ? 'open' : 'stop')]));
     const shown = looking && view!.distance < STOPS_FROM ? nearest(b.stops, looking, 60, 1.5).map((n) => n.stop).filter((x) => x !== stop) : [];
     const onTheWay = stop ? (b.times[stop.code]?.lines ?? []).flatMap((l) => { const next = coming(l, Date.now())[0]; return next?.place ? [post(`bus:${l.no}:${l.to}`, next.place, 'bus')] : []; }) : [];
     return [...shown.map((x) => post(x.code, x, 'stop')), ...(stop ? [post(stop.code, stop, 'open')] : []), ...onTheWay];
-  }, [riding, manifest, b, stop, view, track, space]);
+  }, [riding, manifest, cc, b, stop, view, track, space]);
   useEffect(() => scene?.signs(signs), [scene, signs]);
   // tapped here, or chosen in the search that lies over the map
   useEffect(() => { if (stop && manifest) fly(stop); }, [stop?.code]);
@@ -253,11 +283,12 @@ export default function FamilyMap() {
 
   // Rested somewhere new: fetch what is missing there, and note what was looked at
   useEffect(() => {
-    if (!view || manifest?.country !== cc) return;
-    void maps.seen(cc, view.seen);
+    if (!view) return;
+    if (edge && !(nearby(looking!)?.code === edge.country.code || km(looking!, edge.at) * 1000 < view.distance)) setEdge(null);
+    for (const p of view.parts) void maps.seen(p.cc, p.seen);
     if (stopped && Math.hypot(stopped.x - view.x, stopped.y - view.y) < AWAY) return;
     setStopped(null);
-    if (view.missing.length) void maps.look(cc, view.missing);
+    void (async () => { for (const p of view.parts) if (p.missing.length) await maps.look(p.cc, p.missing); })();
   }, [view]);
 
   // A mouse has no second finger: the wheel zooms, and the right button (or Shift) turns
@@ -302,7 +333,7 @@ export default function FamilyMap() {
     busy.current = true;
     await fade(1, 220);
     landing.current = at;
-    if (m === manifest) { live.current?.land(...spot(m, at)); arrive(); } else { setCc(m.country); setManifest(m); }
+    if (m === manifest) { live.current?.land(...spot(m, at)); arrive(); } else { setBase(m.country); setManifest(m); }
   }
   const landRef = useRef(() => {});
   landRef.current = () => void land(under?.code, middle.current);
@@ -367,7 +398,7 @@ export default function FamilyMap() {
         {choosing && Object.entries(s.countries).map(([code, k]) => (
           <View key={code} style={s1.wide}>
             <Row title={full({ code, name: k.name })} note={code === s.home ? 'Home' : k.places[0]?.name} end={code === cc ? <Text style={{ color: c.accentText, fontFamily: fonts.bold, fontSize: 13 }}>Open</Text> : undefined}
-              onPress={() => { setChoosing(false); if (space) void land(code, k.places[0]!); else if (code !== cc) { setManifest(null); setCc(code); } }} />
+              onPress={() => { setChoosing(false); if (space) void land(code, k.places[0]!); else if (code !== cc) void land(code, k.places[0]!); }} />
           </View>
         ))}
         {!!at && !!centre && !inView && !space && !!placed && (
@@ -394,6 +425,7 @@ export default function FamilyMap() {
         {failed ? <Sheet title="No 3D map" note={failed} />
           : !manifest ? <Opening name={country?.name} />
           : space ? <Below country={under} onOpen={(code) => void land(code, s.countries[code]!.places[0]!)} />
+          : edge && !chosen && !stop && !s.countries[edge.country.code]?.version ? <Edge country={edge.country} at={edge.at} onClose={() => setEdge(null)} />
           : chosen && group && ride && !elsewhere && !plain ? <RideCard space={group} person={chosen} ride={ride} me={chosen.id === f.me} now={now}
               follow={follow} onFollow={() => setFollow(!follow)} onPlain={() => setPlain(true)} onClose={() => show(null)} />
           : chosen && group && chosen.id === f.me ? <PauseSheet space={group} me={chosen} people={people} now={now} onClose={() => show(null)} />
@@ -412,7 +444,7 @@ export default function FamilyMap() {
               <Arriving place={place ?? country?.name ?? ''} onStop={() => { if (view) setStopped({ x: view.x, y: view.y }); void maps.stopLooking(); }} />
               {!!group && <FamilyRow spaces={f.spaces} space={group} people={people} me={f.me} says={says} onPick={show} />}
             </>}
-        <Text style={[s1.credit, { fontFamily: fonts.medium }]}>{space ? 'Earth pictures: NASA' : cc === 'SG' ? '© OpenStreetMap contributors, LTA, HDB' : '© OpenStreetMap contributors'}</Text>
+        <Text style={[s1.credit, { fontFamily: fonts.medium }]}>{space ? 'Earth pictures: NASA' : view?.parts.some((p) => p.cc === 'SG') ? '© OpenStreetMap contributors, LTA, HDB' : '© OpenStreetMap contributors'}</Text>
       </View>
     </View>
   );

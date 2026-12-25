@@ -1,5 +1,5 @@
 // Which tiles to show for a view. Pure, tested in Node. Coordinates are the pack's: metres, x east, y north.
-import type { Archive, Lod, Manifest } from '../maps/pack.ts';
+import { beside, type Archive, type Lod, type Manifest } from '../maps/pack.ts';
 
 export type View = { x: number; y: number; distance: number }; // the point in the middle, and how far the camera is from it
 export type Want = { lod: Lod; i: number; j: number; archive: Archive; away: number };
@@ -62,4 +62,62 @@ export class Levels {
     }
     return b;
   }
+}
+
+export type Piece = Want & { cc: string; key: string }; // `away` in the metres of the map all countries share
+
+// One country on the shared map: the map of the country opened first, which the others are laid beside
+export class Land {
+  readonly cc: string;
+  readonly version: string;
+  readonly levels: Levels;
+  readonly x: number;
+  readonly y: number;
+  readonly by: number;
+  private box: [number, number, number, number];
+  constructor(base: Manifest, m: Manifest) {
+    this.cc = m.country;
+    this.version = m.version;
+    this.levels = new Levels(m);
+    this.box = this.levels.bounds();
+    const at = beside(base, m);
+    [this.x, this.y, this.by] = [at.x, at.y, at.by];
+  }
+  key(lod: Lod, i: number, j: number) { return `${this.cc},${lod},${i},${j}`; }
+  // the tile a place is in
+  cell(lod: Lod, x: number, y: number): [number, number] {
+    const t = this.levels.tile(lod) * this.by;
+    return [Math.floor((x - this.x) / t), Math.floor((y - this.y) / t)];
+  }
+  // the middle of a tile
+  middle(lod: Lod, i: number, j: number): [number, number] {
+    const t = this.levels.tile(lod) * this.by;
+    return [(i + 0.5) * t + this.x, (j + 0.5) * t + this.y];
+  }
+  wanted(v: View): Piece[] {
+    const own = { x: (v.x - this.x) / this.by, y: (v.y - this.y) / this.by, distance: v.distance / this.by };
+    const r = reach('island', own.distance);
+    const [w, s, e, n] = this.box;
+    if (own.x < w - r || own.y < s - r || own.x > e + r || own.y > n + r) return [];
+    return this.levels.wanted(own).map((t) => ({ ...t, away: t.away * this.by, cc: this.cc, key: this.key(t.lod, t.i, t.j) }));
+  }
+}
+
+const COARSE = { island: 0, area: 1, street: 2 };
+// What every country gives to a view, nearest first and at the same distance the coarser one first
+export const pieces = (lands: Iterable<Land>, v: View) => [...lands].flatMap((l) => l.wanted(v)).sort((a, b) => a.away - b.away || COARSE[a.lod] - COARSE[b.lod]);
+
+// Walk towards a place in steps and stop where there is no map; slide along the edge if one of the two directions is free
+export function walk(from: { x: number; y: number }, x: number, y: number, step: number, free: (x: number, y: number) => boolean) {
+  const n = Math.min(8, Math.max(1, Math.ceil(Math.hypot(x - from.x, y - from.y) / step)));
+  const [dx, dy] = [(x - from.x) / n, (y - from.y) / n];
+  const at = { x: from.x, y: from.y, edge: null as { x: number; y: number } | null };
+  for (let i = 0; i < n; i++) {
+    if (free(at.x + dx, at.y + dy)) { at.x += dx; at.y += dy; continue; }
+    at.edge ??= { x: at.x + dx, y: at.y + dy };
+    if (dx && free(at.x + dx, at.y)) at.x += dx;
+    else if (dy && free(at.x, at.y + dy)) at.y += dy;
+    else break;
+  }
+  return at;
 }
