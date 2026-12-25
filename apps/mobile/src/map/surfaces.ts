@@ -308,6 +308,7 @@ function afar(name: string) {
     glow(m, lamplight(along, p.y, pu, ph).mul(pane).mul(awake).add(WARM.mul(float(1).sub(foot)).mul(0.05)).mul(night));
     return m;
   }
+  const high = smoothstep(5_000, 25_000, cameraPosition.y);
   const wide = grain(at, name.startsWith('roof') ? 41.666 : 125).r;
   if (name === 'water') {
     const away = normalize(cameraPosition.sub(positionWorld));
@@ -320,10 +321,10 @@ function afar(name: string) {
   }
   else if (name.startsWith('road')) {
     m.colorNode = vec3(name === 'road' ? 0.13 : 0.1);
-    glow(m, STREET.mul(night).mul(name === 'road' ? 0.045 : 0.12));
+    glow(m, STREET.mul(night).mul(high.mul(name === 'road' ? 1 : 5).add(1)).mul(name === 'road' ? 0.045 : 0.12)); // from high up they draw the town
   } else if (name === 'land' || name === 'pave') {
     m.colorNode = mix(vec3(0.3, 0.29, 0.262), vec3(0.37, 0.355, 0.32), wide).mul(float(1).sub(night.mul(0.4))); // the roads and windows shine out of it
-    glow(m, STREET.mul(night).mul(wide).mul(0.05)); // lit yards and squares
+    glow(m, STREET.mul(wide.mul(0.05).add(grain(at, 16_000).r.mul(high).mul(0.05))).mul(night)); // lit yards and squares, and the glow of a town
   }
   else m.colorNode = color().mul(wide.mul(0.6).add(0.7));
   return m;
