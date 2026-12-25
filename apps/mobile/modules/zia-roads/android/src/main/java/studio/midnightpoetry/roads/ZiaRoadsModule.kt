@@ -4,6 +4,7 @@ import com.valhalla.valhalla.Valhalla
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import java.io.File
+import java.util.zip.GZIPInputStream
 
 class ZiaRoadsModule : Module() {
   private var finder: Valhalla? = null
@@ -15,6 +16,11 @@ class ZiaRoadsModule : Module() {
     // config: Valhalla's settings with the folder of the roads. The answer is Valhalla's JSON; it fails when there is no way.
     AsyncFunction("route") { config: String, question: String ->
       open(config).routeRaw(question)
+    }
+
+    // the names of places in one packed file
+    AsyncFunction("names") { path: String ->
+      GZIPInputStream(File(path).inputStream()).bufferedReader().use { it.readText() }
     }
 
     // before the roads are removed or replaced

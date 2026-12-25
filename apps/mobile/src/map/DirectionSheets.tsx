@@ -7,6 +7,7 @@ import { Face } from '../family/Face';
 import type { Person } from '../family/family';
 import { ago, clock } from '../family/say';
 import { amount, mb } from '../maps/pack';
+import { samePlace, savePlace, usePlaces } from '../roads/places';
 import type { Area } from '../roads/roads';
 import { roads, trip, useRoads, useTrip } from '../roads/store';
 import type { Goal } from '../roads/trip';
@@ -22,6 +23,9 @@ const ICONS = {
   loud: 'M4 9.5v5h3.5L12 18V6L7.5 9.5zM15.5 9a4 4 0 010 6M18 6.5a8 8 0 010 11',
   quiet: 'M4 9.5v5h3.5L12 18V6L7.5 9.5zM16 9.5l5 5M21 9.5l-5 5',
   get: 'M12 4v11M7 11l5 5 5-5M5 20h14',
+  find: 'M11 4a7 7 0 100 14 7 7 0 000-14M16 16l4.5 4.5',
+  home: 'M4 11.5L12 5l8 6.5M6.5 10v9h11v-9',
+  star: 'M12 4l2.4 5.1 5.6.7-4.1 3.9 1.1 5.5-5-2.8-5 2.800 1.100-5.500L4 9.800l5.600-.7z',
   pin: 'M12 21s7-6.2 7-11.5A7 7 0 005 9.5C5 14.8 12 21 12 21zM12 7.2a2.3 2.3 0 100 4.6 2.3 2.3 0 000-4.6',
 };
 // Drawn for the left; the right ones are the same, turned over
@@ -44,14 +48,14 @@ function TurnIcon({ turn, size, color }: { turn: Turn; size: number; color: stri
     </Svg>
   );
 }
-function Icon({ name, size = 24, color }: { name: keyof typeof ICONS; size?: number; color: string }) {
-  return <Svg width={size} height={size} viewBox="0 0 24 24"><Path d={ICONS[name]} stroke={color} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" fill="none" /></Svg>;
+export function Icon({ name, size = 24, color, full }: { name: keyof typeof ICONS; size?: number; color: string; full?: boolean }) {
+  return <Svg width={size} height={size} viewBox="0 0 24 24"><Path d={ICONS[name]} stroke={color} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" fill={full ? color : 'none'} /></Svg>;
 }
-function Dot({ name }: { name: keyof typeof ICONS }) {
+export function Dot({ name, size = 54 }: { name: keyof typeof ICONS; size?: number }) {
   const { c } = useTheme();
-  return <View style={{ width: 54, height: 54, borderRadius: 27, backgroundColor: c.bg, alignItems: 'center', justifyContent: 'center' }}><Icon name={name} color={c.accentText} /></View>;
+  return <View style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: c.bg, alignItems: 'center', justifyContent: 'center' }}><Icon name={name} color={c.accentText} /></View>;
 }
-function Head({ face, title, note }: { face: ReactNode; title: string; note: string }) {
+function Head({ face, title, note, end }: { face: ReactNode; title: string; note: string; end?: ReactNode }) {
   const { c, fonts } = useTheme();
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
@@ -60,10 +64,11 @@ function Head({ face, title, note }: { face: ReactNode; title: string; note: str
         <Text accessibilityRole="header" style={{ color: c.ink, fontFamily: fonts.bold, fontSize: 19 }}>{title}</Text>
         <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 14, lineHeight: 20 }}>{note}</Text>
       </View>
+      {end}
     </View>
   );
 }
-function Small({ children }: { children: ReactNode }) {
+export function Small({ children }: { children: ReactNode }) {
   const { c, fonts } = useTheme();
   return <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 13, lineHeight: 19, textAlign: 'center' }}>{children}</Text>;
 }
@@ -108,6 +113,18 @@ function Steps({ way, along, room }: { way: Way; along: number; room: number }) 
   );
 }
 
+// The star beside a place: kept for the next time
+function Save({ place }: { place: Goal }) {
+  const { c } = useTheme();
+  const on = usePlaces().some((p) => samePlace(p, place));
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={on ? 'Remove from your places' : 'Save to your places'} accessibilityState={{ selected: on }} hitSlop={8}
+      onPress={() => void savePlace(place, !on).catch((e: Error) => console.warn('places:', e.message))} style={({ pressed }) => ({ width: 44, height: 44, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.5 : 1 })}>
+      <Icon name="star" color={on ? c.accentText : c.mute} full={on} />
+    </Pressable>
+  );
+}
+
 const MODES: { mode: Mode; name: string }[] = [{ mode: 'walk', name: 'Walk' }, { mode: 'drive', name: 'Drive' }];
 export function ChooseWay({ person, now, room, onClose }: { person?: Person; now: number; room: number; onClose: () => void }) {
   const t = useTrip();
@@ -120,7 +137,7 @@ export function ChooseWay({ person, now, room, onClose }: { person?: Person; now
   ].filter(Boolean).join(' ');
   return (
     <Panel onClose={onClose}>
-      <Head face={faceOf(person)} title={t.goal!.name} note={note} />
+      <Head face={faceOf(person)} title={t.goal!.name} note={note} end={!t.goal!.person && t.goal!.name !== 'Home' && <Save place={t.goal!} />} />
       <View accessibilityRole="radiogroup" style={{ flexDirection: 'row', gap: 8 }}>
         {MODES.map(({ mode, name }) => {
           const [on, w] = [mode === t.mode, t.ways[mode]];
@@ -217,7 +234,7 @@ export function There({ person, home, onHome, onClose }: { person?: Person; home
     <Panel onClose={onClose}>
       <Head face={faceOf(person)} title={person ? `You’re with ${t.goal!.name}` : 'You’re there'} note={`${metres(t.there!.metres)} in ${minutes(t.there!.seconds)}`} />
       <View style={{ flexDirection: 'row', gap: 10 }}>
-        {home && <Button ghost grow={1.2} title="Way back home" onPress={onHome} />}
+        {home && <Button ghost grow={1.7} title="Way back home" onPress={onHome} />}
         <Button grow={1} title="Done" onPress={onClose} />
       </View>
     </Panel>
@@ -225,7 +242,7 @@ export function There({ person, home, onHome, onClose }: { person?: Person; home
 }
 
 // Opens as soon as the roads are here
-export function useReady(want: { goal: Goal; area: Area } | null, go: (g: Goal) => void) {
+export function useReady(want: { goal?: Goal; area: Area } | null, go: (g?: Goal) => void) {
   const { held } = useRoads();
   const ready = want && held[want.area.code];
   useEffect(() => { if (want && ready) go(want.goal); }, [want, !!ready]);
