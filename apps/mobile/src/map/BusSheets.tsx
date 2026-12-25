@@ -140,7 +140,7 @@ export function StopSheet({ stop, room, line, onLine, onBoard, onClose }: { stop
   const says = !t ? s.failed ?? 'Getting the times.' : s.failed && !live ? `Can’t get new times. These are from ${clock(t.at)}.` : s.planned && !anyLive ? 'Timetable, works offline' : fresh(t.at, now);
   return (
     <Panel onClose={onClose}>
-      <Head title={stop.name} note={stop.road ? `${stop.road}, stop ${stop.code}\n${says}` : says} end={anyLive ? (
+      <Head title={stop.name} note={!stop.road ? says : `${stop.road}${s.planned ? '' : `, stop ${stop.code}`}\n${says}`} end={anyLive ? (
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
           <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: c.accent }} />
           <Text style={{ color: c.accentText, fontFamily: fonts.bold, fontSize: 13 }}>Live</Text>

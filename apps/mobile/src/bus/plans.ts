@@ -84,7 +84,7 @@ export class Plans {
     t.lines = t.lines.map((l) => ({ ...l, no: plainNo(l.no) || '-' }));
     this.have.set(area.name, { area, version, t });
     const codes = t.stops.map(([id]) => codeOf(area.name, id));
-    this.stops = [...this.stops, ...t.stops.map(([id, name, lon, lat], i) => { this.where.set(codes[i]!, [area.name, id]); return { code: codes[i]!, name, road: '', lon: lon / 1e5, lat: lat / 1e5 }; })];
+    this.stops = [...this.stops, ...t.stops.map(([id, name, lon, lat, sign], i) => { this.where.set(codes[i]!, [area.name, id]); return { code: codes[i]!, name, road: sign ? `Stop ${sign}` : '', lon: lon / 1e5, lat: lat / 1e5 }; })];
     const dirs = new Map<string, number>();
     this.routes = [...(this.routes ?? []), ...t.lines.map((l) => {
       const dir = Math.min(99, (dirs.get(l.no) ?? 0) + 1);

@@ -6,7 +6,7 @@ import type { Vehicle } from './feed.ts';
 export type Line = { no: string; to: string; route: string; stops: number[]; runs: number[][]; trips: number[]; ids: number[]; shape?: string };
 export type Timetable = {
   format: 1; zone: string; until: number; box: [number, number, number, number] | null;
-  stops: [id: string, name: string, lon: number, lat: number][];
+  stops: [id: string, name: string, lon: number, lat: number, sign?: string][];
   days: [weekdays: number, from: number, to: number, added: number[], removed: number[]][];
   lines: Line[];
 };
