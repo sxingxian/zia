@@ -9,6 +9,7 @@ import { FAR, makeGlobe, NEAR, whole, type Globe, type GlobeView } from './globe
 import { FURTHEST, Levels, NEAREST, reach, type View, type Want } from './levels.ts';
 import { Cover, makeMaterials, night } from './materials.ts';
 import { makePeople, type Marker, type People, type Placed } from './people.ts';
+import { makeLine, type Point } from './line.ts';
 import { makeSigns, type Sign, type Signs } from './signs.ts';
 import { litPart, moonAt, sunAt, toward, type Spot } from './sky.ts';
 import { openBlock, openTile, readUnpacked, type Block, type Tile } from './tile.ts';
@@ -96,6 +97,8 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
   let crowd: Marker[] = [];
   let signs: Signs | null = null;
   let posts: Sign[] = [];
+  const route = makeLine();
+  scene.add(route.root);
   let resting = false; // the names are out
   let told = 0; // when they were last placed
   const lift = { now: 0, goal: 0 }; // points the middle of the map stands above the middle of the screen, clear of the card below
@@ -383,6 +386,7 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
     if (!moving && !dirty && !walking) { speed = []; return; }
     dirty = moving || walking; // one more frame after the last move, exactly on the spot
     place();
+    route.place(camera, origin, canvas.clientHeight);
     const placed = [...(people?.place(camera, origin, canvas.clientHeight) ?? []), ...(signs?.place(camera, origin, canvas.clientHeight) ?? [])];
     // the names stay out while people walk on a map that rests, and keep up with them ten times a second
     if (moving) { if (resting) deps.onPlaced(null); } else if (!dirty || time - told > 100) { told = time; deps.onPlaced(placed); }
@@ -490,6 +494,8 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
       signs?.set(list);
       dirty = true;
     },
+    // the way of a bus: driven up to `done`, still ahead after it
+    route(points: Point[], done: number) { route.set(points, done); dirty = true; },
     hitStop: (x: number, y: number) => (space ? undefined : signs?.hit(x, y)),
     pins(list: Pin[]) { pins = list; space?.pins(list); dirty = true; },
     stop() {
@@ -500,6 +506,7 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
       void globe?.then((g) => g.dispose(), () => undefined);
       people?.dispose();
       signs?.dispose();
+      route.dispose();
       crown.dispose(); sea.geometry.dispose();
       material.dispose();
       renderer.dispose();

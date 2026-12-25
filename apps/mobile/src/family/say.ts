@@ -25,6 +25,7 @@ export function status(p: Person, home: LonLat | null, now: number, abroad?: str
   const until = paused(p, now);
   if (!p.sharing) return 'Not sharing';
   if (until) return `Paused to ${clock(until)}`;
+  if (p.ride && !p.ride.done) return `Bus ${p.ride.no}`;
   if (!p.place) return 'No place yet';
   if (abroad) return abroad;
   if (isOld(p, now)) return ago(now - p.place.at);

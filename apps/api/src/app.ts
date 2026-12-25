@@ -64,7 +64,7 @@ function later(c: Context, p: Promise<unknown>) {
 export function createApp(getDeps: (env: unknown) => Deps) {
   const indexes = new Map<string, Map<string, Archive>>(); // archive locations by country@version, per isolate
   const recent = new Map<string, { user: string; until: number }>(); // sessions seen just now, for bus times only
-  const mayAsk = limiter(40);
+  const mayAsk = limiter(80);
   const app = new Hono<Env>().basePath('/api/v1');
 
   // Who is asking, from the session cookie or the phone's token
@@ -167,10 +167,10 @@ export function createApp(getDeps: (env: unknown) => Deps) {
       throw new ApiError(503, 'bus_down', 'The bus service is not answering. Try again in a moment.');
     }
   };
-  app.get('/bus/:country/stops/:page', async (c) => {
-    const page = c.req.param('page');
+  app.get('/bus/:country/:what{stops|routes}/:page', async (c) => {
+    const { page, what } = c.req.param();
     if (!/^\d{1,2}$/.test(page)) throw new ApiError(404, 'not_found', 'No such page.');
-    return c.json(await bus(c, (b) => b.stops(Number(page))));
+    return c.json(await bus<unknown[]>(c, (b) => (what === 'stops' ? b.stops(Number(page)) : b.routes(Number(page)))));
   });
   app.get('/bus/:country/times/:stops', async (c) => {
     const stops = s.busStops.safeParse(c.req.param('stops'));

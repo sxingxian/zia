@@ -5,8 +5,10 @@ import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 import { Canvas, type CanvasRef } from 'react-native-webgpu';
-import { BUS_COUNTRIES } from '@zia/shared';
-import { coming, nearest } from '../bus/say';
+import { BUS_COUNTRIES, type BusLine } from '@zia/shared';
+import { stopAt, way } from '../bus/ride';
+import { useRider, wayOf } from '../bus/rider';
+import { coming, nearest, sorted } from '../bus/say';
 import { bus, useBus } from '../bus/store';
 import { avatarOf } from '../family/avatars';
 import { bearing, far, isOld, list, nameOf, status } from '../family/say';
@@ -20,6 +22,7 @@ import { Row, TextButton } from '../ui';
 import { BUS_PATH, NearSheet, StopSheet } from './BusSheets';
 import { Arriving, Below, Opening, Sheet } from './Sheets';
 import { Face, FamilyRow, FarAway, PauseSheet, PersonCard } from './FamilySheets';
+import { BoardSheet, RideCard } from './RideSheets';
 import { gestures } from './gestures';
 import { labels } from './labels';
 import type { Placed } from './people';
@@ -56,6 +59,9 @@ export default function FamilyMap() {
   const [picked, setPicked] = useState<string | null>(null);
   const [follow, setFollow] = useState(false);
   const [buses, setBuses] = useState(false); // the bus stops are shown
+  const [lineNo, setLineNo] = useState<string | null>(null); // the bus chosen at the open stop
+  const [boarding, setBoarding] = useState<BusLine | null>(null); // asked whether they are on it
+  const [plain, setPlain] = useState(false); // the usual card in place of the ride
   const [foot, setFoot] = useState(0); // how high the card at the bottom is
   const [tools, setTools] = useState(0); // and the buttons above it
   const busy = useRef(false);
@@ -147,14 +153,44 @@ export default function FamilyMap() {
   const watched = stop ? [stop.code] : near;
   useEffect(() => bus.watch(watched), [watched.join(), b.cc]);
   useEffect(() => () => bus.watch([]), []);
+  // the bus whose way is shown: the chosen one, or the next to come
+  const here1 = stop ? sorted(b.times[stop.code]?.lines ?? [], now) : [];
+  const line = here1.find((l) => l.no === lineNo) ?? [...here1].sort((x, y) => coming(x, now)[0]!.at - coming(y, now)[0]!.at)[0];
+  useEffect(() => { setLineNo(null); setBoarding(null); }, [stop?.code]);
+  useEffect(() => { if (stop) void bus.route(); }, [stop?.code]);
+
+  // --- someone's ride ---
+  const own = useRider();
+  // on this phone it is known before the family's room says so
+  const ride = chosen?.id === f.me ? (own.ride ? { ...own.ride, at: now } : chosen?.ride) : chosen?.ride;
+  const track = useMemo(() => {
+    const w = ride ? (chosen!.id === f.me && own.way) || wayOf(ride) : stop && line && b.routes ? way(b.routes, b.stops, line, stop.code) : null;
+    if (!w) return null;
+    if (!ride) return { stops: w.stops, driven: -1, at: null, off: null };
+    const next = stopAt(w, ride.next) ?? 1;
+    const last = stopAt(w, ride.off) ?? w.stops.length - 1;
+    return { stops: w.stops.slice(0, last + 1), driven: ride.done ? last : next - 1, at: ride.done ? null : chosen!.place, off: ride.off };
+  }, [ride?.on, ride?.next, ride?.off, ride?.done, chosen?.place, own.way, b.routes, b.stops, stop, line?.no, line?.to]);
+  useEffect(() => {
+    if (!scene) return;
+    if (!track || !manifest || space) return scene.route([], -1);
+    const points = track.stops.map((x) => (([x1, y]) => ({ x: x1, y }))(spot(manifest, x)));
+    // the colour changes where the person is, unless that is nowhere near
+    const p = track.at && (([x, y]) => ({ x, y }))(spot(manifest, track.at));
+    const [a, z] = [points[track.driven], points[track.driven + 1]];
+    const on = p && a && z && Math.hypot(p.x - a.x, p.y - a.y) + Math.hypot(p.x - z.x, p.y - z.y) < 1.4 * Math.hypot(a.x - z.x, a.y - z.y) + 200;
+    if (on) points.splice(track.driven + 1, 0, p);
+    scene.route(points, track.driven + (on ? 1 : 0));
+  }, [scene, manifest, track, space]);
 
   const signs = useMemo((): Sign[] => {
-    if (!riding || !manifest || manifest.country !== b.cc) return [];
+    if ((!riding && !(ride && track)) || space || !manifest || manifest.country !== b.cc) return [];
     const post = (id: string, at: Spot, kind: Sign['kind']): Sign => { const [x, y] = spot(manifest, at); return { id, x, y, kind }; };
+    if (ride && track) return track.stops.flatMap((x, i) => (i && i < track.stops.length - 1 && view && view.distance > STOPS_FROM ? [] : [post(x.code, x, x.code === track.off ? 'open' : 'stop')]));
     const shown = looking && view!.distance < STOPS_FROM ? nearest(b.stops, looking, 60, 1.5).map((n) => n.stop).filter((x) => x !== stop) : [];
     const onTheWay = stop ? (b.times[stop.code]?.lines ?? []).flatMap((l) => { const next = coming(l, Date.now())[0]; return next?.place ? [post(`bus:${l.no}:${l.to}`, next.place, 'bus')] : []; }) : [];
     return [...shown.map((x) => post(x.code, x, 'stop')), ...(stop ? [post(stop.code, stop, 'open')] : []), ...onTheWay];
-  }, [riding, manifest, b, stop, view]);
+  }, [riding, manifest, b, stop, view, track, space]);
   useEffect(() => scene?.signs(signs), [scene, signs]);
   // tapped here, or chosen in the search that lies over the map
   useEffect(() => { if (stop && manifest) fly(stop); }, [stop?.code]);
@@ -169,6 +205,7 @@ export default function FamilyMap() {
   function show(id: string | null) {
     setPicked(id);
     setFollow(false);
+    setPlain(false);
     setChoosing(false);
     const p = people.find((q) => q.id === id);
     if (!p || !group) return;
@@ -269,7 +306,7 @@ export default function FamilyMap() {
   const numbers = (placed ?? []).flatMap((g) => { const [kind, no] = g.ids[0]!.split(':'); return kind === 'bus' ? [{ key: g.ids[0]!, title: no!, note: '', ...g }] : []; });
   const named = [...names, ...numbers];
   const tags = space ? [] : labels(named.map((g) => ({ ...g, width: !g.note ? 26 + 9 * g.title.length : Math.min(190, 30 + 7.8 * Math.max(g.title.length, g.note.length)) })),
-    { width: size.current.width, top: inset.top + 80, bottom: size.current.height - covered, tools });
+    { width: size.current.width, top: inset.top + 80, bottom: size.current.height - covered, tools }, (placed ?? []).filter((g) => g.ids.includes(picked ?? '')));
   // someone picked who is not in view: which way, and how far
   const seenAt = placed?.find((g) => g.ids.includes(picked ?? ''));
   const inView = !!seenAt && seenAt.x > 0 && seenAt.x < size.current.width && seenAt.y > inset.top + 72 && seenAt.y < size.current.height - covered;
@@ -333,11 +370,15 @@ export default function FamilyMap() {
         {failed ? <Sheet title="No 3D map" note={failed} />
           : !manifest ? <Opening name={country?.name} />
           : space ? <Below country={under} onOpen={(code) => void land(code, s.countries[code]!.places[0]!)} />
+          : chosen && group && ride && !elsewhere && !plain ? <RideCard space={group} person={chosen} ride={ride} me={chosen.id === f.me} now={now}
+              follow={follow} onFollow={() => setFollow(!follow)} onPlain={() => setPlain(true)} onClose={() => show(null)} />
           : chosen && group && chosen.id === f.me ? <PauseSheet space={group} me={chosen} people={people} now={now} onClose={() => show(null)} />
           : elsewhere ? <FarAway person={chosen!} country={elsewhere} now={now} onClose={() => show(null)} />
           : chosen && group ? <PersonCard space={group} person={chosen} says={says(chosen.id)} from={f.here ?? people.find((p) => p.id === f.me)?.place ?? null} now={now}
               guardian={group.role === 'owner' || group.role === 'guardian'} follow={follow} onFollow={() => setFollow(!follow)} onClose={() => show(null)} />
-          : stop ? <StopSheet stop={stop} room={size.current.height * 0.3} onClose={() => bus.pick(null)} />
+          : stop && boarding ? <BoardSheet line={boarding} stop={stop} spaces={f.spaces} people={f.people} me={f.me} room={size.current.height * 0.4}
+              onClose={() => setBoarding(null)} onBoard={() => { setBoarding(null); bus.pick(null); show(f.me); }} />
+          : stop ? <StopSheet stop={stop} room={size.current.height * 0.3} line={line} onLine={(l) => setLineNo(l.no)} onBoard={own.ride || !f.me ? undefined : setBoarding} onClose={() => bus.pick(null)} />
           : riding ? <NearSheet around={around} here={byMe} room={size.current.height * 0.3} onPick={(x) => bus.pick(x.code)} onClose={() => showBuses(false)} />
           : <>
               <Arriving place={place ?? country?.name ?? ''} onStop={() => { if (view) setStopped({ x: view.x, y: view.y }); void maps.stopLooking(); }} />

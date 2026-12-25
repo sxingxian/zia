@@ -36,6 +36,8 @@ const sync = (room: string, rev: number, people: Rules['people']) =>
 const on = (id: string, pausedUntil: number | null = null) => ({ id, sharing: true, pausedUntil });
 const here1 = { lon: 103.85, lat: 1.29, acc: 12, moving: true, battery: 62 };
 
+const bus = (more = {}) => ({ ride: { cc: 'SG', no: '14e', dir: 1, from: '03031', off: '17009', on: Date.now(), next: '03032', nextAt: null, left: 5, offAt: null, done: false, ...more } });
+
 async function join(room: string, user: string) {
   const res = await mf.dispatchFetch(`http://x${room}?as=${user}`, { headers: { upgrade: 'websocket' } });
   const ws = res.webSocket;
@@ -155,5 +157,48 @@ describe('the live room', () => {
     await until(() => all.slice(1).every((p) => p.seen.mum?.place));
     await quiet();
     expect(all[0]!.seen.mum!.place).toBeNull(); // the oldest was let go
+  });
+
+  it('shows a bus ride until it is over', async () => {
+    const r = newRoom();
+    await sync(r, 1, [on('mum'), on('lena')]);
+    const [mum, lena] = [await join(r, 'mum'), await join(r, 'lena')];
+    lena.say(bus({ at: 5 }));
+    await until(() => mum.seen.lena?.ride);
+    expect(mum.seen.lena!.ride).toMatchObject({ no: '14e', off: '17009' });
+    expect(Math.abs(mum.seen.lena!.ride!.at - Date.now())).toBeLessThan(5_000);
+    lena.say(here1); // a place does not take the ride away
+    await until(() => mum.seen.lena?.place);
+    expect(mum.seen.lena!.ride).toBeTruthy();
+    expect((await join(r, 'mum')) && mum.seen.lena!.ride).toBeTruthy();
+    lena.say({ ride: null });
+    await until(() => !mum.seen.lena!.ride);
+    expect(mum.seen.lena!.place).toBeTruthy();
+  });
+
+  it('ends a ride with a pause, and takes none from those who do not share', async () => {
+    const r = newRoom();
+    await sync(r, 1, [on('mum'), on('lena'), { id: 'dad', sharing: false, pausedUntil: null }]);
+    const [mum, lena, dad] = [await join(r, 'mum'), await join(r, 'lena'), await join(r, 'dad')];
+    lena.say(bus());
+    dad.say(bus());
+    await until(() => mum.seen.lena?.ride);
+    await sync(r, 2, [on('mum'), on('lena', Date.now() + 3600e3), { id: 'dad', sharing: false, pausedUntil: null }]);
+    await until(() => !mum.seen.lena!.ride);
+    lena.say(bus());
+    await quiet();
+    expect([mum.seen.lena!.ride, mum.seen.dad!.ride]).toEqual([undefined, undefined]);
+    await sync(r, 3, [on('mum'), on('lena')]); // the old ride does not come back
+    await until(() => mum.seen.lena?.pausedUntil === null);
+    expect(mum.seen.lena!.ride).toBeUndefined();
+  });
+
+  it('takes no made-up ride', async () => {
+    const r = newRoom();
+    await sync(r, 1, [on('mum')]);
+    const mum = await join(r, 'mum');
+    for (const bad of [{ no: 'Call me!' }, { from: 'here' }, { on: Date.now() - 4 * 3600e3 }, { on: Date.now() + 3600e3 }, { left: -1 }]) mum.say(bus(bad));
+    await quiet();
+    expect(mum.seen.mum!.ride).toBeUndefined();
   });
 });

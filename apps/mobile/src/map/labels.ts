@@ -18,9 +18,9 @@ type Box = { x0: number; y0: number; x1: number; y1: number };
 const over = (a: Box, b: Box) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
 
 // A name goes right of its picture, or left if there is no room. Without room on both sides it is left out:
-// the row at the bottom of the map still names everyone.
-export function labels(wants: Want[], area: { width: number; top: number; bottom: number; tools?: number }): Label[] {
-  const taken: Box[] = wants.map((w) => ({ x0: w.x - w.half, y0: w.y - 26, x1: w.x + w.half, y1: w.y + 44 }));
+// the row at the bottom of the map still names everyone. `keepOff`: pictures without a name.
+export function labels(wants: Want[], area: { width: number; top: number; bottom: number; tools?: number }, keepOff: Omit<Want, 'key' | 'width'>[] = []): Label[] {
+  const taken: Box[] = [...wants, ...keepOff].map((w) => ({ x0: w.x - w.half, y0: w.y - 26, x1: w.x + w.half, y1: w.y + 44 }));
   // the buttons stand on the right, just above the card
   const tools: Box = { x0: area.width - 72, y0: area.bottom - (area.tools ?? 0), x1: area.width, y1: area.bottom };
   const out: Label[] = [];

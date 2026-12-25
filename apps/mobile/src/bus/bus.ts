@@ -1,6 +1,6 @@
 // Buses on this phone: the stops of a country, the times at the stops being looked at, and the saved stops.
 // Everything it touches (network, storage, clock) comes in through Deps, so it is tested in Node (test/bus.test.ts).
-import { BUS_STOPS_AT_ONCE, type BusLine, type BusStop, type BusTimes } from '@zia/shared';
+import { BUS_STOPS_AT_ONCE, type BusLine, type BusRoute, type BusStop, type BusTimes } from '@zia/shared';
 
 export type Deps = {
   api<T>(path: string): Promise<T>;
@@ -14,6 +14,8 @@ export type Snapshot = {
   cc: string | null;
   stops: BusStop[]; // of this country
   stopsFailed: string | null; // why there are none
+  routes: BusRoute[] | null; // fetched when first needed
+  routesFailed: boolean;
   times: Record<string, Times>;
   failed: string | null; // why the last look at the times failed
   saved: string[]; // stop codes in this country
@@ -25,7 +27,7 @@ const EVERY = 20_000;
 const why = (e: unknown) => (e as Error).message || 'Something went wrong.';
 
 export class Bus {
-  private s: Snapshot = { cc: null, stops: [], stopsFailed: null, times: {}, failed: null, saved: [], picked: null };
+  private s: Snapshot = { cc: null, stops: [], stopsFailed: null, routes: null, routesFailed: false, times: {}, failed: null, saved: [], picked: null };
   private listeners = new Set<() => void>();
   private watched: string[] = [];
   private round = 0; // counts changes of what is watched; answers to an earlier question are kept but start nothing
@@ -42,7 +44,7 @@ export class Bus {
   // The stops of a country: from this phone, and once a week afresh
   open(cc: string) {
     if (this.s.cc === cc && (this.opening || this.s.stops.length)) return this.opening ?? Promise.resolve();
-    if (this.s.cc !== cc) this.set({ cc, stops: [], times: {}, saved: [], picked: null });
+    if (this.s.cc !== cc) this.set({ cc, stops: [], routes: null, times: {}, saved: [], picked: null });
     this.set({ stopsFailed: null });
     const mine = this.read(cc).finally(() => { if (this.opening === mine) this.opening = undefined; });
     return (this.opening = mine);
@@ -65,6 +67,35 @@ export class Bus {
     } catch (e) {
       if (this.s.cc === cc && !this.s.stops.length) this.set({ stopsFailed: why(e) }); // last week's stops are still good
     }
+  }
+  // Where the buses of this country go. Some 100 kB, so only for someone who wants to know, and once a week.
+  private routing?: Promise<void>;
+  route() {
+    const { cc, routes } = this.s;
+    if (!cc || routes || this.routing) return this.routing ?? Promise.resolve();
+    this.set({ routesFailed: false });
+    const mine = this.readRoutes(cc).finally(() => { if (this.routing === mine) this.routing = undefined; });
+    return (this.routing = mine);
+  }
+  private async readRoutes(cc: string) {
+    const kept = await this.json<{ at: number; routes: BusRoute[] }>(`routes-${cc}`);
+    if (this.s.cc !== cc) return;
+    if (kept?.routes) this.set({ routes: kept.routes });
+    if (kept?.routes && this.d.now() - kept.at < WEEK) return;
+    try {
+      const routes: BusRoute[] = [];
+      for (let page = 0; page < 100; page++) {
+        const more = await this.d.api<BusRoute[]>(`/bus/${cc}/routes/${page}`);
+        if (!more.length) break;
+        const last = routes.at(-1);
+        const cut = last?.no === more[0]!.no && last.dir === more[0]!.dir; // the page before ended inside this route
+        if (cut) last.stops.push(...more.shift()!.stops);
+        routes.push(...more);
+      }
+      if (this.s.cc !== cc || !routes.length) return;
+      this.set({ routes });
+      await this.d.save(`routes-${cc}`, JSON.stringify({ at: this.d.now(), routes })).catch(() => undefined);
+    } catch { if (this.s.cc === cc && !this.s.routes) this.set({ routesFailed: true }); }
   }
   private async json<T>(name: string): Promise<T | null> {
     try { return JSON.parse((await this.d.load(name)) ?? 'null') as T | null; } catch { return null; }
