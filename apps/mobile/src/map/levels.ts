@@ -7,6 +7,16 @@ export type Want = { lod: Lod; i: number; j: number; archive: Archive; away: num
 export const NEAREST = 90;
 export const FURTHEST = 60_000; // from here on it is the globe's turn (step 4)
 
+// How far the camera leans from looking straight down, radians. By itself it looks along the streets close up and
+// down on the map from high above; `tip` is what a finger added. Low over the ground it may look almost to the horizon.
+const soft = (d: number, from: number, to: number) => { const t = Math.min(1, Math.max(0, Math.log(d / from) / Math.log(to / from))); return t * t * (3 - 2 * t); };
+const LEAST = 0.05;
+export const most = (d: number) => 1.42 - 0.77 * soft(d, 1_500, 25_000);
+export const usual = (d: number) => 1 - 0.65 * soft(d, 500, 25_000);
+export const lean = (d: number, tip: number) => Math.min(most(d), Math.max(LEAST, usual(d) + tip));
+// a finger moves on from what is seen, not from beyond the limit
+export const tipped = (d: number, tip: number, by: number) => lean(d, lean(d, tip) - usual(d) + by) - usual(d);
+
 // How far around the middle each level reaches, in metres; 0 = not shown
 export function reach(lod: Lod, d: number) {
   if (lod === 'street') return d > 2_200 ? 0 : Math.min(1_300, 300 + d);

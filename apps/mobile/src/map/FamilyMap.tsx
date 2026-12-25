@@ -38,6 +38,7 @@ import { unpack } from './unpack';
 
 const SETTLE = 700; // ms the view has to rest before anything downloads
 const AWAY = 1_500; // metres to move on before asking again after "Stop"
+const KEYS = new Set(['w', 'a', 's', 'd', 'q', 'e', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', '+', '=', '-', '_', 'shift']);
 const STOPS_FROM = 2_500; // camera distance, metres: from higher up the bus stops would cover the map
 
 // Asked at every move along an edge, so remembered for about each kilometre
@@ -291,20 +292,43 @@ export default function FamilyMap() {
     void (async () => { for (const p of view.parts) if (p.missing.length) await maps.look(p.cc, p.missing); })();
   }, [view]);
 
-  // A mouse has no second finger: the wheel zooms, and the right button (or Shift) turns
+  // A mouse has no second finger: the wheel zooms, and the right button (or Shift) moves. Keys as in Zorix:
+  // W A S D or the arrows move, Q and E turn, + and - zoom.
+  const pressed = useRef(new Set<string>());
   useEffect(() => {
     if (Platform.OS !== 'web' || !scene) return;
     const el = area.current as unknown as HTMLElement;
     const wheel = (e: WheelEvent) => {
       e.preventDefault();
-      scene.pinch(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015)), 0, e.clientX - size.current.width / 2, e.clientY - size.current.height / 2);
+      scene.pinch(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015)), e.clientX - size.current.width / 2, e.clientY - size.current.height / 2);
     };
-    const turn = (e: PointerEvent) => { if (e.buttons === 2 || (e.buttons === 1 && e.shiftKey && e.pointerType === 'mouse')) scene.pinch(1, e.movementX / 200); };
+    const slide = (e: PointerEvent) => { if (e.buttons === 2) scene.pan(e.movementX, e.movementY); };
     const menu = (e: Event) => e.preventDefault();
+    const drive = () => {
+      const on = (...k: string[]) => (k.some((x) => pressed.current.has(x)) ? 1 : 0);
+      const d = { right: on('d', 'arrowright') - on('a', 'arrowleft'), ahead: on('w', 'arrowup') - on('s', 'arrowdown'), turn: on('e') - on('q'), zoom: on('+', '=') - on('-', '_') };
+      scene.drive(Object.values(d).some(Boolean) ? d : null);
+    };
+    const down = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement;
+      const k = e.key.toLowerCase();
+      if (e.metaKey || e.ctrlKey || e.altKey || t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || !KEYS.has(k)) return;
+      if (k !== 'shift') e.preventDefault();
+      pressed.current.add(k); drive();
+    };
+    const up = (e: KeyboardEvent) => { pressed.current.delete(e.key.toLowerCase()); drive(); };
+    const away = () => { pressed.current.clear(); drive(); };
     el.addEventListener('wheel', wheel, { passive: false });
-    el.addEventListener('pointermove', turn);
+    el.addEventListener('pointermove', slide);
     el.addEventListener('contextmenu', menu);
-    return () => { el.removeEventListener('wheel', wheel); el.removeEventListener('pointermove', turn); el.removeEventListener('contextmenu', menu); };
+    window.addEventListener('keydown', down);
+    window.addEventListener('keyup', up);
+    window.addEventListener('blur', away);
+    return () => {
+      away();
+      el.removeEventListener('wheel', wheel); el.removeEventListener('pointermove', slide); el.removeEventListener('contextmenu', menu);
+      window.removeEventListener('keydown', down); window.removeEventListener('keyup', up); window.removeEventListener('blur', away);
+    };
   }, [scene]);
 
   useEffect(() => scene?.pins(Object.entries(s.countries).flatMap(([code, k]) => (k.places[0] ? [{ ...k.places[0], home: code === s.home }] : []))), [scene, many, s.home]);
@@ -338,7 +362,7 @@ export default function FamilyMap() {
   const landRef = useRef(() => {});
   landRef.current = () => void land(under?.code, middle.current);
 
-  const [touch] = useState(() => gestures(() => live.current, () => size.current, (x, y) => tapRef.current(x, y)));
+  const [touch] = useState(() => gestures(() => live.current, () => size.current, (x, y) => tapRef.current(x, y), () => void maps.moved(), () => pressed.current.has('shift')));
   const place = useMemo(() => {
     if (!view || view.distance > 25_000) return undefined;
     let best: { name: string; d: number } | undefined;
@@ -375,7 +399,7 @@ export default function FamilyMap() {
       <Canvas ref={canvas} style={StyleSheet.absoluteFill} />
       <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: veil, backgroundColor: '#0B1220' }]} />
       <View ref={area} style={[StyleSheet.absoluteFill, Platform.OS === 'web' && ({ touchAction: 'none', cursor: 'grab' } as object)]} {...touch.panHandlers}
-        accessible accessibilityLabel={`3D map of ${place ?? country?.name}. One finger moves, two fingers zoom and turn. There are buttons for the same.`} />
+        accessible accessibilityLabel={`3D map of ${place ?? country?.name}. One finger looks around, two fingers move and zoom. There are buttons to zoom and to face north.`} />
 
       <View pointerEvents="none" style={StyleSheet.absoluteFill}>
         {tags.map((t) => { const g = named.find((n) => n.key === t.key)!; return (
@@ -401,6 +425,11 @@ export default function FamilyMap() {
               onPress={() => { setChoosing(false); if (space) void land(code, k.places[0]!); else if (code !== cc) void land(code, k.places[0]!); }} />
           </View>
         ))}
+        {!s.moved && !!manifest && !failed && !space && Platform.OS !== 'web' && (
+          <View pointerEvents="none" style={[s1.away, card, { paddingLeft: 14, minHeight: 36 }]}>
+            <Text style={{ color: c.ink, fontFamily: fonts.medium, fontSize: 13 }}>One finger looks around, two fingers move</Text>
+          </View>
+        )}
         {!!at && !!centre && !inView && !space && !!placed && (
           <View style={[s1.away, card]}>
             <Face id={avatarOf(chosen!)} size={32} />

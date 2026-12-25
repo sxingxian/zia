@@ -83,7 +83,7 @@ tap 'Hide buses'
 tap 'Lena, ' # she is on a pretend bus most of the time
 sleep 60; shot
 tap 'Close'
-adb shell input swipe 540 1500 540 700 3000
+adb shell input swipe 540 1500 540 700 3000 # one finger up: look towards the horizon
 sleep 20
 shot
 for _ in 1 2 3 4 5 6 7; do tap 'Zoom out'; done # to the globe

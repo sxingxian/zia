@@ -17,7 +17,7 @@ export type Country = {
 };
 export type Prefs = { wifiOnly: boolean; autoUpdate: boolean; limit: number };
 export type Saved = {
-  v: 1; home?: string; skipped?: boolean; paused?: boolean; checked: number; prefs: Prefs;
+  v: 1; home?: string; skipped?: boolean; moved?: boolean; paused?: boolean; checked: number; prefs: Prefs;
   countries: Record<string, Country>;
   blocks: Record<string, { cc: string; file: string; bytes: number; used: number; pin: boolean }>;
   family?: string[]; // countries where someone of the family was last seen: never removed for being unused
@@ -243,6 +243,9 @@ export class Maps {
   }
 
   skip() { this.s.skipped = true; return this.save(); }
+
+  // They have moved the map with two fingers: no need to say how any more
+  moved() { if (this.s.moved) return; this.s.moved = true; return this.save(); }
 
   async setPrefs(p: Partial<Prefs>) {
     Object.assign(this.s.prefs, p);

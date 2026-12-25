@@ -6,13 +6,14 @@ import type { RNCanvasContext } from 'react-native-webgpu';
 import * as THREE from 'three/webgpu';
 import { unproject, type Archive, type Lod, type Manifest } from '../maps/pack.ts';
 import { FAR, makeGlobe, NEAR, whole, type Globe, type GlobeView } from './globe.ts';
-import { FURTHEST, Land, NEAREST, pieces, reach, walk, type Piece, type View } from './levels.ts';
+import { FURTHEST, Land, lean, NEAREST, pieces, reach, tipped, walk, type Piece, type View } from './levels.ts';
 import { Cover, makeMaterials, night } from './materials.ts';
 import { makePeople, type Marker, type People, type Placed } from './people.ts';
 import { makeLine, type Point } from './line.ts';
 import { makeSigns, type Sign, type Signs } from './signs.ts';
 import { litPart, moonAt, sunAt, toward, type Spot } from './sky.ts';
 import { detailed, farTree, nearTree, skyLow, skyTop, sunGlow, toLight } from './surfaces.ts';
+import { topAt, tops } from './tops.ts';
 import { openBlock, openTile, readUnpacked, type Block, type Tile } from './tile.ts';
 
 // the country in the middle, and for each one in view the archive files not here yet and those in sight
@@ -32,7 +33,7 @@ export type Deps = {
   onSpeed?(fps: number): void;
 };
 export type Pin = Spot & { home: boolean };
-type Shown = { land: Land; lod: Lod; i: number; j: number; x: number; y: number; group: THREE.Group; trees: [number, number, number][]; bytes: number; used: number };
+type Shown = { land: Land; lod: Lod; i: number; j: number; x: number; y: number; group: THREE.Group; trees: [number, number, number][]; top: Uint16Array | null; bytes: number; used: number };
 
 const KEEP = 160e6; // bytes of tiles kept ready, in and out of view, of all countries together
 const AHEAD = 900; // ms: how far ahead of a moving map tiles are fetched
@@ -42,8 +43,10 @@ const REBASE = 4_000;
 const DETAILED = new Set(['SG']); // maps drawn with the detailed look
 const LEAFY = { within: 220, most: 800 }; // around the middle, trees with a full crown
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
-// looking along the streets close up, down on the map from high above
-const tilt = (d: number) => 1 - 0.65 * THREE.MathUtils.smoothstep(Math.log(d), Math.log(500), Math.log(25_000));
+const TURN = 0.006; // radians a point, as in Zorix
+const TIP = 0.004;
+const ABOVE = 4; // metres the camera keeps over a roof
+export type Drive = { right: number; ahead: number; turn: number; zoom: number }; // held keys, each -1 to 1
 
 export async function startScene(context: RNCanvasContext, deps: Deps) {
   const canvas = context.canvas as unknown as HTMLCanvasElement;
@@ -77,7 +80,7 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
   Object.assign(leafy.near, { frustumCulled: false, receiveShadow: true, visible: false, count: 0 });
   scene.add(leafy.near);
 
-  const goal = { x: 0, y: 0, distance: 900, turn: 0.6 };
+  const goal = { x: 0, y: 0, distance: 900, turn: 0.6, tip: 0 };
   const now = { ...goal };
   let ease = 70; // ms to catch up with the fingers; longer when the map glides on after a flick
   let origin = { x: 0, y: 0 };
@@ -113,6 +116,8 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
   let posts: Sign[] = [];
   const route = makeLine();
   scene.add(route.root);
+  let keys: Drive | null = null;
+  const over = { now: 0, goal: 0 }; // metres the camera stands higher than it would, to clear a roof
   let resting = false; // the names are out
   let told = 0; // when they were last placed
   const lift = { now: 0, goal: 0 }; // points the middle of the map stands above the middle of the screen, clear of the card below
@@ -179,7 +184,7 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
     Object.assign(goal, { x, y });
     safe = { x, y };
     Object.assign(pace, { x: 0, y: 0, fromX: x, fromY: y });
-    Object.assign(goal, { distance: fromSpace ? 24_000 : 900, turn: fromSpace ? 0 : 0.6 });
+    Object.assign(goal, { distance: fromSpace ? 24_000 : 900, turn: fromSpace ? 0 : 0.6, tip: 0 });
     Object.assign(now, goal, { distance: fromSpace ? FURTHEST : 1_600 });
     ease = 260;
     rebase();
@@ -214,6 +219,7 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
         const trees = w.lod === 'street' && tile.trees ? tile.trees : [];
         put = () => all.set(k, { land: from, lod: w.lod, i: w.i, j: w.j, x: px, y: py, bytes: u.length, used: last,
           trees: DETAILED.has(w.cc) ? trees.map(([tx, ty, size]) => [tx * from.by + from.x, ty * from.by + from.y, size * from.by]) : [],
+          top: w.lod === 'street' ? tops(meshes.filter((_, n) => /^(roof|plant)/.test(p.materials[n]!)), scale, t) : null,
           group: build(from, w.lod, scale, meshes, p.materials, trees, x, y, px, py) });
       }
     } catch (e) {
@@ -371,13 +377,39 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
     shadowAt.x = Infinity;
   }
 
+  // the highest roof about a place
+  function roof(x: number, y: number, about: number) {
+    let high = 0;
+    for (const [dx, dy] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]] as const) for (const l of lands.values()) {
+      const [px, py] = [x + dx * about, y + dy * about];
+      const t = tiles.get(l.key('street', ...l.cell('street', px, py)));
+      if (t?.top && t.group.visible) high = Math.max(high, topAt(t.top, l.levels.tile('street'), (px - t.x) / l.by, (t.y - py) / l.by) * l.by);
+    }
+    return high;
+  }
+
+  // Held keys move the map every frame
+  function drive(dt: number) {
+    if (!keys) return;
+    ease = 110;
+    const s = dt / 1_000;
+    if (space) { spin(-keys.right * s * 400, keys.ahead * s * 400); if (keys.zoom) rise(aim.distance * Math.exp(-keys.zoom * 1.4 * s)); return; }
+    goal.turn -= keys.turn * 1.6 * s;
+    if (keys.zoom) api.pinch(Math.exp(keys.zoom * 1.4 * s));
+    const far = goal.distance * 0.55 * s;
+    const [sin, cos] = [Math.sin(goal.turn), Math.cos(goal.turn)];
+    if (keys.right || keys.ahead) to(goal.x + (cos * keys.right - sin * keys.ahead) * far, goal.y + (sin * keys.right + cos * keys.ahead) * far);
+  }
+
   function place() {
     if (Math.hypot(now.x - origin.x, now.y - origin.y) > REBASE) rebase();
     const [x, z] = [now.x - origin.x, origin.y - now.y];
     const d = now.distance;
-    const lean = tilt(d);
-    const out = Math.sin(lean) * d;
-    camera.position.set(x + Math.sin(now.turn) * out, Math.cos(lean) * d + 2, z + Math.cos(now.turn) * out);
+    const down = lean(d, now.tip);
+    const out = Math.sin(down) * d;
+    const [cx, cz, high] = [x + Math.sin(now.turn) * out, z + Math.cos(now.turn) * out, Math.cos(down) * d + 2];
+    over.goal = high < 400 ? Math.max(0, roof(cx + origin.x, origin.y - cz, d / 12) + ABOVE - high) : 0;
+    camera.position.set(cx, high + over.now, cz);
     camera.lookAt(x, 0, z);
     const far = d + reach('island', d);
     camera.near = d / 40;
@@ -483,14 +515,16 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
     last = time;
     const m = Math.floor(Date.now() / 60_000);
     if (m !== minute || Math.hypot(now.x - litAt.x, now.y - litAt.y) > 50_000) { minute = m; light(); }
+    drive(dt);
     if (space) return orbit(dt);
 
     ready.shift()?.();
     const size = goal.distance;
-    const moving = Math.hypot(goal.x - now.x, goal.y - now.y) > size / 5_000 || Math.abs(goal.distance - now.distance) > size / 5_000 || Math.abs(goal.turn - now.turn) > 1e-4 || Math.abs(lift.goal - lift.now) > 0.5;
+    const moving = Math.hypot(goal.x - now.x, goal.y - now.y) > size / 5_000 || Math.abs(goal.distance - now.distance) > size / 5_000 || Math.abs(goal.turn - now.turn) > 1e-4 || Math.abs(goal.tip - now.tip) > 1e-4 || Math.abs(over.goal - over.now) > 0.2 || Math.abs(lift.goal - lift.now) > 0.5;
     const k = moving ? 1 - Math.exp(-dt / ease) : 1;
-    if (moving) for (const p of ['x', 'y', 'distance', 'turn'] as const) now[p] += (goal[p] - now[p]) * k;
+    if (moving) for (const p of ['x', 'y', 'distance', 'turn', 'tip'] as const) now[p] += (goal[p] - now[p]) * k;
     else Object.assign(now, goal);
+    over.now += (over.goal - over.now) * (moving ? 1 - Math.exp(-dt / 120) : 1);
     lift.now = moving ? lift.now + (lift.goal - lift.now) * k : lift.goal;
     const p = Math.min(1, dt / 150);
     pace.x += ((goal.x - pace.fromX) / dt - pace.x) * p; pace.y += ((goal.y - pace.fromY) / dt - pace.y) * p;
@@ -523,7 +557,7 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
   function ground(dx: number, dy: number) {
     const m = (now.distance * 2 * Math.tan(Math.PI / 8)) / canvas.clientHeight;
     const [s, c] = [Math.sin(now.turn), Math.cos(now.turn)];
-    const up = dy / Math.max(0.45, Math.cos(tilt(now.distance)));
+    const up = dy / Math.max(0.45, Math.cos(lean(now.distance, now.tip)));
     return { x: (dx * c + up * s) * m, y: (dx * s - up * c) * m };
   }
   function to(x: number, y: number) {
@@ -555,24 +589,37 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
       if (space) { space.camera.aspect = w / h; space.camera.updateProjectionMatrix(); }
       dirty = true;
     },
-    // the ground follows the finger
+    // look around: the place in the middle stays, the camera goes round it, and up or down
+    look(dx: number, dy: number) {
+      ease = 90;
+      if (space) return spin(dx, dy);
+      goal.turn -= dx * TURN;
+      goal.tip = tipped(goal.distance, goal.tip, -dy * TIP);
+    },
+    // let go while looking around: turn on to a stop
+    swing(vx: number, vy: number) {
+      ease = 260;
+      if (space) return spin(vx * ease, vy * ease);
+      goal.turn -= vx * ease * TURN;
+      goal.tip = tipped(goal.distance, goal.tip, -vy * ease * TIP);
+    },
+    drive(d: Drive | null) { keys = d; },
+    // the ground follows the fingers
     pan(dx: number, dy: number) {
       ease = 70;
       if (space) return spin(dx, dy);
       const g = ground(dx, dy);
       to(goal.x - g.x, goal.y - g.y);
     },
-    // zoom and turn around a point on the screen, given from its middle
-    pinch(scale: number, angle: number, px = 0, py = 0) {
-      if (space) { aim.turn += angle; return rise(aim.distance / scale); }
+    // zoom in on a point on the screen, given from its middle
+    pinch(scale: number, px = 0, py = 0) {
+      if (space) return rise(aim.distance / scale);
       if (scale < 1 && goal.distance / scale > FURTHEST) deps.onLeave();
       const d = clamp(goal.distance / scale, NEAREST, FURTHEST);
       const g = ground(px, py + lift.now);
       const by = d / goal.distance;
-      const [s, c] = [Math.sin(angle), Math.cos(angle)];
       goal.distance = d;
-      goal.turn += angle;
-      to(goal.x + g.x - (g.x * c - g.y * s) * by, goal.y + g.y - (g.x * s + g.y * c) * by);
+      to(goal.x + g.x * (1 - by), goal.y + g.y * (1 - by));
     },
     // let go while moving, points a ms: glide to a stop
     fling(vx: number, vy: number) {
@@ -598,7 +645,7 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
     cover(top: number, bottom: number) { lift.goal = (bottom - top) / 2; },
     turned: () => (goal.turn * 180) / Math.PI, // degrees the map is turned
     north() {
-      if (!space) return api.fly({ turn: 0 });
+      if (!space) { goal.tip = 0; return api.fly({ turn: 0 }); }
       ease = 260;
       aim.turn = Math.round(aim.turn / (2 * Math.PI)) * 2 * Math.PI;
     },
