@@ -5,9 +5,10 @@ import type { BusLine, BusRoute, BusStop, BusTime } from '@zia/shared';
 import { KeyRefused, type WithKey } from './keys';
 
 export type BusSource = {
-  stops(page: number): Promise<BusStop[]>; // empty after the last page
-  routes(page: number): Promise<BusRoute[]>; // empty after the last page
   lines(stop: string): Promise<BusLine[]>;
+  // not where the phone has them in a file (plans.ts)
+  stops?(page: number): Promise<BusStop[]>; // empty after the last page
+  routes?(page: number): Promise<BusRoute[]>; // empty after the last page
 };
 export type Keep = <T>(key: string, seconds: number, make: () => Promise<T>) => Promise<T>;
 
@@ -22,7 +23,7 @@ type LtaCall = { ServiceNo: string; Direction: number; BusStopCode: string };
 type LtaBus = { DestinationCode?: string; EstimatedArrival?: string; Monitored?: number; Latitude?: string; Longitude?: string; Load?: string };
 type LtaLine = { ServiceNo: string; NextBus?: LtaBus; NextBus2?: LtaBus; NextBus3?: LtaBus };
 
-export function ltaSource(withKey: WithKey, keep: Keep, f: typeof fetch = fetch): BusSource {
+export function ltaSource(withKey: WithKey, keep: Keep, f: typeof fetch = fetch): Required<BusSource> {
   async function get<T>(path: string): Promise<T> {
     return withKey(async (key) => {
       const res = await f(`${LTA}/${path}`, { headers: { AccountKey: key, accept: 'application/json' }, signal: AbortSignal.timeout(8_000) });
@@ -59,6 +60,44 @@ export function ltaSource(withKey: WithKey, keep: Keep, f: typeof fetch = fetch)
         const times = [s.NextBus, s.NextBus2, s.NextBus3].flatMap(time);
         return times.length ? [{ no: s.ServiceNo, to: s.NextBus?.DestinationCode ?? '', times }] : [];
       });
+    }),
+  };
+}
+
+// ---------- Hong Kong: KMB and Long Win (K), Citybus (C) and New Lantao Bus (N), by DATA.GOV.HK ----------
+// Open to all, without a key. Stops and lines come from zia-maps (bus/hongkong.py there names them the same way).
+type HkBus = { route: string; dir?: string | null; service_type?: number | string; eta?: string | null; rmk?: string | null; rmk_en?: string | null; noGPS?: number | string | null; departed?: number | string | null };
+const HK = {
+  K: (id: string) => `https://data.etabus.gov.hk/v1/transport/kmb/stop-eta/${id}`,
+  C: (id: string) => `https://rt.data.gov.hk/v1/transport/batch/stop-eta/CTB/${id}?lang=en`,
+  N: (id: string) => `https://rt.data.gov.hk/v1/transport/batch/stop-eta/NLB/${id}?lang=en`,
+};
+
+export function hkSource(keep: Keep, f: typeof fetch = fetch): BusSource {
+  return {
+    lines: (stop) => keep(`hk/lines/${stop}`, 20, async () => {
+      const co = stop[0] as keyof typeof HK;
+      const res = await f(HK[co](stop.slice(1)), { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(8_000) });
+      if (!res.ok) throw new Error(`hk ${co} ${res.status}`); // without the address: it names the stop
+      const { data } = (await res.json()) as { data?: HkBus[] };
+      if (!Array.isArray(data)) throw new Error(`hk ${co}: no list`);
+      const lines = new Map<string, BusLine>();
+      const seen = new Set<string>();
+      // KMB repeats a bus under each variant of a line that stops here: it counts for the main one
+      for (const b of [...data].sort((x, y) => Number(x.service_type ?? 0) - Number(y.service_type ?? 0))) {
+        const at = Date.parse(b.eta ?? ''); // empty when no bus comes
+        const bus = `${b.route}:${b.dir ?? ''}:${at}`;
+        if (Number.isNaN(at) || seen.has(bus)) continue;
+        seen.add(bus);
+        const to = `${co}${b.route}:${b.dir ?? ''}${co === 'K' ? `:${b.service_type}` : ''}`;
+        // New Lantao Bus says whether the bus is on its way and seen; the others say when a time is only the plan
+        const live = co === 'N' ? Number(b.departed) === 1 && Number(b.noGPS) !== 1 : Number(b.noGPS) !== 1 && !/schedul/i.test(b.rmk_en ?? b.rmk ?? '');
+        const line = lines.get(to) ?? { no: b.route, to, times: [] };
+        line.times.push({ at, live, load: null, place: null });
+        lines.set(to, line);
+      }
+      for (const l of lines.values()) l.times.sort((x, y) => x.at - y.at).splice(3);
+      return [...lines.values()];
     }),
   };
 }
