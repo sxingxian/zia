@@ -19,7 +19,7 @@ export const tipped = (d: number, tip: number, by: number) => lean(d, lean(d, ti
 
 // How far around the middle each level reaches, in metres; 0 = not shown
 export function reach(lod: Lod, d: number) {
-  if (lod === 'street') return d > 2_200 ? 0 : Math.min(1_300, 300 + d);
+  if (lod === 'street') return d > 2_200 ? 0 : Math.min(1_300, 300 + d, 2_100 - d * 0.6); // from higher up less of it can be told apart
   if (lod === 'area') return d > 14_000 ? 0 : Math.min(9_000, 1_800 + d * 1.1);
   return Math.min(60_000, 9_000 + d);
 }

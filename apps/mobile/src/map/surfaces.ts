@@ -2,7 +2,7 @@
 // paving, grass, asphalt, tiled roofs, leaves and rippled water. All of it is drawn, so it adds nothing to a download.
 import * as THREE from 'three/webgpu';
 import { abs, attribute, cameraPosition, cross, dot, float, floor, fract, fwidth, max, mix, modelScale, normalize, normalWorld, positionLocal, positionWorld, reflect, renderGroup, sin, smoothstep, step, texture, uniform, vec2, vec3 } from 'three/tsl';
-import { band, color, flat, glow, night, WARM, WINDOWS } from './materials.ts';
+import { band, color, flat, glow, night, STREET, WARM, WINDOWS } from './materials.ts';
 
 // Where the light comes from and the colour of the sky, for glass and water. Set by the scene.
 export const toLight = uniform(new THREE.Vector3(0, 1, 0)).setGroup(renderGroup);
@@ -40,6 +40,32 @@ const noise = () => made ??= (() => {
   t.generateMipmaps = true; t.anisotropy = 4; t.needsUpdate = true;
   return t;
 })();
+// Lights in the rooms of a town, one dot a room. Seen from far the phone blends the dots by
+// itself, so a wall fades to a soft glow instead of flickering.
+let lit: THREE.DataTexture | undefined;
+const rooms = () => lit ??= (() => {
+  const N = 256;
+  const soft = noise().image.data as Uint8Array;
+  let seed = 23;
+  const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const d = new Uint8Array(N * N * 4);
+  for (let k = 0; k < d.length; k += 4) {
+    const home = THREE.MathUtils.smoothstep(soft[k]! / 255, 0.3, 0.72); // more in some parts of a building than in others
+    const on = rand() < 0.16 + 0.1 * home ? 0.3 + 0.7 * rand() ** 2 : 0;
+    const cool = rand() < 0.22 ? 1 : 0; // now and then a white lamp among the warm ones
+    d[k] = 255 * on; d[k + 1] = 255 * on * (0.66 + 0.2 * cool); d[k + 2] = 255 * on * (0.3 + 0.5 * cool); d[k + 3] = 255;
+  }
+  const t = new THREE.DataTexture(d, N, N, THREE.RGBAFormat);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.magFilter = THREE.NearestFilter; t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.generateMipmaps = true; t.anisotropy = 4; t.needsUpdate = true;
+  return t;
+})();
+function lamplight(along: THREE.Node<'float'>, up: THREE.Node<'float'>, pu: number, ph: number) {
+  const at = vec2(along.div(pu), up.div(ph));
+  const small = smoothstep(0.15, 0.8, max(fwidth(at.x), fwidth(at.y))); // too small to tell apart: nearly even
+  return mix(texture(rooms(), at.div(256)).rgb, vec3(0.13, 0.092, 0.047), small.mul(0.8));
+}
 const inTile = () => positionLocal.mul(modelScale); // metres
 const grain = (at: THREE.Node<'vec2'>, metres: number) => texture(noise(), at.div(metres));
 const hash = (at: THREE.Node<'vec2'>) => fract(sin(dot(at, vec2(12.9898, 78.233))).mul(43758.5453));
@@ -132,10 +158,8 @@ function wall(style: string) {
     if (!look.open) lit = lit.add(seen.mul(mirror).mul(0.5).mul(low).mul(float(1).sub(solid)));
   }
   m.colorNode = body.mul(smoothstep(-2, 9, p.y).mul(0.25).add(0.75)); // less sky reaches the foot of a wall
-  // at night about a third of the rooms have a light on; too far to tell rooms apart, all glow a little
-  const on = mix(step(0.66, r), float(0.2), smoothstep(0.35, 0.9, fwidth(along.div(pu))));
   const down = lamps(along, p.y, g).mul(float(1).sub(above)); // and the ground floor has its own lamps
-  glow(m, lit.add(WARM.mul(max(pane.mul(on), down)).mul(night)));
+  glow(m, lit.add(max(lamplight(along, up, pu, ph).mul(pane), WARM.mul(down)).mul(night)));
   return m;
 }
 
@@ -212,7 +236,7 @@ function water() {
   const edge = float(1).sub(max(dot(eye, n), 0)).pow(4).mul(0.85).add(0.08);
   m.colorNode = mix(vec3(0.035, 0.13, 0.145), vec3(0.06, 0.19, 0.19), a.r);
   const flash = max(dot(mirrored, toLight), 0).pow(260).mul(3);
-  glow(m, sky3(mirrored.y).mul(edge).add(sunGlow.mul(flash)).mul(float(1).sub(night.mul(0.9))));
+  glow(m, sky3(mirrored.y).mul(edge).add(sunGlow.mul(flash)).mul(float(1).sub(night.mul(0.35))));
   return m;
 }
 
@@ -228,7 +252,7 @@ function ground(name: string) {
   } else if (name.startsWith('road')) {
     const c = name === 'road' ? vec3(0.13, 0.13, 0.132) : vec3(0.1, 0.1, 0.104);
     m.colorNode = c.mul(near.r.mul(0.5).add(0.75)).mul(mix(float(1), tiny.b.mul(0.5).add(0.75), close));
-    glow(m, WARM.mul(night).mul(name === 'road' ? 0.05 : 0.14)); // street lamps
+    glow(m, STREET.mul(night).mul(name === 'road' ? 0.045 : 0.12)); // street lamps
   } else { // open ground in town: concrete and paving
     const joint = max(band(p.x, 3.125, 0, 0.02), band(p.z, 3.125, 0, 0.02)).mul(close);
     const c = mix(name === 'pave' ? vec3(0.4, 0.385, 0.36) : vec3(0.3, 0.29, 0.262), name === 'pave' ? vec3(0.5, 0.485, 0.455) : vec3(0.4, 0.385, 0.35), wide.r.mul(0.5).add(near.r.mul(0.5)));
@@ -265,8 +289,49 @@ function leaves() {
   return m;
 }
 
+// The same town from afar, where a window is a dot: what cannot be seen is not worked out, which a phone feels in every frame
+function afar(name: string) {
+  const m = new THREE.MeshLambertNodeMaterial();
+  const p = inTile();
+  const at = vec2(p.x, p.z);
+  if (name.startsWith('wall_')) {
+    const [pu, u0, u1, ph, h0, h1, glass] = WINDOWS[name.slice(5)] ?? WINDOWS.residential!;
+    const windows = !!WINDOWS[name.slice(5)];
+    const along = p.dot(normalize(cross(normalWorld, vec3(0, 1, 0))));
+    const part = grain(at, 390); // the same for a whole building, another for the next
+    const own = color().mul(part.r.mul(0.7).add(0.62));
+    const foot = smoothstep(-6, 38, p.y); // less sky below, and the glow of the street
+    if (!windows) { m.colorNode = own.mul(foot.mul(0.3).add(0.7)); return m; }
+    const pane = band(along, pu, u0, u1).mul(band(p.y, ph, h0, h1));
+    m.colorNode = mix(own, vec3(glass[0]!, glass[1]!, glass[2]!).add(skyLow.mul(0.12)), pane.mul(0.85)).mul(foot.mul(0.3).add(0.7));
+    const awake = smoothstep(0.35, 0.65, part.g).mul(1.9).add(0.25);
+    glow(m, lamplight(along, p.y, pu, ph).mul(pane).mul(awake).add(WARM.mul(float(1).sub(foot)).mul(0.05)).mul(night));
+    return m;
+  }
+  const wide = grain(at, name.startsWith('roof') ? 41.666 : 125).r;
+  if (name === 'water') {
+    const away = normalize(cameraPosition.sub(positionWorld));
+    const edge = float(1).sub(max(away.y, 0)).pow(4).mul(0.85).add(0.08);
+    m.colorNode = mix(vec3(0.035, 0.13, 0.145), vec3(0.06, 0.19, 0.19), wide);
+    glow(m, sky3(away.y).mul(edge).mul(float(1).sub(night.mul(0.35)))); // as `water`, with a calm surface
+  } else if (name === 'green') { // crowns of trees, here closer together, there open grass
+    const crowns = grain(at, 62.5);
+    m.colorNode = mix(vec3(0.16, 0.235, 0.075), vec3(0.08, 0.145, 0.045), smoothstep(0.42, 0.6, crowns.g.mul(0.7).add(wide.mul(0.3)))).mul(crowns.r.mul(0.5).add(0.75));
+  }
+  else if (name.startsWith('road')) {
+    m.colorNode = vec3(name === 'road' ? 0.13 : 0.1);
+    glow(m, STREET.mul(night).mul(name === 'road' ? 0.045 : 0.12));
+  } else if (name === 'land' || name === 'pave') {
+    m.colorNode = mix(vec3(0.3, 0.29, 0.262), vec3(0.37, 0.355, 0.32), wide).mul(float(1).sub(night.mul(0.4))); // the roads and windows shine out of it
+    glow(m, STREET.mul(night).mul(wide).mul(0.05)); // lit yards and squares
+  }
+  else m.colorNode = color().mul(wide.mul(0.6).add(0.7));
+  return m;
+}
+
 // The material for a name in the map file
-export function detailed(name: string) {
+export function detailed(name: string, far = false) {
+  if (far && /^(wall_|roof|water$|land$|pave$|green$|road)/.test(name)) return afar(name);
   if (name === 'wall_corridor') return corridor();
   if (name === 'wall_balcony') return balconies();
   if (name === 'wall_gable' || name === 'wall_plain' || name === 'wall_dark') return plain(name);
