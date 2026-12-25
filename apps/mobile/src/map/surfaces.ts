@@ -1,14 +1,14 @@
 // The detailed look, for maps made with more in them (Singapore so far): glass that mirrors the sky, weathered paint,
 // paving, grass, asphalt, tiled roofs, leaves and rippled water. All of it is drawn, so it adds nothing to a download.
 import * as THREE from 'three/webgpu';
-import { abs, attribute, cameraPosition, cross, dot, float, floor, fract, fwidth, max, mix, modelScale, normalize, normalWorld, positionLocal, positionWorld, reflect, sin, smoothstep, step, texture, uniform, vec2, vec3 } from 'three/tsl';
+import { abs, attribute, cameraPosition, cross, dot, float, floor, fract, fwidth, max, mix, modelScale, normalize, normalWorld, positionLocal, positionWorld, reflect, renderGroup, sin, smoothstep, step, texture, uniform, vec2, vec3 } from 'three/tsl';
 import { band, color, flat, glow, night, WARM, WINDOWS } from './materials.ts';
 
 // Where the light comes from and the colour of the sky, for glass and water. Set by the scene.
-export const toLight = uniform(new THREE.Vector3(0, 1, 0));
-export const skyTop = uniform(new THREE.Vector3());
-export const skyLow = uniform(new THREE.Vector3());
-export const sunGlow = uniform(new THREE.Vector3());
+export const toLight = uniform(new THREE.Vector3(0, 1, 0)).setGroup(renderGroup);
+export const skyTop = uniform(new THREE.Vector3()).setGroup(renderGroup);
+export const skyLow = uniform(new THREE.Vector3()).setGroup(renderGroup);
+export const sunGlow = uniform(new THREE.Vector3()).setGroup(renderGroup);
 
 // One small seamless picture of noise gives grass, asphalt, concrete, leaves and ripples their grain.
 // r: soft, g: fine, b: speckle. Its period divides a tile's side, so tiles meet without a seam.
@@ -214,6 +214,7 @@ function ground(name: string) {
     const joint = max(band(p.x, 3.125, 0, 0.02), band(p.z, 3.125, 0, 0.02)).mul(close);
     const c = mix(name === 'pave' ? vec3(0.4, 0.385, 0.36) : vec3(0.3, 0.29, 0.262), name === 'pave' ? vec3(0.5, 0.485, 0.455) : vec3(0.4, 0.385, 0.35), wide.r.mul(0.5).add(near.r.mul(0.5)));
     m.colorNode = c.mul(tiny.g.mul(0.2).add(0.9)).mul(float(1).sub(joint.mul(0.3)));
+    if (name === 'pave') glow(m, WARM.mul(night).mul(0.035)); // the lamps along paths
   }
   return m;
 }
@@ -292,5 +293,5 @@ function tree(clumps: Clump[], detail: number, trunk: boolean) {
   return g;
 }
 // Every tree is a simple one; the nearest ones get the full crown around it
-export const farTree = () => tree([[0, 4.7, 0, 2.3]], 1, true);
+export const farTree = () => tree([[0, 4.7, 0, 2.5]], 0, true);
 export const nearTree = () => tree([[0, 5.4, 0, 2.1], [1.5, 4.5, 0.5, 1.6], [-1.3, 4.7, 0.9, 1.6], [0.2, 4.4, -1.6, 1.7], [-0.9, 4.1, -0.9, 1.4], [0.5, 4.1, 1.6, 1.4]], 1, false);

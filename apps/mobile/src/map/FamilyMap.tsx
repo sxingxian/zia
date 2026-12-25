@@ -16,7 +16,7 @@ import { avatarOf } from '../family/avatars';
 import { useClosed } from '../family/closedStore';
 import { bearing, far, isOld, list, nameOf, status } from '../family/say';
 import { family, useFamily, useNow } from '../family/store';
-import { byCode, countryAt, full, type Listed } from '../maps/countries';
+import { byCode, countryAt, full, landing as landAt, type Listed } from '../maps/countries';
 import { maps, useMaps } from '../maps/maps';
 import { stateAt } from '../maps/states';
 import { km, spot, unproject, type Manifest } from '../maps/pack';
@@ -277,6 +277,12 @@ export default function FamilyMap() {
   useEffect(() => { if (follow && at && manifest) fly(at); }, [follow, at?.lon, at?.lat]);
   const tapRef = useRef((_x: number, _y: number) => {});
   tapRef.current = (x, y) => {
+    if (space) { // a country on the phone opens, any other place comes to the middle
+      const p = scene?.under(x, y);
+      const to = p && landAt(p, s.countries, p.finger * 111);
+      if (to) void land(to.code, to.at); else if (p) scene?.turnTo(p);
+      return;
+    }
     const id = scene?.hit(x, y);
     const code = !id && riding ? scene?.hitStop(x, y) : undefined;
     if (id) show(id); else if (code) { setPicked(null); bus.pick(code); } else if (picked) show(null); else if (stop) bus.pick(null);
@@ -360,7 +366,7 @@ export default function FamilyMap() {
     if (m === manifest) { live.current?.land(...spot(m, at)); arrive(); } else { setBase(m.country); setManifest(m); }
   }
   const landRef = useRef(() => {});
-  landRef.current = () => void land(under?.code, middle.current);
+  landRef.current = () => { const to = landAt(middle.current, s.countries, 400); if (to) void land(to.code, to.at); };
 
   const [touch] = useState(() => gestures(() => live.current, () => size.current, (x, y) => tapRef.current(x, y), () => void maps.moved(), () => pressed.current.has('shift')));
   const place = useMemo(() => {

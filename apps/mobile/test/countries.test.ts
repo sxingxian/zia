@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { byCode, countries, countryAt, full, groupOf, listed, statesOf, type Group, type Listed } from '../src/maps/countries';
+import { byCode, countries, countryAt, full, groupOf, landing, listed, statesOf, type Group, type Listed } from '../src/maps/countries';
 import { project, unproject } from '../src/maps/pack';
 
 const names = (l: (Listed | Group)[]) => l.map((c) => ('group' in c ? `${c.name} >` : full(c)));
@@ -54,5 +54,20 @@ describe('maps across the date line', () => {
   });
   it('offers towns on both sides of Alaska and Kiribati with a real download', () => {
     for (const code of ['US-AK', 'FJ', 'KI']) for (const t of byCode.get(code)?.towns ?? []) expect(t.mb).toBeGreaterThan(0);
+  });
+});
+
+describe('coming down from the globe', () => {
+  const place = (lon: number, lat: number) => ({ version: '1', places: [{ lon, lat }] });
+  const held = { SG: place(103.85, 1.29), FR: place(2.35, 48.86), MY: { places: [{ lon: 103.7, lat: 1.5 }] } };
+  it('lands on the spot in a country that is on the phone', () => {
+    expect(landing({ lon: 5, lat: 45.5 }, held, 400)).toEqual({ code: 'FR', at: { lon: 5, lat: 45.5 } });
+  });
+  it('lands in Singapore from Malaysia next to it, whose map is not there yet', () => {
+    expect(landing({ lon: 103.4, lat: 2.2 }, held, 400)).toEqual({ code: 'SG', at: { lon: 103.85, lat: 1.29 } });
+  });
+  it('stays up where no map is near', () => {
+    expect(landing({ lon: -60, lat: -10 }, held, 400)).toBeNull();
+    expect(landing({ lon: 103.4, lat: 2.2 }, {}, 400)).toBeNull();
   });
 });

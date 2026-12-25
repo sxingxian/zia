@@ -1,14 +1,14 @@
 import type { ReactNode } from 'react';
-import { Image, Text, View } from 'react-native';
+import { Text, View } from 'react-native';
 import { Redirect, router } from 'expo-router';
 import Svg, { Circle } from 'react-native-svg';
+import { Earth } from '../../../src/map/Earth';
 import { nothingToGet, type Item, type Snapshot } from '../../../src/maps/engine';
 import { maps, useMaps } from '../../../src/maps/maps';
 import { amount, mb } from '../../../src/maps/pack';
 import { useTheme } from '../../../src/theme';
 import { Body, Button, Card, Label, Screen, Tick, Title } from '../../../src/ui';
 
-const GLOBE = { light: require('../../../assets/map/globe-day.webp'), dark: require('../../../assets/map/globe-dusk.webp') };
 const R = 126;
 
 type Part = { key: string; name: string; done: number; total: number };
@@ -35,9 +35,11 @@ function part(s: Snapshot, { cc, lod }: Item) {
 
 export default function Progress() {
   const s = useMaps();
-  const { c, fonts, scheme } = useTheme();
+  const { c, fonts } = useTheme();
   if (nothingToGet(s)) return <Redirect href="/maps" />;
 
+  const { lon, lat } = (s.home && s.countries[s.home]?.places.at(-1)) || { lon: 104, lat: 8 };
+  const at = { lon, lat };
   const planning = !s.total;
   const share = s.total ? s.got / s.total : 0;
   const of = amount(s.got, s.total);
@@ -66,7 +68,7 @@ export default function Progress() {
       <View style={{ alignItems: 'center', gap: 12 }}>
         <View style={{ width: 272, height: 272, alignItems: 'center', justifyContent: 'center' }}
           accessible accessibilityRole="progressbar" accessibilityLabel={v.title} accessibilityValue={{ min: 0, max: 100, now: Math.floor(share * 100) }}>
-          <Image source={GLOBE[scheme]} style={{ width: 238, height: 238, borderRadius: 119, opacity: quiet ? 0.45 : 1 }} />
+          <View style={{ opacity: quiet ? 0.45 : 1 }}><Earth at={at} size={240} ground={c.bg} /></View>
           <Svg width={272} height={272} style={{ position: 'absolute' }}>
             <Circle cx={136} cy={136} r={R} fill="none" stroke={c.line} strokeWidth={8} />
             {share > 0 && <Circle cx={136} cy={136} r={R} fill="none" stroke={quiet ? c.mute : c.accent} strokeWidth={8} strokeLinecap="round"

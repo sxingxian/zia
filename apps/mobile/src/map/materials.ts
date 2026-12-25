@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { abs, attribute, cross, dot, float, floor, fract, fwidth, mix, modelScale, normalize, normalWorld, positionLocal, positionWorld, sin, smoothstep, step, texture, uniform, vec2, vec3 } from 'three/tsl';
+import { abs, attribute, cross, dot, float, floor, fract, fwidth, mix, modelScale, normalize, normalWorld, positionLocal, positionWorld, renderGroup, sin, smoothstep, step, texture, uniform, vec2, vec3 } from 'three/tsl';
 
 // Window pattern per wall style, as in zia-maps tests/render_check.py:
 // along-wall period, glass from, to, floor height, glass from, to, glass colour.
@@ -33,7 +33,7 @@ export const glow = (m: THREE.MeshLambertNodeMaterial, emissiveNode: THREE.Node)
 export const WARM = vec3(1, 0.7, 0.38);
 
 // 0 by day, 1 at night
-export const night = uniform(0);
+export const night = uniform(0).setGroup(renderGroup);
 
 // Which cells a finer level covers, so the coarser one leaves them out. The grid repeats every SIDE cells,
 // which is more than a level ever reaches.
@@ -41,7 +41,7 @@ const SIDE = 64;
 export class Cover {
   private data = new Uint8Array(SIDE * SIDE);
   private map = new THREE.DataTexture(this.data, SIDE, SIDE, THREE.RedFormat);
-  private origin = uniform(new THREE.Vector2());
+  private origin = uniform(new THREE.Vector2()).setGroup(renderGroup);
   readonly mask;
   constructor(readonly id: string, private cell: number) {
     this.map.wrapS = this.map.wrapT = THREE.RepeatWrapping;
@@ -82,10 +82,20 @@ export function flat(name: string) {
   const c = FLAT[name];
   m.colorNode = c ? vec3(...c) : color();
   if (name.startsWith('road')) glow(m, WARM.mul(night).mul(name === 'road' ? 0.05 : 0.14)); // street lamps
+  if (name === 'lamp') glow(m, color().mul(night).mul(1.6)); // shines by itself after dark
   return m;
 }
 
-const simple = (name: string) => (name.startsWith('wall_') ? wall(name.slice(5)) : flat(name));
+const simple = (name: string) => (WINDOWS[name.slice(5)] ? wall(name.slice(5)) : flat(name));
+
+// three.js works out every value of a material with nodes again for every mesh in every frame, which a phone's JavaScript
+// is far too slow for with hundreds of meshes. Nothing in a tile changes by itself: what does (light, night, the camera)
+// is shared by all meshes, in `renderGroup`, and still comes in once a frame.
+export function still<M extends THREE.NodeMaterial>(m: M) {
+  const setup = m.setupObserver.bind(m);
+  m.setupObserver = (b) => Object.assign(setup(b), { hasNode: false });
+  return m;
+}
 
 // Materials by name; `cover` gives the version that leaves out what a finer level shows.
 export function makeMaterials(draw: (name: string) => THREE.MeshLambertNodeMaterial = simple) {
@@ -94,7 +104,7 @@ export function makeMaterials(draw: (name: string) => THREE.MeshLambertNodeMater
     const key = cover ? `${name}/${cover.id}` : name;
     let m = made.get(key) as THREE.MeshLambertNodeMaterial | undefined;
     if (!m) {
-      m = draw(name);
+      m = still(draw(name));
       if (cover) m.maskNode = cover.mask;
       made.set(key, m);
     }
