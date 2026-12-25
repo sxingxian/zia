@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { router } from 'expo-router';
-import { byCode } from '../../../src/maps/countries';
+import { byCode, countryAt, groupOf } from '../../../src/maps/countries';
+import { useFamily } from '../../../src/family/store';
+import { nameOf } from '../../../src/family/say';
 import { LIMITS, UNUSED_DAYS, WHOLE_MAX, type Country } from '../../../src/maps/engine';
 import { maps, useMaps } from '../../../src/maps/maps';
 import { amount, mb } from '../../../src/maps/pack';
@@ -19,21 +21,33 @@ export default function MapsOnThisPhone() {
   const bytes: Record<string, number> = {};
   for (const b of Object.values(s.blocks)) bytes[b.cc] = (bytes[b.cc] ?? 0) + b.bytes;
   const used = Object.values(bytes).reduce((a, b) => a + b, 0);
+  // whose last place is where: those maps stay
+  const f = useFamily();
+  const there: Record<string, Set<string>> = {};
+  for (const p of Object.values(f.people).flat()) {
+    const cc = p.id !== f.me && p.place && countryAt(p.place)?.code;
+    if (cc) (there[cc] ??= new Set()).add(nameOf(p));
+  }
   const shades = [c.accent, c.glow, c.mute];
   const list = Object.entries(s.countries).sort(([a], [b]) => Number(b === s.home) - Number(a === s.home));
 
-  function row([cc, k]: [string, Country]) {
+  function row([cc, k]: [string, Country], inside?: boolean) {
     const have = bytes[cc] ? mb(bytes[cc]) : 'Not downloaded yet';
     if (cc === s.home) {
       const whole = (byCode.get(cc)?.mb ?? Infinity) * 1e6;
       const offer = !k.all && whole <= WHOLE_MAX;
-      return <Row key={cc} title={k.name} note={bytes[cc] ? `Home, ${have}. Always kept.` : 'Home. Not downloaded yet.'} end={
+      return <Row key={cc} inside={inside} title={k.name} note={bytes[cc] ? `Home, ${have}. Always kept.` : 'Home. Not downloaded yet.'} end={
         offer ? <TextButton title={`Get all, ${mb(whole)}`} label={`Download all of ${k.name}`} onPress={() => { void maps.addAll(cc); router.push('/maps/progress'); }} />
           : <TextButton title="Change" label="Change home" onPress={() => router.push('/maps/start')} />} />;
     }
+    const who = [...(there[cc] ?? [])];
+    if (who.length || s.family?.includes(cc)) {
+      const name = who.length === 1 ? `${who[0]} is` : who.length === 2 ? `${who.join(' and ')} are` : who.length ? `${who.length} of your family are` : 'Someone in your family was';
+      return <Row key={cc} inside={inside} title={k.name} note={`${have}. ${name} here, so it stays.`} end={<TextButton plain title="Remove" label={`Remove ${k.name}`} onPress={() => void maps.remove(cc)} />} />;
+    }
     const goes = k.used + UNUSED_DAYS * DAY;
     const soon = goes - Date.now() < SOON * DAY;
-    return <Row key={cc} title={k.name} note={soon ? `${have}. Not opened since ${day(k.used)}, so it goes on ${day(goes)}.` : have} end={
+    return <Row key={cc} inside={inside} title={k.name} note={soon ? `${have}. Not opened since ${day(k.used)}, so it goes on ${day(goes)}.` : have} end={
       soon ? <TextButton title="Keep" label={`Keep ${k.name}`} onPress={() => void maps.keep(cc)} />
         : <TextButton plain title="Remove" label={`Remove ${k.name}`} onPress={() => void maps.remove(cc)} />} />;
   }
@@ -68,13 +82,28 @@ export default function MapsOnThisPhone() {
 
       {s.status !== 'idle' && <Row title={s.status === 'running' ? 'Downloading' : 'Download waiting'} note={s.total ? amount(s.got, s.total) : undefined}
         end={<TextButton title="See" label="See the download" onPress={() => router.push('/maps/progress')} />} />}
-      <View style={{ gap: 8 }}>{list.map(row)}</View>
-      {s.home ? <Button ghost title="Add a country" onPress={() => router.push('/maps/start?add=1')} />
+      <View style={{ gap: 8 }}>
+        {list.map((x) => {
+          const g = groupOf(x[0]);
+          if (!g) return row(x);
+          const states = list.filter(([cc]) => groupOf(cc)?.group === g.group);
+          if (states[0] !== x) return null; // shown with the first of them
+          const all = states.reduce((n, [cc]) => n + (bytes[cc] ?? 0), 0);
+          return (
+            <View key={g.group} style={{ borderRadius: 16, borderWidth: 1, borderColor: c.line, backgroundColor: c.card, paddingHorizontal: 16 }}>
+              <Row inside title={g.name} note={`${states.length} ${states.length === 1 ? 'state' : 'states'}${all ? `, ${mb(all)}` : ''}`}
+                end={<TextButton title="Add a state" label={`Add a state of ${g.name}`} onPress={() => router.push(`/maps/start?add=1&group=${g.group}`)} />} />
+              {states.map((y) => <View key={y[0]} style={{ borderTopWidth: 1, borderColor: c.line }}>{row(y, true)}</View>)}
+            </View>
+          );
+        })}
+      </View>
+      {s.home ? <Button ghost title="Add a map" onPress={() => router.push('/maps/start?add=1')} />
         : <Button title="Choose your home map" onPress={() => router.push('/maps/start')} />}
 
       <Toggle label="Download on Wi-Fi only" value={s.prefs.wifiOnly} onChange={(wifiOnly) => void maps.setPrefs({ wifiOnly })} />
       <Toggle label="Keep maps up to date" note="New versions come out monthly" value={s.prefs.autoUpdate} onChange={(autoUpdate) => void maps.setPrefs({ autoUpdate })} />
-      <Body mute>A map you don’t open for {UNUSED_DAYS} days is removed. Your home country stays.</Body>
+      <Body mute>A map you don’t open for {UNUSED_DAYS} days is removed. Your home map stays.</Body>
       <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 12, lineHeight: 18 }}>Map data © OpenStreetMap contributors. Town names from GeoNames.</Text>
     </Screen>
   );

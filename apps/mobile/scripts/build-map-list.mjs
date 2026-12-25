@@ -18,10 +18,11 @@ const MORE = {
     ['Queenstown', 103.806, 1.294], ['Sembawang', 103.82, 1.449], ['Sengkang', 103.895, 1.391], ['Serangoon', 103.87, 1.35],
     ['Tampines', 103.945, 1.353], ['Toa Payoh', 103.849, 1.334], ['Yishun', 103.835, 1.429]],
 };
-const byCountry = Map.groupBy(createRequire(import.meta.url)(resolve(cities)), (c) => c.country);
+// the United States comes state by state: US-NY
+const byCountry = Map.groupBy(createRequire(import.meta.url)(resolve(cities)), (c) => (c.country === 'US' ? `US-${c.adminCode}` : c.country));
 const round = (n) => Math.round(n * 1000) / 1000;
 const out = [];
-for (const f of readdirSync(manifests).filter((f) => /^[a-z]{2}\.json$/.test(f)).sort()) {
+for (const f of readdirSync(manifests).filter((f) => /^[a-z]{2}(-[a-z]{2})?\.json$/.test(f)).sort()) {
   const text = readFileSync(resolve(manifests, f), 'utf8');
   const { country, version, name } = JSON.parse(text);
   const m = parseManifest(text, country, version);

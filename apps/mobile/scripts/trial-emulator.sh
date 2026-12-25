@@ -47,7 +47,7 @@ adb logcat -G 16M # the walk is counted from the log
 adb logcat -c
 adb shell monkey -p "$app" -c android.intent.category.LAUNCHER 1 > /dev/null
 tap 'Choose your home country|Change home country'
-tap 'Search countries'
+tap 'Country, state or city' # the hint in the search box
 adb shell input text Singapore
 sleep 2; shot
 adb shell input keyevent 4 # puts the keyboard away

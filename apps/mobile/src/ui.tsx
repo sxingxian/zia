@@ -101,7 +101,8 @@ export function TextButton({ title, onPress, plain, danger, label }: { title: st
   );
 }
 
-export function Row({ title, note, end, onPress, checked }: { title: string; note?: string; end?: ReactNode; onPress?: () => void; checked?: boolean }) {
+// inside: one line of a card, which has the border
+export function Row({ title, note, end, onPress, checked, inside: bare }: { title: string; note?: string; end?: ReactNode; onPress?: () => void; checked?: boolean; inside?: boolean }) {
   const { c, fonts } = useTheme();
   const tick = checked !== undefined;
   const inside = (
@@ -117,7 +118,7 @@ export function Row({ title, note, end, onPress, checked }: { title: string; not
       ) : end}
     </>
   );
-  const style = [s.row, { backgroundColor: c.card, borderColor: checked ? c.accent : c.line }];
+  const style = [s.row, bare ? { borderWidth: 0, paddingHorizontal: 0 } : { backgroundColor: c.card, borderColor: checked ? c.accent : c.line }];
   return onPress ? (
     <Pressable accessibilityRole={tick ? 'checkbox' : 'button'} accessibilityState={tick ? { checked } : undefined} onPress={onPress}
       style={({ pressed }) => [...style, { opacity: pressed ? 0.7 : 1 }]}>{inside}</Pressable>
@@ -126,6 +127,12 @@ export function Row({ title, note, end, onPress, checked }: { title: string; not
 
 export function Tick({ color, size = 14 }: { color: string; size?: number }) {
   return <Svg width={size} height={size} viewBox="0 0 24 24"><Path d="M5 12.5l4.5 4.5L19 7.5" stroke={color} strokeWidth={3.2} strokeLinecap="round" strokeLinejoin="round" fill="none" /></Svg>;
+}
+
+// This row leads to more choices
+export function Chevron() {
+  const { c } = useTheme();
+  return <Svg width={20} height={20} viewBox="0 0 24 24"><Path d="M9 5l7 7-7 7" stroke={c.mute} strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round" fill="none" /></Svg>;
 }
 
 export function Toggle({ label, note, value, onChange }: { label: string; note?: string; value: boolean; onChange: (v: boolean) => void }) {
