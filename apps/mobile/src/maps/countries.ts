@@ -34,6 +34,16 @@ export function countryAt(at: { lon: number; lat: number }) {
   return best.d < 700 ? best.c : null;
 }
 
+// Where to come down from the globe: the country in the middle, or when that one is not on the phone the nearest
+// that is, no further than `within` km. Singapore is too small to hit exactly.
+export function landing(at: { lon: number; lat: number }, held: Record<string, { version?: string; places: { lon: number; lat: number }[] }>, within: number) {
+  const here = countryAt(at)?.code;
+  if (here && held[here]?.version) return { code: here, at };
+  const near = Object.entries(held).flatMap(([code, c]) => (c.version ? c.places.map((p) => ({ code, at: { lon: p.lon, lat: p.lat }, d: km(p, at) })) : []))
+    .sort((a, b) => a.d - b.d)[0];
+  return near && near.d < within ? { code: near.code, at: near.at } : null;
+}
+
 // The part of another country to fetch first: just over the border if that is close, otherwise its capital
 export function firstTown(c: Listed, home?: Town) {
   const near = home && nearest(c.towns, home);

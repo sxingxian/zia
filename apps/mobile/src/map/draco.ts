@@ -3,6 +3,9 @@ export type Draco = any; // the decoder has no useful types
 type Factory = (o: { wasmBinary: ArrayBuffer }) => Promise<Draco>;
 export const startDraco = (make: unknown, wasmBinary: ArrayBuffer) => (make as Factory)({ wasmBinary });
 
+// Colours are stored as whole numbers, not always marked as standing for 0 to 1: the largest number of each type (cpp/unpack.cpp)
+const most = (d: Draco, type: number): number => (type === d.DT_UINT8 ? 255 : type === d.DT_UINT16 ? 65535 : 1);
+
 const clamp = (v: number, lo: number) => Math.min(1, Math.max(lo, v));
 
 export function unpackWith(d: Draco, bin: Uint8Array, specs: number[], cx: number, cz: number): Uint8Array {
@@ -32,7 +35,13 @@ export function unpackWith(d: Draco, bin: Uint8Array, specs: number[], cx: numbe
       decoder.GetTrianglesUInt32Array(mesh, size, p);
       const idx = new Uint32Array(d.HEAPU32.buffer, p, size / 4).slice();
       d._free(p);
-      raw.push({ v, pos, nrm: read(normal, 3), col: color < 0 ? null : read(color, 4), idx });
+      const col = color < 0 ? null : read(color, 4);
+      if (col) {
+        const a = decoder.GetAttributeByUniqueId(mesh, color);
+        const top = a.normalized() ? 1 : most(d, a.data_type());
+        for (let i = 0; i < col.length; i++) col[i]! /= top;
+      }
+      raw.push({ v, pos, nrm: read(normal, 3), col, idx });
     } finally { d.destroy(mesh); d.destroy(decoder); }
   }
   half = Math.fround(half);

@@ -11,6 +11,7 @@ import { limiter, type BusSource } from './bus';
 import type { AskFeed } from './feeds';
 import { KeyMissing } from './keys';
 import { PLAN_FILE, type Plans } from './plans';
+import { ROAD_AREAS, ROAD_FILE, type Roads } from './roads';
 import { plainJpeg } from './jpeg';
 import { inWords, named } from './niko';
 import { COUNTRY, FILE, RECHECK_MS, VERSION, archiveIndex, key, type Archive, type MapSource, type MapStore } from './maps';
@@ -25,7 +26,7 @@ export type Rooms = {
   end(space: string, session: string): Promise<void>;
   live(space: string): Promise<s.Live[]>; // everyone's latest, by the same rules as on the map
 };
-export type Deps = { db: Db; mail: Mailer; pepper: string; maps?: Maps; rooms?: Rooms; bus?: Partial<Record<string, BusSource>>; feed?: AskFeed; plans?: Plans; switches?: () => Promise<s.BusSwitches> };
+export type Deps = { db: Db; mail: Mailer; pepper: string; maps?: Maps; rooms?: Rooms; bus?: Partial<Record<string, BusSource>>; feed?: AskFeed; plans?: Plans; roads?: Roads; switches?: () => Promise<s.BusSwitches> };
 type Env = { Variables: { deps: Deps; userId: string; tokenHash: string } };
 
 export const SESSION_COOKIE = '__Host-zia_session';
@@ -217,7 +218,7 @@ export function createApp(getDeps: (env: unknown) => Deps) {
   const plan = async <T>(c: Context<Env>, ask: (p: Plans, cc: string) => Promise<T | null>) => {
     const cc = c.req.param('country') ?? '';
     const p = c.get('deps').plans;
-    if (!s.BUS_PLANNED.includes(cc)) throw new ApiError(404, 'no_buses', 'No bus times for this country yet.');
+    if (![...s.BUS_PLANNED, ...s.BUS_ROADS].includes(cc)) throw new ApiError(404, 'no_buses', 'No bus times for this country yet.');
     const got = p && (await ask(p, cc).catch((e) => { console.error('timetables:', (e as Error).message); return null; }));
     if (!got) throw new ApiError(503, 'bus_down', 'The timetables can’t be reached. Try again in a moment.');
     return got;
@@ -640,6 +641,23 @@ export function createApp(getDeps: (env: unknown) => Deps) {
     ]);
     for (let i = 0; i < gone.length; i += 1000) await m.store.delete(gone.slice(i, i + 1000).map((g) => key(g.country, g.version, g.file)));
   }
+
+  // ---------- roads for directions (see roads.ts) ----------
+  const roads = async <T>(c: Context<Env>, ask: (r: Roads, area: string) => Promise<T | null>) => {
+    const area = c.req.param('area') ?? '';
+    const r = c.get('deps').roads;
+    if (!ROAD_AREAS.includes(area)) throw new ApiError(404, 'no_roads', 'No directions for this country yet.');
+    const got = r && (await ask(r, area).catch((e) => { console.error('roads:', (e as Error).message); return null; }));
+    if (!got) throw new ApiError(503, 'roads_down', 'The roads can’t be reached. Try again in a moment.');
+    return got;
+  };
+  app.get('/roads/:area', async (c) => c.json({ version: await roads(c, (r, area) => r.version(area)) }));
+  app.get('/roads/:area/:version/:file', async (c) => {
+    const { version, file } = c.req.param();
+    if (!VERSION.test(version) || !ROAD_FILE.test(file)) throw new ApiError(404, 'not_found', 'No such file.');
+    const f = await roads(c, (r, area) => r.file(area, version, file));
+    return c.body(f.body!, 200, { 'content-type': f.headers.get('content-type')!, 'content-length': f.headers.get('content-length')!, 'cache-control': 'private, max-age=604800, immutable' });
+  });
 
   app.notFound((c) => c.json({ error: { code: 'not_found', message: 'Not found.' } }, 404));
   app.onError((err, c) => {

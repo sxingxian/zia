@@ -5,38 +5,50 @@ import { PixelRatio } from 'react-native';
 import type { RNCanvasContext } from 'react-native-webgpu';
 import * as THREE from 'three/webgpu';
 import { unproject, type Archive, type Lod, type Manifest } from '../maps/pack.ts';
-import { FAR, makeGlobe, NEAR, whole, type Globe, type GlobeView } from './globe.ts';
-import { FURTHEST, Levels, NEAREST, reach, type View, type Want } from './levels.ts';
+import { degrees, FAR, LAND, makeGlobe, NEAR, whole, type Globe, type GlobeView, type Sharp } from './globe.ts';
+import { FURTHEST, Land, lean, NEAREST, pieces, reach, tipped, walk, type Piece, type View } from './levels.ts';
 import { Cover, makeMaterials, night } from './materials.ts';
 import { makePeople, type Marker, type People, type Placed } from './people.ts';
 import { makeLine, type Point } from './line.ts';
 import { makeSigns, type Sign, type Signs } from './signs.ts';
 import { litPart, moonAt, sunAt, toward, type Spot } from './sky.ts';
+import { detailed, farTree, nearTree, skyLow, skyTop, sunGlow, toLight } from './surfaces.ts';
+import { topAt, tops } from './tops.ts';
 import { openBlock, openTile, readUnpacked, type Block, type Tile } from './tile.ts';
 
-export type Seen = View & { missing: string[]; seen: Set<string> }; // archive files not here yet, and those in view
+// the country in the middle, and for each one in view the archive files not here yet and those in sight
+export type Seen = View & { cc: string; parts: { cc: string; missing: string[]; seen: Set<string> }[] };
 export type Deps = {
   read(archive: Archive): Promise<Uint8Array | null>;
   unpack(bin: Uint8Array, specs: number[], cx: number, cz: number): Promise<Uint8Array>;
   onView(v: Seen): void; // after the view or the tiles changed
   onLeave(): void; // zoomed out as far as the map goes: call toSpace
   onLand(): void; // zoomed in on the globe: call open or land
+  closed(at: Spot): boolean; // this place belongs to a country whose map is not on the phone
+  owns(cc: string, at: Spot): boolean; // whose map to draw where two overlap
+  onEdge(at: Spot): void; // the map ends here: just beyond lies such a country
   onDark(dark: boolean): void; // whether it is dark at this place
   onGlobe(at: Spot): void; // what the globe shows in the middle
+  onMoved(p: Placed[]): void; // the same with every picture drawn, so that the names go along
   onPlaced(p: Placed[] | null): void; // where people and buses stand on the screen while the map rests; null while it moves
   onSpeed?(fps: number): void;
+  sharp?: Sharp; // close pictures of the Earth
 };
 export type Pin = Spot & { home: boolean };
-type Shown = { lod: Lod; i: number; j: number; x: number; y: number; group: THREE.Group; bytes: number; used: number };
+type Shown = { land: Land; lod: Lod; i: number; j: number; x: number; y: number; group: THREE.BundleGroup; ball: THREE.Sphere; shown: boolean; trees: [number, number, number][]; top: Uint16Array | null; bytes: number; used: number };
 
-const KEEP = 160e6; // bytes of tiles kept ready, in and out of view
+const KEEP = 160e6; // bytes of tiles kept ready, in and out of view, of all countries together
+const AHEAD = 900; // ms: how far ahead of a moving map tiles are fetched
 const BLOCKS = 4; // opened files kept, up to 8 MB each
 const JOBS = 2;
 const REBASE = 4_000;
+const LEAFY = { within: 220, most: 800 }; // around the middle, trees with a full crown
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
-const key = (lod: Lod, i: number, j: number) => `${lod},${i},${j}`;
-// looking along the streets close up, down on the map from high above
-const tilt = (d: number) => 1 - 0.65 * THREE.MathUtils.smoothstep(Math.log(d), Math.log(500), Math.log(25_000));
+const TURN = 0.006; // radians a point, as in Zorix
+const TIP = 0.004;
+const AROUND = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]] as const;
+const ABOVE = 4; // metres the camera keeps over a roof
+export type Drive = { right: number; ahead: number; turn: number; zoom: number }; // held keys, each -1 to 1
 
 export async function startScene(context: RNCanvasContext, deps: Deps) {
   const canvas = context.canvas as unknown as HTMLCanvasElement;
@@ -59,21 +71,25 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
   sun.shadow.normalBias = 0.6;
   sun.shadow.autoUpdate = false; // the city stands still: redraw shadows only after a real move
   const camera = new THREE.PerspectiveCamera(45, 1, 1, 1000);
-  const material = makeMaterials();
+  const material = makeMaterials(detailed);
   // packs leave out tiles that are only open sea, so the sea lies under everything
   const sea = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), material('water'));
   scene.add(air, sun, sun.target, sea);
-  const crown = new THREE.IcosahedronGeometry(2.6, 0).translate(0, 4.4, 0);
+  const leafy = { far: farTree(), near: new THREE.InstancedMesh(nearTree(), detailed('tree'), LEAFY.most) };
+  Object.assign(leafy.near, { frustumCulled: false, receiveShadow: true, count: 0 });
+  scene.add(leafy.near);
 
-  const goal = { x: 0, y: 0, distance: 900, turn: 0.6 };
+  const goal = { x: 0, y: 0, distance: 900, turn: 0.6, tip: 0 };
   const now = { ...goal };
   let ease = 70; // ms to catch up with the fingers; longer when the map glides on after a flick
   let origin = { x: 0, y: 0 };
-  let levels: Levels | null = null;
-  let box: [number, number, number, number] = [0, 0, 0, 0];
-  let covers: { area: Cover; island: Cover } | null = null;
+  let base: Manifest | null = null; // the country opened first: every place is in its metres
+  let lands = new Map<string, Land & { covers: { area: Cover; island: Cover } }>();
+  let mine = new Map<string, boolean>(); // which tiles are drawn, where the maps of two countries overlap
+  let safe = { x: 0, y: 0 }; // the last place with a map
+  const pace = { x: 0, y: 0, fromX: 0, fromY: 0 }; // metres a ms the map moves, and where it was
   let have = new Set<string>(); // archives on the phone
-  let wanted: Want[] = [];
+  let wanted: Piece[] = [];
   let tiles = new Map<string, Shown | null>(); // null: nothing there (open sea), or it is broken
   let loading = new Set<string>();
   let blocks = new Map<string, Promise<Block | null>>();
@@ -97,8 +113,14 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
   let crowd: Marker[] = [];
   let signs: Signs | null = null;
   let posts: Sign[] = [];
+  // What lies over the map. Recorded tiles are drawn after everything that is not recorded, whatever its renderOrder, so this
+  // is recorded too, last of all and afresh for each picture. Inside, three.js keeps the order of the children.
+  const above = new THREE.BundleGroup();
   const route = makeLine();
-  scene.add(route.root);
+  above.add(route.root);
+  let keys: Drive | null = null;
+  const arm = { now: 1, goal: 1 }; // how much of its distance the camera keeps: it comes nearer when a building stands right before it
+  const over = { now: 0, goal: 0 }; // metres the camera stands higher than it would, to clear a roof
   let resting = false; // the names are out
   let told = 0; // when they were last placed
   const lift = { now: 0, goal: 0 }; // points the middle of the map stands above the middle of the screen, clear of the card below
@@ -107,20 +129,65 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
 
   function open(m: Manifest, x: number, y: number, blocksHere: Iterable<string>, fromSpace = false) {
     for (const t of tiles.values()) if (t) drop(t);
-    covers?.area.dispose(); covers?.island.dispose();
-    tiles = new Map(); loading = new Set(); blocks = new Map(); ready = [];
-    levels = new Levels(m);
-    box = levels.bounds();
-    covers = { area: new Cover(`area${m.country}${m.version}`, levels.tile('street')), island: new Cover(`island${m.country}${m.version}`, levels.tile('area')) };
+    for (const l of lands.values()) { l.covers.area.dispose(); l.covers.island.dispose(); }
+    tiles = new Map(); loading = new Set(); blocks = new Map(); ready = []; lands = new Map();
+    base = m;
+    beside([]);
     have = new Set(blocksHere);
     land(x, y, fromSpace);
+  }
+
+  // The other countries on the phone, laid beside the one that was opened
+  function beside(others: Manifest[]) {
+    if (!base) return;
+    const all = [base, ...others.filter((m) => m.country !== base!.country)];
+    for (const [cc, l] of lands) {
+      if (all.some((m) => m.country === cc && m.version === l.version)) continue;
+      for (const [k, t] of tiles) if (k.startsWith(`${cc},`)) { if (t) drop(t); tiles.delete(k); }
+      l.covers.area.dispose(); l.covers.island.dispose();
+      lands.delete(cc);
+    }
+    for (const m of all) {
+      if (lands.has(m.country)) continue;
+      const l = new Land(base, m);
+      const cover = (lod: Lod, finer: Lod) => new Cover(`${lod}${m.country}${m.version}`, l.levels.tile(finer) * l.by);
+      const covers = { area: cover('area', 'street'), island: cover('island', 'area') };
+      for (const c of Object.values(covers)) c.move(origin.x - l.x, origin.y - l.y);
+      lands.set(m.country, Object.assign(l, { covers }));
+    }
+    mine = new Map();
+    replan = true;
+  }
+
+  const where = (x: number, y: number): Spot => { const [lon, lat] = unproject(base!.origin, x, y); return { lon, lat }; };
+  // the country that has ground here; one whose tile is still to come counts
+  function under(x: number, y: number) {
+    const lod = goal.distance < 14_000 ? 'area' : 'island';
+    let maybe: Land | undefined;
+    for (const l of lands.values()) {
+      const [i, j] = l.cell(lod, x, y);
+      if (!l.levels.archive(lod, i, j)) continue;
+      const t = tiles.get(l.key(lod, i, j));
+      if (t && owns(l, lod, i, j)) return l;
+      if (t === undefined) maybe ??= l;
+    }
+    return maybe;
+  }
+  const free = (x: number, y: number) => !!under(x, y) || !deps.closed(where(x, y));
+  function owns(l: Land, lod: Lod, i: number, j: number) {
+    const k = l.key(lod, i, j);
+    let o = mine.get(k);
+    if (o === undefined) mine.set(k, (o = lands.size === 1 || deps.owns(l.cc, where(...l.middle(lod, i, j)))));
+    return o;
   }
 
   // A glide down: a short one to the streets, or from space to the overview
   function land(x: number, y: number, fromSpace: boolean) {
     space = null;
-    to(x, y);
-    Object.assign(goal, { distance: fromSpace ? 24_000 : 900, turn: fromSpace ? 0 : 0.6 });
+    Object.assign(goal, { x, y });
+    safe = { x, y };
+    Object.assign(pace, { x: 0, y: 0, fromX: x, fromY: y });
+    Object.assign(goal, { distance: fromSpace ? 24_000 : 900, turn: fromSpace ? 0 : 0.6, tip: 0 });
     Object.assign(now, goal, { distance: fromSpace ? FURTHEST : 1_600 });
     ease = 260;
     rebase();
@@ -137,31 +204,39 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
     return b;
   }
 
-  async function load(w: Want) {
-    const k = key(w.lod, w.i, w.j);
-    const [mine, all] = [levels!, tiles];
-    const t = mine.tile(w.lod);
-    const [x, y] = [(w.i + 0.5) * t, (w.j + 0.5) * t];
+  async function load(w: Piece) {
+    const k = w.key;
+    const [from, all] = [lands.get(w.cc)!, tiles];
+    const t = from.levels.tile(w.lod);
+    const [x, y] = [(w.i + 0.5) * t, (w.j + 0.5) * t]; // in its own country's metres
     let put: () => void = () => all.set(k, null);
     try {
       const b = await block(w.archive);
       if (!b) { have.delete(w.archive.sha256); put = () => undefined; } // cleared to make room: ask for it again
       const tile = b?.tiles.find((e) => e.i === w.i && e.j === w.j);
-      if (b && tile && levels === mine) {
+      if (b && tile && lands.get(w.cc) === from) {
         const p = openTile(b.entry(tile.file));
         const u = await deps.unpack(p.bin, p.specs, x, -y);
         const { scale, meshes } = readUnpacked(u);
-        put = () => all.set(k, { lod: w.lod, i: w.i, j: w.j, x, y, bytes: u.length, used: last, group: build(w.lod, scale, meshes, p.materials, tile, x, y) });
+        const [px, py] = from.middle(w.lod, w.i, w.j);
+        const trees = w.lod === 'street' && tile.trees ? tile.trees : [];
+        put = () => all.set(k, { land: from, lod: w.lod, i: w.i, j: w.j, x: px, y: py, bytes: u.length, used: last,
+          trees: trees.map(([tx, ty, size]) => [tx * from.by + from.x, ty * from.by + from.y, size * from.by]),
+          top: w.lod === 'street' ? tops(meshes.filter((_, n) => /^(roof|plant)/.test(p.materials[n]!)), scale, t) : null,
+          ...build(from, w.lod, scale, meshes, p.materials, trees, x, y, px, py) });
       }
     } catch (e) {
       console.warn(`map tile ${w.archive.file} ${k}:`, e);
     }
-    if (stopped || levels !== mine) return;
-    ready.push(() => { loading.delete(k); put(); replan = true; });
+    if (stopped || tiles !== all) return;
+    if (lands.get(w.cc) !== from) { loading.delete(k); return; }
+    ready.push(() => { loading.delete(k); if (lands.get(w.cc) === from) put(); replan = true; });
   }
 
-  function build(lod: Lod, scale: number, meshes: ReturnType<typeof readUnpacked>['meshes'], names: string[], tile: Tile, x: number, y: number) {
-    const group = new THREE.Group();
+  function build(from: Land, lod: Lod, scale: number, meshes: ReturnType<typeof readUnpacked>['meshes'], names: string[], trees: NonNullable<Tile['trees']>, x: number, y: number, px: number, py: number) {
+    // recorded once and then played back: without that, handing hundreds of meshes to the phone takes longer than drawing them
+    const group = new THREE.BundleGroup();
+    const box = new THREE.Box3();
     meshes.forEach((m, n) => {
       if (!m.indices.length) return;
       const g = new THREE.BufferGeometry();
@@ -172,23 +247,30 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
       const mesh = new THREE.Mesh(g, material(names[n]!));
       mesh.name = names[n]!;
       mesh.scale.setScalar(scale);
+      mesh.frustumCulled = false; // a tile is drawn or left out as a whole
+      g.computeBoundingBox();
+      box.union(g.boundingBox!.clone().applyMatrix4(new THREE.Matrix4().makeScale(scale, scale, scale)));
       mesh.castShadow = lod === 'street' && /^(wall|roof|plant)/.test(mesh.name);
       mesh.receiveShadow = lod === 'street';
+      mesh.updateMatrix();
+      mesh.matrixAutoUpdate = false;
       group.add(mesh);
     });
-    if (lod === 'street' && tile.trees?.length) {
-      const mesh = new THREE.InstancedMesh(crown, material('tree'), tile.trees.length);
+    if (trees.length) {
+      const mesh = new THREE.InstancedMesh(leafy.far, material('tree'), trees.length);
       const m = new THREE.Matrix4();
       const s = new THREE.Vector3();
-      tile.trees.forEach(([tx, ty, size], i) => mesh.setMatrixAt(i, m.makeRotationY(i).scale(s.setScalar(size)).setPosition(tx - x, 0, y - ty)));
-      mesh.computeBoundingSphere();
+      trees.forEach(([tx, ty, size], i) => mesh.setMatrixAt(i, m.makeRotationY(tx).scale(s.setScalar(size)).setPosition(tx - x, 0, y - ty)));
+      mesh.frustumCulled = false;
+      box.expandByPoint(new THREE.Vector3(box.min.x, 12, box.min.z));
       mesh.castShadow = true;
       group.add(mesh);
     }
     group.visible = false;
-    group.position.set(x - origin.x, 0, origin.y - y);
+    group.position.set(px - origin.x, 0, origin.y - py);
+    group.scale.setScalar(from.by);
     scene.add(group);
-    return group;
+    return { group, shown: false, ball: box.getBoundingSphere(new THREE.Sphere()) };
   }
 
   function drop(t: Shown) {
@@ -202,55 +284,94 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
   // Decide what to show, what to fetch and what to let go
   function plan() {
     replan = false;
-    if (!levels || !covers) return;
+    if (!base) return;
     planned = { x: goal.x, y: goal.y, distance: goal.distance };
-    wanted = levels.wanted(planned);
-    const keys = new Set(wanted.map((w) => key(w.lod, w.i, w.j)));
+    wanted = pieces(lands.values(), planned).filter((w) => owns(lands.get(w.cc)!, w.lod, w.i, w.j));
+    const keys = new Set(wanted.map((w) => w.key));
+    const view = wanted;
+    // where the map is heading comes next, before it is in sight
+    const far = Math.hypot(pace.x, pace.y) * AHEAD;
+    if (far > 60) {
+      const most = Math.min(1, reach(goal.distance > 2_200 ? 'area' : 'street', goal.distance) / far || 1);
+      const next = pieces(lands.values(), { ...planned, x: goal.x + pace.x * AHEAD * most, y: goal.y + pace.y * AHEAD * most });
+      wanted = [...view, ...next.filter((w) => !keys.has(w.key) && owns(lands.get(w.cc)!, w.lod, w.i, w.j))];
+    }
+    const near = new Set(wanted.map((w) => w.key));
     let total = 0;
-    for (const [k, t] of tiles) if (t) { total += t.bytes; if (keys.has(k)) t.used = last; }
+    for (const [k, t] of tiles) if (t) { total += t.bytes; if (near.has(k)) t.used = last; }
     if (total > KEEP) {
       for (const [k, t] of [...tiles].sort((a, b) => (a[1]?.used ?? 0) - (b[1]?.used ?? 0))) {
         if (total <= KEEP) break;
-        if (!t || keys.has(k)) continue;
+        if (!t || near.has(k)) continue;
         drop(t); tiles.delete(k); total -= t.bytes;
       }
     }
 
     // A finer tile shows only on top of a coarser one that makes room for it
-    const per = levels.tile('area') / levels.tile('street');
-    const shown: Record<Lod, [number, number][]> = { island: [], area: [], street: [] };
-    for (const [k, t] of tiles) {
-      if (!t) continue;
-      t.group.visible = keys.has(k) && (t.lod !== 'street' || !!tiles.get(key('area', Math.floor(t.i / per), Math.floor(t.j / per))));
-      if (t.group.visible) shown[t.lod].push([t.i, t.j]);
-    }
-    covers.area.set(shown.street);
-    covers.island.set(shown.area);
-    for (const [lod, finer] of [['area', 'street'], ['island', 'area']] as const) {
-      const n = levels.tile(lod) / levels.tile(finer);
-      const count = new Map<string, number>();
-      for (const [i, j] of shown[finer]) { const k = key(lod, Math.floor(i / n), Math.floor(j / n)); count.set(k, (count.get(k) ?? 0) + 1); }
-      for (const [i, j] of shown[lod]) {
-        const t = tiles.get(key(lod, i, j))!;
-        const c = count.get(key(lod, i, j)) ?? 0;
-        if (c === n * n) t.group.visible = false; // wholly covered
-        else for (const o of t.group.children) (o as THREE.Mesh).material = material(o.name, c ? covers[lod] : undefined); // these levels have no trees
+    let streetsNow = 0;
+    for (const l of lands.values()) {
+      const { levels, covers } = l;
+      const own = [...tiles].filter((e): e is [string, Shown] => e[1]?.land === l);
+      const per = levels.tile('area') / levels.tile('street');
+      const shown: Record<Lod, [number, number][]> = { island: [], area: [], street: [] };
+      for (const [k, t] of own) {
+        t.shown = keys.has(k) && (t.lod !== 'street' || !!tiles.get(l.key('area', Math.floor(t.i / per), Math.floor(t.j / per))));
+        if (t.shown) shown[t.lod].push([t.i, t.j]);
+      }
+      if (!own.length) continue;
+      streetsNow += shown.street.length;
+      covers.area.set(shown.street);
+      covers.island.set(shown.area);
+      for (const [lod, finer] of [['area', 'street'], ['island', 'area']] as const) {
+        const n = levels.tile(lod) / levels.tile(finer);
+        const count = new Map<string, number>();
+        for (const [i, j] of shown[finer]) { const k = l.key(lod, Math.floor(i / n), Math.floor(j / n)); count.set(k, (count.get(k) ?? 0) + 1); }
+        for (const [i, j] of shown[lod]) {
+          const t = tiles.get(l.key(lod, i, j))!;
+          const c = count.get(l.key(lod, i, j)) ?? 0;
+          if (c === n * n) t.shown = false; // wholly covered
+          else for (const o of t.group.children as THREE.Mesh[]) { // these levels have no trees
+            const m = material(o.name, c ? covers[lod] : undefined);
+            if (o.material !== m) { o.material = m; t.group.needsUpdate = true; }
+          }
+        }
       }
     }
-    if (shown.street.length !== streets) { streets = shown.street.length; shadowAt.x = Infinity; }
+    crowns();
+    if (streetsNow !== streets) { streets = streetsNow; shadowAt.x = Infinity; }
     dirty = true;
     pump();
 
-    const missing = new Set<string>();
-    const seen = new Set<string>();
-    for (const { archive: a } of wanted) (have.has(a.sha256) ? seen : missing).add(a.file);
-    deps.onView({ ...planned, missing: [...missing], seen });
+    const parts = new Map<string, { cc: string; missing: string[]; seen: Set<string> }>();
+    for (const { cc, archive: a } of view) {
+      const p = parts.get(cc) ?? { cc, missing: [], seen: new Set() };
+      parts.set(cc, p);
+      if (have.has(a.sha256)) p.seen.add(a.file); else if (!p.missing.includes(a.file)) p.missing.push(a.file);
+    }
+    deps.onView({ ...planned, cc: (under(goal.x, goal.y) ?? lands.values().next().value!).cc, parts: [...parts.values()] });
+  }
+
+  // The full crowns around the trees nearest to the middle
+  function crowns() {
+    const near: [number, number, number, number][] = [];
+    for (const t of tiles.values()) if (t?.shown) {
+      for (const [x, y, size] of t.trees) {
+        const away = Math.hypot(x - goal.x, y - goal.y);
+        if (away < LEAFY.within) near.push([away, x, y, size]);
+      }
+    }
+    near.sort((a, b) => a[0] - b[0]).splice(LEAFY.most);
+    const m = new THREE.Matrix4();
+    const s = new THREE.Vector3();
+    near.forEach(([, x, y, size], i) => leafy.near.setMatrixAt(i, m.makeRotationY(x).scale(s.setScalar(size)).setPosition(x - origin.x, 0, origin.y - y)));
+    leafy.near.count = near.length;
+    leafy.near.instanceMatrix.needsUpdate = true;
   }
 
   function pump() {
     for (const w of wanted) {
       if (loading.size >= JOBS) return;
-      const k = key(w.lod, w.i, w.j);
+      const k = w.key;
       if (tiles.has(k) || loading.has(k) || !have.has(w.archive.sha256)) continue;
       loading.add(k);
       void load(w);
@@ -261,19 +382,50 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
 
   function rebase() {
     origin = { x: now.x, y: now.y };
-    covers?.area.move(origin.x, origin.y);
-    covers?.island.move(origin.x, origin.y);
-    for (const t of tiles.values()) t?.group.position.set(t.x - origin.x, 0, origin.y - t.y);
+    for (const l of lands.values()) for (const c of Object.values(l.covers)) c.move(origin.x - l.x, origin.y - l.y);
+    for (const t of tiles.values()) if (t) { t.group.position.set(t.x - origin.x, 0, origin.y - t.y); t.group.needsUpdate = true; }
+    crowns();
     shadowAt.x = Infinity;
+  }
+
+  // the highest roof about a place
+  function roof(x: number, y: number, about: number) {
+    let high = 0;
+    for (const [dx, dy] of about ? AROUND : AROUND.slice(0, 1)) for (const l of lands.values()) {
+      const [px, py] = [x + dx * about, y + dy * about];
+      const t = tiles.get(l.key('street', ...l.cell('street', px, py)));
+      if (t?.top && t.shown) high = Math.max(high, topAt(t.top, l.levels.tile('street'), (px - t.x) / l.by, (t.y - py) / l.by) * l.by);
+    }
+    return high;
+  }
+
+  // Held keys move the map every frame
+  function drive(dt: number) {
+    if (!keys) return;
+    ease = 110;
+    const s = dt / 1_000;
+    if (space) { spin(-keys.right * s * 400, keys.ahead * s * 400); if (keys.zoom) rise(aim.distance * Math.exp(-keys.zoom * 1.4 * s)); return; }
+    goal.turn -= keys.turn * 1.6 * s;
+    if (keys.zoom) api.pinch(Math.exp(keys.zoom * 1.4 * s));
+    const far = goal.distance * 0.55 * s;
+    const [sin, cos] = [Math.sin(goal.turn), Math.cos(goal.turn)];
+    if (keys.right || keys.ahead) to(goal.x + (cos * keys.right - sin * keys.ahead) * far, goal.y + (sin * keys.right + cos * keys.ahead) * far);
   }
 
   function place() {
     if (Math.hypot(now.x - origin.x, now.y - origin.y) > REBASE) rebase();
     const [x, z] = [now.x - origin.x, origin.y - now.y];
     const d = now.distance;
-    const lean = tilt(d);
-    const out = Math.sin(lean) * d;
-    camera.position.set(x + Math.sin(now.turn) * out, Math.cos(lean) * d + 2, z + Math.cos(now.turn) * out);
+    const down = lean(d, now.tip);
+    const [sx, sz] = [Math.sin(now.turn) * Math.sin(down), Math.cos(now.turn) * Math.sin(down)];
+    arm.goal = 1;
+    if (d < 1_500) for (let f = 0.6; f <= 1 && arm.goal === 1; f += 0.04) {
+      if (roof(now.x + sx * d * f, now.y - sz * d * f, 0) > Math.cos(down) * d * f) arm.goal = Math.max(0.6, f - 0.04);
+    }
+    const long = d * arm.now;
+    const [cx, cz, high] = [x + sx * long, z + sz * long, Math.cos(down) * long + 2];
+    over.goal = high < 400 ? Math.max(0, roof(cx + origin.x, origin.y - cz, long / 12) + ABOVE - high) : 0;
+    camera.position.set(cx, high + over.now, cz);
     camera.lookAt(x, 0, z);
     const far = d + reach('island', d);
     camera.near = d / 40;
@@ -294,14 +446,29 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
     }
   }
 
+  // Tiles out of sight are left out, except when the shadows are drawn: theirs can fall into view
+  const frustum = new THREE.Frustum();
+  const [ball, seen] = [new THREE.Sphere(), new THREE.Matrix4()];
+  function cull() {
+    camera.updateMatrixWorld();
+    frustum.setFromProjectionMatrix(seen.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse), camera.coordinateSystem);
+    for (const t of tiles.values()) if (t) {
+      const { group } = t;
+      group.visible = t.shown && (sun.shadow.needsUpdate || frustum.intersectsSphere(ball.set(t.ball.center, t.ball.radius * t.land.by).translate(group.position)));
+    }
+  }
+
   // Day, evening and night as they are right now at this place
   const toSun = new THREE.Vector3(); // or to the moon, at night
   const colour = (day: number, evening: number, dark: number, t: number, dusk: number) =>
     new THREE.Color(dark).lerp(new THREE.Color(day), t).lerp(new THREE.Color(evening), dusk);
+  let power = [1, 1]; // of the air and the sun
+  const BRIGHT = 1.3;
+  function shine() { air.intensity = power[0]! * BRIGHT; sun.intensity = power[1]! * BRIGHT; }
   function light() {
-    if (!levels) return;
+    if (!base) return;
     const time = Date.now();
-    const [lon, lat] = unproject(levels.origin, now.x, now.y);
+    const { lon, lat } = where(now.x, now.y);
     const [sunSpot, moonSpot] = [sunAt(time), moonAt(time)];
     const s = toward({ lon, lat }, sunSpot);
     const m = toward({ lon, lat }, moonSpot);
@@ -318,10 +485,15 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
     fog.color.copy(sky);
     air.color.copy(colour(0xe4f0ff, 0xffd9c0, 0x5a6788, day, dusk));
     air.groundColor.copy(colour(0x8a8273, 0x6b5a5c, 0x1a2030, day, dusk));
-    air.intensity = 0.5 + 0.4 * day;
+    power = [0.9, byMoon ? 0.15 + 0.35 * moon : 0.3 + 2.1 * day];
+    shine();
     sun.color.copy(colour(0xfff0d8, 0xffa565, 0xa9b8e0, day, dusk));
-    sun.intensity = byMoon ? 0.15 + 0.35 * moon : 0.3 + 2.1 * day;
     night.value = 1 - day;
+    toLight.value.copy(toSun);
+    skyLow.value.set(sky.r, sky.g, sky.b);
+    const top = colour(0x4f86c0, 0x7d7f9f, 0x070c18, day, dusk);
+    skyTop.value.set(top.r, top.g, top.b);
+    sunGlow.value.set(sun.color.r, sun.color.g, sun.color.b).multiplyScalar(byMoon ? 0.1 : day);
     deps.onDark(day < 0.5);
     litAt = { x: now.x, y: now.y };
     shadowAt.x = Infinity;
@@ -333,8 +505,8 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
   async function toSpace() {
     globe ??= makeGlobe();
     const g = await globe;
-    if (stopped || !levels) return;
-    const [lon, lat] = unproject(levels.origin, goal.x, goal.y);
+    if (stopped || !base) return;
+    const { lon, lat } = where(goal.x, goal.y);
     aim = { lon, lat, distance: whole(camera.aspect), turn: 0 };
     Object.assign(from, aim, { distance: 0.9, turn: ((now.turn + Math.PI) % (2 * Math.PI)) - Math.PI });
     ease = 420;
@@ -353,12 +525,13 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
     for (const p of ['lon', 'lat', 'distance', 'turn'] as const) from[p] += (aim[p] - from[p]) * k;
     dirty = moving;
     space!.place(from, Date.now());
+    if (deps.sharp) space!.sharpen(from, deps.sharp, () => { dirty = true; });
     renderer.render(space!.scene, space!.camera);
     context.present?.();
   }
 
-  function spin(dx: number, dy: number) { // screen points
-    const g = ((from.distance * 2 * Math.tan(Math.PI / 8)) / canvas.clientHeight) * (180 / Math.PI);
+  function spin(dx: number, dy: number, distance = from.distance) { // screen points
+    const g = degrees(1, distance, canvas.clientHeight);
     const [s, c] = [Math.sin(from.turn), Math.cos(from.turn)];
     aim.lat = clamp(aim.lat + (dy * c - dx * s) * g, -80, 80);
     aim.lon -= ((dx * c + dy * s) * g) / Math.cos(aim.lat * Math.PI / 180);
@@ -371,15 +544,21 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
     last = time;
     const m = Math.floor(Date.now() / 60_000);
     if (m !== minute || Math.hypot(now.x - litAt.x, now.y - litAt.y) > 50_000) { minute = m; light(); }
+    drive(dt);
     if (space) return orbit(dt);
 
     ready.shift()?.();
     const size = goal.distance;
-    const moving = Math.hypot(goal.x - now.x, goal.y - now.y) > size / 5_000 || Math.abs(goal.distance - now.distance) > size / 5_000 || Math.abs(goal.turn - now.turn) > 1e-4 || Math.abs(lift.goal - lift.now) > 0.5;
+    const moving = Math.hypot(goal.x - now.x, goal.y - now.y) > size / 5_000 || Math.abs(goal.distance - now.distance) > size / 5_000 || Math.abs(goal.turn - now.turn) > 1e-4 || Math.abs(goal.tip - now.tip) > 1e-4 || Math.abs(over.goal - over.now) > 0.2 || Math.abs(arm.goal - arm.now) > 1e-3 || Math.abs(lift.goal - lift.now) > 0.5;
     const k = moving ? 1 - Math.exp(-dt / ease) : 1;
-    if (moving) for (const p of ['x', 'y', 'distance', 'turn'] as const) now[p] += (goal[p] - now[p]) * k;
+    if (moving) for (const p of ['x', 'y', 'distance', 'turn', 'tip'] as const) now[p] += (goal[p] - now[p]) * k;
     else Object.assign(now, goal);
+    arm.now += (arm.goal - arm.now) * (moving ? 1 - Math.exp(-dt / 200) : 1);
+    over.now += (over.goal - over.now) * (moving ? 1 - Math.exp(-dt / 120) : 1);
     lift.now = moving ? lift.now + (lift.goal - lift.now) * k : lift.goal;
+    const p = Math.min(1, dt / 150);
+    pace.x += ((goal.x - pace.fromX) / dt - pace.x) * p; pace.y += ((goal.y - pace.fromY) / dt - pace.y) * p;
+    pace.fromX = goal.x; pace.fromY = goal.y;
     const off = Math.hypot(goal.x - planned.x, goal.y - planned.y);
     if (replan || off > 60 + size / 12 || Math.abs(Math.log(size / planned.distance)) > 0.08) plan();
     const walking = [people?.step(dt), signs?.step(dt)].some(Boolean);
@@ -388,33 +567,52 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
     place();
     route.place(camera, origin, canvas.clientHeight);
     const placed = [...(people?.place(camera, origin, canvas.clientHeight) ?? []), ...(signs?.place(camera, origin, canvas.clientHeight) ?? [])];
-    // the names stay out while people walk on a map that rests, and keep up with them ten times a second
+    deps.onMoved(placed);
+    // the app hears of people who walk on a map that rests ten times a second
     if (moving) { if (resting) deps.onPlaced(null); } else if (!dirty || time - told > 100) { told = time; deps.onPlaced(placed); }
     resting = !moving;
+    cull();
+    for (const g of above.children) g.children.sort((a, b) => a.renderOrder - b.renderOrder);
+    above.children.sort((a, b) => a.renderOrder - b.renderOrder);
+    above.needsUpdate = true;
+    scene.add(above); // moves it to the end
     renderer.render(scene, camera);
     context.present?.();
     if (moving && speed.push(dt) === 30) { deps.onSpeed?.(30_000 / speed.reduce((a, b) => a + b)); speed = []; }
   }
 
-  function rise(d: number) {
-    if (d < NEAR * 0.8) deps.onLand();
-    aim.distance = clamp(d, NEAR, FAR);
+  // nearer or further; the place under the fingers stays there
+  function rise(d: number, px = 0, py = 0) {
+    if (d < LAND) deps.onLand();
+    const by = clamp(d, NEAR, FAR) / aim.distance;
+    const edge = canvas.clientHeight / (2 * Math.tan(Math.PI / 8)) / Math.max(1, aim.distance); // beside the globe there is no place
+    const k = (1 - by) * Math.min(1, edge / (Math.hypot(px, py) || 1));
+    spin(-px * k, -py * k, aim.distance);
+    aim.distance *= by;
   }
 
   // metres on the ground for a move on the screen, in points
   function ground(dx: number, dy: number) {
     const m = (now.distance * 2 * Math.tan(Math.PI / 8)) / canvas.clientHeight;
     const [s, c] = [Math.sin(now.turn), Math.cos(now.turn)];
-    const up = dy / Math.max(0.45, Math.cos(tilt(now.distance)));
+    const up = dy / Math.max(0.45, Math.cos(lean(now.distance, now.tip)));
     return { x: (dx * c + up * s) * m, y: (dx * s - up * c) * m };
   }
   function to(x: number, y: number) {
-    goal.x = clamp(x, box[0], box[2]);
-    goal.y = clamp(y, box[1], box[3]);
+    if (!base) return;
+    // flown over the edge, or zoomed in on it: only the way back is open
+    const lost = !free(goal.x, goal.y);
+    const away = Math.hypot(goal.x - safe.x, goal.y - safe.y);
+    const at = walk(goal, x, y, goal.distance / 2, (px, py) => free(px, py) || (lost && Math.hypot(px - safe.x, py - safe.y) < away));
+    goal.x = at.x;
+    goal.y = at.y;
+    if (at.edge) deps.onEdge(where(at.edge.x, at.edge.y));
+    if (!lost) safe = { x: goal.x, y: goal.y };
   }
 
   const api = {
     open,
+    beside,
     // archives now on the phone
     have(shas: string[]) {
       if (shas.length === have.size && shas.every((s) => have.has(s))) return;
@@ -429,24 +627,37 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
       if (space) { space.camera.aspect = w / h; space.camera.updateProjectionMatrix(); }
       dirty = true;
     },
-    // the ground follows the finger
+    // look around: the place in the middle stays, the camera goes round it, and up or down
+    look(dx: number, dy: number) {
+      ease = 90;
+      if (space) return spin(dx, dy);
+      goal.turn -= dx * TURN;
+      goal.tip = tipped(goal.distance, goal.tip, -dy * TIP);
+    },
+    // let go while looking around: turn on to a stop
+    swing(vx: number, vy: number) {
+      ease = 260;
+      if (space) return spin(vx * ease, vy * ease);
+      goal.turn -= vx * ease * TURN;
+      goal.tip = tipped(goal.distance, goal.tip, -vy * ease * TIP);
+    },
+    drive(d: Drive | null) { keys = d; },
+    // the ground follows the fingers
     pan(dx: number, dy: number) {
       ease = 70;
       if (space) return spin(dx, dy);
       const g = ground(dx, dy);
       to(goal.x - g.x, goal.y - g.y);
     },
-    // zoom and turn around a point on the screen, given from its middle
-    pinch(scale: number, angle: number, px = 0, py = 0) {
-      if (space) { aim.turn += angle; return rise(aim.distance / scale); }
+    // zoom in on a point on the screen, given from its middle
+    pinch(scale: number, px = 0, py = 0) {
+      if (space) return rise(aim.distance / scale, px, py);
       if (scale < 1 && goal.distance / scale > FURTHEST) deps.onLeave();
       const d = clamp(goal.distance / scale, NEAREST, FURTHEST);
       const g = ground(px, py + lift.now);
       const by = d / goal.distance;
-      const [s, c] = [Math.sin(angle), Math.cos(angle)];
       goal.distance = d;
-      goal.turn += angle;
-      to(goal.x + g.x - (g.x * c - g.y * s) * by, goal.y + g.y - (g.x * s + g.y * c) * by);
+      to(goal.x + g.x * (1 - by), goal.y + g.y * (1 - by));
     },
     // let go while moving, points a ms: glide to a stop
     fling(vx: number, vy: number) {
@@ -455,10 +666,13 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
       const g = ground(vx * ease, vy * ease);
       to(goal.x - g.x, goal.y - g.y);
     },
-    fly(v: Partial<View & { turn: number }>) {
+    fly(v: Partial<View & { turn: number; tip: number }>) {
       ease = 260;
-      to(v.x ?? goal.x, v.y ?? goal.y);
+      Object.assign(goal, { x: v.x ?? goal.x, y: v.y ?? goal.y });
+      Object.assign(pace, { x: 0, y: 0, fromX: goal.x, fromY: goal.y });
+      if (base && free(goal.x, goal.y)) safe = { x: goal.x, y: goal.y };
       if (v.distance) goal.distance = clamp(v.distance, NEAREST, FURTHEST);
+      if (v.tip !== undefined) goal.tip = tipped(goal.distance, 0, v.tip);
       if (v.turn !== undefined) goal.turn = v.turn + Math.round((goal.turn - v.turn) / (2 * Math.PI)) * 2 * Math.PI; // the short way round
     },
     zoom(by: number) {
@@ -470,12 +684,21 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
     cover(top: number, bottom: number) { lift.goal = (bottom - top) / 2; },
     turned: () => (goal.turn * 180) / Math.PI, // degrees the map is turned
     north() {
-      if (!space) return api.fly({ turn: 0 });
+      if (!space) { goal.tip = 0; return api.fly({ turn: 0 }); }
       ease = 260;
       aim.turn = Math.round(aim.turn / (2 * Math.PI)) * 2 * Math.PI;
     },
     toSpace,
     land: (x: number, y: number) => land(x, y, true),
+    // the place on the globe under a point of the screen, and how many degrees a finger covers there
+    under(x: number, y: number) {
+      if (!space) return null;
+      const [px, py] = [x - canvas.clientWidth / 2, y - canvas.clientHeight / 2];
+      const ray = new THREE.Raycaster();
+      ray.setFromCamera(new THREE.Vector2((2 * px) / canvas.clientWidth, (-2 * py) / canvas.clientHeight), space.camera);
+      const p = ray.ray.intersectSphere(new THREE.Sphere(new THREE.Vector3(), 1), new THREE.Vector3());
+      return p && { lon: (Math.atan2(-p.z, p.x) * 180) / Math.PI, lat: (Math.asin(clamp(p.y, -1, 1)) * 180) / Math.PI, finger: degrees(28, from.distance, canvas.clientHeight) };
+    },
     turnTo(at: Spot) { // on the globe, the short way round
       ease = 420;
       Object.assign(aim, { lat: at.lat, lon: at.lon + Math.round((aim.lon - at.lon) / 360) * 360 });
@@ -502,12 +725,12 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
       stopped = true;
       renderer.setAnimationLoop(null);
       for (const t of tiles.values()) if (t) drop(t);
-      covers?.area.dispose(); covers?.island.dispose();
+      for (const l of lands.values()) { l.covers.area.dispose(); l.covers.island.dispose(); }
       void globe?.then((g) => g.dispose(), () => undefined);
       people?.dispose();
       signs?.dispose();
       route.dispose();
-      crown.dispose(); sea.geometry.dispose();
+      leafy.far.dispose(); leafy.near.geometry.dispose(); (leafy.near.material as THREE.Material).dispose(); leafy.near.dispose(); sea.geometry.dispose();
       material.dispose();
       renderer.dispose();
     },
@@ -518,14 +741,16 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
   makePeople(() => { dirty = true; }).then((p) => {
     if (stopped) return p.dispose();
     people = p;
-    scene.add(p.root);
+    p.root.renderOrder = 2;
+    above.add(p.root);
     p.set(crowd);
     dirty = true;
   }, (e) => console.warn('map: no markers', e));
   makeSigns().then((p) => {
     if (stopped) return p.dispose();
     signs = p;
-    scene.add(p.root);
+    p.root.renderOrder = 1;
+    above.add(p.root);
     p.set(posts);
     dirty = true;
   }, (e) => console.warn('map: no bus signs', e));

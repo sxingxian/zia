@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createApp } from '../src/app';
 import { releasePlans } from '../src/plans';
+import { releaseRoads } from '../src/roads';
 import { feedKeeper } from '../src/feedKeeper';
 import { busSwitches } from '../src/switches';
 import { everyPlace, type BusSwitches } from '@zia/shared';
@@ -70,7 +71,7 @@ it('hands out timetables, fetching each file once', async () => {
   expect(asked.filter((a) => a === 'bus-MY/2026.12.25-1/mybas-johor.json')).toHaveLength(1);
   expect((await get('/MY/plan/2026.12.25-1/none.json')).status).toBe(503);
   expect((await get('/MY/plan/..%2F/x.json')).status).toBe(404);
-  expect((await get('/SG/plan')).status).toBe(404);
+  expect((await get('/FR/plan')).status).toBe(404);
 });
 
 describe('places an admin turned off', () => {
@@ -113,4 +114,26 @@ describe('places an admin turned off', () => {
     down = true;
     expect(await ask()).toEqual({ SG: 'off' });
   });
+});
+
+it('hands out the roads of an area, each file cut from the pack where the manifest says', async () => {
+  const [asked, shelf] = [[] as string[], new Map<string, Response>()];
+  const tile = 'sg_roads_2_526735.gph.gz';
+  const manifest = JSON.stringify({ format: 1, archives: [{ file: tile, pack: 'sg_1.pack', offset: 3, bytes: 4 }, { file: 'secrets.txt', pack: 'sg_1.pack', offset: 0, bytes: 3 }] });
+  const roads = releaseRoads({
+    latestVersion: async (cc) => { asked.push(cc); return '2026.12.25-3'; },
+    download: async (cc, v, f, r) => { asked.push(`${cc}/${v}/${f}`); const text = f === 'manifest.json' ? manifest : f === 'sg_1.pack' ? 'xxxROADyyy'.slice(r!.offset, r!.offset + r!.bytes) : null; return text === null ? null : { body: new Response(text).body!, size: text.length }; },
+  }, (_k, _s, make) => make(), () => ({ match: async (k) => shelf.get(k)?.clone(), put: async (k, r) => void shelf.set(k, new Response(await r.text(), r)) }));
+  let user: string | null = '00000000-0000-4000-8000-000000000001';
+  const app = createApp(() => ({ db: { run: async () => [{ uid: user }] as never }, mail: async () => undefined, pepper: 'p'.repeat(32), roads }));
+  const get = (path: string) => app.request('/api/v1/roads' + path, { headers: { authorization: 'Bearer roads' } });
+  expect(await (await get('/SG')).json()).toEqual({ version: '2026.12.25-3' });
+  for (let i = 0; i < 2; i++) expect(await (await get(`/SG/2026.12.25-3/${tile}`)).text()).toBe('ROAD');
+  expect(asked).toEqual(['roads-SG', 'roads-SG/2026.12.25-3/manifest.json', 'roads-SG/2026.12.25-3/sg_1.pack']);
+  expect((await get('/SG/2026.12.25-3/sg_1.pack')).status).toBe(404);
+  expect((await get('/SG/2026.12.25-3/secrets.txt')).status).toBe(404);
+  expect((await get('/SG/2026.12.25-3/sg_roads_2_1.gph.gz')).status).toBe(503);
+  expect((await get('/FR')).status).toBe(404);
+  user = null;
+  expect((await get('/SG')).status).toBe(401);
 });

@@ -1,9 +1,9 @@
 import * as THREE from 'three/webgpu';
-import { abs, attribute, cross, dot, float, floor, fract, fwidth, mix, modelScale, normalize, normalWorld, positionLocal, positionWorld, sin, smoothstep, step, texture, uniform, vec2, vec3 } from 'three/tsl';
+import { abs, attribute, cross, dot, float, floor, fract, fwidth, mix, modelScale, normalize, normalWorld, positionLocal, positionWorld, renderGroup, sin, smoothstep, step, texture, uniform, vec2, vec3 } from 'three/tsl';
 
 // Window pattern per wall style, as in zia-maps tests/render_check.py:
 // along-wall period, glass from, to, floor height, glass from, to, glass colour.
-const WINDOWS: Record<string, [number, number, number, number, number, number, number[]]> = {
+export const WINDOWS: Record<string, [number, number, number, number, number, number, number[]]> = {
   tower: [1.6, 0.05, 0.95, 3.8, 0.08, 0.96, [0.1, 0.16, 0.2]],
   office: [2.6, 0.15, 0.85, 3.6, 0.25, 0.85, [0.12, 0.16, 0.2]],
   residential: [3.0, 0.25, 0.75, 3.0, 0.3, 0.8, [0.14, 0.16, 0.18]],
@@ -19,7 +19,7 @@ const FLAT: Record<string, [number, number, number]> = {
 };
 
 // 1 inside [from, to] of each period, with edges softened by the pixel size so far walls do not shimmer.
-function band(at: THREE.Node<'float'>, period: number, from: number, to: number) {
+export function band(at: THREE.Node<'float'>, period: number, from: number, to: number) {
   const x = at.div(period);
   const w = fwidth(x).max(0.001);
   const d = abs(fract(x).sub((from + to) / 2)).sub((to - from) / 2);
@@ -27,13 +27,13 @@ function band(at: THREE.Node<'float'>, period: number, from: number, to: number)
   return mix(sharp, float(to - from), smoothstep(0.35, 0.9, w)); // too far to resolve: use the average
 }
 
-const color = () => attribute<'vec4'>('color', 'vec4').rgb; // roofs and walls carry their own
+export const color = () => attribute<'vec4'>('color', 'vec4').rgb; // roofs and walls carry their own
 // every node material reads emissiveNode, but the types only list it on the standard one
-const glow = (m: THREE.MeshLambertNodeMaterial, emissiveNode: THREE.Node) => Object.assign(m, { emissiveNode });
-const WARM = vec3(1, 0.7, 0.38);
+export const glow = (m: THREE.MeshLambertNodeMaterial, emissiveNode: THREE.Node) => Object.assign(m, { emissiveNode });
+export const WARM = vec3(1, 0.7, 0.38);
 
 // 0 by day, 1 at night
-export const night = uniform(0);
+export const night = uniform(0).setGroup(renderGroup);
 
 // Which cells a finer level covers, so the coarser one leaves them out. The grid repeats every SIDE cells,
 // which is more than a level ever reaches.
@@ -41,7 +41,7 @@ const SIDE = 64;
 export class Cover {
   private data = new Uint8Array(SIDE * SIDE);
   private map = new THREE.DataTexture(this.data, SIDE, SIDE, THREE.RedFormat);
-  private origin = uniform(new THREE.Vector2());
+  private origin = uniform(new THREE.Vector2()).setGroup(renderGroup);
   readonly mask;
   constructor(readonly id: string, private cell: number) {
     this.map.wrapS = this.map.wrapT = THREE.RepeatWrapping;
@@ -77,22 +77,34 @@ function wall(style: string) {
   return m;
 }
 
-function flat(name: string) {
+export function flat(name: string) {
   const m = new THREE.MeshLambertNodeMaterial();
   const c = FLAT[name];
   m.colorNode = c ? vec3(...c) : color();
   if (name.startsWith('road')) glow(m, WARM.mul(night).mul(name === 'road' ? 0.05 : 0.14)); // street lamps
+  if (name === 'lamp') glow(m, color().mul(night).mul(1.6)); // shines by itself after dark
+  return m;
+}
+
+const simple = (name: string) => (WINDOWS[name.slice(5)] ? wall(name.slice(5)) : flat(name));
+
+// three.js works out every value of a material with nodes again for every mesh in every frame, which a phone's JavaScript
+// is far too slow for with hundreds of meshes. Nothing in a tile changes by itself: what does (light, night, the camera)
+// is shared by all meshes, in `renderGroup`, and still comes in once a frame.
+export function still<M extends THREE.NodeMaterial>(m: M) {
+  const setup = m.setupObserver.bind(m);
+  m.setupObserver = (b) => Object.assign(setup(b), { hasNode: false });
   return m;
 }
 
 // Materials by name; `cover` gives the version that leaves out what a finer level shows.
-export function makeMaterials() {
+export function makeMaterials(draw: (name: string) => THREE.MeshLambertNodeMaterial = simple) {
   const made = new Map<string, THREE.Material>();
   const material = (name: string, cover?: Cover) => {
     const key = cover ? `${name}/${cover.id}` : name;
     let m = made.get(key) as THREE.MeshLambertNodeMaterial | undefined;
     if (!m) {
-      m = name.startsWith('wall_') ? wall(name.slice(5)) : flat(name);
+      m = still(draw(name));
       if (cover) m.maskNode = cover.mask;
       made.set(key, m);
     }

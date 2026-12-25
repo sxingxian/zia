@@ -1,11 +1,21 @@
 // Which tiles to show for a view. Pure, tested in Node. Coordinates are the pack's: metres, x east, y north.
-import type { Archive, Lod, Manifest } from '../maps/pack.ts';
+import { beside, type Archive, type Lod, type Manifest } from '../maps/pack.ts';
 
 export type View = { x: number; y: number; distance: number }; // the point in the middle, and how far the camera is from it
 export type Want = { lod: Lod; i: number; j: number; archive: Archive; away: number };
 
 export const NEAREST = 90;
 export const FURTHEST = 60_000; // from here on it is the globe's turn (step 4)
+
+// How far the camera leans from looking straight down, radians. By itself it looks along the streets close up and
+// down on the map from high above; `tip` is what a finger added. Low over the ground it may look almost to the horizon.
+const soft = (d: number, from: number, to: number) => { const t = Math.min(1, Math.max(0, Math.log(d / from) / Math.log(to / from))); return t * t * (3 - 2 * t); };
+const LEAST = 0.05;
+export const most = (d: number) => 1.42 - 0.77 * soft(d, 1_500, 25_000);
+export const usual = (d: number) => 1 - 0.65 * soft(d, 500, 25_000);
+export const lean = (d: number, tip: number) => Math.min(most(d), Math.max(LEAST, usual(d) + tip));
+// a finger moves on from what is seen, not from beyond the limit
+export const tipped = (d: number, tip: number, by: number) => lean(d, lean(d, tip) - usual(d) + by) - usual(d);
 
 // How far around the middle each level reaches, in metres; 0 = not shown
 export function reach(lod: Lod, d: number) {
@@ -62,4 +72,62 @@ export class Levels {
     }
     return b;
   }
+}
+
+export type Piece = Want & { cc: string; key: string }; // `away` in the metres of the map all countries share
+
+// One country on the shared map: the map of the country opened first, which the others are laid beside
+export class Land {
+  readonly cc: string;
+  readonly version: string;
+  readonly levels: Levels;
+  readonly x: number;
+  readonly y: number;
+  readonly by: number;
+  private box: [number, number, number, number];
+  constructor(base: Manifest, m: Manifest) {
+    this.cc = m.country;
+    this.version = m.version;
+    this.levels = new Levels(m);
+    this.box = this.levels.bounds();
+    const at = beside(base, m);
+    [this.x, this.y, this.by] = [at.x, at.y, at.by];
+  }
+  key(lod: Lod, i: number, j: number) { return `${this.cc},${lod},${i},${j}`; }
+  // the tile a place is in
+  cell(lod: Lod, x: number, y: number): [number, number] {
+    const t = this.levels.tile(lod) * this.by;
+    return [Math.floor((x - this.x) / t), Math.floor((y - this.y) / t)];
+  }
+  // the middle of a tile
+  middle(lod: Lod, i: number, j: number): [number, number] {
+    const t = this.levels.tile(lod) * this.by;
+    return [(i + 0.5) * t + this.x, (j + 0.5) * t + this.y];
+  }
+  wanted(v: View): Piece[] {
+    const own = { x: (v.x - this.x) / this.by, y: (v.y - this.y) / this.by, distance: v.distance / this.by };
+    const r = reach('island', own.distance);
+    const [w, s, e, n] = this.box;
+    if (own.x < w - r || own.y < s - r || own.x > e + r || own.y > n + r) return [];
+    return this.levels.wanted(own).map((t) => ({ ...t, away: t.away * this.by, cc: this.cc, key: this.key(t.lod, t.i, t.j) }));
+  }
+}
+
+const COARSE = { island: 0, area: 1, street: 2 };
+// What every country gives to a view, nearest first and at the same distance the coarser one first
+export const pieces = (lands: Iterable<Land>, v: View) => [...lands].flatMap((l) => l.wanted(v)).sort((a, b) => a.away - b.away || COARSE[a.lod] - COARSE[b.lod]);
+
+// Walk towards a place in steps and stop where there is no map; slide along the edge if one of the two directions is free
+export function walk(from: { x: number; y: number }, x: number, y: number, step: number, free: (x: number, y: number) => boolean) {
+  const n = Math.min(8, Math.max(1, Math.ceil(Math.hypot(x - from.x, y - from.y) / step)));
+  const [dx, dy] = [(x - from.x) / n, (y - from.y) / n];
+  const at = { x: from.x, y: from.y, edge: null as { x: number; y: number } | null };
+  for (let i = 0; i < n; i++) {
+    if (free(at.x + dx, at.y + dy)) { at.x += dx; at.y += dy; continue; }
+    at.edge ??= { x: at.x + dx, y: at.y + dy };
+    if (dx && free(at.x + dx, at.y)) at.x += dx;
+    else if (dy && free(at.x, at.y + dy)) at.y += dy;
+    else break;
+  }
+  return at;
 }
