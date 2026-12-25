@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createApp } from '../src/app';
+import { releasePlans } from '../src/plans';
 import { feedKeeper } from '../src/feedKeeper';
 
 function setup() {
@@ -52,4 +53,20 @@ it('hands a feed only to signed-in people, and only feeds that exist', async () 
   const res = await get('/MY/live/mybas-johor', 't');
   expect([res.status, res.headers.get('content-type'), new Uint8Array(await res.arrayBuffer())]).toEqual([200, 'application/x-protobuf', new Uint8Array([10, 0])]);
   expect((await get('/MY/live/other', 't')).status).toBe(503);
+});
+
+it('hands out timetables, fetching each file once', async () => {
+  const [asked, shelf] = [[] as string[], new Map<string, Response>()];
+  const plans = releasePlans({
+    latestVersion: async (cc) => { asked.push(cc); return '2026.12.25-1'; },
+    download: async (cc, v, f) => { asked.push(`${cc}/${v}/${f}`); const text = f === 'index.json' ? '{"areas":[{"name":"mybas-johor"}]}' : f === 'none.json' ? null : '{"format":1}'; return text === null ? null : { body: new Response(text).body!, size: text.length }; },
+  }, (_k, _s, make) => make(), () => ({ match: async (k) => shelf.get(k)?.clone(), put: async (k, r) => void shelf.set(k, new Response(await r.text(), r)) }));
+  const app = createApp(() => ({ db: { run: async () => [{ uid: '00000000-0000-4000-8000-000000000001' }] as never }, mail: async () => undefined, pepper: 'p'.repeat(32), plans }));
+  const get = (path: string) => app.request('/api/v1/bus' + path, { headers: { authorization: 'Bearer plans' } });
+  expect(await (await get('/MY/plan')).json()).toEqual({ version: '2026.12.25-1', areas: [{ name: 'mybas-johor' }] });
+  for (let i = 0; i < 2; i++) expect(await (await get('/MY/plan/2026.12.25-1/mybas-johor.json')).json()).toEqual({ format: 1 });
+  expect(asked.filter((a) => a === 'bus-MY/2026.12.25-1/mybas-johor.json')).toHaveLength(1);
+  expect((await get('/MY/plan/2026.12.25-1/none.json')).status).toBe(503);
+  expect((await get('/MY/plan/..%2F/x.json')).status).toBe(404);
+  expect((await get('/SG/plan')).status).toBe(404);
 });

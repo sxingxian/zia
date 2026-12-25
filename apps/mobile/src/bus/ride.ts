@@ -6,7 +6,7 @@ import type { BusRoute, BusStop, BusTimes, LonLat, Ride, Riding } from '@zia/sha
 import { km } from '../maps/pack.ts';
 
 export type Here = LonLat & { acc: number };
-export type Way = { no: string; dir: number; stops: BusStop[]; km: number[] }; // from where someone got on; km along the road
+export type Way = { no: string; dir: number; stops: BusStop[]; km: number[]; road?: string }; // from where someone got on; km along the road
 type At = { next: number; km: number }; // the next stop, and how far along
 
 const WINDING = 1.25; // roads are longer than the straight line from stop to stop
@@ -28,7 +28,7 @@ export function way(routes: BusRoute[], stops: BusStop[], bus: { no: string; dir
   const rest = r.stops.slice(r.stops.indexOf(from)).flatMap((c) => known.get(c) ?? []);
   if (rest.length < 2 || rest[0]!.code !== from) return null;
   let sum = 0;
-  return { no: r.no, dir: r.dir, stops: rest, km: rest.map((s, i) => (sum += i ? km(rest[i - 1]!, s) * WINDING : 0)) };
+  return { no: r.no, dir: r.dir, ...(r.road && { road: r.road }), stops: rest, km: rest.map((s, i) => (sum += i ? km(rest[i - 1]!, s) * WINDING : 0)) };
 }
 // Which stop of the way this is, after the one got on at
 export const stopAt = (w: Way, code: string | null) => { const i = code ? w.stops.findIndex((s, n) => n > 0 && s.code === code) : -1; return i > 0 ? i : null; };

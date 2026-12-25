@@ -1,6 +1,6 @@
 // Planned bus times without a connection, and arrival estimates where only the positions of the buses are published.
 // The files come from zia-maps (bus/timetable.py explains them). Pure, tested in Node.
-import type { BusLine, LonLat } from '@zia/shared';
+import type { BusLine, BusStop, LonLat } from '@zia/shared';
 import type { Vehicle } from './feed.ts';
 
 export type Line = { no: string; to: string; route: string; stops: number[]; runs: number[][]; trips: number[]; ids: number[]; shape?: string };
@@ -118,3 +118,31 @@ export function road(shape: string): LonLat[] {
   return out;
 }
 export const covers = (t: Pick<Timetable, 'box'>, at: LonLat, margin = 0.02) => !!t.box && at.lon > t.box[0] - margin && at.lat > t.box[1] - margin && at.lon < t.box[2] + margin && at.lat < t.box[3] + margin;
+
+// The way from stop to stop along the road the service drew. at: which of the points is each stop
+export function onRoad(shape: LonLat[], stops: BusStop[]): { points: LonLat[]; at: number[] } | null {
+  if (shape.length < 2 || !stops.length) return null;
+  const k = Math.cos((stops[0]!.lat * Math.PI) / 180);
+  const points: LonLat[] = [];
+  const at: number[] = [];
+  let [from, t0] = [0, 0]; // never back: a road can pass the same place twice
+  for (const s of stops) {
+    let best = { d: Infinity, i: from, t: t0 };
+    for (let i = from; i < shape.length - 1; i++) {
+      const [a, b] = [shape[i]!, shape[i + 1]!];
+      const [ax, ay, dx, dy] = [(a.lon - s.lon) * k, a.lat - s.lat, (b.lon - a.lon) * k, b.lat - a.lat];
+      const n = dx * dx + dy * dy;
+      const t = Math.max(i === from ? t0 : 0, n ? Math.min(1, Math.max(0, -(ax * dx + ay * dy) / n)) : 0);
+      const d = Math.hypot(ax + dx * t, ay + dy * t) * 111.32;
+      if (d < best.d - 0.01) best = { d, i, t };
+      else if (best.d < 0.05 && d > 1) break; // found, and now far away from it
+    }
+    if (best.d > 0.25) return null; // not the road of these stops
+    if (at.length) for (let i = from + 1; i <= best.i; i++) points.push(shape[i]!);
+    at.push(points.length);
+    const [a, b] = [shape[best.i]!, shape[best.i + 1]!];
+    points.push({ lon: a.lon + (b.lon - a.lon) * best.t, lat: a.lat + (b.lat - a.lat) * best.t });
+    [from, t0] = [best.i, best.t];
+  }
+  return { points, at };
+}

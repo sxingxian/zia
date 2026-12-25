@@ -10,6 +10,7 @@ import type { Mailer } from './email';
 import { limiter, type BusSource } from './bus';
 import type { AskFeed } from './feeds';
 import { KeyMissing } from './keys';
+import { PLAN_FILE, type Plans } from './plans';
 import { plainJpeg } from './jpeg';
 import { COUNTRY, FILE, RECHECK_MS, VERSION, archiveIndex, key, type Archive, type MapSource, type MapStore } from './maps';
 
@@ -18,7 +19,7 @@ export type Rooms = {
   sync(space: string, rules: s.Rules): Promise<void>;
   connect(space: string, user: string, req: Request): Promise<Response>;
 };
-export type Deps = { db: Db; mail: Mailer; pepper: string; maps?: Maps; rooms?: Rooms; bus?: Partial<Record<string, BusSource>>; feed?: AskFeed };
+export type Deps = { db: Db; mail: Mailer; pepper: string; maps?: Maps; rooms?: Rooms; bus?: Partial<Record<string, BusSource>>; feed?: AskFeed; plans?: Plans };
 type Env = { Variables: { deps: Deps; userId: string; tokenHash: string } };
 
 export const SESSION_COOKIE = '__Host-zia_session';
@@ -178,6 +179,23 @@ export function createApp(getDeps: (env: unknown) => Deps) {
     if (!stops.success) throw new ApiError(400, 'invalid', 'Ask for up to 3 bus stops.');
     const codes = [...new Set(stops.data.split(','))];
     return c.json(await bus(c, async (b): Promise<s.BusTimes> => Object.fromEntries(await Promise.all(codes.map(async (k) => [k, await b.lines(k)] as const)))));
+  });
+
+  // Timetables for countries without a service that tells the times (see plans.ts)
+  const plan = async <T>(c: Context<Env>, ask: (p: Plans, cc: string) => Promise<T | null>) => {
+    const cc = c.req.param('country') ?? '';
+    const p = c.get('deps').plans;
+    if (!s.BUS_PLANNED.includes(cc)) throw new ApiError(404, 'no_buses', 'No bus times for this country yet.');
+    const got = p && (await ask(p, cc).catch((e) => { console.error('timetables:', (e as Error).message); return null; }));
+    if (!got) throw new ApiError(503, 'bus_down', 'The timetables can’t be reached. Try again in a moment.');
+    return got;
+  };
+  app.get('/bus/:country/plan', async (c) => c.json(await plan(c, (p, cc) => p.index(cc))));
+  app.get('/bus/:country/plan/:version/:file', async (c) => {
+    const { version, file } = c.req.param();
+    if (!VERSION.test(version) || !PLAN_FILE.test(file)) throw new ApiError(404, 'not_found', 'No such timetable.');
+    const f = await plan(c, (p, cc) => p.file(cc, version, file));
+    return c.body(f.body!, 200, { 'content-type': 'application/json', 'cache-control': 'private, max-age=604800, immutable' });
   });
 
   // Where the buses are, as the service publishes it: the phone unpacks it

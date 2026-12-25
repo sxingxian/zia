@@ -28,6 +28,15 @@ function lines(code: string): BusLine[] {
     })) };
   });
 }
+// and a pretend timetable around Dad, across the water: no positions there, so these are planned times only
+const planned = {
+  version: '1', areas: [{ name: 'trial', file: 'trial.json', box: [103.7, 1.4, 103.8, 1.5], live: false, bytes: 1 }],
+  file: () => ({
+    format: 1, zone: 'Asia/Kuala_Lumpur', until: 20991231, box: [103.7, 1.4, 103.8, 1.5], days: [[127, 20200101, 20991231, [], []]],
+    stops: [['A', 'Trial stop A', 10376050, 146500], ['B', 'Trial stop B', 10376220, 146600], ['C', 'Trial stop C', 10376300, 146420], ['D', 'Trial stop D', 10376480, 146560]],
+    lines: ['5B', '12'].map((no, n) => ({ no, to: 'Trial stop D', route: no, stops: n ? [0, 2, 3] : [0, 1, 2, 3], runs: [n ? [0, 4, 8] : [0, 3, 6, 10]], ids: Array(48).fill(0), trips: Array.from({ length: 48 }, (_, i) => [0, 0, i * 30 + n * 13]).flat() })),
+  }),
+};
 function buses(path: string): BusStop[] | BusRoute[] | BusTimes {
   const [, , , what, which = ''] = path.split('/');
   return what === 'times' ? Object.fromEntries(which.split(',').map((k) => [k, lines(k)])) : which !== '0' ? [] : what === 'stops' ? stops : routes;
@@ -77,6 +86,7 @@ const seen = (m: Member): Live => {
 const told = new Set<() => void>();
 
 export function trialApi<T>(path: string, body?: unknown): T {
+  if (path === '/bus/MY/plan') return planned as T;
   if (path.startsWith('/bus/')) return buses(path) as T;
   const [, , , , id, what] = path.split('/');
   const m = family.find((p) => p.id === id);
@@ -115,6 +125,7 @@ let index: { of: string; packs: Map<string, { pack: string; offset: number; byte
 // Our server's path -> where the same bytes are on GitHub
 export async function trialUrl(path: string, signal: AbortSignal): Promise<{ url: string; headers?: Record<string, string> } | { json: unknown } | { bytes: Uint8Array }> {
   if (path.startsWith('/photos/')) return { bytes: Uint8Array.from(atob(BEACH), (x) => x.charCodeAt(0)) };
+  if (path.startsWith('/bus/')) return { json: planned.file() };
   const [, , cc = '', version, file = ''] = path.split('/');
   const prefix = `refs/tags/${cc.toLowerCase()}-`;
   if (!version) {

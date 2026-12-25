@@ -1,5 +1,6 @@
 import { createApp, type Deps } from './app';
 import { edgeKeep, ltaSource } from './bus';
+import { releasePlans } from './plans';
 import { liveFeeds, type LiveFeeds } from './feeds';
 import { neonDb } from './db';
 import { resendMailer, type Mailer } from './email';
@@ -30,10 +31,12 @@ function deps(env: Bindings): Deps {
   const dev = env.ENVIRONMENT === 'development';
   const key = keyring(db, env.KEYS_SECRET, dev ? { lta: env.LTA_ACCOUNT_KEY } : {});
   const mail: Mailer = dev ? async (to, code) => console.log(`[dev] sign-in code for ${to}: ${code}`) : resendMailer(key('resend'), env.EMAIL_FROM);
+  const source = githubSource(env.MAPS_REPO, key('github'));
+  const plans = releasePlans(source, edgeKeep, () => (caches as unknown as { default: Cache }).default);
   const maps = env.MAPS
-    ? { store: r2Store(env.MAPS), source: githubSource(env.MAPS_REPO, key('github')), limitBytes: Number(env.MAPS_CACHE_LIMIT_BYTES) }
+    ? { store: r2Store(env.MAPS), source, limitBytes: Number(env.MAPS_CACHE_LIMIT_BYTES) }
     : undefined;
-  cached = { env, deps: { db, mail, pepper: env.AUTH_PEPPER, maps, rooms: durableRooms(env.ROOMS), bus: { SG: ltaSource(key('lta'), edgeKeep) }, feed: liveFeeds(env.FEEDS) } };
+  cached = { env, deps: { db, mail, pepper: env.AUTH_PEPPER, maps, rooms: durableRooms(env.ROOMS), bus: { SG: ltaSource(key('lta'), edgeKeep) }, feed: liveFeeds(env.FEEDS), plans } };
   return cached.deps;
 }
 

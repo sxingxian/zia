@@ -12,7 +12,21 @@ import { Button } from '../ui';
 import { Panel } from './FamilySheets';
 
 export const BUS_PATH = 'M7 4h10a3 3 0 013 3v7a3 3 0 01-3 3H7a3 3 0 01-3-3V7a3 3 0 013-3zM4 11h16M8 17v2.5M16 17v2.5M8 14.2h.01M16 14.2h.01';
-const LICENCE = 'https://data.gov.sg/open-data-licence';
+const CREDIT: Record<string, [from: string, licence: string, url: string]> = {
+  SG: ['LTA DataMall, under the', 'Singapore Open Data Licence', 'https://data.gov.sg/open-data-licence'],
+  MY: ['data.gov.my, under', 'CC BY 4.0', 'https://creativecommons.org/licenses/by/4.0/'],
+};
+
+// Where no bus service publishes its times
+export function NoBuses({ onClose }: { onClose: () => void }) {
+  const { c, fonts } = useTheme();
+  return (
+    <Panel onClose={onClose}>
+      <Head title="No bus times here yet" note="Nobody publishes them for this area" />
+      <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 15, lineHeight: 22 }}>Your family still sees each other move on the map, on a bus too.</Text>
+    </Panel>
+  );
+}
 
 function Head({ title, note: under, end }: { title: string; note: string; end?: ReactNode }) {
   const { c, fonts } = useTheme();
@@ -38,10 +52,13 @@ export function Number({ no, live, small }: { no: string; live: boolean; small?:
 
 function Credit() {
   const { c, fonts } = useTheme();
+  const credit = CREDIT[useBus().cc ?? ''];
+  if (!credit) return null;
+  const [from, licence, url] = credit;
   return (
     <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 12, lineHeight: 17 }}>
-      Contains bus data from LTA DataMall, under the{' '}
-      <Text accessibilityRole="link" onPress={() => void Linking.openURL(LICENCE).catch(() => undefined)} style={{ color: c.accentText, fontFamily: fonts.semibold }}>Singapore Open Data Licence</Text>.
+      Contains bus data from {from}{' '}
+      <Text accessibilityRole="link" onPress={() => void Linking.openURL(url).catch(() => undefined)} style={{ color: c.accentText, fontFamily: fonts.semibold }}>{licence}</Text>.
     </Text>
   );
 }
@@ -62,12 +79,12 @@ export function NearSheet({ around, here, room, onPick, onClose }: { around: Lon
           {near.map(({ stop, km }, i) => {
             const lines = sorted(s.times[stop.code]?.lines ?? [], now);
             return (
-              <Pressable key={stop.code} accessibilityRole="button" accessibilityLabel={`${stop.name}, ${here ? walk(km) : stop.road}. ${lines.length ? `Buses ${lines.map((l) => l.no).join(', ')}` : ''}`} onPress={() => onPick(stop)}
+              <Pressable key={stop.code} accessibilityRole="button" accessibilityLabel={`${stop.name}, ${here ? walk(km) : stop.road || 'bus stop'}. ${lines.length ? `Buses ${lines.map((l) => l.no).join(', ')}` : ''}`} onPress={() => onPick(stop)}
                 style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 60, paddingVertical: 8, borderTopWidth: i ? 1 : 0, borderColor: c.line, opacity: pressed ? 0.6 : 1 })}>
                 <Svg width={24} height={24} viewBox="0 0 24 24"><Path d={BUS_PATH} stroke={c.accentText} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" fill="none" /></Svg>
                 <View style={{ flex: 1, gap: 2 }}>
                   <Text numberOfLines={1} style={{ color: c.ink, fontFamily: fonts.bold, fontSize: 15 }}>{stop.name}</Text>
-                  <Text numberOfLines={1} style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 13 }}>{here && around ? `${far(around, stop)}, ${walk(km)}` : stop.road}</Text>
+                  <Text numberOfLines={1} style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 13 }}>{here && around ? `${far(around, stop)}, ${walk(km)}` : stop.road || 'Bus stop'}</Text>
                 </View>
                 <View style={{ flexDirection: 'row', gap: 5 }}>
                   {lines.slice(0, 3).map((l) => <Number key={l.no + l.to} small no={l.no} live={false} />)}
@@ -87,13 +104,13 @@ export function NearSheet({ around, here, room, onPick, onClose }: { around: Lon
   );
 }
 
-function Line({ line, now, to, first, live, picked, onPress }: { line: BusLine; now: number; to?: string; first: boolean; live: boolean; picked: boolean; onPress: () => void }) {
+function Line({ line, now, to, first, live, planned, picked, onPress }: { line: BusLine; now: number; to?: string; first: boolean; live: boolean; planned: boolean; picked: boolean; onPress: () => void }) {
   const { c, fonts } = useTheme();
-  const w = when(line, now);
-  const says = note(line, now);
+  const w = when(line, now, planned);
+  const says = note(line, now, planned);
   const on = live && !!coming(line, now)[0]?.live;
   return (
-    <Pressable accessibilityRole="radio" accessibilityState={{ checked: picked }} onPress={onPress} accessibilityLabel={`Bus ${line.no}${to ? ` to ${to}` : ''}, ${w.first}${w.then ? `, ${w.then} minutes` : ''}. ${says}`}
+    <Pressable accessibilityRole="radio" accessibilityState={{ checked: picked }} onPress={onPress} accessibilityLabel={`Bus ${line.no}${to ? ` to ${to}` : ''}, ${w.first}${w.then ? `, ${w.then}${on || !planned ? ' minutes' : ''}` : ''}. ${says}`}
       style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 58, padding: 8, borderWidth: 2, borderRadius: 14, borderColor: picked ? c.accent : 'transparent', marginTop: first ? 0 : 2, opacity: pressed ? 0.6 : 1 })}>
       <Number no={line.no} live={on} />
       <View style={{ flex: 1, gap: 2 }}>
@@ -119,20 +136,27 @@ export function StopSheet({ stop, room, line, onLine, onBoard, onClose }: { stop
   const name = new Map(s.stops.map((x) => [x.code, x.name]));
   const live = !!t && now - t.at < STALE;
   const saved = s.saved.includes(stop.code);
-  const says = !t ? s.failed ?? 'Getting the times.' : s.failed && !live ? `Can’t get new times. These are from ${clock(t.at)}.` : fresh(t.at, now);
+  const anyLive = live && lines.some((l) => coming(l, now)[0]?.live);
+  const says = !t ? s.failed ?? 'Getting the times.' : s.failed && !live ? `Can’t get new times. These are from ${clock(t.at)}.` : s.planned && !anyLive ? 'Timetable, works offline' : fresh(t.at, now);
   return (
     <Panel onClose={onClose}>
-      <Head title={stop.name} note={`${stop.road}, stop ${stop.code}\n${says}`} end={live && lines.some((l) => coming(l, now)[0]?.live) ? (
+      <Head title={stop.name} note={stop.road ? `${stop.road}, stop ${stop.code}\n${says}` : says} end={anyLive ? (
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
           <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: c.accent }} />
           <Text style={{ color: c.accentText, fontFamily: fonts.bold, fontSize: 13 }}>Live</Text>
         </View>
       ) : undefined} />
+      {s.planned && !anyLive && lines.length > 0 && (
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, borderRadius: 14, backgroundColor: c.bg }}>
+          <Svg width={22} height={22} viewBox="0 0 24 24"><Path d="M12 3a9 9 0 100 18 9 9 0 000-18zM12 7.5V12l3 2" stroke={c.ink} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" fill="none" /></Svg>
+          <Text style={{ flex: 1, color: c.ink, fontFamily: fonts.regular, fontSize: 13, lineHeight: 19 }}>No live times right now. These are the planned ones, so come a little early.</Text>
+        </View>
+      )}
       {lines.length > 0 ? (
         <ScrollView accessibilityRole="radiogroup" style={{ maxHeight: room, flexGrow: 0, marginHorizontal: -8 }}>
-          {lines.map((l, i) => <Line key={l.no + l.to} line={l} picked={l.no === line?.no && l.to === line.to} onPress={() => onLine(l)} now={now} to={name.get(l.to)} first={!i} live={live} />)}
+          {lines.map((l, i) => <Line key={l.no + l.to} line={l} picked={l.no === line?.no && l.to === line.to} onPress={() => onLine(l)} now={now} to={name.get(l.to)} first={!i} live={live} planned={s.planned} />)}
         </ScrollView>
-      ) : !!t && <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 15, lineHeight: 22 }}>No bus is on its way here right now.</Text>}
+      ) : !!t && <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 15, lineHeight: 22 }}>{s.planned ? 'No bus is planned here in the next 6 hours.' : 'No bus is on its way here right now.'}</Text>}
       <View style={{ flexDirection: 'row', gap: 10 }}>
         <Button ghost grow={1} title={saved ? 'Saved' : 'Save stop'} onPress={() => bus.save(stop.code)} />
         {!!s.failed && <Button grow={1} title="Try again" onPress={() => bus.again()} />}

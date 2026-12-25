@@ -25,14 +25,19 @@ export const minutes = (t: BusTime, now: number) => Math.max(0, Math.floor((t.at
 const order = new Intl.Collator('en', { numeric: true });
 export const sorted = (lines: BusLine[], now: number) => lines.filter((l) => coming(l, now).length).sort((a, b) => order.compare(a.no, b.no));
 
-export function when(l: BusLine, now: number) {
+// `planned`: from a timetable. A planned bus gets its time by the clock: minutes would promise more than is known.
+export function when(l: BusLine, now: number, planned = false) {
+  if (planned && !coming(l, now)[0]?.live) {
+    const [one, ...more] = coming(l, now).map((t) => clock(t.at));
+    return { first: one ?? '', then: more.length ? `then ${more.join(', ')}` : '' };
+  }
   const [first, ...rest] = coming(l, now).map((t) => minutes(t, now));
   return { first: !first ? 'Now' : `${first} min`, then: rest.length ? `then ${rest.join(', ')}` : '' };
 }
 const LOAD = { seats: 'Seats free', standing: 'Standing room', full: 'Nearly full' } as const;
-export function note(l: BusLine, now: number) {
+export function note(l: BusLine, now: number, planned = false) {
   const next = coming(l, now)[0];
-  return !next ? '' : !next.live ? 'Timetable only' : next.load ? LOAD[next.load] : '';
+  return !next ? '' : !next.live ? (planned ? 'Planned' : 'Timetable only') : planned ? 'From where the bus is' : next.load ? LOAD[next.load] : '';
 }
 export function fresh(at: number, now: number) {
   const s = Math.max(0, Math.round((now - at) / 1000));

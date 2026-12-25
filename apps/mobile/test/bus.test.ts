@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { BusLine, BusStop } from '@zia/shared';
 import { Bus } from '../src/bus/bus';
 import { find, fresh, minutes, nearest, note, sorted, when } from '../src/bus/say';
+import { clock } from '../src/family/say';
 
 const stop = (code: string, lon: number, lat: number, name = `Stop ${code}`, road = 'Main Rd'): BusStop => ({ code, name, road, lon, lat });
 const NOW = 1_800_000_000_000;
@@ -45,6 +46,7 @@ function setup() {
   const pages = [[stop('00001', 0, 0)], [stop('00002', 0, 0)], []];
   const w = { asked: [] as string[], disk: {} as Record<string, string>, now: NOW, down: false, timers: [] as { f: () => void; off: boolean }[] };
   const make = () => new Bus({
+    bytes: async () => new Uint8Array(),
     api: async <T>(path: string) => {
       w.asked.push(path);
       if (w.down) throw new Error('down');
@@ -64,7 +66,7 @@ describe('buses on this phone', () => {
     const pages = [[{ no: '14', dir: 1, stops: ['1', '2'] }], [{ no: '14', dir: 1, stops: ['3'] }, { no: '14', dir: 2, stops: ['3'] }], []];
     const disk: Record<string, string> = {};
     let asked = 0;
-    const make = () => new Bus({ api: async (p) => (p.includes('/stops/') ? [] : (asked++, structuredClone(pages[Number(p.split('/').at(-1))]))) as never, load: async (n) => disk[n] ?? null, save: async (n, t) => { disk[n] = t; }, now: () => NOW, later: () => () => undefined });
+    const make = () => new Bus({ bytes: async () => new Uint8Array(), api: async (p) => (p.includes('/stops/') ? [] : (asked++, structuredClone(pages[Number(p.split('/').at(-1))]))) as never, load: async (n) => disk[n] ?? null, save: async (n, t) => { disk[n] = t; }, now: () => NOW, later: () => () => undefined });
     const a = make(); await a.open('SG'); await Promise.all([a.route(), a.route()]);
     expect(a.get().routes).toEqual([{ no: '14', dir: 1, stops: ['1', '2', '3'] }, { no: '14', dir: 2, stops: ['3'] }]);
     const b = make(); await b.open('SG'); await b.route();
@@ -135,4 +137,12 @@ describe('buses on this phone', () => {
     await b.open('SG');
     expect(b.get().saved).toEqual(['00002']);
   });
+});
+
+it('gives planned buses a time by the clock, and minutes to those that are on the road', () => {
+  const l = { no: '5B', to: '1', times: [{ at: NOW + 15 * min, live: false, load: null, place: null }, { at: NOW + 45 * min, live: false, load: null, place: null }] };
+  expect(when(l, NOW, true)).toEqual({ first: clock(NOW + 15 * min), then: `then ${clock(NOW + 45 * min)}` });
+  expect(note(l, NOW, true)).toBe('Planned');
+  l.times[0]!.live = true;
+  expect(when(l, NOW, true)).toEqual({ first: '15 min', then: 'then 45' });
 });

@@ -112,7 +112,7 @@ export function RideCard({ person: p, ride, space, me, now, follow, onFollow, on
   const own = useRider();
   const waits = useWaiting()[p.id] === ride.on;
   const w = (me && own.way) || wayOf(ride);
-  useEffect(() => { void fetchWay(ride.cc); }, [ride.cc]);
+  useEffect(() => { void fetchWay(ride.cc, p.place); }, [ride.cc]);
   const fresh = me || heardLately(ride, now);
   const name = nameOf(p);
   const stop = s.stops.find((x) => x.code === ride.off);
