@@ -29,6 +29,20 @@ h2{font-size:17px;margin-top:28px}
 .card>*+*{border-top:1px solid var(--line)}
 .key>div{flex:1;min-width:0}
 .key h2{font-size:15.5px;margin:0}
+.in1{padding-left:26px}
+.in2{padding-left:52px}
+.in1 h2,.in2 h2{font-size:14.5px;font-weight:600}
+.place{padding-top:13px;padding-bottom:13px}
+.switch{display:block;flex:none;width:52px;height:44px;border:0;padding:0;cursor:pointer;background:none;position:relative}
+.switch::before{content:"";position:absolute;left:2px;top:8px;width:48px;height:28px;border-radius:99px;background:var(--mute)}
+.switch::after{content:"";position:absolute;left:5px;top:11px;width:22px;height:22px;border-radius:50%;background:#fff}
+.switch.on::before{background:var(--accent)}
+.switch.on::after{left:25px}
+@media (forced-colors:active){.switch::before{border:2px solid ButtonText}.switch::after{background:ButtonText}}
+fieldset{border:0;padding:0;margin-top:22px}
+legend{font-weight:600;font-size:13.5px}
+.choice{display:flex;align-items:center;gap:12px;min-height:44px;margin:0;font-weight:400;font-size:15px}
+.choice input{width:20px;height:20px;flex:none;margin:0;accent-color:var(--accent)}
 .pill{font-size:12.5px;font-weight:600;border-radius:99px;padding:4px 12px;white-space:nowrap;border:1px solid transparent}
 .works{background:var(--good);color:var(--accentText)}
 .missing{background:var(--waitBg);color:var(--wait)}
@@ -61,6 +75,11 @@ input{width:100%;font:400 16px/24px "Plus Jakarta Sans",system-ui,sans-serif;col
   .card{padding:0 16px}
   .key{flex-wrap:wrap;gap:8px 12px}
   .key .button{width:100%}
+  .place{display:grid;grid-template-columns:1fr auto;gap:6px 12px}
+  .place .pill{grid-area:2/1;justify-self:start}
+  .place>:last-child{grid-area:1/2/span 2}
+  .in1{padding-left:12px}
+  .in2{padding-left:24px}
   .behind{display:none}
   .over{position:static;background:none;padding:0;display:block}
   .dialog{background:none;padding:18px;max-width:none}

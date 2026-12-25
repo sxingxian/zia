@@ -25,7 +25,7 @@ describe('service keys', () => {
   });
   it('shows an admin nothing about families', async () => {
     await signIn(db, 'mum@example.com');
-    const tables = (await db.query<{ t: string }>("select tablename as t from pg_tables where schemaname = 'app' and tablename <> 'service_keys'")).rows;
+    const tables = (await db.query<{ t: string }>("select tablename as t from pg_tables where schemaname = 'app' and tablename not in ('service_keys', 'bus_switches')")).rows;
     expect(tables.length).toBeGreaterThan(8);
     for (const { t } of tables) await expect(as('app_admin', `select * from app.${t}`), t).rejects.toThrow(/permission denied/);
     await expect(as('app_admin', "select app.create_space('x')")).rejects.toThrow(/permission denied/);

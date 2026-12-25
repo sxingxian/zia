@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { createApp } from '../src/app';
 import { releasePlans } from '../src/plans';
 import { feedKeeper } from '../src/feedKeeper';
+import { busSwitches } from '../src/switches';
+import { everyPlace, type BusSwitches } from '@zia/shared';
 
 function setup() {
   const w = { now: 1_000_000, asked: [] as string[], status: 200 };
@@ -69,4 +71,46 @@ it('hands out timetables, fetching each file once', async () => {
   expect((await get('/MY/plan/2026.12.25-1/none.json')).status).toBe(503);
   expect((await get('/MY/plan/..%2F/x.json')).status).toBe(404);
   expect((await get('/SG/plan')).status).toBe(404);
+});
+
+describe('places an admin turned off', () => {
+  let off: BusSwitches = {};
+  const app = createApp(() => ({
+    db: { run: async () => [{ uid: '00000000-0000-4000-8000-000000000001' }] as never }, mail: async () => undefined, pepper: 'p'.repeat(32), switches: async () => off,
+    plans: { index: async () => ({ version: '2026.12.25-1', areas: [{ name: 'mybas-johor' }, { name: 'mybas-melaka' }] }), file: async () => new Response('{}') },
+    feed: async () => ({ bytes: new Uint8Array([1]) }) as never, bus: { SG: { lines: async () => [] }, GB: { lines: async () => [] } },
+  }));
+  const get = (path: string) => app.request('/api/v1/bus' + path, { headers: { authorization: 'Bearer switches' } });
+  const code = async (path: string) => { const r = await get(path); return r.status === 200 ? 200 : ((await r.json()) as any).error.code; };
+  it('hands out nothing of a state that is off, and says why', async () => {
+    off = { 'MY.johor': 'timetable' };
+    expect(await (await get('/MY/plan')).json()).toEqual({ version: '2026.12.25-1', areas: [{ name: 'mybas-johor', off: { place: 'Johor', why: 'timetable' } }, { name: 'mybas-melaka' }] });
+    for (const [area, says] of [['mybas-johor', 'bus_paused'], ['mybas-melaka', 200]] as const) {
+      expect(await code(`/MY/plan/2026.12.25-1/${area}.json`)).toBe(says);
+      expect(await code(`/MY/live/${area}`)).toBe(says);
+    }
+    expect(await (await get('/MY/off')).json()).toEqual({ off: null });
+    expect(((await (await get('/MY/live/mybas-johor')).json()) as any).error.message).toBe('No bus times in Johor right now. The timetable is being fixed.');
+  });
+  it('turns off a country, and one whose only city is off', async () => {
+    off = { MY: 'off', SG: 'service', 'GB.england': 'off' };
+    expect(await code('/MY/live/mybas-melaka')).toBe('bus_paused');
+    expect(await code('/SG/times/03031')).toBe('bus_paused');
+    expect(await code('/SG/stops/0')).toBe('bus_paused');
+    expect(await code('/GB/times/490015832E')).toBe('bus_paused');
+    expect(await (await get('/GB/off')).json()).toEqual({ off: { place: 'England', why: 'off' } });
+    off = {};
+    expect(await code('/SG/times/03031')).toBe(200);
+  });
+  it('knows a place for every timetable there is', () => {
+    const known = everyPlace().flatMap((p) => p.areas ?? []);
+    for (const area of ['rapid-bus-kl', 'rapid-bus-mrtfeeder', 'rapid-bus-penang', ...['kangar', 'alor-setar', 'kota-bharu', 'kuala-terengganu', 'ipoh', 'seremban-a', 'seremban-b', 'melaka', 'johor', 'kuching'].map((k) => `mybas-${k}`), 'gb']) expect(known).toContain(area); // zia-maps: bus/feeds.json
+  });
+  it('keeps what it knew while the database is away', async () => {
+    let down = false;
+    const ask = busSwitches({ run: async () => { if (down) throw new Error('away'); return [{ place: 'SG', why: 'off' }] as never; } }, (_k, _s, make) => make());
+    await ask();
+    down = true;
+    expect(await ask()).toEqual({ SG: 'off' });
+  });
 });

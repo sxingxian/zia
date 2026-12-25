@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ride } from '@zia/shared';
+import { ride, type BusOff } from '@zia/shared';
 import { Bus } from '../src/bus/bus.ts';
 import { codeOf } from '../src/bus/plans.ts';
 import { way } from '../src/bus/ride.ts';
@@ -13,10 +13,10 @@ const t: Timetable = {
   lines: [{ no: 'P 101', to: 'Kotaraya', route: 'r', stops: [0, 1], runs: [[0, 10]], trips: [0, 0, 480], ids: [1] }],
 };
 function setup() {
-  const w = { now: at(7, 55), down: false, version: '1', asked: [] as string[], disk: {} as Record<string, string> };
+  const w = { now: at(7, 55), down: false, version: '1', off: undefined as BusOff | undefined | null, asked: [] as string[], disk: {} as Record<string, string> };
   const ask = (path: string) => { w.asked.push(path); if (w.down) throw new Error('down'); };
   const make = () => new Bus({
-    api: async <T>(p: string) => { ask(p); return { version: w.version, areas: [{ name: 'mybas-johor', file: 'mybas-johor.json', box: t.box, live: true, bytes: 1 }, { name: 'far', file: 'far.json', box: [110, 1, 111, 2], live: true, bytes: 1 }] } as T; },
+    api: async <T>(p: string) => { ask(p); return { version: w.version, areas: [{ name: 'mybas-johor', file: 'mybas-johor.json', box: t.box, live: true, bytes: 1, ...(w.off && { off: w.off }) }, { name: 'far', file: 'far.json', box: [110, 1, 111, 2], live: true, bytes: 1 }] } as T; },
     bytes: async (p) => { ask(p); if (p.includes('/live/')) throw new Error('no feed'); return new TextEncoder().encode(JSON.stringify(t)); },
     load: async (n) => w.disk[n] ?? null, save: async (n, x) => { w.disk[n] = x; }, now: () => w.now, later: () => () => undefined,
   });
@@ -63,6 +63,24 @@ describe('timetables on this phone', () => {
     await b.open('MY'); // "Try again" does
     expect(b.get()).toMatchObject({ stopsFailed: null });
     expect(b.get().stops).toHaveLength(2);
+  });
+  it('drops an area that an admin turned off, and has it back without fetching it again', async () => {
+    const { w, make, rest } = setup();
+    const b = make();
+    b.around(JB); await b.open('MY');
+    w.off = { place: 'Johor', why: 'timetable' };
+    b.around({ ...JB }); await rest();
+    expect(b.get().stops).toHaveLength(2); // the list is a few minutes old at most
+    w.now += 6 * 60_000;
+    b.around({ ...JB }); await rest();
+    expect(b.get()).toMatchObject({ off: w.off, nobody: false, stops: [], routes: null });
+    b.around({ lon: 105, lat: 4 }); await rest();
+    expect(b.get()).toMatchObject({ off: null, nobody: true });
+    w.off = null; w.now += 6 * 60_000;
+    b.around(JB); await rest();
+    expect(b.get()).toMatchObject({ off: null, nobody: false });
+    expect(b.get().stops).toHaveLength(2);
+    expect(w.asked.filter((p) => p.endsWith('.json'))).toHaveLength(1);
   });
   it('takes a new timetable, or keeps the old one', async () => {
     const { w, make } = setup();
