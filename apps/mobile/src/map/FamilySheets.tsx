@@ -2,7 +2,10 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { Linking, Platform, Pressable, ScrollView, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import type { LonLat, Look, Space } from '@zia/shared';
+import Svg, { Path } from 'react-native-svg';
+import { BACKGROUND } from '../background';
 import { avatarOf } from '../family/avatars';
+import { closed, useClosed } from '../family/closedStore';
 import { Face } from '../family/Face';
 import type { Person } from '../family/family';
 import { ago, clock, far, list, nameOf, paused } from '../family/say';
@@ -139,6 +142,28 @@ export function FarAway({ person, country, now, onClose }: { person: Person; cou
   );
 }
 
+// They said yes to sharing while Zia is closed, and the phone's settings say less
+export function OnlyWhileOpen({ space, me }: { space: Space; me: Person }) {
+  const { c, fonts } = useTheme();
+  return (
+    <Panel>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14, paddingTop: 8 }}>
+        <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: `${c.glow}40`, alignItems: 'center', justifyContent: 'center' }}>
+          <Svg width={22} height={22} viewBox="0 0 24 24"><Path d="M6 10a6 6 0 0112 0v4l2 3H4l2-3zM10 20h4" stroke={c.ink} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" fill="none" /></Svg>
+        </View>
+        <View style={{ flex: 1, gap: 2 }}>
+          <Text accessibilityRole="header" style={{ color: c.ink, fontFamily: fonts.bold, fontSize: 17 }}>Sharing stops when Zia closes</Text>
+          <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 14, lineHeight: 20 }}>Location is set to “only while using” on this phone.</Text>
+        </View>
+      </View>
+      <View style={{ flexDirection: 'row', gap: 10 }}>
+        <Button ghost grow={1} title="Leave it" onPress={() => void closed.answer(me.id, space.id, false)} />
+        <Button grow={1.6} title="Open settings" onPress={() => void Linking.openSettings()} />
+      </View>
+    </Panel>
+  );
+}
+
 const HOURS = [1, 3, 8];
 export function PauseSheet({ space, me, people, now, onClose }: { space: Space; me: Person; people: Person[]; now: number; onClose: () => void }) {
   const { c, fonts } = useTheme();
@@ -149,6 +174,7 @@ export function PauseSheet({ space, me, people, now, onClose }: { space: Space; 
   const [asking, setAsking] = useState(false); // really leave?
   const until = paused(me, now);
   const others = people.filter((p) => p !== me);
+  const whenClosed = useClosed().on.includes(space.id);
   const guardian = space.role === 'owner' || space.role === 'guardian';
   const line = { borderTopWidth: 1, borderColor: c.line, paddingTop: 12, gap: 2 } as const;
   const small = { color: c.mute, fontFamily: fonts.regular, fontSize: 13, lineHeight: 19 } as const;
@@ -190,6 +216,8 @@ export function PauseSheet({ space, me, people, now, onClose }: { space: Space; 
       <View style={[line, { flexDirection: 'row', flexWrap: 'wrap', columnGap: 22 }]}>
         <TextButton title="Your marker" onPress={() => router.push('/family/marker')} />
         <TextButton title="Bus rides" onPress={() => router.push(`/family/rides?space=${space.id}`)} />
+        {BACKGROUND && me.sharing && <TextButton title={whenClosed ? 'Share only while Zia is open' : 'Keep sharing when closed'}
+          onPress={() => (whenClosed ? void go(() => closed.answer(me.id, space.id, false)) : router.push(`/family/closed?space=${space.id}`))} />}
         {guardian && me.place && <TextButton title={space.home ? 'Move home here' : 'Home is here'} onPress={() => void go(() => family.setHome(space.id, me.place!), onClose)} />}
         {(space.role === 'adult' || space.role === 'guardian') && <TextButton plain title={asking ? `Yes, leave ${space.name}` : 'Leave this family'} onPress={() => (asking ? void go(() => family.leave(space.id, me.id), onClose) : setAsking(true))} />}
       </View>

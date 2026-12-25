@@ -5,7 +5,8 @@ import { startNoticing } from '../../src/bus/noticing';
 import { startRides } from '../../src/bus/rider';
 import { Arrivals } from '../../src/family/Arrivals';
 import { startMaps } from '../../src/maps/maps';
-import { startFamily } from '../../src/family/store';
+import { startClosed } from '../../src/family/closedStore';
+import { family, startFamily } from '../../src/family/store';
 import { useSession } from '../../src/session';
 
 export default function SignedIn() {
@@ -15,6 +16,7 @@ export default function SignedIn() {
   useEffect(() => (id ? startRides() : undefined), [id]);
   useEffect(() => (id ? startNoticing(id) : undefined), [id]);
   useEffect(() => (id ? startFamily(id) : undefined), [id]);
+  useEffect(() => (id ? startClosed(id, family) : undefined), [id]);
   if (me === null) return <Redirect href="/sign-in" />;
   if (me === undefined) return null;
   return (

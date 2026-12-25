@@ -3,7 +3,8 @@ import type { LonLat } from '@zia/shared';
 import { km } from '../maps/pack.ts';
 import type { Person } from './family.ts';
 
-export const OLD = 15 * 60_000; // then the marker turns grey and shows its time
+export const OLD = 45 * 60_000; // then the marker turns grey: a phone that lies still says so every half hour
+const MOVING = 5 * 60_000; // nobody who said so longer ago is still said to be moving
 const HOME = 0.1; // km
 
 export function ago(ms: number) {
@@ -30,7 +31,7 @@ export function status(p: Person, home: LonLat | null, now: number, abroad?: str
   if (abroad) return abroad;
   if (isOld(p, now)) return ago(now - p.place.at);
   if (isHome(p, home)) return 'At home';
-  return p.place.moving ? 'Moving' : ago(now - p.place.at);
+  return p.place.moving && now - p.place.at < MOVING ? 'Moving' : ago(now - p.place.at);
 }
 
 export const nameOf = (p: { displayName: string | null }) => p.displayName ?? 'No name yet';

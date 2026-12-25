@@ -6,6 +6,7 @@
 - Migrations: add a new `db/migrations/NNNN_name.sql`. Never edit an applied file (migrate.mjs refuses). Workers Builds runs them on `main` only.
 - Codes and tokens are stored only as hashes (HMAC with AUTH_PEPPER for short codes, SHA-256 for session tokens).
 - Location: on by default with consent at join; adults may pause up to 8 hours (visible, auto-resumes); guardians can lock pause for children; SOS always shares.
+- Sharing while Zia is closed is off unless a build sets `EXPO_PUBLIC_BACKGROUND=1`; never set it for store builds before Google and Apple approve. A closed phone sends with a sharing pass (`POST /here`), which can only report its owner's own place to one family and never touches the database.
 - Brand: the Zia logo and app icon are three stacked stones (a trail cairn: teal, mint, amber) rendered in Blender (`brand/blender/marks.py cairn`); the frosted teal glass beacon (`marks.py beacon`) is only the map marker. Masters live in `brand/renders/`; rebuild every icon with `python3 brand/build_icons.py`, never hand-edit icon files. The app icon sits on frosted glass (white in light mode, night in dark mode); the in-app logo and landing logo have no background.
 - Design: Homelight tokens in `packages/shared/src/tokens.ts`, Plus Jakarta Sans, light and dark. Avatars are animal pals, hobby stickers or a photo, never drawn human faces.
 - Keep changes small; run `pnpm typecheck && pnpm db:test && pnpm test` before a PR.

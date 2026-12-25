@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Platform, Text, View } from 'react-native';
+import { Linking, Platform, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { acceptInvite, spaceName, type Space } from '@zia/shared';
 import { api, HttpError } from '../../src/api';
 import { family } from '../../src/family/store';
+import { PRIVACY } from '../../src/links';
 import { useSession } from '../../src/session';
 import { useTheme } from '../../src/theme';
 import { useMaps } from '../../src/maps/maps';
@@ -95,6 +96,7 @@ export default function Home() {
       {map.ready && <Row title="3D map" note={mapNote} end={<TextButton title={map.home ? 'Manage' : 'Set up'} label={map.home ? 'Manage maps' : 'Set up the map'} onPress={() => router.push(map.home ? '/maps' : '/maps/start')} />} />}
 
       <Button ghost title="Sign out" onPress={async () => { await signOut(); router.replace('/sign-in'); }} />
+      <TextButton plain title="Privacy policy" onPress={() => void Linking.openURL(PRIVACY)} />
     </Screen>
   );
 }

@@ -11,7 +11,9 @@ import { along, stopAt, way } from '../bus/ride';
 import { useRider, wayOf } from '../bus/rider';
 import { coming, nearest, sorted } from '../bus/say';
 import { bus, useBus } from '../bus/store';
+import { BACKGROUND } from '../background';
 import { avatarOf } from '../family/avatars';
+import { useClosed } from '../family/closedStore';
 import { bearing, far, isOld, list, nameOf, status } from '../family/say';
 import { family, useFamily, useNow } from '../family/store';
 import { byCode, countryAt, type Listed } from '../maps/countries';
@@ -23,7 +25,7 @@ import { Row, TextButton } from '../ui';
 import { onRoad, road } from '../bus/timetable';
 import { BUS_PATH, NearSheet, NoBuses, StopSheet } from './BusSheets';
 import { Arriving, Below, Opening, Sheet } from './Sheets';
-import { Face, FamilyRow, FarAway, PauseSheet, PersonCard } from './FamilySheets';
+import { Face, FamilyRow, FarAway, OnlyWhileOpen, PauseSheet, PersonCard } from './FamilySheets';
 import { BoardSheet, RideCard } from './RideSheets';
 import { gestures } from './gestures';
 import { labels } from './labels';
@@ -78,6 +80,11 @@ export default function FamilyMap() {
   const group = f.spaces.find((x) => x.id === asked) ?? f.spaces[0];
   const people = (group && f.people[group.id]) || [];
   const chosen = people.find((p) => p.id === picked);
+  // sharing while Zia is closed: everyone who shares is asked once for each family
+  const shut = useClosed();
+  const myself = BACKGROUND && shut.ready ? people.find((p) => p.id === f.me && p.sharing) : undefined;
+  const toAsk = !!myself && f.allowed === true && !shut.asked.includes(group!.id);
+  useEffect(() => { if (toAsk) router.push(`/family/closed?space=${group!.id}`); }, [toAsk, group?.id]);
   const at = chosen?.place ?? null;
   // the country's name for those who are not where home is
   const abroad = (p: { place: Spot | null }) => { const c0 = p.place && countryAt(p.place); return c0 && c0.code !== s.home ? c0 : undefined; };
@@ -400,6 +407,7 @@ export default function FamilyMap() {
               onClose={noticing.no} onBoard={() => show(f.me)} />
           : buses && (!hasBuses || b.nobody) ? <NoBuses onClose={() => showBuses(false)} />
           : riding ? <NearSheet around={around} here={byMe} room={size.current.height * 0.3} onPick={(x) => bus.pick(x.code)} onClose={() => showBuses(false)} />
+          : myself && f.allowed && shut.allowed === false && shut.on.includes(group!.id) ? <OnlyWhileOpen space={group!} me={myself} />
           : <>
               <Arriving place={place ?? country?.name ?? ''} onStop={() => { if (view) setStopped({ x: view.x, y: view.y }); void maps.stopLooking(); }} />
               {!!group && <FamilyRow spaces={f.spaces} space={group} people={people} me={f.me} says={says} onPick={show} />}

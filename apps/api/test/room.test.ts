@@ -15,6 +15,7 @@ beforeAll(async () => {
         export { FamilyRoom } from '../src/room';
         export default { async fetch(req, env) {
           const rooms = durableRooms(env.ROOMS), url = new URL(req.url), space = url.pathname;
+          if (req.method === 'PUT') { const [what, ...args] = await req.json(); return Response.json(await rooms[what](space, ...args) ?? null); }
           if (req.method === 'POST') { await rooms.sync(space, await req.json()); return new Response('ok'); }
           return rooms.connect(space, url.searchParams.get('as'), req);
         } };`,
@@ -33,6 +34,8 @@ let n = 0;
 const newRoom = () => `/room-${n++}`;
 const sync = (room: string, rev: number, people: Rules['people']) =>
   mf.dispatchFetch(`http://x${room}`, { method: 'POST', body: JSON.stringify({ rev, people }) });
+const pass = async (room: string, ...call: [what: 'grant' | 'report' | 'end', ...args: unknown[]]) =>
+  (await mf.dispatchFetch(`http://x${room}`, { method: 'PUT', body: JSON.stringify(call) })).json();
 const on = (id: string, pausedUntil: number | null = null) => ({ id, sharing: true, pausedUntil });
 const here1 = { lon: 103.85, lat: 1.29, acc: 12, moving: true, battery: 62 };
 
@@ -200,5 +203,65 @@ describe('the live room', () => {
     for (const bad of [{ no: 'Call me!' }, { from: 'here' }, { on: Date.now() - 4 * 3600e3 }, { on: Date.now() + 3600e3 }, { left: -1 }]) mum.say(bus(bad));
     await quiet();
     expect(mum.seen.mum!.ride).toBeUndefined();
+  });
+
+  describe('sharing passes', () => {
+    const later = () => Date.now() + 60_000;
+
+    it('takes a place with a good pass, and shows it to this family only', async () => {
+      const [r, other] = [newRoom(), newRoom()];
+      await sync(r, 1, [on('mum'), on('kid')]);
+      await sync(other, 1, [on('kid')]);
+      const mum = await join(r, 'mum');
+      expect(await pass(r, 'grant', 'kid', 's1', 'p1', later())).toBe(true);
+      expect(await pass(r, 'report', 'p1', here1)).toEqual({ pausedUntil: null });
+      await until(() => mum.seen.kid?.place?.lat === 1.29);
+      expect(mum.seen.mum!.place).toBeNull();
+      expect(await pass(other, 'report', 'p1', here1)).toBeNull();
+      expect(await pass(r, 'report', 'made-up', here1)).toBeNull();
+    });
+
+    it('gives none to a stranger or to someone who does not share', async () => {
+      const r = newRoom();
+      await sync(r, 1, [{ id: 'dad', sharing: false, pausedUntil: null }]);
+      expect(await pass(r, 'grant', 'dad', 's1', 'p1', later())).toBe(false);
+      expect(await pass(r, 'grant', 'ex', 's1', 'p1', later())).toBe(false);
+      expect(await pass(r, 'report', 'p1', here1)).toBeNull();
+    });
+
+    it('keeps nothing during a pause, and says until when', async () => {
+      const r = newRoom();
+      await sync(r, 1, [on('kid')]);
+      await pass(r, 'grant', 'kid', 's1', 'p1', later());
+      const end = Date.now() + 3600e3;
+      await sync(r, 2, [on('kid', end)]);
+      expect(await pass(r, 'report', 'p1', here1)).toEqual({ pausedUntil: end });
+      await sync(r, 3, [on('kid')]);
+      expect((await join(r, 'kid')) && (await pass(r, 'report', 'p1', here1))).toEqual({ pausedUntil: null });
+    });
+
+    it('ends with its time, the sign-in it came from, or the membership', async () => {
+      const r = newRoom();
+      await sync(r, 1, [on('mum'), on('kid')]);
+      await pass(r, 'grant', 'kid', 'phone', 'old', Date.now() - 1);
+      expect(await pass(r, 'report', 'old', here1)).toBeNull();
+      await pass(r, 'grant', 'kid', 'phone', 'p1', later());
+      await pass(r, 'grant', 'kid', 'tablet', 'p2', later());
+      await pass(r, 'end', 'phone');
+      expect(await pass(r, 'report', 'p1', here1)).toBeNull();
+      expect(await pass(r, 'report', 'p2', here1)).not.toBeNull();
+      await sync(r, 2, [on('mum')]);
+      await sync(r, 3, [on('mum'), on('kid')]); // back again: the old pass stays dead
+      expect(await pass(r, 'report', 'p2', here1)).toBeNull();
+    });
+
+    it('keeps the newest two of a sign-in', async () => {
+      const r = newRoom();
+      await sync(r, 1, [on('kid')]);
+      const t = later();
+      for (const p of ['p1', 'p2', 'p3']) await pass(r, 'grant', 'kid', 's1', p, t);
+      expect(await pass(r, 'report', 'p1', here1)).toBeNull();
+      for (const p of ['p2', 'p3']) expect(await pass(r, 'report', p, here1)).not.toBeNull();
+    });
   });
 });
