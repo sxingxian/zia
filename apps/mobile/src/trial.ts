@@ -162,8 +162,11 @@ export async function trialUrl(path: string, signal: AbortSignal): Promise<{ url
   const [, , cc = '', version, file = ''] = path.split('/');
   const prefix = `refs/tags/${cc.toLowerCase()}-`;
   if (!version) {
-    const refs = await (await fetch(`https://api.github.com/repos/${REPO}/git/matching-${prefix}`, { signal })).json() as { ref: string }[];
-    const newest = refs.map((r) => r.ref.slice(prefix.length)).reduce((a, b) => (newer(b, a) ? b : a));
+    // the list git itself reads. GitHub's API answers only 60 times an hour, and the machines of its builds share that
+    const refs = await (await fetch(`https://github.com/${REPO}/info/refs?service=git-upload-pack`, { signal })).text();
+    const tags = refs.split('\n').flatMap((l) => { const at = l.indexOf(prefix); return at < 0 || l.endsWith('^{}') ? [] : [l.slice(at + prefix.length)]; });
+    if (!tags.length) throw new Error('GitHub did not list the maps');
+    const newest = tags.reduce((a, b) => (newer(b, a) ? b : a));
     return { json: { country: cc, version: newest } };
   }
   const release = `https://github.com/${REPO}/releases/download/${cc.toLowerCase()}-${version}`;
