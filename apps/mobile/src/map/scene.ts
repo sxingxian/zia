@@ -29,6 +29,7 @@ export type Deps = {
   onEdge(at: Spot): void; // the map ends here: just beyond lies such a country
   onDark(dark: boolean): void; // whether it is dark at this place
   onGlobe(at: Spot): void; // what the globe shows in the middle
+  onMoved(p: Placed[]): void; // the same with every picture drawn, so that the names go along
   onPlaced(p: Placed[] | null): void; // where people and buses stand on the screen while the map rests; null while it moves
   onSpeed?(fps: number): void;
 };
@@ -111,8 +112,11 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
   let crowd: Marker[] = [];
   let signs: Signs | null = null;
   let posts: Sign[] = [];
+  // What lies over the map. Recorded tiles are drawn after everything that is not recorded, whatever its renderOrder, so this
+  // is recorded too, last of all and afresh for each picture. Inside, three.js keeps the order of the children.
+  const above = new THREE.BundleGroup();
   const route = makeLine();
-  scene.add(route.root);
+  above.add(route.root);
   let keys: Drive | null = null;
   const arm = { now: 1, goal: 1 }; // how much of its distance the camera keeps: it comes nearer when a building stands right before it
   const over = { now: 0, goal: 0 }; // metres the camera stands higher than it would, to clear a roof
@@ -561,10 +565,15 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
     place();
     route.place(camera, origin, canvas.clientHeight);
     const placed = [...(people?.place(camera, origin, canvas.clientHeight) ?? []), ...(signs?.place(camera, origin, canvas.clientHeight) ?? [])];
-    // the names stay out while people walk on a map that rests, and keep up with them ten times a second
+    deps.onMoved(placed);
+    // the app hears of people who walk on a map that rests ten times a second
     if (moving) { if (resting) deps.onPlaced(null); } else if (!dirty || time - told > 100) { told = time; deps.onPlaced(placed); }
     resting = !moving;
     cull();
+    for (const g of above.children) g.children.sort((a, b) => a.renderOrder - b.renderOrder);
+    above.children.sort((a, b) => a.renderOrder - b.renderOrder);
+    above.needsUpdate = true;
+    scene.add(above); // moves it to the end
     renderer.render(scene, camera);
     context.present?.();
     if (moving && speed.push(dt) === 30) { deps.onSpeed?.(30_000 / speed.reduce((a, b) => a + b)); speed = []; }
@@ -730,14 +739,16 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
   makePeople(() => { dirty = true; }).then((p) => {
     if (stopped) return p.dispose();
     people = p;
-    scene.add(p.root);
+    p.root.renderOrder = 2;
+    above.add(p.root);
     p.set(crowd);
     dirty = true;
   }, (e) => console.warn('map: no markers', e));
   makeSigns().then((p) => {
     if (stopped) return p.dispose();
     signs = p;
-    scene.add(p.root);
+    p.root.renderOrder = 1;
+    above.add(p.root);
     p.set(posts);
     dirty = true;
   }, (e) => console.warn('map: no bus signs', e));

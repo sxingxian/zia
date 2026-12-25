@@ -73,7 +73,7 @@ tap 'Zoom out'; tap 'Zoom out'
 sleep 30; shot
 tap 'Buses' # the pretend ones: the nearest stops, then the times at one
 sleep 45; shot
-tap 'Trial stop A'
+tap 'Opposite High Street Centre'
 sleep 45; shot
 tap 'I.m on bus' # share a ride, look at it, and end it
 tap 'Yes, share ride'

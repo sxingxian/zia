@@ -73,6 +73,7 @@ export const CLOSED = { again: 4000, out: 4001 } as const; // connect again; you
 
 // ---------- buses (apps/api/src/bus.ts) ----------
 export const BUS_COUNTRIES: readonly string[] = ['SG']; // a service tells the times
+export const BUS_ROADS: readonly string[] = ['SG']; // the service gives only stops; the roads between them are in a file from OpenStreetMap
 export const BUS_PLANNED: readonly string[] = ['MY', 'HK', 'GB']; // stops and lines in files on the phone, mostly with a timetable (apps/mobile/src/bus/plans.ts)
 export const BUS_STOPS_AT_ONCE = 3;
 // What a phone may ask the times of, by country: up to 3 stops

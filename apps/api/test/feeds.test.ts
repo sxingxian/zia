@@ -71,7 +71,7 @@ it('hands out timetables, fetching each file once', async () => {
   expect(asked.filter((a) => a === 'bus-MY/2026.12.25-1/mybas-johor.json')).toHaveLength(1);
   expect((await get('/MY/plan/2026.12.25-1/none.json')).status).toBe(503);
   expect((await get('/MY/plan/..%2F/x.json')).status).toBe(404);
-  expect((await get('/SG/plan')).status).toBe(404);
+  expect((await get('/FR/plan')).status).toBe(404);
 });
 
 describe('places an admin turned off', () => {

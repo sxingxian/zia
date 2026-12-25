@@ -34,7 +34,7 @@ import { Arriving, Below, Edge, Opening, Sheet } from './Sheets';
 import { Face, FamilyRow, FarAway, OnlyWhileOpen, otherApp, PauseSheet, PersonCard } from './FamilySheets';
 import { BoardSheet, RideCard } from './RideSheets';
 import { gestures } from './gestures';
-import { labels } from './labels';
+import { Names, type Moved } from './Names';
 import type { Placed } from './people';
 import { startScene, type Scene, type Seen } from './scene';
 import type { Sign } from './signs';
@@ -79,6 +79,7 @@ export default function FamilyMap() {
   const [dark, setDark] = useState(false);
   const [veil] = useState(() => new Animated.Value(0)); // covers the change between map and globe
   const [placed, setPlaced] = useState<Placed[] | null>(null); // where people stand on the screen, while the map rests
+  const moved = useRef<Moved | null>(null); // hears of it with every picture drawn
   const [picked, setPicked] = useState<string | null>(null);
   const [follow, setFollow] = useState(false);
   const [buses, setBuses] = useState(false); // the bus stops are shown
@@ -130,6 +131,7 @@ export default function FamilyMap() {
       onLand: () => landRef.current(),
       onDark: setDark,
       onGlobe: (at) => { middle.current = at; setUnder(countryAt(at)); },
+      onMoved: (p) => moved.current?.(p),
       onPlaced: setPlaced,
       onSpeed: TRIAL ? setFps : undefined,
     });
@@ -428,16 +430,15 @@ export default function FamilyMap() {
   const card = { backgroundColor: c.card, borderColor: c.line, borderRadius: radius.md };
   const home = country?.places[0];
 
-  const names = (placed ?? []).map((g) => {
-    const who = g.ids.flatMap((id) => people.filter((p) => p.id === id));
-    const title = list(who.map((p) => (p.id === f.me ? 'You' : nameOf(p))));
+  // what is written beside a beacon, or a bus
+  const naming = (ids: string[]) => {
+    const [kind, no] = ids[0]!.split(':');
+    if (kind === 'bus') return { title: no!, note: '' };
+    const who = ids.flatMap((id) => people.filter((p) => p.id === id));
+    if (!who.length || ids.includes(picked ?? '')) return null;
     const notes = [...new Set(who.map((p) => says(p.id)))];
-    return { key: g.ids.join(), who, title, note: notes.length === 1 ? notes[0]! : `${who.length} people`, ...g };
-  }).filter((g) => g.who.length && !g.ids.includes(picked ?? ''));
-  const numbers = (placed ?? []).flatMap((g) => { const [kind, no] = g.ids[0]!.split(':'); return kind === 'bus' ? [{ key: g.ids[0]!, title: no!, note: '', ...g }] : []; });
-  const named = [...names, ...numbers];
-  const tags = space || t.goal ? [] : labels(named.map((g) => ({ ...g, width: !g.note ? 26 + 9 * g.title.length : Math.min(190, 30 + 7.8 * Math.max(g.title.length, g.note.length)) })),
-    { width: size.current.width, top: inset.top + 80, bottom: size.current.height - covered, tools }, (placed ?? []).filter((g) => g.ids.includes(picked ?? '')));
+    return { title: list(who.map((p) => (p.id === f.me ? 'You' : nameOf(p)))), note: notes.length === 1 ? notes[0]! : `${who.length} people` };
+  };
   // someone picked who is not in view: which way, and how far
   const seenAt = placed?.find((g) => g.ids.includes(picked ?? ''));
   const inView = !!seenAt && seenAt.x > 0 && seenAt.x < size.current.width && seenAt.y > inset.top + 72 && seenAt.y < size.current.height - covered;
@@ -453,14 +454,7 @@ export default function FamilyMap() {
       <View ref={area} style={[StyleSheet.absoluteFill, Platform.OS === 'web' && ({ touchAction: 'none', cursor: 'grab' } as object)]} {...touch.panHandlers} onTouchStart={() => { hands.current = Date.now(); }} onTouchEnd={() => { hands.current = Date.now(); }}
         accessible accessibilityLabel={`3D map of ${place ?? country?.name}. One finger looks around, two fingers move and zoom. There are buttons to zoom and to face north.`} />
 
-      <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-        {tags.map((t) => { const g = named.find((n) => n.key === t.key)!; return (
-          <View key={t.key} style={[s1.tag, card, { left: t.left, top: t.top, maxWidth: t.width }]}>
-            <Text numberOfLines={1} style={{ color: c.ink, fontFamily: fonts.bold, fontSize: 13 }}>{g.title}</Text>
-            {!!g.note && <Text numberOfLines={1} style={{ color: c.mute, fontFamily: fonts.medium, fontSize: 12 }}>{g.note}</Text>}
-          </View>
-        ); })}
-      </View>
+      {!space && !t.goal && <Names moved={moved} naming={naming} area={() => ({ width: size.current.width, top: inset.top + 80, bottom: size.current.height - covered, tools })} />}
 
       <View pointerEvents="box-none" style={[s1.top, { paddingTop: inset.top + 12 }]}>
         {t.going ? <NextTurn /> : <View style={[s1.bar, card]}>
@@ -551,7 +545,6 @@ const s1 = StyleSheet.create({
   bar: { flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 60, paddingLeft: 6, paddingRight: 18, borderWidth: 1, maxWidth: 480, width: '100%', alignSelf: 'center' },
   wide: { maxWidth: 480, width: '100%', alignSelf: 'center' },
   bottom: { position: 'absolute', bottom: 0, left: 0, right: 0, paddingHorizontal: 16, gap: 10 },
-  tag: { position: 'absolute', borderWidth: 1, borderRadius: 12, paddingHorizontal: 10, paddingVertical: 4 },
   away: { flexDirection: 'row', alignItems: 'center', gap: 8, alignSelf: 'center', borderWidth: 1, borderRadius: 24, paddingVertical: 5, paddingLeft: 6, paddingRight: 14 },
   tools: { borderWidth: 1, alignSelf: 'flex-end', padding: 2 },
   // on the map itself, so it needs its own ground to be read on
