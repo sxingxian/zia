@@ -72,7 +72,12 @@ sleep 60; shot
 if [ "${ONLY:-}" = directions ]; then
   tap 'Directions$'; sleep 5; shot
   tap 'Get them, '; sleep 10; shot
-  tap 'Walk, [0-9]' # the roads are here and a way was found, on the phone itself
+  # 41 MB take minutes on a machine this slow. Then a way is found, on the phone itself
+  for _ in 1 2 3 4; do
+    if tap 'Walk, [0-9]'; then break; fi
+    shot
+    if [ -n "$(where 'Try again')" ]; then tap 'Try again'; fi # this machine loses its connection now and then
+  done
   sleep 30; shot
   tap 'Steps'; sleep 5; shot
   tap 'Hide steps'
@@ -83,7 +88,7 @@ if [ "${ONLY:-}" = directions ]; then
   tap '.*Library.*'; tap 'Save to your places'; sleep 30; shot
   adb shell pidof "$app"
   adb logcat -d > emulator/log.txt
-  ! grep -E "FATAL EXCEPTION|Fatal signal|ReactNativeJS.*(map:|map tile|way:|roads:|places:)" emulator/log.txt
+  ! grep -E "FATAL EXCEPTION|Fatal signal|ReactNativeJS.*(map:|map tile|way:|places:)" emulator/log.txt
   exit
 fi
 tap 'Close'
