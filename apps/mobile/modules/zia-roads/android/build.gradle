@@ -1,0 +1,16 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'studio.midnightpoetry'
+version = '1.0.0'
+
+android {
+  namespace 'studio.midnightpoetry.roads'
+}
+
+dependencies {
+  // Only the route finder itself: the JSON models it comes with are for its own Kotlin interface, which is not used
+  implementation('io.github.rallista:valhalla-mobile:0.6.6@aar')
+}

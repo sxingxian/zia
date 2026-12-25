@@ -1,0 +1,78 @@
+import { createHash } from 'node:crypto';
+import { expect, it } from 'vitest';
+import { areaOf, pathOf, Roads } from '../src/roads/roads.ts';
+
+const bytes = (s: string) => new TextEncoder().encode(s);
+const sha = (b: Uint8Array) => createHash('sha256').update(b).digest('hex');
+const TILE = 'sg_roads_2_526735.gph.gz';
+function setup() {
+  const w = { version: '2026.12.25-3', files: { [TILE]: 'roads', 'sg_names_526735.json.gz': 'names' } as Record<string, string>, bad: '', free: 1e9, asked: [] as string[], disk: new Map<string, Uint8Array>(), extra: {} as object };
+  const make = () => new Roads({
+    get: async (path) => {
+      w.asked.push(path);
+      const name = path.split('/')[4];
+      if (!name) return bytes(JSON.stringify({ version: w.version }));
+      if (name === 'manifest.json') return bytes(JSON.stringify({ format: 1, kind: 'roads', country: 'SG', version: w.version, archives: Object.entries(w.files).map(([file, x]) => ({ file, bytes: x.length, sha256: sha(bytes(x)) })), ...w.extra }));
+      return bytes(name === w.bad ? 'wrong' : w.files[name]!);
+    },
+    sha256: async (b) => sha(b), checkSignature: async () => undefined, free: async () => w.free,
+    files: {
+      list: async (f) => [...new Set([...w.disk.keys()].filter((k) => k.startsWith(`${f}/`)).map((k) => k.split('/')[1]!))],
+      size: async (n) => w.disk.get(n)?.length ?? null, read: async (n) => w.disk.get(n) ?? null,
+      write: async (n, b) => void w.disk.set(n, b),
+      remove: async (n) => { for (const k of [...w.disk.keys()]) if (k === n || k.startsWith(`${n}/`)) w.disk.delete(k); },
+    },
+  });
+  return { w, make };
+}
+
+it('puts tiles where the route finder looks for them, and nothing anywhere else', () => {
+  expect(pathOf(TILE)).toBe('2/000/526/735.gph.gz');
+  expect(pathOf('sg_roads_0_2050.gph.gz')).toBe('0/002/050.gph.gz');
+  expect(pathOf('sg_roads_1_33043.gph.gz')).toBe('1/033/043.gph.gz');
+  expect(pathOf('../../x.gph.gz')).toBeNull();
+});
+it('knows which roads reach both ends', () => {
+  expect(areaOf({ lon: 103.85, lat: 1.3 }, { lon: 103.76, lat: 1.46 })?.code).toBe('SG'); // over the water to Johor Bahru
+  expect(areaOf({ lon: 103.85, lat: 1.3 }, { lon: 101.7, lat: 3.1 })).toBeUndefined();
+});
+it('downloads, is still there after a restart, and swaps for newer ones', async () => {
+  const { w, make } = setup();
+  const r = make();
+  await r.fetch('SG');
+  expect(r.get()).toEqual({ held: { SG: { version: '2026.12.25-3', bytes: 10 } }, getting: null, error: null });
+  const again = make(); await again.open();
+  expect(again.folder('SG')).toBe('SG/2026.12.25-3');
+  w.version = '2027.01.04-4';
+  await again.fetch('SG');
+  expect([...w.disk.keys()].every((k) => k.startsWith('SG/2027.01.04-4/'))).toBe(true);
+  await again.clear();
+  expect(w.disk.size).toBe(0);
+});
+it('refuses a damaged file, and goes on from there the next time', async () => {
+  const { w, make } = setup();
+  const r = make();
+  w.bad = 'sg_names_526735.json.gz';
+  await r.fetch('SG');
+  expect(r.get()).toMatchObject({ held: {}, getting: null, error: expect.stringMatching('didn’t arrive') });
+  w.bad = ''; w.asked = [];
+  await r.fetch('SG');
+  expect(r.get().held.SG).toBeTruthy();
+  expect(w.asked.some((a) => a.endsWith(TILE))).toBe(false);
+});
+it('does not trust a folder with a file missing, or a manifest that names odd files', async () => {
+  const { w, make } = setup();
+  await make().fetch('SG');
+  w.disk.delete('SG/2026.12.25-3/2/000/526/735.gph.gz');
+  const r = make(); await r.open();
+  expect(r.get().held).toEqual({});
+  w.version = '2026.12.26-1'; w.extra = { archives: [{ file: '../../maps.json', bytes: 1, sha256: 'a'.repeat(64) }] };
+  await r.fetch('SG');
+  expect(r.get().held).toEqual({});
+});
+it('says when the phone is full', async () => {
+  const { w, make } = setup();
+  w.free = 50e6;
+  const r = make(); await r.fetch('SG');
+  expect(r.get().error).toMatch('full');
+});

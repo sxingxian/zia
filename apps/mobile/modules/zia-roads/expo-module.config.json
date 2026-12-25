@@ -1,0 +1,4 @@
+{
+  "platforms": ["android"],
+  "android": { "modules": ["studio.midnightpoetry.roads.ZiaRoadsModule"] }
+}

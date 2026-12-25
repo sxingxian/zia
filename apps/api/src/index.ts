@@ -1,6 +1,7 @@
 import { createApp, type Deps } from './app';
 import { edgeKeep, hkSource, ltaSource, tflSource } from './bus';
 import { releasePlans } from './plans';
+import { releaseRoads } from './roads';
 import { liveFeeds, type LiveFeeds } from './feeds';
 import { neonDb } from './db';
 import { resendMailer, type Mailer } from './email';
@@ -33,11 +34,13 @@ function deps(env: Bindings): Deps {
   const key = keyring(db, env.KEYS_SECRET, dev ? { lta: env.LTA_ACCOUNT_KEY } : {});
   const mail: Mailer = dev ? async (to, code, why) => console.log(`[dev] ${why} code for ${to}: ${code}`) : resendMailer(key('resend'), env.EMAIL_FROM);
   const source = githubSource(env.MAPS_REPO, key('github'));
-  const plans = releasePlans(source, edgeKeep, () => (caches as unknown as { default: Cache }).default);
+  const shelf = () => (caches as unknown as { default: Cache }).default;
+  const plans = releasePlans(source, edgeKeep, shelf);
+  const roads = releaseRoads(source, edgeKeep, shelf);
   const maps = env.MAPS
     ? { store: r2Store(env.MAPS), source, limitBytes: Number(env.MAPS_CACHE_LIMIT_BYTES) }
     : undefined;
-  cached = { env, deps: { db, mail, pepper: env.AUTH_PEPPER, maps, rooms: durableRooms(env.ROOMS), bus: { SG: ltaSource(key('lta'), edgeKeep), HK: hkSource(edgeKeep), GB: tflSource(key('tfl'), edgeKeep) }, feed: liveFeeds(env.FEEDS), plans, switches: busSwitches(db, edgeKeep) } };
+  cached = { env, deps: { db, mail, pepper: env.AUTH_PEPPER, maps, rooms: durableRooms(env.ROOMS), bus: { SG: ltaSource(key('lta'), edgeKeep), HK: hkSource(edgeKeep), GB: tflSource(key('tfl'), edgeKeep) }, feed: liveFeeds(env.FEEDS), plans, roads, switches: busSwitches(db, edgeKeep) } };
   return cached.deps;
 }
 

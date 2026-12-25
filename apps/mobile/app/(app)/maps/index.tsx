@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Linking, Pressable, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { byCode, countryAt, groupOf } from '../../../src/maps/countries';
@@ -7,6 +7,8 @@ import { nameOf } from '../../../src/family/say';
 import { LIMITS, UNUSED_DAYS, WHOLE_MAX, type Country } from '../../../src/maps/engine';
 import { maps, useMaps } from '../../../src/maps/maps';
 import { amount, mb } from '../../../src/maps/pack';
+import { AREAS } from '../../../src/roads/roads';
+import { roads, useRoads } from '../../../src/roads/store';
 import { useTheme } from '../../../src/theme';
 import { Body, Button, Card, Label, Row, Screen, TextButton, Title, Toggle } from '../../../src/ui';
 
@@ -18,6 +20,8 @@ export default function MapsOnThisPhone() {
   const s = useMaps();
   const { c, fonts } = useTheme();
   const [limits, setLimits] = useState(false);
+  const { held } = useRoads();
+  useEffect(() => void roads.open(), []);
   const bytes: Record<string, number> = {};
   for (const b of Object.values(s.blocks)) bytes[b.cc] = (bytes[b.cc] ?? 0) + b.bytes;
   const used = Object.values(bytes).reduce((a, b) => a + b, 0);
@@ -98,6 +102,9 @@ export default function MapsOnThisPhone() {
           );
         })}
       </View>
+      {AREAS.map((a) => held[a.code] && (
+        <Row key={a.code} title={`Roads of ${a.name}`} note={`${mb(held[a.code]!.bytes)}, for directions`} end={<TextButton plain title="Remove" label={`Remove the roads of ${a.name}`} onPress={() => void roads.remove(a.code)} />} />
+      ))}
       {s.home ? <Button ghost title="Add a map" onPress={() => router.push('/maps/start?add=1')} />
         : <Button title="Choose your home map" onPress={() => router.push('/maps/start')} />}
 

@@ -15,24 +15,29 @@ const KEY = String(Constants.expoConfig?.extra?.mapKey ?? '');
 const base64 = (s: string) => Uint8Array.from(atob(s.trim()), (c) => c.charCodeAt(0));
 ed.hashes.sha512Async = async (m) => new Uint8Array(await digest(CryptoDigestAlgorithm.SHA512, m as Uint8Array<ArrayBuffer>));
 
-export const maps = new Maps({
-  get: download,
-  async sha256(b) {
+// What is fetched is checked with these; the roads (../roads) use them too
+export const checks = {
+  async sha256(b: Uint8Array) {
     const h = new Uint8Array(await digest(CryptoDigestAlgorithm.SHA256, b as Uint8Array<ArrayBuffer>));
     return Array.from(h, (x) => x.toString(16).padStart(2, '0')).join('');
   },
-  async checkSignature(manifest, get) {
+  async checkSignature(manifest: Uint8Array, get: () => Promise<Uint8Array>) {
     if (!KEY) return;
     const sig = base64(new TextDecoder().decode(await get()));
     // a PEM Ed25519 key is a fixed 12-byte header and the 32-byte key
     if (!(await ed.verifyAsync(sig, manifest, base64(KEY).slice(-32)))) throw new Error('map manifest has a wrong signature');
   },
-  async net() {
-    const n = await Network.getNetworkStateAsync();
-    // Anything that isn't surely Wi-Fi or a cable counts as mobile data: a VPN can hide what is under it.
-    const { WIFI, ETHERNET } = Network.NetworkStateType;
-    return { online: n.isConnected !== false, mobile: Platform.OS !== 'web' && n.type !== WIFI && n.type !== ETHERNET };
-  },
+};
+export async function net() {
+  const n = await Network.getNetworkStateAsync();
+  // Anything that isn't surely Wi-Fi or a cable counts as mobile data: a VPN can hide what is under it.
+  const { WIFI, ETHERNET } = Network.NetworkStateType;
+  return { online: n.isConnected !== false, mobile: Platform.OS !== 'web' && n.type !== WIFI && n.type !== ETHERNET };
+}
+
+export const maps = new Maps({
+  get: download,
+  ...checks, net,
   free, load, save, files: disk,
   now: Date.now,
   wait: (ms, signal) => new Promise((done) => {

@@ -1,0 +1,155 @@
+// The roads on this phone. zia-maps (roads/build.py) makes them for an area at a time; once here, the phone finds every way by
+// itself. Everything it touches comes in through Deps, so it is tested without a phone (test/roads.test.ts).
+//
+// A folder <area>/<version> with a manifest.json is complete: the manifest is written last. One without is a download that
+// was cut short, and goes on where it stopped.
+import type { LonLat } from '@zia/shared';
+import { newer } from '../maps/pack.ts';
+
+export type Area = { code: string; name: string; box: [number, number, number, number]; bytes: number }; // bytes: about
+export const AREAS: Area[] = [{ code: 'SG', name: 'Singapore', box: [103.5, 1, 104.25, 1.75], bytes: 41e6 }]; // zia-maps roads/areas.json
+// The area that holds all of these places: a way never leaves it
+export const areaOf = (...places: LonLat[]) => AREAS.find(({ box: [w, s, e, n] }) => places.every((p) => p.lon > w && p.lon < e && p.lat > s && p.lat < n));
+
+type File = { file: string; bytes: number; sha256: string };
+export type Snapshot = {
+  held: Record<string, { version: string; bytes: number }>;
+  getting: { area: string; got: number; total: number } | null;
+  error: string | null;
+};
+export type Deps = {
+  get(path: string, signal: AbortSignal, max: number, onBytes?: (n: number) => void): Promise<Uint8Array>;
+  sha256(b: Uint8Array): Promise<string>;
+  checkSignature(manifest: Uint8Array, get: () => Promise<Uint8Array>): Promise<void>;
+  free(): Promise<number>;
+  files: { // names are paths such as SG/2026.12.25-3/manifest.json
+    list(folder: string): Promise<string[]>;
+    size(name: string): Promise<number | null>;
+    read(name: string): Promise<Uint8Array | null>;
+    write(name: string, b: Uint8Array): Promise<void>;
+    remove(name: string): Promise<void>; // a file, or a folder with all in it
+  };
+};
+
+const SPARE = 100e6; // always left free on the phone
+const VERSION = /^\d{4}\.\d{2}\.\d{2}-\d+$/;
+const text = (b: Uint8Array) => new TextDecoder().decode(b);
+
+// sg_roads_2_526735.gph.gz -> 2/000/526/735.gph.gz, where the route finder looks for it
+export function pathOf(file: string) {
+  const m = /^[a-z-]+_(?:roads_([012])_(\d{1,7})\.gph|names_(\d{1,7})\.json)\.gz$/.exec(file);
+  if (!m) return null;
+  if (m[3]) return `names/${m[3]}.json.gz`;
+  const digits = m[2]!.padStart(m[1] === '2' ? 9 : 6, '0');
+  return `${m[1]}/${digits.replace(/(\d{3})(?=\d)/g, '$1/')}.gph.gz`;
+}
+
+// Throws on anything unexpected: a manifest decides what is downloaded and where it goes
+function parse(body: Uint8Array, area: string, version: string): File[] {
+  const m = JSON.parse(text(body)) as { format?: number; kind?: string; country?: string; version?: string; archives?: File[] };
+  if (m?.format !== 1 || m.kind !== 'roads' || m.country !== area || m.version !== version || !m.archives?.length) throw new Error('manifest is for other roads');
+  return m.archives.map(({ file, bytes, sha256 }) => {
+    if (!pathOf(file) || !Number.isSafeInteger(bytes) || bytes < 1 || bytes > 64e6 || !/^[0-9a-f]{64}$/.test(sha256)) throw new Error('manifest has a bad file');
+    return { file, bytes, sha256 };
+  });
+}
+
+export class Roads {
+  private s: Snapshot = { held: {}, getting: null, error: null };
+  private listeners = new Set<() => void>();
+  private stopper?: AbortController;
+  private busy?: Promise<void>;
+  private opened?: Promise<void>;
+
+  constructor(private d: Deps) {}
+
+  subscribe = (f: () => void) => { this.listeners.add(f); return () => void this.listeners.delete(f); };
+  get = () => this.s;
+  private set(p: Partial<Snapshot>) { this.s = { ...this.s, ...p }; for (const f of this.listeners) f(); }
+
+  // What is here. The system may clear the folder when the phone runs low, so every file is looked for.
+  open() { return (this.opened ??= this.look()); }
+  private async look() {
+    const held: Snapshot['held'] = {};
+    for (const { code } of AREAS) {
+      for (const version of (await this.d.files.list(code)).sort((a, b) => (newer(a, b) ? -1 : 1))) {
+        if (held[code]) { await this.d.files.remove(`${code}/${version}`); continue; } // an older one
+        const bytes = await this.whole(code, version).catch(() => null);
+        if (bytes) held[code] = { version, bytes };
+      }
+    }
+    this.set({ held });
+  }
+  private async whole(area: string, version: string) {
+    const body = await this.d.files.read(`${area}/${version}/manifest.json`);
+    if (!body) return null;
+    let n = 0;
+    for (const f of parse(body, area, version)) {
+      if ((await this.d.files.size(`${area}/${version}/${pathOf(f.file)}`)) !== f.bytes) { await this.d.files.remove(`${area}/${version}/manifest.json`); return null; }
+      n += f.bytes;
+    }
+    return n;
+  }
+
+  // Where the route finder finds them
+  folder(area: string) { const h = this.s.held[area]; return h && `${area}/${h.version}`; }
+
+  // Download, or bring up to date. One at a time; asking again while it runs changes nothing.
+  fetch(area: string): Promise<void> {
+    return (this.busy ??= this.load(area).finally(() => { this.busy = undefined; }));
+  }
+  private async load(area: string) {
+    const { signal } = (this.stopper = new AbortController());
+    const quiet = !!this.s.held[area]; // an update is nobody's worry
+    this.set({ error: null, getting: quiet ? null : { area, got: 0, total: AREAS.find((a) => a.code === area)!.bytes } });
+    try {
+      await this.open();
+      const { version } = JSON.parse(text(await this.d.get(`/roads/${area}`, signal, 10_000))) as { version: string };
+      if (!VERSION.test(version)) throw new Error('bad version');
+      const had = this.s.held[area];
+      if (had && !newer(version, had.version)) return;
+      const at = `${area}/${version}`;
+      const body = await this.d.get(`/roads/${at}/manifest.json`, signal, 1e6);
+      await this.d.checkSignature(body, () => this.d.get(`/roads/${at}/manifest.sig`, signal, 1000));
+      const files = parse(body, area, version);
+      const total = files.reduce((n, f) => n + f.bytes, 0);
+      if ((await this.d.free()) < total + SPARE) throw Object.assign(new Error('Your phone is full. Make some room and try again.'), { told: true });
+      let got = 0;
+      const tell = (n: number) => { if (!quiet) this.set({ getting: { area, got: got + n, total } }); };
+      for (const f of files) {
+        const name = `${at}/${pathOf(f.file)}`;
+        const same = (b: Uint8Array) => this.d.sha256(b).then((h) => b.length === f.bytes && h === f.sha256);
+        const here = (await this.d.files.size(name)) === f.bytes ? await this.d.files.read(name) : null; // from the time before
+        if (!here || !(await same(here))) {
+          let told = 0;
+          const b = await this.d.get(`/roads/${at}/${f.file}`, signal, f.bytes, (n) => { if (n - told > 250_000) { told = n; tell(n); } });
+          if (!(await same(b))) throw new Error(`${f.file} arrived damaged`);
+          signal.throwIfAborted();
+          await this.d.files.write(name, b);
+        }
+        got += f.bytes;
+        tell(0);
+      }
+      await this.d.files.write(`${at}/manifest.json`, body);
+      this.set({ held: { ...this.s.held, [area]: { version, bytes: total } } });
+      for (const old of await this.d.files.list(area)) if (old !== version) await this.d.files.remove(`${area}/${old}`);
+    } catch (e) {
+      if (!signal.aborted && !quiet) {
+        console.warn('roads:', (e as Error).message);
+        this.set({ error: (e as { told?: boolean }).told ? (e as Error).message : 'The roads didn’t arrive. Check your connection and try again.' });
+      }
+    } finally {
+      this.set({ getting: null });
+    }
+  }
+
+  async stop() { this.stopper?.abort(); await this.busy; }
+
+  async remove(area: string) {
+    await this.stop();
+    const { [area]: _, ...held } = this.s.held;
+    this.set({ held });
+    await this.d.files.remove(area);
+  }
+  async clear() { for (const a of AREAS) await this.remove(a.code); }
+}

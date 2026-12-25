@@ -91,12 +91,12 @@ const Fact = ({ label, value }: { label: string; value: string }) => {
   );
 };
 
-// The phone's own map app shows the way; it only learns of this one place, and only on this tap
-const directions = ({ lon, lat }: LonLat) =>
+// Where Zia has no roads yet, the phone's own map app shows the way; it only learns of this one place, and only on this tap
+export const otherApp = ({ lon, lat }: LonLat) =>
   void Linking.openURL(Platform.OS === 'ios' ? `https://maps.apple.com/?daddr=${lat},${lon}` : `https://www.google.com/maps/dir/?api=1&destination=${lat},${lon}`).catch(() => undefined);
 
-export function PersonCard({ space, person: p, says, from, now, guardian, follow, onFollow, onClose }: {
-  space: Space; person: Person; says: string; from: LonLat | null; now: number; guardian: boolean; follow: boolean; onFollow: () => void; onClose: () => void;
+export function PersonCard({ space, person: p, says, from, now, guardian, follow, onFollow, onWay, onClose }: {
+  space: Space; person: Person; says: string; from: LonLat | null; now: number; guardian: boolean; follow: boolean; onFollow: () => void; onWay: () => void; onClose: () => void;
 }) {
   const { c, fonts } = useTheme();
   const until = paused(p, now);
@@ -113,7 +113,7 @@ export function PersonCard({ space, person: p, says, from, now, guardian, follow
           </View>
           <View style={{ flexDirection: 'row', gap: 10 }}>
             <Button ghost grow={1.35} title={follow ? 'Stop following' : 'Follow'} onPress={onFollow} />
-            <Button grow={1} title="Directions" onPress={() => directions(p.place!)} />
+            <Button grow={1} title="Directions" onPress={onWay} />
           </View>
           <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 13, textAlign: 'center' }}>{name} can see that you looked.</Text>
         </>
