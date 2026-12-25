@@ -6,7 +6,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 import { Canvas, type CanvasRef } from 'react-native-webgpu';
 import { BUS_COUNTRIES, BUS_PLANNED, type BusLine } from '@zia/shared';
-import { stopAt, way } from '../bus/ride';
+import { noticing, useNoticed } from '../bus/noticing';
+import { along, stopAt, way } from '../bus/ride';
 import { useRider, wayOf } from '../bus/rider';
 import { coming, nearest, sorted } from '../bus/say';
 import { bus, useBus } from '../bus/store';
@@ -163,18 +164,22 @@ export default function FamilyMap() {
 
   // --- someone's ride ---
   const own = useRider();
+  const { found } = useNoticed(); // Zia thinks they are on a bus; asked once nothing else is open
+  const asking = !chosen && !stop && !space && countryAt(found?.way.stops[0] ?? { lon: 0, lat: 0 })?.code === cc ? found : null;
+  useEffect(() => { if (asking && mine && manifest) fly(mine); }, [asking?.on, asking && mine, !!manifest]); // and stays with them until they answer
   // on this phone it is known before the family's room says so
   const ride = chosen?.id === f.me ? (own.ride ? { ...own.ride, at: now } : chosen?.ride) : chosen?.ride;
   const track = useMemo(() => {
-    const w = ride ? (chosen!.id === f.me && own.way) || wayOf(ride) : stop && line && b.routes ? way(b.routes, b.stops, line, stop.code) : null;
+    const w = asking ? asking.way : ride ? (chosen!.id === f.me && own.way) || wayOf(ride) : stop && line && b.routes ? way(b.routes, b.stops, line, stop.code) : null;
     if (!w) return null;
     const drawn = (stops: typeof w.stops) => (w.road ? onRoad(road(w.road), stops) : null);
+    if (asking && mine) return { stops: w.stops, road: drawn(w.stops), driven: along(w, mine, 1).next - 1, at: mine, off: null };
     if (!ride) return { stops: w.stops, road: drawn(w.stops), driven: -1, at: null, off: null };
     const next = stopAt(w, ride.next) ?? 1;
     const last = stopAt(w, ride.off) ?? w.stops.length - 1;
     const stops = w.stops.slice(0, last + 1);
     return { stops, road: drawn(stops), driven: ride.done ? last : next - 1, at: ride.done ? null : chosen!.place, off: ride.off };
-  }, [ride?.on, ride?.next, ride?.off, ride?.done, chosen?.place, own.way, b.routes, b.stops, stop, line?.no, line?.to]);
+  }, [asking, asking && mine, ride?.on, ride?.next, ride?.off, ride?.done, chosen?.place, own.way, b.routes, b.stops, stop, line?.no, line?.to]);
   useEffect(() => {
     if (!scene) return;
     if (!track || !manifest || space) return scene.route([], -1);
@@ -196,9 +201,9 @@ export default function FamilyMap() {
   }, [scene, manifest, track, space]);
 
   const signs = useMemo((): Sign[] => {
-    if ((!riding && !(ride && track)) || space || !manifest || manifest.country !== b.cc) return [];
+    if ((!riding && !((ride || asking) && track)) || space || !manifest || manifest.country !== b.cc) return [];
     const post = (id: string, at: Spot, kind: Sign['kind']): Sign => { const [x, y] = spot(manifest, at); return { id, x, y, kind }; };
-    if (ride && track) return track.stops.flatMap((x, i) => (i && i < track.stops.length - 1 && view && view.distance > STOPS_FROM ? [] : [post(x.code, x, x.code === track.off ? 'open' : 'stop')]));
+    if ((ride || asking) && track) return track.stops.flatMap((x, i) => (i && i < track.stops.length - 1 && view && view.distance > STOPS_FROM ? [] : [post(x.code, x, x.code === track.off ? 'open' : 'stop')]));
     const shown = looking && view!.distance < STOPS_FROM ? nearest(b.stops, looking, 60, 1.5).map((n) => n.stop).filter((x) => x !== stop) : [];
     const onTheWay = stop ? (b.times[stop.code]?.lines ?? []).flatMap((l) => { const next = coming(l, Date.now())[0]; return next?.place ? [post(`bus:${l.no}:${l.to}`, next.place, 'bus')] : []; }) : [];
     return [...shown.map((x) => post(x.code, x, 'stop')), ...(stop ? [post(stop.code, stop, 'open')] : []), ...onTheWay];
@@ -391,6 +396,8 @@ export default function FamilyMap() {
           : stop && boarding ? <BoardSheet line={boarding} stop={stop} spaces={f.spaces} people={f.people} me={f.me} room={size.current.height * 0.4}
               onClose={() => setBoarding(null)} onBoard={() => { setBoarding(null); bus.pick(null); show(f.me); }} />
           : stop ? <StopSheet stop={stop} room={size.current.height * 0.3} line={line} onLine={(l) => setLineNo(l.no)} onBoard={own.ride || !f.me ? undefined : setBoarding} onClose={() => bus.pick(null)} />
+          : asking ? <BoardSheet line={{ no: asking.way.no, to: asking.way.stops.at(-1)!.code }} stop={asking.way.stops[0]!} found={asking} spaces={f.spaces} people={f.people} me={f.me} room={size.current.height * 0.4}
+              onClose={noticing.no} onBoard={() => show(f.me)} />
           : buses && (!hasBuses || b.nobody) ? <NoBuses onClose={() => showBuses(false)} />
           : riding ? <NearSheet around={around} here={byMe} room={size.current.height * 0.3} onPick={(x) => bus.pick(x.code)} onClose={() => showBuses(false)} />
           : <>

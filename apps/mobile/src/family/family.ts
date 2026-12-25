@@ -236,6 +236,7 @@ export class Family {
   }
   pause(space: string, user: string, hours: number) { return this.change(space, `/members/${user}/pause`, { hours }); }
   lock(space: string, user: string, locked: boolean) { return this.change(space, `/members/${user}/lock`, { locked }); }
+  shareRides(space: string, user: string, on: boolean) { return this.change(space, `/members/${user}/rides`, { on }); }
   async leave(space: string, user: string) { await this.d.api(`/spaces/${space}/members/${user}`, { method: 'DELETE' }); await this.refresh(); }
   async setHome(space: string, { lon, lat }: LonLat) {
     await this.d.api(`/spaces/${space}/home`, { method: 'PUT', body: { lon, lat } });

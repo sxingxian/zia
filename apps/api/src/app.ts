@@ -287,7 +287,7 @@ export function createApp(getDeps: (env: unknown) => Deps) {
     const rows = await run<s.Member>(
       c,
       `select u.id, u.display_name as "displayName", u.avatar, m.role,
-              m.sharing_at is not null as sharing, m.pause_locked as "pauseLocked",
+              m.sharing_at is not null as sharing, m.pause_locked as "pauseLocked", m.share_rides as "shareRides",
               case when m.paused_until > now() then floor(extract(epoch from m.paused_until) * 1000)::float8 end as "pausedUntil"
          from app.space_members m join app.users u on u.id = m.user_id
         where m.space_id = $1 order by m.joined_at`,
@@ -360,6 +360,13 @@ export function createApp(getDeps: (env: unknown) => Deps) {
     const { locked } = await body(c, s.lock);
     await run(c, 'select app.lock_pause($1, $2, $3)', [id, person(c), locked]);
     await syncRoom(c, id);
+    return c.json({ ok: true });
+  });
+
+  // for a child's phone, which reads it with the members: nothing in the live room depends on it
+  app.post('/spaces/:id/members/:user/rides', async (c) => {
+    const { on } = await body(c, s.shareRides);
+    await run(c, 'select app.share_rides($1, $2, $3)', [spaceId(c), person(c), on]);
     return c.json({ ok: true });
   });
 

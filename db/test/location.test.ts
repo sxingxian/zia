@@ -92,6 +92,18 @@ describe('home and leaving', () => {
     await expect(asUser(db, mum, 'select app.set_home($1, 200, 0)', [space])).rejects.toThrow(/check/);
   });
 
+  it('lets a guardian share a child’s bus rides, and nobody anyone else’s', async () => {
+    const rides = (by: string, who: string, on: boolean | null) => asUser(db, by, 'select app.share_rides($1, $2, $3)', [space, who, on]);
+    expect((await row(kid)).share_rides).toBe(false);
+    await rides(dad, kid, true);
+    expect((await asUser(db, kid, 'select share_rides from app.space_members where user_id = $1', [kid]))[0].share_rides).toBe(true); // the child sees it
+    for (const [by, who] of [[kid, kid], [gran, kid], [mum, gran], [mum, mum], [stranger, kid], [mum, stranger]] as const) await expect(rides(by, who, false)).rejects.toThrow(/forbidden/);
+    await expect(rides(mum, kid, null)).rejects.toThrow(/forbidden/);
+    await expect(asUser(db, kid, 'update app.space_members set share_rides = false')).rejects.toThrow(/permission denied/);
+    await rides(mum, kid, false);
+    expect((await row(kid)).share_rides).toBe(false);
+  });
+
   it('removes members by role', async () => {
     const out = (by: string, who: string) => asUser(db, by, 'select app.remove_member($1, $2)', [space, who]);
     for (const [by, who] of [[dad, mum], [mum, mum], [kid, kid], [kid, gran], [gran, kid], [stranger, kid], [mum, stranger]] as const) {

@@ -29,7 +29,7 @@ async function pass(ms: number) {
   }
   t = end;
 }
-const member = (id: string, m: Partial<Member> = {}): Member => ({ id, displayName: id, avatar: null, role: 'adult', sharing: true, pausedUntil: null, pauseLocked: false, ...m });
+const member = (id: string, m: Partial<Member> = {}): Member => ({ id, displayName: id, avatar: null, role: 'adult', sharing: true, pausedUntil: null, pauseLocked: false, shareRides: false, ...m });
 const live = (id: string, l: Partial<Live> = {}): Live => ({ id, sharing: true, pausedUntil: null, place: null, ...l });
 const say = async (m: unknown, line = lines.at(-1)!) => { line.on.message(JSON.stringify(m)); await settle(); };
 const at = (lat: number, more: Partial<Here> = {}): Here => ({ lon: 103.8, lat, acc: 10, speed: null, ...more });
