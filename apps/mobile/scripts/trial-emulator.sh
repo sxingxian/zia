@@ -73,6 +73,7 @@ tap 'Zoom out'; tap 'Zoom out'
 sleep 30; shot
 tap 'Buses' # the pretend ones: the nearest stops, then the times at one
 sleep 45; shot
+[ -z "$(where 'Not on it')" ] || tap 'Not on it' # Zia may have noticed the pretend bus 14, and its question covers the list
 tap 'Trial stop A'
 sleep 45; shot
 tap 'I.m on bus' # share a ride, look at it, and end it
@@ -91,9 +92,11 @@ sleep 60; shot
 adb shell pidof "$app"
 
 # --- Zia closed ---
+# started anew: after "Not on it" or "I got off" Zia asks nothing for half an hour
+adb shell am force-stop "$app"
 adb shell am start -a android.intent.action.VIEW -d 'zia://family/rides?space=trial' "$app" > /dev/null
 tap 'Also when Zia is closed'
-sleep 5; shot
+sleep 10; shot
 sent() { adb logcat -d -s ReactNativeJS | grep -c 'trial: sent while closed' || true; }
 lat=1290000
 walk() { # minutes; about 1.3 m a second
