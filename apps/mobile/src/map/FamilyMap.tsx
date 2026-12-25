@@ -222,10 +222,10 @@ export default function FamilyMap() {
   const covered = foot - (t.going ? 0 : tools); // by the card at the bottom
   const tall = foot > size.current.height - inset.top - 76; // a card that leaves no room for the buttons
   const onWay = t.going && way ? point(way, t.along) : null;
-  useEffect(() => { // on the way: from behind, along the next stretch
+  useEffect(() => { // on the way: from behind, along the next stretch; far enough ahead that a small kink does not swing the map
     if (!scene || !manifest || !way || !onWay || Date.now() - hands.current < HANDS) return;
     const [x, y] = spot(manifest, onWay);
-    const ahead = t.along < way.metres - 5 ? { turn: (-heading(onWay, point(way, t.along + 25)) * Math.PI) / 180 } : {};
+    const ahead = t.along < way.metres - 5 ? { turn: (-heading(onWay, point(way, t.along + (t.mode === 'walk' ? 50 : 80))) * Math.PI) / 180 } : {};
     scene.fly({ x, y, distance: t.mode === 'walk' ? 230 : 420, tip: 0.12, ...ahead });
   }, [scene, manifest, way, t.going, t.along]);
   useEffect(() => { // before it: all of it
