@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# Opens the trial on a running emulator the way a person would: choose Singapore, download it, open the map.
+# Opens the trial on a running emulator the way a person would: choose Singapore, download it, open the map,
+# keep sharing when Zia is closed. Then closes it, walks about, and restarts the phone.
 # Keeps screenshots and the log. Fails if the app crashed or the map did not open.
 set -euo pipefail
 app=studio.midnightpoetry.zia.trial
 mkdir -p emulator
 n=0
 shot() { n=$((n + 1)); adb exec-out screencap -p > "emulator/$n.png"; }
-finish() { shot; adb logcat -d > emulator/log.txt; }
+finish() { shot; adb logcat -d >> emulator/log.txt; }
 trap finish EXIT
 
 # Prints the middle of whatever has this text or label, or nothing
@@ -55,6 +56,14 @@ sleep 8; shot
 # still there twice, five seconds apart: a slow emulator may just have reported the screen before
 if [ -n "$(where 'Download, ')" ] && sleep 5 && [ -n "$(where 'Download, ')" ]; then echo 'the first tap on Download did nothing'; tap 'Download, ' || true; fi
 tap 'Open the map'
+tap 'Keep sharing$'; sleep 3; shot
+tap 'Open settings'
+tap 'While using the app'
+sleep 5; shot
+tap 'Allow all the time'
+sleep 2; shot
+adb shell input keyevent 4
+tap 'Allow$' # the notice
 sleep 60; shot
 tap 'Grandpa, ' # the pretend family: fly to him, with his card open. He has a photo
 sleep 60; shot
@@ -72,6 +81,33 @@ shot
 for _ in 1 2 3 4 5 6 7; do tap 'Zoom out'; done # to the globe
 sleep 60; shot
 adb shell pidof "$app"
+
+# --- Zia closed ---
+sent() { adb logcat -d -s ReactNativeJS | grep -c 'trial: sent while closed' || true; }
+lat=1290000
+walk() { # minutes; about 1.3 m a second
+  for _ in $(seq 1 $(($1 * 6))); do lat=$((lat + 120)); adb emu geo fix 103.850000 "${lat:0:1}.${lat:1}" > /dev/null; sleep 10; done
+}
+adb shell input keyevent 3
+adb shell cmd statusbar expand-notifications; sleep 5; shot
+[ -n "$(where 'Sharing with The Tans')" ] || { echo 'the notice is not there'; exit 1; }
+adb shell cmd statusbar collapse
+walk 5
+behind=$(sent); echo "sent from behind: $behind"
+adb shell input keyevent 187; sleep 5; shot
+adb shell input swipe 540 1200 540 100 200; sleep 5; shot # swiped away
+walk 5
+away=$(sent); echo "and swiped away: $((away - behind))"
+adb shell cmd statusbar expand-notifications; sleep 5; shot
 adb logcat -d > emulator/log.txt
+[ "$behind" -ge 2 ] && [ "$away" -gt "$behind" ]
 # the app's own lines only: Android's "munmap: Invalid argument" is no failure of the map
 ! grep -E "FATAL EXCEPTION|Fatal signal|ReactNativeJS.*(map:|map tile)" emulator/log.txt
+
+# After a restart Android itself decides how often a closed app hears where it is, so this only reports
+adb reboot
+adb wait-for-device
+until [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ]; do sleep 3; done
+sleep 60
+walk 6
+echo "after a restart: $(sent)"

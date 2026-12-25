@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 import type { Me } from '@zia/shared';
+import { forgetClosed } from './family/closedStore';
 import { forgetPhotos } from './family/photos';
 import { maps } from './maps/maps';
 import { api, HttpError, tokenStore } from './api';
@@ -22,6 +23,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     } catch (e) {
       if (e instanceof HttpError && e.status === 401) {
         await tokenStore.clear();
+        await forgetClosed();
         setMe(null);
       } else setMe((m) => (m === undefined ? null : m));
     }
@@ -35,6 +37,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, [refresh]);
 
   const signOut = useCallback(async () => {
+    await forgetClosed(); // first, so that no place is sent while the server hears of it
     await api('/auth/sign-out', { body: {} }).catch(() => undefined);
     await tokenStore.clear();
     setMe(null);
