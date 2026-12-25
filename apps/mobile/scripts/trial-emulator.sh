@@ -33,16 +33,15 @@ if at: print(*at)' "$@"
 # Fails if the app crashed, or said one of these. Android's own tool for listing the screen crashes now and then too
 clean() { ! grep -E "FATAL EXCEPTION|Fatal signal$2" "$1" | grep -v 'FATAL EXCEPTION: UiAutomation'; }
 
-# Swipes the app off the list of open apps, and makes sure it is gone from there
+# Takes the app off the list of open apps, with the call Android's own list makes when it is swiped away there: a swipe
+# by adb is often too slow for it. Then makes sure it is gone from there
 away() {
-  for _ in 1 2 3 4 5; do
-    adb shell input keyevent 3; sleep 3 # while that list is all that covers it, Android calls the app open
-    adb shell input keyevent 187; sleep 5
-    adb shell input swipe 540 1200 540 100 200; sleep 5
-    adb shell dumpsys activity recents > emulator/open.txt
-    grep -q "Task{.*$app" emulator/open.txt || { echo 'swiped away'; return; }
-  done
-  echo 'it could not be swiped away'; return 1
+  adb shell input keyevent 3; sleep 3
+  adb shell dumpsys activity recents > emulator/open.txt
+  adb shell am stack remove "$(grep -oE "Task\{[^ ]+ #[0-9]+ .*$app" emulator/open.txt | head -1 | grep -oE '#[0-9]+' | tr -d '#')"; sleep 5
+  adb shell dumpsys activity recents > emulator/open.txt
+  if grep -q "Task{.*$app" emulator/open.txt; then echo 'it could not be swiped away'; return 1; fi
+  echo 'swiped away'
 }
 
 # Waits until it is on screen and has stopped moving (the keyboard pushes buttons about), then taps it
@@ -62,7 +61,9 @@ tap() {
 adb shell settings put global hide_error_dialogs 1
 adb shell am force-stop com.google.android.apps.nexuslauncher
 sleep 60 # just after starting, Android's own system screens hang and restart, and taps get lost
-for _ in $(seq 30); do adb shell cmd wifi status | grep -q 'Wifi is connected' && break; sleep 2; done # maps wait for it
+# maps wait for Wi-Fi, and now and then the emulator does not find its own
+wifi() { for _ in $(seq 15); do adb shell cmd wifi status > emulator/wifi.txt; ! grep -q 'Wifi is connected' emulator/wifi.txt || return 0; sleep 2; done; return 1; }
+wifi || { adb shell svc wifi disable; sleep 5; adb shell svc wifi enable; sleep 10; wifi; } || { adb shell cmd wifi connect-network AndroidWifi open; wifi; } || echo 'no Wi-Fi'
 adb install -r apk/*.apk
 adb logcat -G 16M # the walk is counted from the log
 adb logcat -c
@@ -115,6 +116,7 @@ tap 'Download, '
 sleep 8; shot
 # still there twice, five seconds apart: a slow emulator may just have reported the screen before
 if [ -n "$(where 'Download, ')" ] && sleep 5 && [ -n "$(where 'Download, ')" ]; then echo 'the first tap on Download did nothing'; tap 'Download, ' || true; fi
+[ -z "$(where 'Use mobile data')" ] || tap 'Use mobile data'
 tap 'Open the map'
 tap 'Keep sharing$'; sleep 3; shot
 tap 'Open settings'
