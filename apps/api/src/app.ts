@@ -8,6 +8,7 @@ import { hex, type Db } from './db';
 import { hmac, newEmailCode, newInviteCode, newSessionToken, sha256 } from './crypto';
 import type { Mailer } from './email';
 import { limiter, type BusSource } from './bus';
+import type { AskFeed } from './feeds';
 import { KeyMissing } from './keys';
 import { plainJpeg } from './jpeg';
 import { COUNTRY, FILE, RECHECK_MS, VERSION, archiveIndex, key, type Archive, type MapSource, type MapStore } from './maps';
@@ -17,7 +18,7 @@ export type Rooms = {
   sync(space: string, rules: s.Rules): Promise<void>;
   connect(space: string, user: string, req: Request): Promise<Response>;
 };
-export type Deps = { db: Db; mail: Mailer; pepper: string; maps?: Maps; rooms?: Rooms; bus?: Partial<Record<string, BusSource>> };
+export type Deps = { db: Db; mail: Mailer; pepper: string; maps?: Maps; rooms?: Rooms; bus?: Partial<Record<string, BusSource>>; feed?: AskFeed };
 type Env = { Variables: { deps: Deps; userId: string; tokenHash: string } };
 
 export const SESSION_COOKIE = '__Host-zia_session';
@@ -177,6 +178,13 @@ export function createApp(getDeps: (env: unknown) => Deps) {
     if (!stops.success) throw new ApiError(400, 'invalid', 'Ask for up to 3 bus stops.');
     const codes = [...new Set(stops.data.split(','))];
     return c.json(await bus(c, async (b): Promise<s.BusTimes> => Object.fromEntries(await Promise.all(codes.map(async (k) => [k, await b.lines(k)] as const)))));
+  });
+
+  // Where the buses are, as the service publishes it: the phone unpacks it
+  app.get('/bus/:country/live/:feed', async (c) => {
+    const f = await c.get('deps').feed?.(c.req.param('country'), c.req.param('feed'));
+    if (!f) throw new ApiError(503, 'bus_down', 'The bus service is not answering. Try again in a moment.');
+    return c.body(f.bytes, 200, { 'content-type': 'application/x-protobuf', 'x-content-type-options': 'nosniff' });
   });
 
   // ---------- everything below needs a session ----------

@@ -1,5 +1,6 @@
 import { createApp, type Deps } from './app';
 import { edgeKeep, ltaSource } from './bus';
+import { liveFeeds, type LiveFeeds } from './feeds';
 import { neonDb } from './db';
 import { resendMailer, type Mailer } from './email';
 import { keyring } from './keys';
@@ -13,6 +14,7 @@ export type Bindings = {
   EMAIL_FROM: string;
   ENVIRONMENT: 'production' | 'development';
   ROOMS: DurableObjectNamespace<FamilyRoom>; // live places, one object per space
+  FEEDS: DurableObjectNamespace<LiveFeeds>; // live bus positions, one object per country
   MAPS?: R2Bucket; // 3D map pack cache
   MAPS_REPO: string; // GitHub repo whose releases hold the packs
   MAPS_CACHE_LIMIT_BYTES: string;
@@ -31,9 +33,10 @@ function deps(env: Bindings): Deps {
   const maps = env.MAPS
     ? { store: r2Store(env.MAPS), source: githubSource(env.MAPS_REPO, key('github')), limitBytes: Number(env.MAPS_CACHE_LIMIT_BYTES) }
     : undefined;
-  cached = { env, deps: { db, mail, pepper: env.AUTH_PEPPER, maps, rooms: durableRooms(env.ROOMS), bus: { SG: ltaSource(key('lta'), edgeKeep) } } };
+  cached = { env, deps: { db, mail, pepper: env.AUTH_PEPPER, maps, rooms: durableRooms(env.ROOMS), bus: { SG: ltaSource(key('lta'), edgeKeep) }, feed: liveFeeds(env.FEEDS) } };
   return cached.deps;
 }
 
 export { FamilyRoom } from './room';
+export { LiveFeeds } from './feeds';
 export default createApp((env) => deps(env as Bindings));
