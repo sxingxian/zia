@@ -6,14 +6,14 @@ import * as Location from 'expo-location';
 import { api, socket } from '../api';
 import { countryAt } from '../maps/countries';
 import { maps } from '../maps/maps';
-import { TRIAL } from '../trial';
+import { TRIAL, trialWatch } from '../trial';
 import { Family } from './family';
 
 export const family = new Family({
   api, socket,
   allowed: async (ask) => TRIAL || (await (ask ? Location.requestForegroundPermissionsAsync() : Location.getForegroundPermissionsAsync())).granted,
   watch: async (on) => {
-    if (TRIAL) return () => undefined;
+    if (TRIAL) return trialWatch(on);
     const sub = await Location.watchPositionAsync({ accuracy: Location.Accuracy.High, timeInterval: 5_000, distanceInterval: 5 },
       ({ coords }) => on({ lon: coords.longitude, lat: coords.latitude, acc: coords.accuracy ?? 1_000, speed: coords.speed }));
     return () => sub.remove();
