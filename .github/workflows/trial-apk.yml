@@ -5,6 +5,8 @@
 name: Trial APK
 on:
   workflow_dispatch:
+    inputs:
+      again: { type: boolean, description: Only the emulator part, with the newest app }
   pull_request:
     types: [labeled]
 permissions:
@@ -15,7 +17,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   build:
-    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'trial-apk'
+    if: (github.event_name == 'workflow_dispatch' && !inputs.again) || github.event.label.name == 'trial-apk'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
@@ -47,7 +49,7 @@ jobs:
   # its own machine: the build leaves too little disk for the emulator
   open:
     needs: build
-    if: ${{ !cancelled() && (needs.build.result == 'success' || github.event.label.name == 'trial-open') }}
+    if: ${{ !cancelled() && (needs.build.result == 'success' || github.event.label.name == 'trial-open' || inputs.again) }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:

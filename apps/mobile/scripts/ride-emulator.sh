@@ -35,7 +35,7 @@ go() { # minutes, millionths of a degree each 5 s
   local until=$(($(date +%s) + $1 * 60))
   while [ "$(date +%s)" -lt "$until" ]; do lat=$((lat + $2)); adb emu geo fix 103.850000 "${lat:0:1}.${lat:1}" > /dev/null; sleep 5; done
 }
-last() { adb logcat -d -s ReactNativeJS | grep -o 'ride-test: .*' | tail -1; }
+last() { adb logcat -d -s ReactNativeJS | sed -n "s/.*'ride-test:', '\(.*\)'.*/\1/p" | tail -1; }
 
 adb shell settings put global hide_error_dialogs 1
 adb shell am force-stop com.google.android.apps.nexuslauncher
@@ -59,7 +59,7 @@ adb shell input keyevent 187; sleep 5; adb shell input swipe 540 1200 540 100 20
 adb shell input keyevent 26
 echo 'ride 2, swiped away'; go 8 400
 last | tee emulator/ride-sum.txt
-last | sed 's/^ride-test: //' | python3 -c '
+last | python3 -c '
 import json, sys
 rides = [r for r in json.load(sys.stdin)["rides"] if r["minutes"] >= 3]
 ok = len(rides) >= 2 and all(r["places"] >= r["due"] * 0.8 and r["gap"] <= 40 for r in rides)
