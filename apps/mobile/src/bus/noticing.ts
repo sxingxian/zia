@@ -1,7 +1,9 @@
 // The app's one Noticer, wired to this phone, and what this person chose about bus rides.
 // The choices stay on this phone; a guardian's choice for a child comes with the members of the family.
 import { useSyncExternalStore } from 'react';
+import { AppState } from 'react-native';
 import { BUS_COUNTRIES, BUS_PLANNED } from '@zia/shared';
+import type { Rides } from '../family/closed';
 import type { Person } from '../family/family';
 import { paused } from '../family/say';
 import { family } from '../family/store';
@@ -9,12 +11,12 @@ import { countryAt } from '../maps/countries';
 import { load, save } from './disk';
 import { Noticer, type Found } from './notice';
 import { nearHome } from './ride';
-import { arrivals, fetchWay, rider } from './rider';
+import { arrivals, fetchWay, inPocket, rider } from './rider';
 import { bus } from './store';
 
-export type Choices = { notice: boolean; ask: boolean; tell: string[] }; // tell: whose arrivals to always tell about
+export type Choices = { notice: boolean; ask: boolean; closed: boolean; tell: string[] }; // closed: also while Zia is closed; tell: whose arrivals to always tell about
 export type Noticed = { choices: Choices; ready: boolean; found: Found | null; began: Found | null }; // began: shared without asking
-const NONE: Choices = { notice: true, ask: true, tell: [] };
+const NONE: Choices = { notice: true, ask: true, closed: false, tell: [] };
 
 let s: Noticed = { choices: NONE, ready: false, found: null, began: null };
 const listeners = new Set<() => void>();
@@ -27,7 +29,7 @@ const seenBy = () => { const { me, people } = family.get(); return Object.values
 export const guarded = (mine: Person[]) => mine.some((p) => p.role === 'child' && p.shareRides);
 
 let fetched = 0;
-const noticer = new Noticer({
+export const noticer = new Noticer({
   data: (here) => {
     const cc = countryAt(here)?.code;
     if (!cc || !(BUS_COUNTRIES.includes(cc) || BUS_PLANNED.includes(cc))) return null;
@@ -58,6 +60,15 @@ export const noticing = {
   seen() { set({ began: null }); },
 };
 
+// What holds while Zia is closed; undefined: not known yet
+export function ridesClosed(): Rides | null | undefined {
+  if (!s.ready) return undefined;
+  const mine = seenBy();
+  const kept = guarded(mine);
+  return s.choices.closed && (s.choices.notice || kept) ? { ask: s.choices.ask && !kept, home: home() } : null;
+}
+export const onChoice = subscribe;
+
 // Runs while someone is signed in
 export function startNoticing(me: string) {
   let gone = false;
@@ -65,11 +76,12 @@ export function startNoticing(me: string) {
     if (gone) return;
     let kept: Partial<Choices> = {};
     try { kept = JSON.parse(t ?? '{}') as Partial<Choices>; } catch { /* as if nothing was chosen */ }
-    set({ ready: true, choices: { notice: kept.notice !== false, ask: kept.ask !== false, tell: Array.isArray(kept.tell) ? kept.tell : [] } });
+    set({ ready: true, choices: { notice: kept.notice !== false, ask: kept.ask !== false, closed: kept.closed === true, tell: Array.isArray(kept.tell) ? kept.tell : [] } });
   });
   const told = new Set<string>(); // rides waited for already: "Don't tell me" holds
   let last: unknown;
   function look() {
+    if (inPocket()) return; // then pocket.ts looks
     const { here, people } = family.get();
     for (const p of Object.values(people).flat()) {
       if (!p.ride || p.ride.done || !s.choices.tell.includes(p.id) || told.has(`${p.id}:${p.ride.on}`)) continue;
@@ -82,6 +94,7 @@ export function startNoticing(me: string) {
     last = here;
   }
   const changed = () => {
+    if (inPocket()) return;
     const f = noticer.get();
     if (!f || !(guarded(seenBy()) || !s.choices.ask)) return set({ found: f });
     if (!f.sure) return set({ found: f.open ? f : null }); // it may get surer; if not, only they know
@@ -92,5 +105,6 @@ export function startNoticing(me: string) {
   const offFound = noticer.subscribe(changed);
   const offRider = rider.subscribe(() => { if (rider.get().ride) noticer.drop(); else if (s.began) set({ began: null }); });
   const timer = setInterval(() => noticer.check(), 30_000);
-  return () => { gone = true; offFamily(); offFound(); offRider(); clearInterval(timer); noticer.forget(); s = { choices: NONE, ready: false, found: null, began: null }; };
+  const sub = AppState.addEventListener('change', (a) => { if (a === 'active') changed(); }); // found while Zia was closed
+  return () => { gone = true; offFamily(); offFound(); offRider(); clearInterval(timer); sub.remove(); if (inPocket()) return; noticer.forget(); s = { choices: NONE, ready: false, found: null, began: null }; };
 }

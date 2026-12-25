@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { PASS_MS, type Fix, type Told } from '@zia/shared';
+import { PASS_MS, type Fix, type Ride, type Told } from '@zia/shared';
 import { Closed, notice, type ClosedDeps, type Notice, type Saved, type Sharing } from '../src/family/closed.ts';
 import type { Person } from '../src/family/family.ts';
 import { clock } from '../src/family/say.ts';
@@ -10,6 +10,7 @@ let allowed: boolean;
 let net: boolean;
 let given: number; // passes handed out
 let sent: { pass: string; fix: Fix }[];
+let rode: { pass: string; ride: Ride | null }[];
 let told: Told | null;
 let shown: Notice | null;
 let begins: number;
@@ -22,13 +23,13 @@ const at = (lat: number, acc = 20) => ({ lon: 103.8, lat, acc, speed: null });
 const make = () => new Closed({
   load: async () => structuredClone(store), save: async (s) => { store = structuredClone(s); },
   newPass: async (space) => { if (!net) throw new Error('offline'); return { pass: `${space}-${++given}`, until: t + PASS_MS }; },
-  send: async (pass, fix) => { if (!net) throw new Error('offline'); sent.push({ pass, fix }); return told; },
+  send: async (pass, said) => { if (!net) throw new Error('offline'); if ('ride' in said) rode.push({ pass, ride: said.ride }); else sent.push({ pass, fix: said }); return told; },
   allowed: async () => allowed, begin: async (n) => { shown = n; begins++; }, end: async () => { shown = null; },
   battery: async () => 50, now: () => t,
 } satisfies ClosedDeps);
 async function on(s = family()) { await c.answer('kid', s.id, true); await c.arrange('kid', [s]); }
 
-beforeEach(() => { t = 1e12; store = null; allowed = net = true; given = begins = 0; sent = []; told = { pausedUntil: null }; shown = null; c = make(); });
+beforeEach(() => { t = 1e12; store = null; allowed = net = true; given = begins = 0; sent = []; rode = []; told = { pausedUntil: null }; shown = null; c = make(); });
 
 describe('sharing while Zia is closed', () => {
   it('does nothing before a yes, or after a no', async () => {
@@ -149,6 +150,46 @@ describe('sharing while Zia is closed', () => {
     expect(shown!.title).toBe('Sharing with The Tans');
     await c.report(at(1.3));
     expect(sent.map((s) => s.pass)).toEqual(['tans-1']);
+  });
+
+  it('looks for bus rides only after that choice, and only while someone may see this phone', async () => {
+    await on();
+    expect(await c.rides()).toBeNull();
+    const rides = { ask: true, home: null };
+    await c.arrange('kid', [family()], rides);
+    expect(await c.rides()).toEqual(rides);
+    await c.arrange('kid', [family()]); // the choices are not read yet
+    c = make();
+    expect(await c.rides()).toEqual(rides);
+    await c.arrange('kid', [family({ pausedUntil: t + MIN })], rides);
+    expect(await c.rides()).toBeNull();
+    t += 2 * MIN;
+    expect(await c.rides()).toEqual(rides);
+    await c.answer('kid', 'tans', false);
+    expect(await c.rides()).toBeNull();
+    await on(); await c.arrange('kid', [family()], null);
+    expect(await c.rides()).toBeNull();
+  });
+
+  it('tells of a ride with the pass, again after a time without a net, and never during a pause', async () => {
+    const ride = { cc: 'SG', no: '14' } as Ride;
+    await on();
+    await c.ride(ride);
+    expect(rode).toEqual([{ pass: 'tans-1', ride }]);
+    net = false; await c.ride(null);
+    net = true; t += 2 * MIN; await c.report(at(1.3));
+    expect(rode.at(-1)!.ride).toBeNull();
+    t += 2 * MIN; await c.report(at(1.4));
+    expect(rode).toHaveLength(2);
+    await c.arrange('kid', [family({ pausedUntil: t + 60 * MIN })]);
+    await c.ride(ride);
+    expect(rode).toHaveLength(2);
+  });
+
+  it('sends more often on a ride', async () => {
+    await on();
+    for (let i = 0; i < 4; i++) { await c.report(at(1.3 + i * 0.002), 30_000); t += 30_000; }
+    expect(sent).toHaveLength(4);
   });
 
   it('names the guardian who keeps it on', () => {

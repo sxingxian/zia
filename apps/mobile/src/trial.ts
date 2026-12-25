@@ -12,8 +12,13 @@ const stops: BusStop[] = ([['A', 103.8492, 1.2903], ['B', 103.8478, 1.2883], ['C
   .map(([n, lon, lat], i) => ({ code: `9999${i}`, name: `Trial stop ${n}`, road: 'Trial Road', lon, lat }));
 const way = ['99994', '99990', '99992', '99993', '99991']; // E A C D B
 const routes: BusRoute[] = ['14', '65', '175'].flatMap((no) => [{ no, dir: 1, stops: way }, { no, dir: 2, stops: [...way].reverse() }]);
+// and one more line for the test with Zia closed (scripts/trial-emulator.sh): its bus is always where this phone is
+const seven: BusStop[] = Array.from({ length: 14 }, (_, i) => ({ code: `888${10 + i}`, name: `Test stop ${i + 1}`, road: 'Test Road', lon: 103.83 + i * 0.004, lat: 1.297 }));
+let pocket: LonLat | null = null;
+export const trialHere = (h: LonLat) => { pocket = { lon: h.lon, lat: h.lat }; };
 const stopOf = (code: string) => stops.find((s) => s.code === code)!;
 function lines(code: string): BusLine[] {
+  if (seven.some((s) => s.code === code)) return pocket ? [{ no: '7', to: seven.at(-1)!.code, times: [{ at: Date.now() + 60_000, live: true, load: 'seats', place: pocket }] }] : [];
   const i = stops.findIndex((s) => s.code === code);
   const at = stops[i];
   if (!at) return [];
@@ -40,7 +45,7 @@ const planned = {
 };
 function buses(path: string): BusStop[] | BusRoute[] | BusTimes {
   const [, , , what, which = ''] = path.split('/');
-  return what === 'times' ? Object.fromEntries(which.split(',').map((k) => [k, lines(k)])) : which !== '0' ? [] : what === 'stops' ? stops : routes;
+  return what === 'times' ? Object.fromEntries(which.split(',').map((k) => [k, lines(k)])) : which !== '0' ? [] : what === 'stops' ? [...stops, ...seven] : [...routes, { no: '7', dir: 1, stops: seven.map((s) => s.code) }];
 }
 // Lena rides bus 14 from E to B, near home, and then again: 6 minutes on the way, 1 minute there
 const RIDE = 360_000;

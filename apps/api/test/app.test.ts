@@ -248,6 +248,8 @@ describe('live location', () => {
       expect((await call('/here', { token: bad, body: spot })).json.error.code).toBe('pass_ended');
     }
     expect((await call('/here', { token: pass, body: { ...spot, lat: 99 } })).status).toBe(400);
+    expect((await call('/here', { token: pass, body: { ride: null } })).json).toEqual({ pausedUntil: null });
+    expect((await call('/here', { token: pass, body: { ride: { no: 'Call me!' } } })).status).toBe(400);
     expect((await call('/here', { token: pass, body: spot, csrf: false })).status).toBe(403);
     expect(asked).toBe(0);
     // it opens nothing else

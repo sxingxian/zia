@@ -44,6 +44,7 @@ export class Noticer {
   private after = 0; // what came before is used up
   private quiet = 0; // until when
   private looked = 0;
+  private seen?: Here; // the last position of any kind
   private found: Found | null = null;
   private listeners = new Set<() => void>();
 
@@ -64,6 +65,9 @@ export class Noticer {
 
   moved(here: Here) {
     const now = this.d.now();
+    // too rough to follow, but still on the way
+    if (this.seen && here.acc > ROUGH && km(this.seen, here) * 1000 > this.seen.acc + here.acc) this.got = now;
+    this.seen = here;
     this.check();
     const last = this.trail.at(-1);
     if (now < this.quiet || here.acc > ROUGH || (last && now - last.at < STEP)) return;

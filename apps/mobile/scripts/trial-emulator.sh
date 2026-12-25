@@ -91,6 +91,9 @@ sleep 60; shot
 adb shell pidof "$app"
 
 # --- Zia closed ---
+adb shell am start -a android.intent.action.VIEW -d 'zia://family/rides?space=trial' "$app" > /dev/null
+tap 'Also when Zia is closed'
+sleep 5; shot
 sent() { adb logcat -d -s ReactNativeJS | grep -c 'trial: sent while closed' || true; }
 lat=1290000
 walk() { # minutes; about 1.3 m a second
@@ -109,7 +112,28 @@ adb shell input swipe 540 1200 540 100 200; sleep 5; shot # swiped away
 walk 5
 away=$(sent); echo "and swiped away: $((away - behind))"
 adb shell cmd statusbar expand-notifications; sleep 5; shot
+
+# A pretend bus 7, still swiped away: five minutes at its first stop, then along the line with a halt at each stop
+go() { adb emu geo fix "103.$1" 1.297 > /dev/null; sleep 5; }
+notices() { adb shell dumpsys notification --noredact > emulator/notices.txt; grep -q "$1" emulator/notices.txt; }
+rode() { adb logcat -d -s ReactNativeJS | grep -c 'sent while closed {"ride":{' || true; }
+adb shell cmd statusbar collapse
+for _ in $(seq 60); do go 830000; done
+asked=
+for i in $(seq 0 117); do
+  go $((830000 + i * 444))
+  if [ $((i % 9)) = 0 ]; then go $((830000 + i * 444)); go $((830000 + i * 444 + 5)); go $((830000 + i * 444)); fi
+  if [ -z "$asked" ] && notices 'Are you on bus 7'; then
+    asked=1; before=$(rode); echo "asked at step $i; rides sent before the yes: $before"
+    adb shell cmd statusbar expand-notifications; sleep 3; shot
+    tap 'Yes, share ride'; sleep 5; shot
+    notices 'Your family sees you on bus 7' || echo 'the notice did not change'
+    adb shell cmd statusbar collapse
+  fi
+done
+rides=$(rode); echo "rides sent: $rides"
 adb logcat -d > emulator/log.txt
+if [ -z "$asked" ] || [ "$before" != 0 ] || [ "$rides" -lt 2 ]; then echo 'the bus ride was not noticed, or shared too early'; exit 1; fi
 if [ "$behind" -lt 2 ] || [ "$away" -le "$behind" ]; then echo 'places are not sent while Zia is closed'; exit 1; fi
 # the app's own lines only: Android's "munmap: Invalid argument" is no failure of the map
 ! grep -E "FATAL EXCEPTION|Fatal signal|ReactNativeJS.*(map:|map tile)" emulator/log.txt
