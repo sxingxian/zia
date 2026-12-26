@@ -143,6 +143,7 @@ if [ "$ONLY" = malaysia ]; then
   done
   shot
   adb emu geo fix 101.7117 3.1579 # beside the Petronas towers
+  for _ in $(seq 40); do ! adb logcat -d -s ReactNativeJS | grep 'names: ' || break; sleep 5; done # busy opening 570,000 names, it drops keys
   type_in b a t u %s c a v e s; sleep 20; shot
   tap 'Batu Caves.*'; adb emu geo fix 101.7117 3.1579; tap 'Drive, [0-9].*'; sleep 30; shot
   tap 'Steps'; sleep 5; shot
