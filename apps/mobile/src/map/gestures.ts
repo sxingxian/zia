@@ -1,10 +1,13 @@
 import { PanResponder, type GestureResponderEvent } from 'react-native';
 import type { Scene } from './scene';
 
+const HOLD = 550; // ms
+
 // As in Zorix: one finger looks around, two fingers move and zoom in on the point between them. A flick lets the map
-// glide on, a tap picks. `slide`: one finger moves instead, for a mouse with Shift held.
-export function gestures(scene: () => Scene | null, size: () => { width: number; height: number }, onTap: (x: number, y: number) => void, onMoved: () => void, slide: () => boolean) {
+// glide on, a tap picks, holding still asks for the way there. `slide`: one finger moves instead, for a mouse with Shift held.
+export function gestures(scene: () => Scene | null, size: () => { width: number; height: number }, onTap: (x: number, y: number) => void, onMoved: () => void, slide: () => boolean, onHold: (x: number, y: number) => void) {
   let began = { t: 0, x: 0, y: 0, still: false }; // to tell a tap from a move
+  let hold: ReturnType<typeof setTimeout> | undefined; // a finger that stays where it is for a moment
   let count = 0, x = 0, y = 0, span = 1;
   let lifted = -1_000; // when the second finger went: the last one leaves a little later, and must not turn the map
   let trail: { t: number; x: number; y: number }[] = [];
@@ -18,7 +21,7 @@ export function gestures(scene: () => Scene | null, size: () => { width: number;
   const move = (e: GestureResponderEvent) => {
     const p = read(e);
     const t = e.nativeEvent.timestamp;
-    if (p.n > 1 || Math.hypot(p.x - began.x, p.y - began.y) > 8) began.still = false;
+    if (p.n > 1 || Math.hypot(p.x - began.x, p.y - began.y) > 8) { began.still = false; clearTimeout(hold); }
     // a finger was added or lifted: start again from here, so the map never jumps
     if (p.n && p.n === count) {
       if (p.n === 2) {
@@ -43,6 +46,7 @@ export function gestures(scene: () => Scene | null, size: () => { width: number;
     if (Math.hypot(vx, vy) > 0.15) then(vx, vy);
   }
   const up = (e: GestureResponderEvent) => {
+    clearTimeout(hold);
     if (began.still && e.nativeEvent.timestamp - began.t < 400) onTap(began.x, began.y);
     const t = e.nativeEvent.timestamp;
     const one = count === 1 && t - lifted > 120;
@@ -60,6 +64,8 @@ export function gestures(scene: () => Scene | null, size: () => { width: number;
       const { pageX: x0, pageY: y0, timestamp: t } = e.nativeEvent;
       began = { t, x: x0, y: y0, still: true };
       count = 0; trail = [];
+      clearTimeout(hold);
+      hold = setTimeout(() => { if (began.still) { began.still = false; onHold(x0, y0); } }, HOLD);
       move(e);
     },
     onPanResponderStart: move,

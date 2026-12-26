@@ -40,13 +40,13 @@ describe('roofs under the camera', () => {
 describe('fingers', () => {
   function hand(slide = false) {
     const scene = { pan: vi.fn(), pinch: vi.fn(), look: vi.fn(), swing: vi.fn(), fling: vi.fn() };
-    const [tap, moved] = [vi.fn(), vi.fn()];
-    const g = gestures(() => scene as never, () => ({ width: 400, height: 800 }), tap, moved, () => slide) as unknown as Record<string, (e: object) => void>;
+    const [tap, moved, hold] = [vi.fn(), vi.fn(), vi.fn()];
+    const g = gestures(() => scene as never, () => ({ width: 400, height: 800 }), tap, moved, () => slide, hold) as unknown as Record<string, (e: object) => void>;
     const e = (t: number, now: number[][], left: number[][] = []) => {
       const p = (a: number[]) => ({ pageX: a[0], pageY: a[1] });
       return { nativeEvent: { timestamp: t, touches: now.map(p), changedTouches: left.map(p), pageX: (now[0] ?? left[0])![0], pageY: (now[0] ?? left[0])![1] } };
     };
-    return { scene, tap, moved, down: (t: number, ...p: number[][]) => g.onPanResponderGrant!(e(t, p)), move: (t: number, ...p: number[][]) => g.onPanResponderMove!(e(t, p)), up: (t: number, p: number[]) => g.onPanResponderRelease!(e(t, [], [p])) };
+    return { scene, tap, moved, hold, down: (t: number, ...p: number[][]) => g.onPanResponderGrant!(e(t, p)), move: (t: number, ...p: number[][]) => g.onPanResponderMove!(e(t, p)), up: (t: number, p: number[]) => g.onPanResponderRelease!(e(t, [], [p])) };
   }
   test('one looks around and never moves the map', () => {
     const h = hand();
@@ -69,6 +69,16 @@ describe('fingers', () => {
     expect(h.scene.look).not.toHaveBeenCalled();
     h.move(1300, [130, 400]);
     expect(h.scene.look).toHaveBeenCalledWith(20, 0);
+  });
+  test('one that stays where it is asks once, and is no tap', () => {
+    vi.useFakeTimers();
+    const h = hand(); h.down(1000, [50, 60]); h.move(1300, [53, 61]); vi.advanceTimersByTime(600); h.up(1700, [53, 61]);
+    expect(h.hold).toHaveBeenCalledExactlyOnceWith(50, 60); expect(h.tap).not.toHaveBeenCalled();
+    const s = hand(); s.down(1000, [50, 60]); s.move(1100, [80, 60]); vi.advanceTimersByTime(600);
+    const q = hand(); q.down(1000, [50, 60]); q.up(1100, [50, 60]); vi.advanceTimersByTime(600);
+    const two = hand(); two.down(1000, [50, 60]); two.move(1100, [50, 60], [90, 60]); vi.advanceTimersByTime(600);
+    expect(s.hold).not.toHaveBeenCalled(); expect(q.hold).not.toHaveBeenCalled(); expect(two.hold).not.toHaveBeenCalled();
+    vi.useRealTimers();
   });
   test('a tap picks, and Shift moves with one', () => {
     const h = hand(); h.down(1000, [50, 60]); h.up(1100, [50, 60]);
