@@ -39,6 +39,9 @@ tap() {
   echo "never saw: $1"; return 1
 }
 
+# Letter by letter, once the keyboard is up: Android drops keys that a busy app does not take within seconds
+type_in() { sleep 20; for k in "$@"; do adb shell input text "$k"; sleep 4; done; }
+
 # the emulator is slow, and "Pixel Launcher isn't responding" would cover the app
 adb shell settings put global hide_error_dialogs 1
 adb shell am force-stop com.google.android.apps.nexuslauncher
@@ -83,10 +86,10 @@ if [ "${ONLY:-}" = directions ]; then
   tap 'Hide steps'
   tap 'Start$'; sleep 45; shot
   sleep 60; shot
-  tap 'End$'; tap 'Find a place'; sleep 10
-  adb shell input text library; sleep 20; shot # above the keyboard
+  tap 'End$'; tap 'Find a place'
+  type_in l i b r a r y; sleep 10; shot # above the keyboard
   tap '.*Library.*'; tap 'Save to your places'; sleep 30; shot
-  tap 'Back'; tap 'Find a place'; sleep 5; adb shell input text ue%ssquare; sleep 20
+  tap 'Back'; tap 'Find a place'; type_in u e %s s q; sleep 10; shot
   tap 'UE Square.*'; tap 'Bus, [0-9].*'; sleep 30; shot # with the pretend bus times
   tap 'Tell my family'; tap 'Start$'; sleep 60; shot
   adb shell pidof "$app"

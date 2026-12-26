@@ -518,7 +518,7 @@ export default function FamilyMap() {
               onPress={() => { setChoosing(false); if (space) void land(code, k.places[0]!); else if (code !== cc) void land(code, k.places[0]!); }} />
           </View>
         ))}
-        {!s.moved && !t.goal && !!manifest && !failed && !space && Platform.OS !== 'web' && (
+        {!s.moved && !t.goal && !seeking && !want && !!manifest && !failed && !space && Platform.OS !== 'web' && (
           <View pointerEvents="none" style={[s1.away, card, { paddingLeft: 14, minHeight: 36 }]}>
             <Text style={{ color: c.ink, fontFamily: fonts.medium, fontSize: 13 }}>One finger looks around, two fingers move</Text>
           </View>
