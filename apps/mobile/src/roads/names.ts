@@ -13,19 +13,29 @@ const fold = (s: string) => {
 // What people write short, or say of a block of flats. Anything else that is cut short is found by its beginning
 const SHORT: Record<string, string> = { rd: 'road', blvd: 'boulevard', jln: 'jalan', bt: 'bukit', upp: 'upper', nth: 'north', sth: 'south', amk: 'ang mo kio', mrt: 'station', lrt: 'station', blk: '', block: '' };
 
-// A part at a time, so that the screen stays alive meanwhile. `part` gets what there is each time that has doubled, as a
-// large country takes a while; it says whether to go on. No rest after every file: there are hundreds of small ones, and each
-// rest waits until the map has been drawn
+// A part at a time, so that the screen stays alive meanwhile: it works as long as the last rest took, so on a phone that is
+// busy drawing the map it still gets half of the time. `part` gets what there is each time that has doubled, as a large
+// country takes a while; it says whether to go on
 export async function index(files: string[], rest: () => Promise<void>, part: (n: Names) => boolean = () => true): Promise<Names> {
   let told = 4_000;
+  let since = Date.now();
+  let work = 50; // ms
+  const pause = async () => {
+    const now = Date.now();
+    if (now - since < work) return;
+    await rest();
+    since = Date.now();
+    work = Math.min(2_000, Math.max(50, since - now));
+  };
   const out: Names = { rows: [], keys: [], own: [] };
   for (const f of files) {
     for (const r of JSON.parse(f) as Row[]) {
       const name = ` ${fold(`${r[0]} ${r[5] ?? ''}`)}${r[1] === 't' ? ' station' : ''}`;
       out.rows.push(r); out.keys.push(`${name} ${fold(r[2])}`); out.own.push(name.length);
-      if (out.rows.length % 8_000 === 0) await rest();
+      if (out.rows.length % 500 === 0) await pause();
     }
-    if (out.rows.length >= told) { told = out.rows.length * 2; if (!part({ ...out })) break; await rest(); }
+    if (out.rows.length >= told) { told = out.rows.length * 2; if (!part({ ...out })) break; }
+    await pause();
   }
   return out;
 }

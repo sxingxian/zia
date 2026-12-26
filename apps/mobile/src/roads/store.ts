@@ -107,7 +107,12 @@ export async function names(area: string, near: LonLat | null, part?: (n: Names)
   if (!native || !folder) return null;
   const all = (await files.names(`${folder}/names`)).filter((n) => !only || !cellsAway(n, near!))
     .sort((a, b) => (near ? cellsAway(a, near) - cellsAway(b, near) : 0)).map((n) => native.names(path(`${folder}/names/${n}`)));
-  return index(await Promise.all(all), () => new Promise((r) => setTimeout(r)), part);
+  const t = Date.now();
+  const texts = await Promise.all(all);
+  const read = Date.now() - t;
+  const n = await index(texts, () => new Promise((r) => setTimeout(r)), part);
+  if (TRIAL) console.log(`names: ${n.rows.length} of ${area}, read in ${read} ms, ready after ${Date.now() - t} ms`);
+  return n;
 }
 // What stands at a spot on the map
 export async function spotName(p: LonLat) {

@@ -42,7 +42,7 @@ export function FindPlace({ area, from, home, people, now, room, onGo, onClose }
     return () => { gone = true; };
   }, [area.code]);
   const asked = useDeferredValue(typed.trim());
-  const found = useMemo(() => (all && asked ? find(all, asked, from) : []), [all, asked, from?.lon, from?.lat]);
+  const found = useMemo(() => (all && asked ? find(all, asked, from) : []), [all, asked, from?.lon.toFixed(3), from?.lat.toFixed(3)] /* about 100 m: a phone in a pocket moves all the time */);
   const off = (p: LonLat) => (from ? metres(km(from, p) * 1000) : '');
 
   const row = (key: string, face: ReactNode, name: string, note: string, far: string, goal: Goal, first: boolean) => (
