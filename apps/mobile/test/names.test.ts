@@ -74,3 +74,13 @@ it('finds a house by the numbers of its street', async () => {
   expect(first('板橋區中正路100巷5之1號')).toMatchObject({ name: '中正路100巷5號', note: '新北市板橋區' });
   expect(find(n, '中正路100巷5號', { lon: 120.68, lat: 24.15 }).map((x) => x.note)).toEqual(['臺中市北區', '新北市板橋區']);
 });
+it('knows a place by its whole name in either language, and a house number written the Chinese way', async () => {
+  const n = await index([JSON.stringify([
+    ['旺角西通風樓', 'b', '', 11416000, 2231000, 'Mong Kok West Ventilation Building'], ['旺角', 't', '', 11417000, 2231900, 'Mong Kok'], ['546-548 彌敦道 Nathan Road', 'b', '', 11417000, 2231500],
+  ] satisfies Row[])], async () => undefined);
+  const first = (q: string) => find(n, q, { lon: 114.158, lat: 22.282 })[0]?.name;
+  for (const q of ['旺角', 'mong kok', 'mong kok station', 'Mong Kok MRT']) expect(first(q), q).toBe('旺角 Mong Kok');
+  const twice = await index([JSON.stringify([['中環 Central', 't', '', 11415800, 2228300, 'Central'], ['Central Air Station', 'b', '', 11415800, 2228100]] satisfies Row[])], async () => undefined);
+  for (const q of ['central', 'central station', '中環']) expect(find(twice, q, { lon: 114.158, lat: 22.282 })[0]!.name, q).toBe('中環 Central');
+  for (const q of ['彌敦道546號', '彌敦道 546號', '546 nathan road']) expect(first(q), q).toBe('546-548 彌敦道 Nathan Road');
+});

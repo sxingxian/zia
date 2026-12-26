@@ -62,6 +62,23 @@ function numbered(words: string[]): { no: number; words: string[] } | null {
   return m && rest?.length ? { no: Number(m[2]), words: rest } : null;
 }
 
+// Where the last of these words is in the key, -1 when one is not
+function has(key: string, words: string[]) {
+  let last = 0;
+  for (const w of words) {
+    const at = key.indexOf(w);
+    if (at < 0) return -1;
+    if (at > last) last = at;
+  }
+  return last;
+}
+// Is this all of its name, or all of it in one of its two languages? " 旺角 mong kok station" is called 旺角, Mong Kok and Mong Kok station
+function isCalled(name: string, station: boolean, whole: string) {
+  const bare = station ? name.slice(0, -' station'.length) : name;
+  const tongue = (signs: boolean) => bare.split(' ').filter((w) => w && SIGN.test(w) === signs).map((w) => ` ${w}`).join('');
+  return [bare, tongue(true), tongue(false)].some((n) => [whole, whole + whole].includes(n) || (station && [n, n.slice(0, n.length / 2)].some((x) => `${x} station` === whole))); // "旺角 Mong Kok" has its English name twice
+}
+
 const KEEP = 500;
 // Every word has to begin a word of the place, and a number has to be that number unless it is still being typed. Those with
 // all of it in the name come first, then those that have it in the address; the nearest first. What is called exactly
@@ -75,6 +92,7 @@ export function find({ rows, keys, own }: Names, typed: string, near: LonLat | n
   const parts = begins(words);
   const asked = numbered(words);
   const street = asked && begins(asked.words);
+  const turned = asked && words.some((w) => w.endsWith('號')) ? begins([String(asked.no), ...asked.words]) : null; // 彌敦道546號 is 546 彌敦道 Nathan Road on the map of Hong Kong
   type Hit = { r: Row; exact: boolean; address: boolean; d: number };
   const order = (a: Hit, b: Hit) => +a.address - +b.address || a.d - b.d || +b.exact - +a.exact;
   let hits: Hit[] = [];
@@ -82,15 +100,11 @@ export function find({ rows, keys, own }: Names, typed: string, near: LonLat | n
   for (let i = 0; i < keys.length; i++) {
     const key = keys[i]!;
     const inStreet = street && rows[i]![1] === 'n';
-    let last = 0;
-    for (const w of inStreet ? street : parts) {
-      const at = key.indexOf(w);
-      if (at < 0) { last = -1; break; }
-      if (at > last) last = at;
-    }
+    let last = has(key, inStreet ? street : parts);
+    if (last < 0 && turned && !inStreet) last = has(key, turned);
     if (last < 0) continue;
     const r = (inStreet && house(rows[i]!, asked!.no)) || rows[i]!;
-    const exact = key.startsWith(whole) && (own[i] === whole.length || (r[1] === 't' && own[i] === whole.length + ' station'.length));
+    const exact = key.includes(whole) && isCalled(key.slice(0, own[i]), r[1] === 't', whole);
     const d = near ? metres(r, near) : 0;
     const hit = { r, exact, address: last >= own[i]! || (!!inStreet && r === rows[i]), d: exact ? d * (r[1] === 'a' || r[1] === 't' ? 0.05 : 0.3) : d };
     if (worst && order(hit, worst) >= 0) continue;
