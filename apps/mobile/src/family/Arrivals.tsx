@@ -9,7 +9,7 @@ import { useTheme } from '../theme';
 import { Button, TextButton } from '../ui';
 import { avatarOf } from './avatars';
 import { Face } from './Face';
-import { clock } from './say';
+import { byBus, clock } from './say';
 import { useFamily } from './store';
 
 // What Zia has to say over whatever is open, until it is closed: "Lena has arrived" for those who asked to be told, and
@@ -29,7 +29,7 @@ export function Arrivals({ me }: { me: string }) {
   return (
     <View pointerEvents="box-none" style={{ position: 'absolute', top, left: 0, right: 0, paddingHorizontal: 16, gap: 8 }}>
       {ask && (
-        <Note face={own} title={`Are you on bus ${ask.way.no}?`} note="Your phone is moving with it. Your family sees nothing yet." onOpen={map}>
+        <Note face={own} title={`Are you on ${byBus(ask.way.no)}?`} note="Your phone is moving with it. Your family sees nothing yet." onOpen={map}>
           <View style={{ flexDirection: 'row', gap: 10 }}>
             <Button ghost grow={1} title="Not on it" onPress={noticing.no} />
             <Button grow={1.4} title="Yes, share ride" onPress={() => noticing.yes(ask)} />
@@ -37,7 +37,7 @@ export function Arrivals({ me }: { me: string }) {
         </Note>
       )}
       {began && (
-        <Note face={own} title={`Your family sees you on bus ${began.way.no}`} note="It ends by itself when you get off." onOpen={() => { noticing.seen(); map(); }} onClose={noticing.seen}>
+        <Note face={own} title={`Your family sees you on ${byBus(began.way.no)}`} note="It ends by itself when you get off." onOpen={() => { noticing.seen(); map(); }} onClose={noticing.seen}>
           <Button ghost grow={1} title="Not on it" onPress={noticing.no} />
         </Note>
       )}

@@ -93,9 +93,11 @@ export const BUS_ROADS: readonly string[] = ['SG']; // the service gives only st
 export const BUS_PLANNED: readonly string[] = ['MY', 'HK', 'GB', 'TW']; // stops and lines in files on the phone, mostly with a timetable (apps/mobile/src/bus/plans.ts)
 export const BUS_STOPS_AT_ONCE = 3;
 // What a phone may ask the times of, by country: up to 3 stops
+const MTR_SIGN = '[0-9A-Z]{2,5}-[A-Za-z]{1,2}\\d{3}'; // one for each of its lines at a stop
+const HK_STOP = `(K[0-9A-F]{16}|C\\d{6}|N\\d{1,4}|G\\d{8}|M${MTR_SIGN}(\\.${MTR_SIGN}){0,15})`;
 export const BUS_STOP_IDS: Partial<Record<string, RegExp>> = {
   SG: /^\d{5}(,\d{5}){0,2}$/,
-  HK: /^(K[0-9A-F]{16}|C\d{6}|N\d{1,4})(,(K[0-9A-F]{16}|C\d{6}|N\d{1,4})){0,8}$/, // each stop has a number from each of up to 3 companies
+  HK: new RegExp(`^${HK_STOP}(,${HK_STOP}){0,14}$`), // each stop has a number from each of up to 5 companies
   GB: /^[0-9A-Z]{6,14}(,[0-9A-Z]{6,14}){0,2}$/,
   TW: /^\d{1,12}(,\d{1,12}){0,2}$/,
 };

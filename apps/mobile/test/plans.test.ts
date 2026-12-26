@@ -127,6 +127,11 @@ describe('Hong Kong: stops in a file, times from a service', () => {
     const { b } = await open({ KB: [{ no: 'N8', to: 'n8:outbound:', times: [bus(1)] }] });
     expect(await b.timesOf('HK', [park!])).toEqual({ [park!]: [{ no: 'N8', to: mei, times: [bus(1)] }] });
   });
+  it('takes the number of a minibus from the file, and keeps it apart from the bus with that number', async () => {
+    file.lines.push({ no: 'GMB-102', to: '', route: 'G2000410:1', stops: [1, 2], runs: [], trips: [], ids: [] });
+    const { b } = await open({ KB: [{ no: '102', to: 'K102:O:1', times: [bus(1)] }, { no: '', to: 'G2000410:1', times: [bus(2)] }, { no: '', to: 'G9:1', times: [bus(3)] }] });
+    expect(await b.timesOf('HK', [park!])).toEqual({ [park!]: [{ no: '102', to: mei, times: [bus(1)] }, { no: 'GMB-102', to: mei, times: [bus(2)] }] });
+  });
   it('finds the way of a line that does not name it, and says when nobody answers', async () => {
     const { b } = await open({ N1: [{ no: '1', to: 'N1:', times: [bus(1)] }] });
     expect(await b.timesOf('HK', [tai!, mei!])).toEqual({ [tai!]: [{ no: '1', to: star, times: [bus(1)] }] });

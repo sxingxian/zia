@@ -6,6 +6,7 @@ import * as Notifications from 'expo-notifications';
 import { BUS_COUNTRIES, BUS_PLANNED, RIDE_MS } from '@zia/shared';
 import { BACKGROUND } from '../background';
 import { CLOSE, closed, stopTask } from '../family/closedStore';
+import { byBus } from '../family/say';
 import { countryAt } from '../maps/countries';
 import { km } from '../maps/pack';
 import { load, save } from './disk';
@@ -82,8 +83,8 @@ export const pocket = new Pocket({
     await Notifications.scheduleNotificationAsync({
       identifier: NOTICE, // one at a time: the next takes its place
       content: {
-        ...(kind === 'ask' ? { title: `Are you on bus ${a.no}?`, body: 'Your phone is moving with it. Your family sees nothing yet.' }
-          : { title: `Your family sees you on bus ${a.no}`, body: 'It ends by itself when you get off.' }),
+        ...(kind === 'ask' ? { title: `Are you on ${byBus(a.no)}?`, body: 'Your phone is moving with it. Your family sees nothing yet.' }
+          : { title: `Your family sees you on ${byBus(a.no)}`, body: 'It ends by itself when you get off.' }),
         categoryIdentifier: kind, data: { on: a.on }, sound: kind === 'ask' ? 'default' : false,
       },
       trigger: { channelId: CHANNEL },
