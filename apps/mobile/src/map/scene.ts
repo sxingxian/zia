@@ -7,7 +7,7 @@ import * as THREE from 'three/webgpu';
 import { context, mix, normalWorldGeometry, renderOutput, smoothstep, vec4 } from 'three/tsl';
 import { unproject, type Archive, type Lod, type Manifest } from '../maps/pack.ts';
 import { degrees, FAR, LAND, makeGlobe, NEAR, whole, type Globe, type GlobeView, type Sharp } from './globe.ts';
-import { FURTHEST, Land, lean, NEAREST, pieces, reach, tipped, walk, type Piece, type View } from './levels.ts';
+import { clearTip, FURTHEST, Land, lean, NEAREST, pieces, reach, tipped, walk, type Piece, type View } from './levels.ts';
 import { Cover, makeMaterials, night } from './materials.ts';
 import { makePeople, type Marker, type People, type Placed } from './people.ts';
 import { makeLine, type Point } from './line.ts';
@@ -718,14 +718,14 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
       const g = ground(vx * ease, vy * ease);
       to(goal.x - g.x, goal.y - g.y);
     },
-    fly(v: Partial<View & { turn: number; tip: number }>) {
+    fly(v: Partial<View & { turn: number; tip: number; clear: boolean }>) { // clear: tilt less where a building would be in the way
       ease = 260;
       Object.assign(goal, { x: v.x ?? goal.x, y: v.y ?? goal.y });
       Object.assign(pace, { x: 0, y: 0, fromX: goal.x, fromY: goal.y });
       if (base && free(goal.x, goal.y)) safe = { x: goal.x, y: goal.y };
       if (v.distance) goal.distance = clamp(v.distance, NEAREST, FURTHEST);
-      if (v.tip !== undefined) goal.tip = tipped(goal.distance, 0, v.tip);
       if (v.turn !== undefined) goal.turn = v.turn + Math.round((goal.turn - v.turn) / (2 * Math.PI)) * 2 * Math.PI; // the short way round
+      if (v.tip !== undefined) goal.tip = tipped(goal.distance, 0, v.clear ? clearTip(goal.distance, v.tip, goal.turn, (e, n) => roof(goal.x + e, goal.y + n, 0)) : v.tip);
     },
     zoom(by: number) {
       if (space) { ease = 260; return rise(aim.distance / by); }

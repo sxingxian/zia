@@ -17,6 +17,18 @@ export const lean = (d: number, tip: number) => Math.min(most(d), Math.max(LEAST
 // a finger moves on from what is seen, not from beyond the limit
 export const tipped = (d: number, tip: number, by: number) => lean(d, lean(d, tip) - usual(d) + by) - usual(d);
 
+// On the way somewhere the camera stands behind the person. The tilt up to `tip` from which no building stands between the two:
+// among towers it looks down from higher up. `roof` is the height at so many metres east and north of the person
+export function clearTip(d: number, tip: number, turn: number, roof: (east: number, north: number) => number) {
+  for (let t = tip; ; t -= 0.1) {
+    const down = lean(d, t);
+    if (down <= LEAST) return t;
+    let free = true;
+    for (let f = 0.06; f <= 1 && free; f += 0.02) free = roof(Math.sin(turn) * Math.sin(down) * d * f, -Math.cos(turn) * Math.sin(down) * d * f) <= Math.cos(down) * d * f;
+    if (free) return t;
+  }
+}
+
 // How far around the middle each level reaches, in metres; 0 = not shown
 export function reach(lod: Lod, d: number) {
   if (lod === 'street') return d > 2_200 ? 0 : Math.min(1_300, 300 + d, 2_100 - d * 0.6); // from higher up less of it can be told apart
