@@ -108,6 +108,12 @@ describe('London', () => {
     expect(asked[0]![0]).toBe('https://api.tfl.gov.uk/StopPoint/490015832E/Arrivals'); // the key is never in an address
     expect([asked[0]![1].get('app_key'), asked[0]![1].get('user-agent')]).toEqual(['secret', 'bus-times/1.0']);
   });
+  it('keeps buses that stop short of the end of the line apart', async () => {
+    const { gb } = london(() => Response.json([row(12, { destinationName: 'Banstead' }), row(30, { destinationName: 'Epsom, Hospital' }), row(20, { destinationName: 'Banstead' })]));
+    expect(await gb.lines('490010839C3')).toEqual([
+      { no: 'N8', to: 'n8:outbound:', says: 'Banstead', times: [bus(12), bus(20)] }, { no: 'N8', to: 'n8:outbound:', says: 'Epsom, Hospital', times: [bus(30)] },
+    ]);
+  });
   it('tells a wrong key from too many questions, and names no stop', async () => {
     await expect(london(() => new Response('Invalid app_key is provided.', { status: 429 })).gb.lines('490015832E')).rejects.toThrow(KeyRefused);
     await expect(london(() => new Response('{"message":"Rate limit is exceeded."}', { status: 429 })).gb.lines('490015832E')).rejects.toThrow(/^tfl 429$/);

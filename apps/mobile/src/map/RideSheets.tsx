@@ -20,7 +20,7 @@ import { Panel } from './FamilySheets';
 
 // "Are you on bus 14?": nothing is shared before the yes. `found`: Zia noticed it by itself
 export function BoardSheet({ line, stop, found, spaces, people, me, room, onClose, onBoard }: {
-  line: Pick<BusLine, 'no' | 'to'>; stop: BusStop; found?: Found; spaces: Space[]; people: Record<string, Person[]>; me: string | null; room: number; onClose: () => void; onBoard: () => void;
+  line: Pick<BusLine, 'no' | 'to' | 'says'>; stop: BusStop; found?: Found; spaces: Space[]; people: Record<string, Person[]>; me: string | null; room: number; onClose: () => void; onBoard: () => void;
 }) {
   const { c, fonts } = useTheme();
   const s = useBus();
@@ -64,7 +64,7 @@ export function BoardSheet({ line, stop, found, spaces, people, me, room, onClos
         <Number no={line.no} live />
         <View style={{ flex: 1, gap: 2 }}>
           <Text accessibilityRole="header" style={{ color: c.ink, fontFamily: fonts.bold, fontSize: 21 }}>Are you on {byBus(line.no)}?</Text>
-          <Text style={small}>{found ? 'Your phone is moving with it. ' : ''}From {stop.name}{w ? `, towards ${w.stops.at(-1)!.name}` : ''}</Text>
+          <Text style={small}>{found ? 'Your phone is moving with it. ' : ''}From {stop.name}{w ? `, towards ${line.says ?? w.stops.at(-1)!.name}` : ''}</Text>
         </View>
       </View>
       <View style={[part, { flexDirection: 'row', alignItems: 'center', gap: 12 }]}>
