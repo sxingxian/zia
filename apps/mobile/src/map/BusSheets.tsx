@@ -3,7 +3,7 @@ import { Linking, Pressable, ScrollView, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import Svg, { Path } from 'react-native-svg';
 import { BUS_OFF_WHY, type BusLine, type BusOff, type BusStop, type LonLat } from '@zia/shared';
-import { coming, fresh, nearest, note, sorted, STALE, towards, walk, when } from '../bus/say';
+import { coming, fresh, nearest, note, rowOf, sorted, STALE, towards, walk, when } from '../bus/say';
 import { bus, useBus } from '../bus/store';
 import { byBus, clock, far, plate, upper } from '../family/say';
 import { useNow } from '../family/store';
@@ -90,7 +90,7 @@ export function NearSheet({ around, here, room, onPick, onClose }: { around: Lon
                   <Text numberOfLines={1} style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 13 }}>{here && around ? `${far(around, stop)}, ${walk(km)}` : stop.road || 'Bus stop'}</Text>
                 </View>
                 <View style={{ flexDirection: 'row', gap: 5 }}>
-                  {lines.slice(0, 3).map((l) => <Number key={l.no + l.to} small no={l.no} live={false} />)}
+                  {lines.slice(0, 3).map((l) => <Number key={rowOf(l)} small no={l.no} live={false} />)}
                   {lines.length > 3 && <Text style={{ alignSelf: 'center', color: c.mute, fontFamily: fonts.semibold, fontSize: 13 }}>+{lines.length - 3}</Text>}
                 </View>
               </Pressable>
@@ -158,7 +158,7 @@ export function StopSheet({ stop, room, line, onLine, onBoard, onClose }: { stop
       )}
       {lines.length > 0 ? (
         <ScrollView accessibilityRole="radiogroup" style={{ maxHeight: room, flexGrow: 0, marginHorizontal: -8 }}>
-          {lines.map((l, i) => <Line key={l.no + l.to} line={l} picked={l.no === line?.no && l.to === line.to} onPress={() => onLine(l)} now={now} to={towards(name.get(l.to) ?? '')} first={!i} live={live} planned={planned} />)}
+          {lines.map((l, i) => <Line key={rowOf(l)} line={l} picked={!!line && rowOf(l) === rowOf(line)} onPress={() => onLine(l)} now={now} to={l.says ?? towards(name.get(l.to) ?? '')} first={!i} live={live} planned={planned} />)}
         </ScrollView>
       ) : !!t && <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 15, lineHeight: 22 }}>{planned ? 'No bus is planned here in the next 6 hours.' : 'No bus is on its way here right now.'}</Text>}
       <View style={{ flexDirection: 'row', gap: 10 }}>

@@ -133,11 +133,11 @@ export class Plans {
         const no = on?.no ?? plainNo(l.no); // of a minibus only the file knows it
         if (!no) continue;
         const end = on?.stops.at(-1);
-        const line = lines.find((x) => x.no === no && (x.end === end || (x.end !== undefined && end !== undefined && km(place(x.end), place(end)) < SAME_END)));
+        const line = lines.find((x) => x.no === no && x.says === l.says && (x.end === end || (x.end !== undefined && end !== undefined && km(place(x.end), place(end)) < SAME_END)));
         if (line) line.times = [...line.times, ...l.times].sort((x, y) => x.at - y.at).slice(0, 3);
-        else lines.push({ no, to: end === undefined ? '' : this.codes.get(`${area}:${end}`)!, times: l.times, end });
+        else lines.push({ no, to: end === undefined ? '' : this.codes.get(`${area}:${end}`)!, ...(l.says && { says: l.says }), times: l.times, end });
       }
-      return [[code, lines.map(({ no, to, times }) => ({ no, to, times }))] as const];
+      return [[code, lines.map(({ end: _, ...l }) => l)] as const];
     }));
   }
   private async plan(asked: { code: string; area: string; id: string }[]): Promise<BusTimes> {

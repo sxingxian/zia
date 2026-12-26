@@ -40,6 +40,8 @@ export function note(l: BusLine, now: number, planned = false) {
   const says = !next ? '' : !next.live ? (planned ? 'Planned' : 'Timetable only') : planned ? 'Estimated' : next.load ? LOAD[next.load] : '';
   return plate(l.no) === l.no ? says : upper(['minibus', says.toLowerCase()].filter(Boolean).join(', '));
 }
+// One row at a stop: buses with one number can go to different places
+export const rowOf = (l: BusLine) => `${l.no}:${l.to}:${l.says ?? ''}`;
 // Where a line goes, without what only helps to find the stop there
 export const towards = (name: string) => name.replace(/ (Bus Terminus|Public Transport Interchange)$| \/ .*$|,? (outside|near|opposite)( to)? .*$/i, '');
 export function fresh(at: number, now: number) {

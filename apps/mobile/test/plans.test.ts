@@ -127,6 +127,10 @@ describe('Hong Kong: stops in a file, times from a service', () => {
     const { b } = await open({ KB: [{ no: 'N8', to: 'n8:outbound:', times: [bus(1)] }] });
     expect(await b.timesOf('HK', [park!])).toEqual({ [park!]: [{ no: 'N8', to: mei, times: [bus(1)] }] });
   });
+  it('says where a bus goes that stops short of the end of its line', async () => {
+    const { b } = await open({ KB: [{ no: '102', to: 'K102:O:1', says: 'Harbour', times: [bus(1)] }, { no: '102', to: 'K102:O:1', says: 'Mei Foo', times: [bus(2)] }] });
+    expect(await b.timesOf('HK', [park!])).toEqual({ [park!]: [{ no: '102', to: mei, says: 'Harbour', times: [bus(1)] }, { no: '102', to: mei, says: 'Mei Foo', times: [bus(2)] }] });
+  });
   it('takes the number of a minibus from the file, and keeps it apart from the bus with that number', async () => {
     file.lines.push({ no: 'GMB-102', to: '', route: 'G2000410:1', stops: [1, 2], runs: [], trips: [], ids: [] });
     const { b } = await open({ KB: [{ no: '102', to: 'K102:O:1', times: [bus(1)] }, { no: '', to: 'G2000410:1', times: [bus(2)] }, { no: '', to: 'G9:1', times: [bus(3)] }] });
