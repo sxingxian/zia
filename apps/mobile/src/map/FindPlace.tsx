@@ -33,11 +33,12 @@ export function FindPlace({ area, from, home, people, now, room, onGo, onClose }
   const { c, fonts, radius } = useTheme();
   const [typed, setTyped] = useState('');
   const [all, setAll] = useState<Names | null>(null);
+  const [done, setDone] = useState(false); // all of them are in
   const [failed, setFailed] = useState(false);
   const saved = usePlaces();
   useEffect(() => {
     let gone = false;
-    names(area.code).then((n) => { if (!gone) { if (n) setAll(n); else setFailed(true); } }, (e: Error) => { console.warn('roads: names', e.message); if (!gone) setFailed(true); });
+    names(area.code, from, (n) => { if (!gone) setAll(n); return !gone; }).then((n) => { if (!gone) { if (n) { setAll(n); setDone(true); } else setFailed(true); } }, (e: Error) => { console.warn('roads: names', e.message); if (!gone) setFailed(true); });
     return () => { gone = true; };
   }, [area.code]);
   const asked = useDeferredValue(typed.trim());
@@ -75,7 +76,7 @@ export function FindPlace({ area, from, home, people, now, room, onGo, onClose }
         {asked
           ? found.length
             ? found.map((p, i) => row(`${p.lon},${p.lat},${p.name}`, <Dot name="pin" size={42} />, p.name, p.note, p.metres === null ? '' : metres(p.metres), { lon: p.lon, lat: p.lat, name: p.name }, !i))
-            : !failed && <View style={{ paddingVertical: 18 }}><Small>{all ? `Nothing in ${area.name} is called that.` : 'Opening the names of places.'}</Small></View>
+            : !failed && <View style={{ paddingVertical: 18 }}><Small>{done ? `Nothing in ${area.name} is called that.` : 'Opening the names of places.'}</Small></View>
           : own.map((p, i) => row(p.key, p.face, p.name, p.note, off(p.goal), p.goal, !i))}
       </ScrollView>
       <Small>Or hold a finger on the map. What you type stays on this phone.</Small>

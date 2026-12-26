@@ -5,7 +5,7 @@ import type { Keep } from './bus';
 import { archiveIndex, type Archive, type MapSource } from './maps';
 import { shelved, type Shelf } from './plans';
 
-export const ROAD_AREAS = ['SG'];
+export const ROAD_AREAS = ['SG', 'MY', 'MY-EA']; // zia-maps roads/areas.json
 const FILE = /^[a-z]{2}(-[a-z]{2})?_(roads_[0-2]_\d{1,7}\.gph|names_\d{1,7}\.json)\.gz$/;
 export const ROAD_FILE = new RegExp(`^manifest\\.(json|sig)$|${FILE.source}`);
 

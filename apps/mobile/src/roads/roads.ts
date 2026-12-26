@@ -6,10 +6,24 @@
 import type { LonLat } from '@zia/shared';
 import { newer } from '../maps/pack.ts';
 
-export type Area = { code: string; name: string; box: [number, number, number, number]; bytes: number }; // bytes: about
-export const AREAS: Area[] = [{ code: 'SG', name: 'Singapore', box: [103.5, 1, 104.25, 1.75], bytes: 41e6 }]; // zia-maps roads/areas.json
-// The area that holds all of these places: a way never leaves it
-export const areaOf = (...places: LonLat[]) => AREAS.find(({ box: [w, s, e, n] }) => places.every((p) => p.lon > w && p.lon < e && p.lat > s && p.lat < n));
+export type Area = { code: string; name: string; countries: string[]; box: [number, number, number, number]; bytes: number }; // countries: whose roads are in it, as the box is wider; bytes: about
+export const AREAS: Area[] = [ // zia-maps roads/areas.json; the smallest first
+  { code: 'SG', name: 'Singapore', countries: ['SG', 'MY'], box: [103.5, 1, 104.25, 1.75], bytes: 41e6 },
+  { code: 'MY-EA', name: 'Sabah, Sarawak and Brunei', countries: ['MY', 'BN'], box: [109.5, 0.75, 119.5, 7.5], bytes: 53e6 },
+  { code: 'MY', name: 'Peninsular Malaysia and Singapore', countries: ['MY', 'SG'], box: [99.5, 1, 104.75, 7], bytes: 211e6 },
+];
+// The area that holds all of these places, as a way never leaves it: one that is on the phone, else the smallest
+export function areaOf(places: LonLat[], held: Snapshot['held'] = {}) {
+  const all = AREAS.filter(({ box: [w, s, e, n] }) => places.every((p) => p.lon > w && p.lon < e && p.lat > s && p.lat < n));
+  return all.find((a) => held[a.code]) ?? all[0];
+}
+// How far a file of names is from a place, about, in degrees: nothing for the one it is in
+export const cellsAway = (file: string, p: LonLat) => {
+  const [a, b] = [parseInt(file, 10), parseInt(cellOf(p), 10)];
+  return Math.hypot((a % 1440) - (b % 1440), Math.floor(a / 1440) - Math.floor(b / 1440)) / 4;
+};
+// The file with the names around a place (zia-maps roads/names.py: cell)
+export const cellOf = (p: LonLat) => `${Math.floor((p.lat + 90) * 4) * 1440 + Math.floor((p.lon + 180) * 4)}.json.gz`;
 
 type File = { file: string; bytes: number; sha256: string };
 export type Snapshot = {

@@ -13,8 +13,10 @@ const fold = (s: string) => {
 // What people write short, or say of a block of flats. Anything else that is cut short is found by its beginning
 const SHORT: Record<string, string> = { rd: 'road', blvd: 'boulevard', jln: 'jalan', bt: 'bukit', upp: 'upper', nth: 'north', sth: 'south', amk: 'ang mo kio', mrt: 'station', lrt: 'station', blk: '', block: '' };
 
-// A part at a time, so that the screen stays alive meanwhile
-export async function index(files: string[], rest: () => Promise<void>): Promise<Names> {
+// A part at a time, so that the screen stays alive meanwhile. `part` gets what there is each time that has doubled, as a
+// large country takes a while; it says whether to go on
+export async function index(files: string[], rest: () => Promise<void>, part: (n: Names) => boolean = () => true): Promise<Names> {
+  let told = 4_000;
   const out: Names = { rows: [], keys: [], own: [] };
   for (const f of files) {
     for (const r of JSON.parse(f) as Row[]) {
@@ -22,6 +24,7 @@ export async function index(files: string[], rest: () => Promise<void>): Promise
       out.rows.push(r); out.keys.push(`${name} ${fold(r[2])}`); out.own.push(name.length);
       if (out.rows.length % 8_000 === 0) await rest();
     }
+    if (out.rows.length >= told) { told = out.rows.length * 2; if (!part({ ...out })) break; }
     await rest();
   }
   return out;
@@ -30,6 +33,7 @@ export async function index(files: string[], rest: () => Promise<void>): Promise
 const metres = (r: Row, p: LonLat) => Math.hypot((r[3] / 1e5 - p.lon) * Math.cos((p.lat * Math.PI) / 180), r[4] / 1e5 - p.lat) * 111_195;
 const found = (r: Row, near: LonLat | null): Found => ({ name: r[0], note: r[1] === 't' ? 'Station' : r[2] || { a: 'Area', s: 'Street', b: 'Building', p: '' }[r[1]], lon: r[3] / 1e5, lat: r[4] / 1e5, metres: near && metres(r, near) });
 
+const KEEP = 500;
 // Every word has to begin a word of the place, and a number has to be that number unless it is still being typed. Those with
 // all of it in the name come first, then those that have it in the address; the nearest first. What is called exactly
 // that counts as nearer, most of all an area or a station: "Changi Airport" is not the noodle shop around the corner.
@@ -39,7 +43,10 @@ export function find({ rows, keys, own }: Names, typed: string, near: LonLat | n
   if (!words.length || words.join('').length < 2) return [];
   const whole = ` ${words.join(' ')}`;
   const parts = words.map((w, i) => (/^\d+$/.test(w) && i < words.length - 1 ? ` ${w} ` : ` ${w}`));
-  const hits: { r: Row; exact: boolean; address: boolean; d: number }[] = [];
+  type Hit = { r: Row; exact: boolean; address: boolean; d: number };
+  const order = (a: Hit, b: Hit) => +a.address - +b.address || a.d - b.d || +b.exact - +a.exact;
+  let hits: Hit[] = [];
+  let worst: Hit | undefined;
   for (let i = 0; i < keys.length; i++) {
     const key = keys[i]!;
     let last = 0;
@@ -52,13 +59,16 @@ export function find({ rows, keys, own }: Names, typed: string, near: LonLat | n
     const r = rows[i]!;
     const exact = key.startsWith(whole) && (own[i] === whole.length || (r[1] === 't' && own[i] === whole.length + ' station'.length));
     const d = near ? metres(r, near) : 0;
-    hits.push({ r, exact, address: last >= own[i]!, d: exact ? d * (r[1] === 'a' || r[1] === 't' ? 0.05 : 0.3) : d });
+    const hit = { r, exact, address: last >= own[i]!, d: exact ? d * (r[1] === 'a' || r[1] === 't' ? 0.05 : 0.3) : d };
+    if (worst && order(hit, worst) >= 0) continue;
+    hits.push(hit);
+    if (hits.length === KEEP * 4) { hits = hits.sort(order).slice(0, KEEP); worst = hits.at(-1); } // "jalan" is on every other street
   }
-  hits.sort((a, b) => +a.address - +b.address || a.d - b.d || +b.exact - +a.exact);
+  hits.sort(order);
   // one place is often on the map several times: as a building, as what is in it, and as an area
   const out: Row[] = [];
   for (const { r } of hits) {
-    if (out.some((o) => fold(o[0]) === fold(r[0]) && metres(o, { lon: r[3] / 1e5, lat: r[4] / 1e5 }) < 400)) continue;
+    if (out.some((o) => metres(o, { lon: r[3] / 1e5, lat: r[4] / 1e5 }) < 400 && fold(o[0]) === fold(r[0]))) continue;
     if (out.push(r) === most) break;
   }
   return out.map((r) => found(r, near));

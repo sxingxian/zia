@@ -21,8 +21,8 @@ import { maps, useMaps } from '../maps/maps';
 import { stateAt } from '../maps/states';
 import { km, spot, unproject, type Manifest } from '../maps/pack';
 import { useTheme } from '../theme';
-import { AREAS, areaOf, type Area } from '../roads/roads';
-import { canRoute, roads, spotName, trip, useTrip } from '../roads/store';
+import { areaOf, type Area } from '../roads/roads';
+import { canRoute, roads, spotName, trip, useRoads, useTrip } from '../roads/store';
 import type { Goal } from '../roads/trip';
 import { heading, part, point } from '../roads/way';
 import { TRIAL } from '../trial';
@@ -193,9 +193,15 @@ export default function FamilyMap() {
   const [pin, setPin] = useState<Spot | null>(null); // held under a finger, until its name is known
   const hands = useRef(0); // when a finger was last on the map
   useEffect(() => { void roads.open(); return () => { trip.close(); void maps.check(); }; }, []);
+  const roadsHeld = useRoads().held;
+  function areaHere(...places: Spot[]) {
+    const area = canRoute ? areaOf(places, roadsHeld) : undefined;
+    const c0 = area && countryAt(places[0]!);
+    return !c0 || area.countries.includes(c0.code) ? area : undefined;
+  }
   function goTo(goal: Goal) {
     const from = f.here ?? people.find((p) => p.id === f.me)?.place;
-    const area = canRoute ? areaOf(goal, ...(from && !TRIAL ? [from] : [])) : undefined;
+    const area = areaHere(goal, ...(from && !TRIAL ? [from] : []));
     if (!area) return otherApp(goal);
     setFollow(false); setBuses(false); bus.pick(null); setSeeking(null);
     if (!goal.person) setPicked(null);
@@ -205,12 +211,13 @@ export default function FamilyMap() {
     if (goal) void trip.open(goal, TRIAL || !f.here ? null : f.here); else setSeeking(want!.area);
     setWant(null);
   });
-  const known = canRoute ? AREAS.find((a) => a.code === cc) : undefined; // places can be looked for here
+  const looking = view && manifest ? (([lon, lat]) => ({ lon, lat }))(unproject(manifest.origin, view.x, view.y)) : null;
+  const known = looking ? areaHere(looking) : undefined; // places can be looked for here
   function seek() { show(null); showBuses(false); setWant({ area: known! }); }
   const holdRef = useRef(async (_x: number, _y: number) => {});
   holdRef.current = async (x, y) => {
     const spot1 = !t.goal && !want && !seeking && !pin ? scene?.at(x, y) : null;
-    if (!spot1 || !canRoute || !areaOf(spot1)) return;
+    if (!spot1 || !areaHere(spot1)) return;
     setPin(spot1);
     goTo({ ...spot1, name: await spotName(spot1) });
     setPin(null);
@@ -265,7 +272,6 @@ export default function FamilyMap() {
   const hasBuses = BUS_COUNTRIES.includes(cc) || BUS_PLANNED.includes(cc);
   const riding = buses && hasBuses && !space;
   const stop = riding ? b.stops.find((x) => x.code === b.picked) : undefined;
-  const looking = view && manifest ? (([lon, lat]) => ({ lon, lat }))(unproject(manifest.origin, view.x, view.y)) : null;
   const mine = f.here ?? people.find((p) => p.id === f.me)?.place ?? null;
   const byMe = !!mine && !!looking && km(mine, looking) < 1; // looking at where this phone is
   const around = byMe ? mine : looking;
