@@ -143,17 +143,23 @@ if [ "${ONLY:-}" = directions ]; then
   tap 'Hide steps'
   tap 'Start$'; sleep 45; shot
   sleep 60; shot
+  tap 'End$'; tap 'Find a place'; sleep 10
+  adb shell input text library; sleep 20; shot # above the keyboard
+  tap '.*Library.*'; tap 'Save to your places'; sleep 30; shot
   adb shell pidof "$app"
   adb logcat -d > emulator/log.txt
-  clean emulator/log.txt '|ReactNativeJS.*(map:|map tile|way:)'
+  clean emulator/log.txt '|ReactNativeJS.*(map:|map tile|way:|places:)'
   exit
 fi
 tap 'Close'
 tap 'Zoom out'; tap 'Zoom out'
 sleep 30; shot
 tap 'Buses' # the pretend ones: the nearest stops, then the times at one
-sleep 45; shot
+sleep 45
 [ -z "$(where 'Not on it')" ] || tap 'Not on it' # Zia may have noticed the pretend bus, and its question covers the list
+# the question whether you are on a bus leaves by itself, and the buttons move down with it: the tap may have missed
+if [ -z "$(where 'Buses near you')" ]; then tap 'Buses'; sleep 45; fi
+shot
 tap 'Opposite High Street Centre'
 sleep 45; shot
 tap 'I.m on bus' # share a ride, look at it, and end it

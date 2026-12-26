@@ -4,6 +4,7 @@
 import { PixelRatio } from 'react-native';
 import type { RNCanvasContext } from 'react-native-webgpu';
 import * as THREE from 'three/webgpu';
+import { context, mix, normalWorldGeometry, renderOutput, smoothstep, vec4 } from 'three/tsl';
 import { unproject, type Archive, type Lod, type Manifest } from '../maps/pack.ts';
 import { degrees, FAR, LAND, makeGlobe, NEAR, whole, type Globe, type GlobeView, type Sharp } from './globe.ts';
 import { FURTHEST, Land, lean, NEAREST, pieces, reach, tipped, walk, type Piece, type View } from './levels.ts';
@@ -42,7 +43,9 @@ const AHEAD = 900; // ms: how far ahead of a moving map tiles are fetched
 const BLOCKS = 4; // opened files kept, up to 8 MB each
 const JOBS = 2;
 const REBASE = 4_000;
-const LEAFY = { within: 220, most: 800 }; // around the middle, trees with a full crown
+const COARSEST = 1.5;
+const PAINT = 1_100; // metres: from further away a painted line on a road is thinner than a dot
+const LEAFY = { within: 220, most: 800, from: 700 }; // around the middle, trees with a full crown, unless the camera is further `from` them
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 const TURN = 0.006; // radians a point, as in Zorix
 const TIP = 0.004;
@@ -50,18 +53,26 @@ const AROUND = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]] as const;
 const ABOVE = 4; // metres the camera keeps over a roof
 export type Drive = { right: number; ahead: number; turn: number; zoom: number }; // held keys, each -1 to 1
 
-export async function startScene(context: RNCanvasContext, deps: Deps) {
-  const canvas = context.canvas as unknown as HTMLCanvasElement;
-  const renderer = new THREE.WebGPURenderer({ canvas, context, antialias: true });
+export async function startScene(screen: RNCanvasContext, deps: Deps) {
+  const canvas = screen.canvas as unknown as HTMLCanvasElement;
+  const renderer = new THREE.WebGPURenderer({ canvas, context: screen, antialias: true });
   await renderer.init();
-  renderer.setPixelRatio(Math.min(PixelRatio.get(), 2));
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  let dots = Math.min(PixelRatio.get(), 2); // of the screen to a point
+  renderer.setPixelRatio(dots);
+  // Each thing is drawn in its final colours straight onto the screen. three.js's usual way, a large picture in half floats that
+  // is copied over at the end, costs a phone more than the whole town. Only the globe, which adds light on light, takes it.
+  const [plain, final] = [renderer.contextNode, context({ getOutput: (out: THREE.Node<'vec4'>, b: THREE.NodeBuilder) => (b.renderer.getRenderTarget() ? out : renderOutput(out, THREE.ACESFilmicToneMapping, THREE.SRGBColorSpace)) })];
+  function straight(on: boolean) {
+    renderer.toneMapping = on ? THREE.NoToneMapping : THREE.ACESFilmicToneMapping;
+    renderer.outputColorSpace = on ? THREE.LinearSRGBColorSpace : THREE.SRGBColorSpace;
+    renderer.contextNode = on ? final : plain;
+  }
   renderer.shadowMap.enabled = true;
 
   const scene = new THREE.Scene();
-  const sky = new THREE.Color();
+  const sky = new THREE.Color(); // low over the horizon
   const fog = new THREE.Fog(sky, 1, 2);
-  scene.background = sky;
+  scene.backgroundNode = vec4(mix(skyLow, skyTop, smoothstep(0, 0.35, normalWorldGeometry.y)), 1);
   scene.fog = fog;
   const air = new THREE.HemisphereLight();
   const sun = new THREE.DirectionalLight();
@@ -109,6 +120,7 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
   let aim: GlobeView = { lon: 0, lat: 0, distance: 2, turn: 0 };
   const from: GlobeView = { ...aim };
   let speed: number[] = [];
+  let slow = 0; // how often in a row the map moved too slowly
   let people: People | null = null;
   let crowd: Marker[] = [];
   let signs: Signs | null = null;
@@ -244,7 +256,7 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
       g.setAttribute('normal', new THREE.BufferAttribute(m.normals, 4, true));
       g.setAttribute('color', new THREE.BufferAttribute(m.colors, 4, true));
       g.setIndex(new THREE.BufferAttribute(m.indices, 1));
-      const mesh = new THREE.Mesh(g, material(names[n]!));
+      const mesh = new THREE.Mesh(g, material(names[n]!, lod !== 'street'));
       mesh.name = names[n]!;
       mesh.scale.setScalar(scale);
       mesh.frustumCulled = false; // a tile is drawn or left out as a whole
@@ -309,6 +321,7 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
 
     // A finer tile shows only on top of a coarser one that makes room for it
     let streetsNow = 0;
+    const tiny = goal.distance > PAINT;
     for (const l of lands.values()) {
       const { levels, covers } = l;
       const own = [...tiles].filter((e): e is [string, Shown] => e[1]?.land === l);
@@ -317,6 +330,7 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
       for (const [k, t] of own) {
         t.shown = keys.has(k) && (t.lod !== 'street' || !!tiles.get(l.key('area', Math.floor(t.i / per), Math.floor(t.j / per))));
         if (t.shown) shown[t.lod].push([t.i, t.j]);
+        if (t.lod === 'street') for (const o of t.group.children) if (o.name === 'paint' && o.visible === tiny) { o.visible = !tiny; t.group.needsUpdate = true; }
       }
       if (!own.length) continue;
       streetsNow += shown.street.length;
@@ -331,7 +345,7 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
           const c = count.get(l.key(lod, i, j)) ?? 0;
           if (c === n * n) t.shown = false; // wholly covered
           else for (const o of t.group.children as THREE.Mesh[]) { // these levels have no trees
-            const m = material(o.name, c ? covers[lod] : undefined);
+            const m = material(o.name, true, c ? covers[lod] : undefined);
             if (o.material !== m) { o.material = m; t.group.needsUpdate = true; }
           }
         }
@@ -354,7 +368,7 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
   // The full crowns around the trees nearest to the middle
   function crowns() {
     const near: [number, number, number, number][] = [];
-    for (const t of tiles.values()) if (t?.shown) {
+    if (goal.distance < LEAFY.from) for (const t of tiles.values()) if (t?.shown) {
       for (const [x, y, size] of t.trees) {
         const away = Math.hypot(x - goal.x, y - goal.y);
         if (away < LEAFY.within) near.push([away, x, y, size]);
@@ -481,17 +495,17 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
     toSun.set(from[0], 0, -from[2]).setLength(Math.min(Math.hypot(from[0], from[2]), 0.87));
     toSun.y = Math.max(0.5, from[1]);
     toSun.normalize();
-    sky.copy(colour(0xc9dde6, 0xe0a583, 0x0d1626, day, dusk));
+    sky.copy(colour(0xc9dde6, 0xe0a583, 0x1b2a47, day, dusk));
     fog.color.copy(sky);
-    air.color.copy(colour(0xe4f0ff, 0xffd9c0, 0x5a6788, day, dusk));
-    air.groundColor.copy(colour(0x8a8273, 0x6b5a5c, 0x1a2030, day, dusk));
+    air.color.copy(colour(0xe4f0ff, 0xffd9c0, 0x6684b4, day, dusk));
+    air.groundColor.copy(colour(0x8a8273, 0x6b5a5c, 0x3a3440, day, dusk));
     power = [0.9, byMoon ? 0.15 + 0.35 * moon : 0.3 + 2.1 * day];
     shine();
     sun.color.copy(colour(0xfff0d8, 0xffa565, 0xa9b8e0, day, dusk));
     night.value = 1 - day;
     toLight.value.copy(toSun);
     skyLow.value.set(sky.r, sky.g, sky.b);
-    const top = colour(0x4f86c0, 0x7d7f9f, 0x070c18, day, dusk);
+    const top = colour(0x4f86c0, 0x7d7f9f, 0x091124, day, dusk);
     skyTop.value.set(top.r, top.g, top.b);
     sunGlow.value.set(sun.color.r, sun.color.g, sun.color.b).multiplyScalar(byMoon ? 0.1 : day);
     deps.onDark(day < 0.5);
@@ -526,8 +540,9 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
     dirty = moving;
     space!.place(from, Date.now());
     if (deps.sharp) space!.sharpen(from, deps.sharp, () => { dirty = true; });
+    straight(false);
     renderer.render(space!.scene, space!.camera);
-    context.present?.();
+    screen.present?.();
   }
 
   function spin(dx: number, dy: number, distance = from.distance) { // screen points
@@ -576,9 +591,17 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
     above.children.sort((a, b) => a.renderOrder - b.renderOrder);
     above.needsUpdate = true;
     scene.add(above); // moves it to the end
+    straight(true);
     renderer.render(scene, camera);
-    context.present?.();
-    if (moving && speed.push(dt) === 30) { deps.onSpeed?.(30_000 / speed.reduce((a, b) => a + b)); speed = []; }
+    screen.present?.();
+    if (moving && speed.push(dt) === 30) {
+      const fps = 30_000 / speed.reduce((a, b) => a + b);
+      speed = [];
+      slow = fps < 45 ? slow + 1 : 0;
+      deps.onSpeed?.(fps);
+    }
+    // a phone that cannot keep up draws a little coarser from the next rest on
+    if (!moving && slow > 2 && dots > COARSEST) { slow = 0; dots = Math.max(COARSEST, dots - 0.25); renderer.setPixelRatio(dots); dirty = true; }
   }
 
   // nearer or further; the place under the fingers stays there
@@ -690,6 +713,19 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
     },
     toSpace,
     land: (x: number, y: number) => land(x, y, true),
+    // the place on the map under a point of the screen: a roof if one is in the way, else the ground
+    at(x: number, y: number) {
+      if (space || !base) return null;
+      const ray = new THREE.Raycaster();
+      ray.setFromCamera(new THREE.Vector2((2 * x) / canvas.clientWidth - 1, 1 - (2 * y) / canvas.clientHeight), camera);
+      const { origin: from, direction: d } = ray.ray;
+      if (d.y > -0.05) return null; // the sky
+      const end = from.y / -d.y;
+      let far = Math.max(0, (from.y - 400) / -d.y); // nothing is higher
+      for (; far < end; far += 3) if (roof(from.x + d.x * far + origin.x, origin.y - from.z - d.z * far, 0) > from.y + d.y * far) break;
+      far = Math.min(far, end);
+      return where(from.x + d.x * far + origin.x, origin.y - from.z - d.z * far);
+    },
     // the place on the globe under a point of the screen, and how many degrees a finger covers there
     under(x: number, y: number) {
       if (!space) return null;

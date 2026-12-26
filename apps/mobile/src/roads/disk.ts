@@ -5,6 +5,7 @@ const root = () => new Directory(Paths.cache, 'roads');
 export const path = (name: string) => decodeURIComponent(new Directory(root(), name).uri.replace(/^file:\/\//, ''));
 export const files = {
   async list(folder: string) { const d = new Directory(root(), folder); return d.exists ? d.list().flatMap((x) => (x instanceof Directory ? [x.name] : [])) : []; },
+  async names(folder: string) { const d = new Directory(root(), folder); return d.exists ? d.list().flatMap((x) => (x instanceof File ? [x.name] : [])) : []; },
   async size(name: string) { const f = new File(root(), name); return f.exists ? f.size : null; },
   async read(name: string) { const f = new File(root(), name); return f.exists ? f.bytes() : null; },
   async write(name: string, b: Uint8Array) {
