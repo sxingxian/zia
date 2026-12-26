@@ -14,7 +14,8 @@ const fold = (s: string) => {
 const SHORT: Record<string, string> = { rd: 'road', blvd: 'boulevard', jln: 'jalan', bt: 'bukit', upp: 'upper', nth: 'north', sth: 'south', amk: 'ang mo kio', mrt: 'station', lrt: 'station', blk: '', block: '' };
 
 // A part at a time, so that the screen stays alive meanwhile. `part` gets what there is each time that has doubled, as a
-// large country takes a while; it says whether to go on
+// large country takes a while; it says whether to go on. No rest after every file: there are hundreds of small ones, and each
+// rest waits until the map has been drawn
 export async function index(files: string[], rest: () => Promise<void>, part: (n: Names) => boolean = () => true): Promise<Names> {
   let told = 4_000;
   const out: Names = { rows: [], keys: [], own: [] };
@@ -24,8 +25,7 @@ export async function index(files: string[], rest: () => Promise<void>, part: (n
       out.rows.push(r); out.keys.push(`${name} ${fold(r[2])}`); out.own.push(name.length);
       if (out.rows.length % 8_000 === 0) await rest();
     }
-    if (out.rows.length >= told) { told = out.rows.length * 2; if (!part({ ...out })) break; }
-    await rest();
+    if (out.rows.length >= told) { told = out.rows.length * 2; if (!part({ ...out })) break; await rest(); }
   }
   return out;
 }
