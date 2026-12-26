@@ -174,8 +174,10 @@ export async function trialUrl(path: string, signal: AbortSignal): Promise<{ url
   const name = `${what === 'roads' ? 'roads-' : ''}${cc.toLowerCase()}`;
   const prefix = `refs/tags/${name}-`;
   if (!version) {
-    const refs = await (await fetch(`https://api.github.com/repos/${REPO}/git/matching-${prefix}`, { signal })).json() as { ref: string }[];
-    const newest = refs.map((r) => r.ref.slice(prefix.length)).reduce((a, b) => (newer(b, a) ? b : a));
+    let refs = await fetch(`https://api.github.com/repos/${REPO}/git/matching-${prefix}`, { signal });
+    // it answers 60 times an hour for everyone behind one address; the list that git itself reads has no such limit
+    if (!refs.ok) refs = await fetch(`https://github.com/${REPO}.git/info/refs?service=git-upload-pack`, { signal });
+    const newest = [...(await refs.text()).matchAll(new RegExp(`${prefix}([\\d.]+-\\d+)`, 'g'))].map((m) => m[1]!).reduce((a, b) => (newer(b, a) ? b : a));
     return { json: { country: cc, version: newest } };
   }
   const release = `https://github.com/${REPO}/releases/download/${name}-${version}`;

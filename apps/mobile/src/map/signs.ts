@@ -1,14 +1,14 @@
-// Bus stops and buses on the 3D map: small flat signs, always the same size on the screen, under the family.
+// Bus stops, buses and the end of a way on the 3D map: small flat signs, always the same size on the screen, under the family.
 import * as THREE from 'three/webgpu';
 import { float, texture, uniform, uv, vec2 } from 'three/tsl';
 import { asDrawn } from './drawn.ts';
 import type { Placed } from './people.ts';
 import { picture } from './picture.ts';
 
-export type Sign = { id: string; x: number; y: number; kind: 'stop' | 'open' | 'bus' }; // x, y: the pack's metres
+export type Sign = { id: string; x: number; y: number; kind: 'stop' | 'open' | 'bus' | 'place' }; // x, y: the pack's metres
 
-const KINDS = ['stop', 'open', 'bus'] as const; // signs.webp from brand/build_bus_signs.py, left to right
-const SIZE = { stop: 28, open: 40, bus: 38 }; // points
+const KINDS = ['stop', 'open', 'bus', 'place'] as const; // signs.webp from brand/build_bus_signs.py, left to right
+const SIZE = { stop: 28, open: 40, bus: 38, place: 42 }; // points
 type One = Sign & { mesh: THREE.Mesh; now: { x: number; y: number }; at: { x: number; y: number } };
 
 export async function makeSigns() {

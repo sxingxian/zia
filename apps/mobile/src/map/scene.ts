@@ -690,6 +690,19 @@ export async function startScene(context: RNCanvasContext, deps: Deps) {
     },
     toSpace,
     land: (x: number, y: number) => land(x, y, true),
+    // the place on the map under a point of the screen: a roof if one is in the way, else the ground
+    at(x: number, y: number) {
+      if (space || !base) return null;
+      const ray = new THREE.Raycaster();
+      ray.setFromCamera(new THREE.Vector2((2 * x) / canvas.clientWidth - 1, 1 - (2 * y) / canvas.clientHeight), camera);
+      const { origin: from, direction: d } = ray.ray;
+      if (d.y > -0.05) return null; // the sky
+      const end = from.y / -d.y;
+      let far = Math.max(0, (from.y - 400) / -d.y); // nothing is higher
+      for (; far < end; far += 3) if (roof(from.x + d.x * far + origin.x, origin.y - from.z - d.z * far, 0) > from.y + d.y * far) break;
+      far = Math.min(far, end);
+      return where(from.x + d.x * far + origin.x, origin.y - from.z - d.z * far);
+    },
     // the place on the globe under a point of the screen, and how many degrees a finger covers there
     under(x: number, y: number) {
       if (!space) return null;
