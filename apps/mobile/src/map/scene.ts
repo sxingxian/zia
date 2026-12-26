@@ -12,8 +12,9 @@ import { Cover, makeMaterials, night } from './materials.ts';
 import { makePeople, type Marker, type People, type Placed } from './people.ts';
 import { makeLine, type Point } from './line.ts';
 import { makeSigns, type Sign, type Signs } from './signs.ts';
+import { Recorded } from './record.ts';
 import { litPart, moonAt, sunAt, toward, type Spot } from './sky.ts';
-import { detailed, farTree, nearTree, skyLow, skyTop, sunGlow, toLight } from './surfaces.ts';
+import { detailed, farTree, grove, nearTree, skyLow, skyTop, sunGlow, toLight } from './surfaces.ts';
 import { topAt, tops } from './tops.ts';
 import { openBlock, openTile, readUnpacked, type Block, type Tile } from './tile.ts';
 
@@ -32,21 +33,25 @@ export type Deps = {
   onGlobe(at: Spot): void; // what the globe shows in the middle
   onMoved(p: Placed[]): void; // the same with every picture drawn, so that the names go along
   onPlaced(p: Placed[] | null): void; // where people and buses stand on the screen while the map rests; null while it moves
-  onSpeed?(fps: number): void;
+  onSpeed?(fps: number, work: number): void; // and how many ms of each picture go to this code
   sharp?: Sharp; // close pictures of the Earth
 };
 export type Pin = Spot & { home: boolean };
-type Shown = { land: Land; lod: Lod; i: number; j: number; x: number; y: number; group: THREE.BundleGroup; ball: THREE.Sphere; shown: boolean; trees: [number, number, number][]; top: Uint16Array | null; bytes: number; used: number };
+type Shown = { land: Land; lod: Lod; i: number; j: number; x: number; y: number; group: THREE.BundleGroup; high: number; shown: boolean; open: [number, number][] | null; trees: [number, number, number][]; top: (() => Uint16Array) | null; bytes: number; used: number };
 
+const EVERYWHERE = new THREE.Sphere(new THREE.Vector3(), 1); // tiles are not looked at mesh by mesh, and measuring them takes long
 const KEEP = 160e6; // bytes of tiles kept ready, in and out of view, of all countries together
 const AHEAD = 900; // ms: how far ahead of a moving map tiles are fetched
 const BLOCKS = 4; // opened files kept, up to 8 MB each
 const JOBS = 2;
 const REBASE = 4_000;
 const COARSEST = 1.5;
+const FEWEST = 0.55;
+const SHADOWS = 300; // ms
 const PAINT = 1_100; // metres: from further away a painted line on a road is thinner than a dot
 const LEAFY = { within: 220, most: 800, from: 700 }; // around the middle, trees with a full crown, unless the camera is further `from` them
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+const once = <T>(make: () => T) => { let v: T | undefined; return () => (v ??= make()); };
 const TURN = 0.006; // radians a point, as in Zorix
 const TIP = 0.004;
 const AROUND = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]] as const;
@@ -82,6 +87,7 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
   sun.shadow.normalBias = 0.6;
   sun.shadow.autoUpdate = false; // the city stands still: redraw shadows only after a real move
   const camera = new THREE.PerspectiveCamera(45, 1, 1, 1000);
+  const recorded = new Recorded(renderer, sun.shadow.camera);
   const material = makeMaterials(detailed);
   // packs leave out tiles that are only open sea, so the sea lies under everything
   const sea = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), material('water'));
@@ -106,7 +112,7 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
   let blocks = new Map<string, Promise<Block | null>>();
   let ready: (() => void)[] = []; // unpacked tiles, put in the scene one a frame
   let planned: View = { x: Infinity, y: 0, distance: 1 };
-  let shadowAt = { x: Infinity, y: 0, half: 0 };
+  let shadowAt = { x: Infinity, y: 0, half: 0, time: 0 }; // half 0: they lie wrong and cannot wait
   let streets = 0; // tiles that cast shadows
   let dirty = true;
   let replan = false;
@@ -120,6 +126,8 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
   let aim: GlobeView = { lon: 0, lat: 0, distance: 2, turn: 0 };
   const from: GlobeView = { ...aim };
   let speed: number[] = [];
+  let work = 0;
+  let fine = 1; // of the streets, on a phone that cannot keep up
   let slow = 0; // how often in a row the map moved too slowly
   let people: People | null = null;
   let crowd: Marker[] = [];
@@ -234,7 +242,7 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
         const trees = w.lod === 'street' && tile.trees ? tile.trees : [];
         put = () => all.set(k, { land: from, lod: w.lod, i: w.i, j: w.j, x: px, y: py, bytes: u.length, used: last,
           trees: trees.map(([tx, ty, size]) => [tx * from.by + from.x, ty * from.by + from.y, size * from.by]),
-          top: w.lod === 'street' ? tops(meshes.filter((_, n) => /^(roof|plant)/.test(p.materials[n]!)), scale, t) : null,
+          top: w.lod === 'street' ? once(() => tops(meshes.filter((_, n) => /^(roof|plant)/.test(p.materials[n]!)), scale, t)) : null,
           ...build(from, w.lod, scale, meshes, p.materials, trees, x, y, px, py) });
       }
     } catch (e) {
@@ -248,7 +256,7 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
   function build(from: Land, lod: Lod, scale: number, meshes: ReturnType<typeof readUnpacked>['meshes'], names: string[], trees: NonNullable<Tile['trees']>, x: number, y: number, px: number, py: number) {
     // recorded once and then played back: without that, handing hundreds of meshes to the phone takes longer than drawing them
     const group = new THREE.BundleGroup();
-    const box = new THREE.Box3();
+    let top = 0; // the highest corner, in steps
     meshes.forEach((m, n) => {
       if (!m.indices.length) return;
       const g = new THREE.BufferGeometry();
@@ -260,8 +268,8 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
       mesh.name = names[n]!;
       mesh.scale.setScalar(scale);
       mesh.frustumCulled = false; // a tile is drawn or left out as a whole
-      g.computeBoundingBox();
-      box.union(g.boundingBox!.clone().applyMatrix4(new THREE.Matrix4().makeScale(scale, scale, scale)));
+      g.boundingSphere = EVERYWHERE;
+      for (let v = 1; v < m.positions.length; v += 4) if (m.positions[v]! > top) top = m.positions[v]!;
       mesh.castShadow = lod === 'street' && /^(wall|roof|plant)/.test(mesh.name);
       mesh.receiveShadow = lod === 'street';
       mesh.updateMatrix();
@@ -269,35 +277,31 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
       group.add(mesh);
     });
     if (trees.length) {
-      const mesh = new THREE.InstancedMesh(leafy.far, material('tree'), trees.length);
-      const m = new THREE.Matrix4();
-      const s = new THREE.Vector3();
-      trees.forEach(([tx, ty, size], i) => mesh.setMatrixAt(i, m.makeRotationY(tx).scale(s.setScalar(size)).setPosition(tx - x, 0, y - ty)));
+      const mesh = new THREE.Mesh(grove(leafy.far, trees.map(([tx, ty, size]) => [tx - x, y - ty, size])), material('grove'));
+      mesh.geometry.boundingSphere = EVERYWHERE;
       mesh.frustumCulled = false;
-      box.expandByPoint(new THREE.Vector3(box.min.x, 12, box.min.z));
       mesh.castShadow = true;
       group.add(mesh);
     }
     group.visible = false;
     group.position.set(px - origin.x, 0, origin.y - py);
     group.scale.setScalar(from.by);
+    recorded.still(group);
+    recorded.moved(group);
     scene.add(group);
-    return { group, shown: false, ball: box.getBoundingSphere(new THREE.Sphere()) };
+    return { group, shown: false, open: null, high: Math.max(12, top * scale / 32767) * from.by };
   }
 
   function drop(t: Shown) {
     scene.remove(t.group);
-    for (const o of t.group.children) {
-      if (o instanceof THREE.InstancedMesh) o.dispose();
-      else (o as THREE.Mesh).geometry.dispose();
-    }
+    for (const o of t.group.children) (o as THREE.Mesh).geometry.dispose();
   }
 
   // Decide what to show, what to fetch and what to let go
   function plan() {
     replan = false;
     if (!base) return;
-    planned = { x: goal.x, y: goal.y, distance: goal.distance };
+    planned = { x: goal.x, y: goal.y, distance: goal.distance, fine };
     wanted = pieces(lands.values(), planned).filter((w) => owns(lands.get(w.cc)!, w.lod, w.i, w.j));
     const keys = new Set(wanted.map((w) => w.key));
     const view = wanted;
@@ -338,12 +342,15 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
       covers.island.set(shown.area);
       for (const [lod, finer] of [['area', 'street'], ['island', 'area']] as const) {
         const n = levels.tile(lod) / levels.tile(finer);
-        const count = new Map<string, number>();
-        for (const [i, j] of shown[finer]) { const k = l.key(lod, Math.floor(i / n), Math.floor(j / n)); count.set(k, (count.get(k) ?? 0) + 1); }
+        const over = new Set(shown[finer].map(([i, j]) => `${i},${j}`));
         for (const [i, j] of shown[lod]) {
           const t = tiles.get(l.key(lod, i, j))!;
-          const c = count.get(l.key(lod, i, j)) ?? 0;
-          if (c === n * n) t.shown = false; // wholly covered
+          // the cells of it that no finer tile covers
+          const open: [number, number][] = [];
+          for (let a = i * n; a < (i + 1) * n; a++) for (let b = j * n; b < (j + 1) * n; b++) if (!over.has(`${a},${b}`)) open.push([a, b]);
+          const c = n * n - open.length;
+          t.open = c ? open : null;
+          if (!open.length) t.shown = false;
           else for (const o of t.group.children as THREE.Mesh[]) { // these levels have no trees
             const m = material(o.name, true, c ? covers[lod] : undefined);
             if (o.material !== m) { o.material = m; t.group.needsUpdate = true; }
@@ -351,6 +358,10 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
         }
       }
     }
+    // what is near is drawn first, so that the chip can skip what stands behind it
+    const order = new Map<THREE.Object3D, number>();
+    for (const t of tiles.values()) if (t) order.set(t.group, (t.lod === 'street' ? 0 : t.lod === 'area' ? 1e6 : 2e6) + Math.hypot(t.x - goal.x, t.y - goal.y));
+    scene.children.sort((a, b) => (order.get(a) ?? -1) - (order.get(b) ?? -1));
     crowns();
     if (streetsNow !== streets) { streets = streetsNow; shadowAt.x = Infinity; }
     dirty = true;
@@ -397,9 +408,9 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
   function rebase() {
     origin = { x: now.x, y: now.y };
     for (const l of lands.values()) for (const c of Object.values(l.covers)) c.move(origin.x - l.x, origin.y - l.y);
-    for (const t of tiles.values()) if (t) { t.group.position.set(t.x - origin.x, 0, origin.y - t.y); t.group.needsUpdate = true; }
+    for (const t of tiles.values()) if (t) { t.group.position.set(t.x - origin.x, 0, origin.y - t.y); recorded.moved(t.group); }
     crowns();
-    shadowAt.x = Infinity;
+    shadowAt.half = 0;
   }
 
   // the highest roof about a place
@@ -408,7 +419,7 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
     for (const [dx, dy] of about ? AROUND : AROUND.slice(0, 1)) for (const l of lands.values()) {
       const [px, py] = [x + dx * about, y + dy * about];
       const t = tiles.get(l.key('street', ...l.cell('street', px, py)));
-      if (t?.top && t.shown) high = Math.max(high, topAt(t.top, l.levels.tile('street'), (px - t.x) / l.by, (t.y - py) / l.by) * l.by);
+      if (t?.top && t.shown) high = Math.max(high, topAt(t.top(), l.levels.tile('street'), (px - t.x) / l.by, (t.y - py) / l.by) * l.by);
     }
     return high;
   }
@@ -426,7 +437,7 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
     if (keys.right || keys.ahead) to(goal.x + (cos * keys.right - sin * keys.ahead) * far, goal.y + (sin * keys.right + cos * keys.ahead) * far);
   }
 
-  function place() {
+  function place(moving: boolean) {
     if (Math.hypot(now.x - origin.x, now.y - origin.y) > REBASE) rebase();
     const [x, z] = [now.x - origin.x, origin.y - now.y];
     const d = now.distance;
@@ -450,8 +461,9 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
     sea.position.set(x, -Math.max(0.6, d / 400), z);
     sea.scale.setScalar(far * 2.4);
     const half = 400 * 2 ** Math.ceil(Math.log2(clamp(d / 400, 1, 4)));
-    if (half !== shadowAt.half || Math.hypot(shadowAt.x - now.x, shadowAt.y - now.y) > half / 8) {
-      shadowAt = { x: now.x, y: now.y, half };
+    // drawing them costs as much as the map itself, so on the move they follow a few times a second
+    if (!shadowAt.half || ((half !== shadowAt.half || Math.hypot(shadowAt.x - now.x, shadowAt.y - now.y) > half / 8) && (!moving || last - shadowAt.time > SHADOWS))) {
+      shadowAt = { x: now.x, y: now.y, half, time: last };
       Object.assign(sun.shadow.camera, { left: -half, right: half, top: half, bottom: -half, near: 10, far: half * 4 });
       sun.shadow.camera.updateProjectionMatrix();
       sun.target.position.set(x, 0, z);
@@ -460,15 +472,25 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
     }
   }
 
-  // Tiles out of sight are left out, except when the shadows are drawn: theirs can fall into view
+  // Only what can be seen is drawn: of a coarse tile that finer ones partly cover, the rest must be in sight.
+  // Shadows can fall into view from tiles that are not.
   const frustum = new THREE.Frustum();
-  const [ball, seen] = [new THREE.Sphere(), new THREE.Matrix4()];
+  const [box, seen] = [new THREE.Box3(), new THREE.Matrix4()];
+  function inSight(x: number, y: number, side: number, high: number) { // the middle, in the metres all countries share
+    box.min.set(x - side / 2 - origin.x, -5, origin.y - y - side / 2);
+    box.max.set(x + side / 2 - origin.x, high, origin.y - y + side / 2);
+    return frustum.intersectsBox(box);
+  }
   function cull() {
     camera.updateMatrixWorld();
     frustum.setFromProjectionMatrix(seen.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse), camera.coordinateSystem);
     for (const t of tiles.values()) if (t) {
-      const { group } = t;
-      group.visible = t.shown && (sun.shadow.needsUpdate || frustum.intersectsSphere(ball.set(t.ball.center, t.ball.radius * t.land.by).translate(group.position)));
+      const { land: l, lod } = t;
+      const side = l.levels.tile(lod) * l.by;
+      const finer = lod === 'island' ? 'area' : 'street';
+      t.group.visible = t.shown && inSight(t.x, t.y, side + 40, t.high)
+        && (!t.open || t.open.some(([i, j]) => inSight(...l.middle(finer, i, j), l.levels.tile(finer) * l.by + 40, t.high)));
+      recorded.cast(t.group, t.shown && lod === 'street' && Math.hypot(t.x - now.x, t.y - now.y) < shadowAt.half * 1.42 + side * 0.71);
     }
   }
 
@@ -557,6 +579,7 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
     if (stopped) return;
     const dt = last ? Math.min(time - last, 250) : 16;
     last = time;
+    const began = performance.now();
     const m = Math.floor(Date.now() / 60_000);
     if (m !== minute || Math.hypot(now.x - litAt.x, now.y - litAt.y) > 50_000) { minute = m; light(); }
     drive(dt);
@@ -577,9 +600,9 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
     const off = Math.hypot(goal.x - planned.x, goal.y - planned.y);
     if (replan || off > 60 + size / 12 || Math.abs(Math.log(size / planned.distance)) > 0.08) plan();
     const walking = [people?.step(dt), signs?.step(dt)].some(Boolean);
-    if (!moving && !dirty && !walking) { speed = []; return; }
+    if (!moving && !dirty && !walking) { speed = []; work = 0; return; }
     dirty = moving || walking; // one more frame after the last move, exactly on the spot
-    place();
+    place(moving);
     route.place(camera, origin, canvas.clientHeight);
     const placed = [...(people?.place(camera, origin, canvas.clientHeight) ?? []), ...(signs?.place(camera, origin, canvas.clientHeight) ?? [])];
     deps.onMoved(placed);
@@ -594,14 +617,20 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
     straight(true);
     renderer.render(scene, camera);
     screen.present?.();
+    work += performance.now() - began;
     if (moving && speed.push(dt) === 30) {
       const fps = 30_000 / speed.reduce((a, b) => a + b);
       speed = [];
       slow = fps < 45 ? slow + 1 : 0;
-      deps.onSpeed?.(fps);
+      deps.onSpeed?.(fps, work / 30);
+      work = 0;
     }
-    // a phone that cannot keep up draws a little coarser from the next rest on
-    if (!moving && slow > 2 && dots > COARSEST) { slow = 0; dots = Math.max(COARSEST, dots - 0.25); renderer.setPixelRatio(dots); dirty = true; }
+    // a phone that cannot keep up draws a little coarser from the next rest on, and then fewer streets in the distance
+    if (!moving && slow > 2 && (dots > COARSEST || fine > FEWEST)) {
+      slow = 0;
+      if (dots > COARSEST) { dots = Math.max(COARSEST, dots - 0.25); renderer.setPixelRatio(dots); } else fine = Math.max(FEWEST, fine - 0.15);
+      dirty = replan = true;
+    }
   }
 
   // nearer or further; the place under the fingers stays there
@@ -766,7 +795,7 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
       people?.dispose();
       signs?.dispose();
       route.dispose();
-      leafy.far.dispose(); leafy.near.geometry.dispose(); (leafy.near.material as THREE.Material).dispose(); leafy.near.dispose(); sea.geometry.dispose();
+      leafy.near.geometry.dispose(); (leafy.near.material as THREE.Material).dispose(); leafy.near.dispose(); sea.geometry.dispose();
       material.dispose();
       renderer.dispose();
     },

@@ -10,7 +10,7 @@ const AWAY = 1.95; // radii from the ground, so the whole Earth and its air fit
 const ARRIVE = 2_600; // ms
 const EVERY = 50; // ms between pictures once it is there: only the clouds still move
 
-// The Earth in daylight. It turns to a place and stops there, with a mark on it.
+// The Earth in daylight: a still picture at once, and the live one over it when that is drawn. It turns to a place and stops there, with a mark on it.
 export function Earth({ at, size, ground }: { at: Spot; size: number; ground: string }) {
   const canvas = useRef<CanvasRef>(null);
   const [failed, setFailed] = useState(false);
@@ -24,6 +24,7 @@ export function Earth({ at, size, ground }: { at: Spot; size: number; ground: st
     let gone = false;
     let stop = () => {};
     mark.setValue(0);
+    seen.setValue(0);
     (async () => {
       const still = await AccessibilityInfo.isReduceMotionEnabled();
       const renderer = new THREE.WebGPURenderer({ canvas: context.canvas as unknown as HTMLCanvasElement, context, antialias: true });
@@ -35,7 +36,7 @@ export function Earth({ at, size, ground }: { at: Spot; size: number; ground: st
       const made = await makeGlobe(ground);
       if (gone) { made.dispose(); return stop(); }
       globe = made;
-      let began = 0, last = -EVERY, there = false;
+      let began = 0, last = -EVERY, there = false, shown = false;
       const draw = (t: number) => {
         began ||= t;
         const p = still ? 1 : Math.min(1, (t - began) / ARRIVE);
@@ -45,6 +46,7 @@ export function Earth({ at, size, ground }: { at: Spot; size: number; ground: st
         made.place({ lon: lon - 70 * left, lat: lat * (1 - 0.6 * left), distance: AWAY, turn: 0 }, Date.now());
         renderer.render(made.scene, made.camera);
         context.present?.();
+        if (!shown) { shown = true; Animated.timing(seen, { toValue: 1, duration: 320, useNativeDriver: true }).start(); }
         if (p === 1 && !there) {
           there = true;
           Animated.timing(mark, { toValue: 1, duration: 260, useNativeDriver: true }).start();
@@ -52,15 +54,14 @@ export function Earth({ at, size, ground }: { at: Spot; size: number; ground: st
         }
       };
       void renderer.setAnimationLoop(draw);
-      Animated.timing(seen, { toValue: 1, duration: 320, useNativeDriver: true }).start();
     })().catch((e) => { console.warn('globe:', e); stop(); if (!gone) setFailed(true); });
     return () => { gone = true; stop(); };
   }, [lon, lat, size, ground, seen, mark]);
 
-  if (failed) return <Image source={require('../../assets/map/globe.webp')} style={{ width: size, height: size }} />;
   return (
     <View style={{ width: size, height: size, borderRadius: size / 2, overflow: 'hidden' }}>
-      <Animated.View style={{ flex: 1, opacity: seen }}><Canvas ref={canvas} style={{ flex: 1 }} /></Animated.View>
+      <Image source={require('../../assets/map/globe.webp')} style={{ position: 'absolute', width: size, height: size }} />
+      {!failed && <Animated.View style={{ flex: 1, opacity: seen }}><Canvas ref={canvas} style={{ flex: 1 }} /></Animated.View>}
       <Animated.View pointerEvents="none" style={{ position: 'absolute', left: size / 2 - 16, top: size / 2 - 16, opacity: mark, transform: [{ scale: mark.interpolate({ inputRange: [0, 1], outputRange: [1.6, 1] }) }] }}>
         <Svg width={32} height={32} viewBox="0 0 32 32">
           <Circle cx={16} cy={16} r={13} fill="rgba(8,20,30,0.28)" stroke="#FFFFFF" strokeWidth={2} />

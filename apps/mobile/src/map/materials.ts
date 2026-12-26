@@ -108,6 +108,8 @@ export function makeMaterials(draw: (name: string, far?: boolean) => THREE.MeshL
     if (!m) {
       m = still(draw(name, far));
       if (cover) m.maskNode = cover.mask;
+      // the bare ground lies a hand under grass and water, which from kilometres away is too little to stay under them
+      if (name === 'land') Object.assign(m, { polygonOffset: true, polygonOffsetFactor: 0.2, polygonOffsetUnits: 1 }); // more would sink it below the sea
       made.set(key, m);
     }
     return m;

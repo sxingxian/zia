@@ -234,9 +234,13 @@ describe('looking after space', () => {
     await until('idle');
   });
 
-  it('updates once a day, fetching only what changed', async () => {
+  it('looks for a newer map once an hour, fetching only what changed', async () => {
+    w.calls = [];
+    w.now += 50 * 60_000;
+    await m.check();
+    expect(w.calls).toEqual([]);
     w.releases.SG!['2026.12.09-3'] = build('sg', 'two');
-    w.now += 2 * 86400_000;
+    w.now += 11 * 60_000;
     w.calls = [];
     m = app();
     await m.start();
