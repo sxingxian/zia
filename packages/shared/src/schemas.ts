@@ -90,18 +90,19 @@ export type NikoFamily = { name: string; people: NikoPerson[] };
 // ---------- buses (apps/api/src/bus.ts) ----------
 export const BUS_COUNTRIES: readonly string[] = ['SG']; // a service tells the times
 export const BUS_ROADS: readonly string[] = ['SG']; // the service gives only stops; the roads between them are in a file from OpenStreetMap
-export const BUS_PLANNED: readonly string[] = ['MY', 'HK', 'GB']; // stops and lines in files on the phone, mostly with a timetable (apps/mobile/src/bus/plans.ts)
+export const BUS_PLANNED: readonly string[] = ['MY', 'HK', 'GB', 'TW']; // stops and lines in files on the phone, mostly with a timetable (apps/mobile/src/bus/plans.ts)
 export const BUS_STOPS_AT_ONCE = 3;
 // What a phone may ask the times of, by country: up to 3 stops
 export const BUS_STOP_IDS: Partial<Record<string, RegExp>> = {
   SG: /^\d{5}(,\d{5}){0,2}$/,
   HK: /^(K[0-9A-F]{16}|C\d{6}|N\d{1,4})(,(K[0-9A-F]{16}|C\d{6}|N\d{1,4})){0,8}$/, // each stop has a number from each of up to 3 companies
   GB: /^[0-9A-Z]{6,14}(,[0-9A-Z]{6,14}){0,2}$/,
+  TW: /^\d{1,12}(,\d{1,12}){0,2}$/,
 };
 export type BusStop = LonLat & { code: string; name: string; road: string };
 // at: ms. live: worked out from where the bus is; otherwise it is only the timetable
 export type BusTime = { at: number; live: boolean; load: 'seats' | 'standing' | 'full' | null; place: LonLat | null };
-export type BusLine = { no: string; to: string; times: BusTime[] }; // to: code of the last stop; from our server for Hong Kong and London: its name of the line
+export type BusLine = { no: string; to: string; times: BusTime[] }; // to: code of the last stop; from our server for Hong Kong, London and Taipei: its name of the line
 export type BusTimes = Record<string, BusLine[]>; // by stop
 export type BusRoute = { no: string; dir: number; stops: string[]; road?: string }; // stop codes in driving order; a page may begin or end inside one. road: an encoded polyline
 

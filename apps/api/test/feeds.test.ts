@@ -105,7 +105,7 @@ describe('places an admin turned off', () => {
   });
   it('knows a place for every timetable there is', () => {
     const known = everyPlace().flatMap((p) => p.areas ?? []);
-    for (const area of ['rapid-bus-kl', 'rapid-bus-mrtfeeder', 'rapid-bus-penang', ...['kangar', 'alor-setar', 'kota-bharu', 'kuala-terengganu', 'ipoh', 'seremban-a', 'seremban-b', 'melaka', 'johor', 'kuching'].map((k) => `mybas-${k}`), 'gb']) expect(known).toContain(area); // zia-maps: bus/feeds.json
+    for (const area of ['rapid-bus-kl', 'rapid-bus-mrtfeeder', 'rapid-bus-penang', ...['kangar', 'alor-setar', 'kota-bharu', 'kuala-terengganu', 'ipoh', 'seremban-a', 'seremban-b', 'melaka', 'johor', 'kuching'].map((k) => `mybas-${k}`), 'gb', 'tw']) expect(known).toContain(area); // zia-maps: bus/feeds.json
   });
   it('keeps what it knew while the database is away', async () => {
     let down = false;
