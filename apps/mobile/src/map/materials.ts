@@ -31,6 +31,7 @@ export const color = () => attribute<'vec4'>('color', 'vec4').rgb; // roofs and 
 // every node material reads emissiveNode, but the types only list it on the standard one
 export const glow = (m: THREE.MeshLambertNodeMaterial, emissiveNode: THREE.Node) => Object.assign(m, { emissiveNode });
 export const WARM = vec3(1, 0.7, 0.38);
+export const STREET = vec3(1, 0.52, 0.18); // the lamps along the roads
 
 // 0 by day, 1 at night
 export const night = uniform(0).setGroup(renderGroup);
@@ -98,13 +99,14 @@ export function still<M extends THREE.NodeMaterial>(m: M) {
 }
 
 // Materials by name; `cover` gives the version that leaves out what a finer level shows.
-export function makeMaterials(draw: (name: string) => THREE.MeshLambertNodeMaterial = simple) {
+export function makeMaterials(draw: (name: string, far?: boolean) => THREE.MeshLambertNodeMaterial = simple) {
   const made = new Map<string, THREE.Material>();
-  const material = (name: string, cover?: Cover) => {
-    const key = cover ? `${name}/${cover.id}` : name;
+  // `far`: for a level that is only seen from afar
+  const material = (name: string, far = false, cover?: Cover) => {
+    const key = `${name}/${far}/${cover?.id ?? ''}`;
     let m = made.get(key) as THREE.MeshLambertNodeMaterial | undefined;
     if (!m) {
-      m = still(draw(name));
+      m = still(draw(name, far));
       if (cover) m.maskNode = cover.mask;
       made.set(key, m);
     }
