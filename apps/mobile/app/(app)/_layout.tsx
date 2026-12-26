@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { View } from 'react-native';
 import { Redirect, Stack, usePathname } from 'expo-router';
-import { startNoticing } from '../../src/bus/noticing';
+import { onChoice, ridesClosed, startNoticing } from '../../src/bus/noticing';
 import { startRides } from '../../src/bus/rider';
 import { Arrivals } from '../../src/family/Arrivals';
 import { startMaps } from '../../src/maps/maps';
@@ -18,7 +18,7 @@ export default function SignedIn() {
   useEffect(() => (id ? startRides() : undefined), [id]);
   useEffect(() => (id ? startNoticing(id) : undefined), [id]);
   useEffect(() => (id ? startFamily(id) : undefined), [id]);
-  useEffect(() => (id ? startClosed(id, family) : undefined), [id]);
+  useEffect(() => (id ? startClosed(id, family, { get: ridesClosed, subscribe: onChoice }) : undefined), [id]);
   if (me === null) return <Redirect href={goodbye.now ? '/deleted' : path === '/account/delete' ? '/sign-in?to=delete' : '/sign-in'} />;
   if (me === undefined) return null;
   return (

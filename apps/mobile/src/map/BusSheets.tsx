@@ -16,6 +16,7 @@ const CREDIT: Record<string, [from: string, licence: string, url: string]> = {
   SG: ['LTA DataMall, under the', 'Singapore Open Data Licence', 'https://data.gov.sg/open-data-licence'],
   HK: ['KMB, Citybus and New Lantao Bus via DATA.GOV.HK, under its', 'terms of use', 'https://data.gov.hk/en/terms-and-conditions'],
   GB: ['Transport for London (Powered by TfL Open Data; contains OS data © Crown copyright and database rights 2016 and Geomni UK Map data © and database rights 2019), under its', 'terms', 'https://tfl.gov.uk/corporate/terms-and-conditions/transport-data-service'],
+  TW: ['Taipei City Public Transportation Office and New Taipei City Transportation Bureau, under the', 'Open Government Data License 1.0', 'https://data.gov.tw/en/license'],
   MY: ['data.gov.my, under', 'CC BY 4.0', 'https://creativecommons.org/licenses/by/4.0/'],
 };
 

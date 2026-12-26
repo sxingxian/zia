@@ -22,7 +22,7 @@ export type Rooms = {
   connect(space: string, user: string, req: Request): Promise<Response>;
   // sharing passes, by their hash. `session` is the sign-in a pass came from, and ends with
   grant(space: string, user: string, session: string, pass: string, until: number): Promise<boolean>;
-  report(space: string, pass: string, fix: s.Fix): Promise<s.Told | null>;
+  report(space: string, pass: string, said: s.Said): Promise<s.Told | null>;
   end(space: string, session: string): Promise<void>;
   live(space: string): Promise<s.Live[]>; // everyone's latest, by the same rules as on the map
 };
@@ -244,8 +244,8 @@ export function createApp(getDeps: (env: unknown) => Deps) {
     return c.body(f.bytes, 200, { 'content-type': 'application/x-protobuf', 'x-content-type-options': 'nosniff' });
   });
 
-  // ---------- a place from a phone where Zia is closed ----------
-  // It comes with a sharing pass instead of the session: the pass can only say where its owner is, to one family.
+  // ---------- a place or a bus ride from a phone where Zia is closed ----------
+  // It comes with a sharing pass instead of the session: the pass can only say where its owner is and on which bus, to one family.
   // The database is never asked, or every phone in every pocket would keep it awake. The family's room knows the
   // pass and the rules (room.ts). `mac` lets us turn away made-up passes here, before they wake a room.
   const macOf = async (c: Context<Env>, space: string, secret: string) => hex(await hmac(c.get('deps').pepper, `pass:${space}:${secret}`));
@@ -253,7 +253,7 @@ export function createApp(getDeps: (env: unknown) => Deps) {
   app.post('/here', async (c) => {
     const [, space, secret, mac] = /^Bearer ([0-9a-f-]{36})\.([\w-]{43})\.([0-9a-f]{64})$/.exec(c.req.header('authorization') ?? '') ?? [];
     if (!space || !secret || mac !== (await macOf(c, space, secret))) throw noPass();
-    const told = await rooms(c).report(space, hex(await sha256(secret)), await body(c, s.fix));
+    const told = await rooms(c).report(space, hex(await sha256(secret)), await body(c, s.said));
     if (!told) throw noPass();
     return c.json(told);
   });

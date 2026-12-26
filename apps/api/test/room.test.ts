@@ -231,6 +231,25 @@ describe('the live room', () => {
       expect(await pass(r, 'report', 'made-up', here1)).toBeNull();
     });
 
+    it('takes a ride with a good pass, under the same rules', async () => {
+      const r = newRoom();
+      await sync(r, 1, [on('mum'), on('kid')]);
+      const mum = await join(r, 'mum');
+      await pass(r, 'grant', 'kid', 's1', 'p1', later());
+      expect(await pass(r, 'report', 'made-up', bus())).toBeNull();
+      expect(await pass(r, 'report', 'p1', bus())).toEqual({ pausedUntil: null });
+      await until(() => mum.seen.kid?.ride?.no === '14e');
+      expect(mum.seen.mum!.ride).toBeUndefined();
+      await pass(r, 'report', 'p1', { ride: null });
+      await until(() => !mum.seen.kid!.ride);
+      const end = Date.now() + 3600e3;
+      await sync(r, 2, [on('mum'), on('kid', end)]);
+      expect(await pass(r, 'report', 'p1', bus())).toEqual({ pausedUntil: end });
+      await sync(r, 3, [on('mum'), on('kid')]);
+      await quiet();
+      expect(mum.seen.kid!.ride).toBeUndefined();
+    });
+
     it('gives none to a stranger or to someone who does not share', async () => {
       const r = newRoom();
       await sync(r, 1, [{ id: 'dad', sharing: false, pausedUntil: null }]);

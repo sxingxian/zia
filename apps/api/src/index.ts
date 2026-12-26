@@ -2,7 +2,7 @@ import { createApp, type Deps } from './app';
 import { edgeKeep, hkSource, ltaSource, tflSource } from './bus';
 import { releasePlans } from './plans';
 import { releaseRoads } from './roads';
-import { liveFeeds, type LiveFeeds } from './feeds';
+import { liveFeeds, twSource, type LiveFeeds } from './feeds';
 import { neonDb } from './db';
 import { resendMailer, type Mailer } from './email';
 import { keyring } from './keys';
@@ -40,7 +40,7 @@ function deps(env: Bindings): Deps {
   const maps = env.MAPS
     ? { store: r2Store(env.MAPS), source, limitBytes: Number(env.MAPS_CACHE_LIMIT_BYTES) }
     : undefined;
-  cached = { env, deps: { db, mail, pepper: env.AUTH_PEPPER, maps, rooms: durableRooms(env.ROOMS), bus: { SG: ltaSource(key('lta'), edgeKeep), HK: hkSource(edgeKeep), GB: tflSource(key('tfl'), edgeKeep) }, feed: liveFeeds(env.FEEDS), plans, roads, switches: busSwitches(db, edgeKeep) } };
+  cached = { env, deps: { db, mail, pepper: env.AUTH_PEPPER, maps, rooms: durableRooms(env.ROOMS), bus: { SG: ltaSource(key('lta'), edgeKeep), HK: hkSource(edgeKeep), GB: tflSource(key('tfl'), edgeKeep), TW: twSource(env.FEEDS, plans, edgeKeep) }, feed: liveFeeds(env.FEEDS), plans, roads, switches: busSwitches(db, edgeKeep) } };
   return cached.deps;
 }
 

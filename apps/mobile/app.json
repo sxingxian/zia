@@ -61,6 +61,14 @@
       ],
       "expo-asset",
       [
+        "expo-notifications",
+        {
+          "icon": "./assets/notice.png",
+          "color": "#0E8F79",
+          "enableRemoteNotifications": false
+        }
+      ],
+      [
         "expo-image-picker",
         {
           "photosPermission": "Zia opens your photos only when you choose one as your marker.",
