@@ -1,6 +1,6 @@
 // The app's one Roads and one Trip, wired to this phone. Where someone goes stays here: nothing of a trip is sent, kept or logged.
 import { useSyncExternalStore } from 'react';
-import type { LonLat } from '@zia/shared';
+import { BUS_COUNTRIES, BUS_PLANNED, type LonLat } from '@zia/shared';
 import { requireOptionalNativeModule } from 'expo';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import * as Location from 'expo-location';
@@ -8,6 +8,7 @@ import * as Speech from 'expo-speech';
 import { download } from '../api';
 import { free } from '../maps/disk';
 import { bus } from '../bus/store';
+import { countryAt } from '../maps/countries';
 import { km } from '../maps/pack';
 import { choices, join, running, toAsk } from './bybus';
 import { checks, maps, wait } from '../maps/maps';
@@ -16,7 +17,7 @@ import { files, path } from './disk';
 import engine from './engine.json';
 import { index, nameAt, type Names } from './names';
 import { forgetPlaces } from './places';
-import { areaOf, Roads } from './roads';
+import { areaOf, cellsAway, Roads } from './roads';
 import { Trip, type Deps, type Fix } from './trip';
 import { parseWay, point, question, type Mode, type Way } from './way';
 
@@ -32,8 +33,9 @@ const AWAKE = 'trip';
 const where = (on: (f: Fix) => void) => Location.watchPositionAsync({ accuracy: Location.Accuracy.BestForNavigation, timeInterval: 1_000, distanceInterval: 2 },
   ({ coords: { longitude: lon, latitude: lat, accuracy, speed } }) => on({ lon, lat, acc: accuracy ?? 1_000, speed })).then((s) => () => s.remove());
 
+const areaHere = (...places: LonLat[]) => areaOf(places, roads.get().held);
 async function route(mode: Exclude<Mode, 'bus'>, from: LonLat, to: LonLat, turn?: number) {
-  const area = areaOf(from, to);
+  const area = areaHere(from, to);
   const folder = area && roads.folder(area.code);
   if (!native || !folder) return null;
   const config = JSON.stringify({ ...engine, mjolnir: { ...engine.mjolnir, tile_dir: path(folder) } });
@@ -41,8 +43,8 @@ async function route(mode: Exclude<Mode, 'bus'>, from: LonLat, to: LonLat, turn?
 }
 // The server hears of the stops near this phone, as it does when someone opens "Buses near you", and of nothing else
 async function byBus(from: LonLat, to: LonLat): Promise<Way | null> {
-  const cc = areaOf(from, to)?.code;
-  if (!cc) return null;
+  const cc = countryAt(from)?.code;
+  if (!cc || !(BUS_COUNTRIES.includes(cc) || BUS_PLANNED.includes(cc))) return null;
   bus.around(from);
   await bus.open(cc);
   await bus.route();
@@ -74,7 +76,7 @@ export const trip: Trip = new Trip({
 // In a trial build: this phone's true place if the roads reach it, else a pretend walk (or drive) along the way
 async function trialTrip(on: (f: Fix) => void, granted: boolean): ReturnType<Deps['watch']> {
   const real = granted ? await Location.getLastKnownPositionAsync().catch(() => null) : null;
-  if (real && areaOf({ lon: real.coords.longitude, lat: real.coords.latitude })) return where(on);
+  if (real && areaHere({ lon: real.coords.longitude, lat: real.coords.latitude })) return where(on);
   const start = trialSpot(); // the pretend family rides buses: stay where the way begins
   const t = setInterval(() => {
     const { going, along, mode, leg } = trip.get();
@@ -99,15 +101,22 @@ maps.with({
 export async function forgetRoads() { trip.close(); await forgetPlaces(); await roads.clear(); }
 
 // The names of all places in an area, to look through; null when they are not on this phone
-export async function names(area: string): Promise<Names | null> {
+// The names in an area, the nearest first; `part` as in index. With `only`, just those around `near`
+export async function names(area: string, near: LonLat | null, part?: (n: Names) => boolean, only = false): Promise<Names | null> {
   const folder = roads.folder(area);
   if (!native || !folder) return null;
-  const all = (await files.names(`${folder}/names`)).map((n) => native.names(path(`${folder}/names/${n}`)));
-  return index(await Promise.all(all), () => new Promise((r) => setTimeout(r)));
+  const all = (await files.names(`${folder}/names`)).filter((n) => !only || !cellsAway(n, near!))
+    .sort((a, b) => (near ? cellsAway(a, near) - cellsAway(b, near) : 0)).map((n) => native.names(path(`${folder}/names/${n}`)));
+  const t = Date.now();
+  const texts = await Promise.all(all);
+  const read = Date.now() - t;
+  const n = await index(texts, () => new Promise((r) => setTimeout(r)), part);
+  if (TRIAL) console.log(`names: ${n.rows.length} of ${area}, read in ${read} ms, ready after ${Date.now() - t} ms`);
+  return n;
 }
 // What stands at a spot on the map
 export async function spotName(p: LonLat) {
-  const all = await names(areaOf(p)?.code ?? '').catch(() => null);
+  const all = await names(areaHere(p)?.code ?? '', p, undefined, true).catch(() => null);
   return (all && nameAt(all, p)) ?? 'A spot on the map';
 }
 

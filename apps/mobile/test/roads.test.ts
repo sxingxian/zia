@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { expect, it } from 'vitest';
-import { areaOf, pathOf, Roads } from '../src/roads/roads.ts';
+import { areaOf, areaToSearch, cellOf, cellsAway, pathOf, Roads } from '../src/roads/roads.ts';
 
 const bytes = (s: string) => new TextEncoder().encode(s);
 const sha = (b: Uint8Array) => createHash('sha256').update(b).digest('hex');
@@ -34,8 +34,22 @@ it('puts tiles where the route finder looks for them, and nothing anywhere else'
   expect(pathOf('../../x.gph.gz')).toBeNull();
 });
 it('knows which roads reach both ends', () => {
-  expect(areaOf({ lon: 103.85, lat: 1.3 }, { lon: 103.76, lat: 1.46 })?.code).toBe('SG'); // over the water to Johor Bahru
-  expect(areaOf({ lon: 103.85, lat: 1.3 }, { lon: 101.7, lat: 3.1 })).toBeUndefined();
+  expect(areaOf([{ lon: 103.85, lat: 1.3 }, { lon: 103.76, lat: 1.46 }])?.code).toBe('SG'); // over the water to Johor Bahru
+  expect(areaOf([{ lon: 103.85, lat: 1.3 }, { lon: 101.7, lat: 3.1 }])?.code).toBe('MY'); // to Kuala Lumpur
+  expect(areaOf([{ lon: 103.76, lat: 1.46 }], { MY: { version: '1', bytes: 1 } })?.code).toBe('MY'); // on the phone already
+  expect(areaOf([{ lon: 101.7, lat: 3.1 }, { lon: 116.1, lat: 6 }])).toBeUndefined(); // over the sea
+  expect(cellOf({ lon: 103.85, lat: 1.3 })).toBe('526735.json.gz');
+  expect(cellsAway('526735.json.gz', { lon: 103.85, lat: 1.3 })).toBe(0);
+  expect(cellsAway('528175.json.gz', { lon: 103.85, lat: 1.3 })).toBe(0.25);
+});
+it('can look for a place from every view', () => {
+  const [sg, kl, tokyo] = [{ lon: 103.85, lat: 1.3 }, { lon: 101.7, lat: 3.1 }, { lon: 139.7, lat: 35.7 }];
+  const held = { SG: { version: '1', bytes: 1 } };
+  expect(areaToSearch(kl, true, sg, held).code).toBe('MY'); // close up: where the map is
+  expect(areaToSearch(kl, false, sg, held).code).toBe('SG'); // from afar: no other download for a globe that stands a little off
+  expect(areaToSearch(kl, false, null, {}).code).toBe('MY');
+  expect(areaToSearch(tokyo, true, tokyo, held).code).toBe('SG');
+  expect(areaToSearch(null, false, null, {}).code).toBe('SG');
 });
 it('downloads, is still there after a restart, and swaps for newer ones', async () => {
   const { w, make } = setup();

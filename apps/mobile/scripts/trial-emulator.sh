@@ -2,7 +2,8 @@
 # Opens the trial on a running emulator the way a person would: choose Singapore, download it, open the map,
 # keep sharing when Zia is closed. Then closes it, walks about, and restarts the phone.
 # With ONLY=ride it rides a pretend bus with Zia closed instead.
-# With ONLY=look it stops at the globe; with ONLY=directions it walks a pretend way to someone, and stops there.
+# With ONLY=look it stops at the globe; with ONLY=directions it walks a pretend way to someone, and stops there;
+# with ONLY=malaysia it finds a place in Kuala Lumpur and drives there.
 # Keeps screenshots and the log. Fails if the app crashed or the map did not open.
 set -euo pipefail
 app=studio.midnightpoetry.zia.trial
@@ -111,10 +112,11 @@ fi
 adb shell monkey -p "$app" -c android.intent.category.LAUNCHER 1 > /dev/null
 tap 'Choose your home country|Change home country'
 tap 'Country, state or city' # the hint in the search box
-adb shell input text Singapore
+if [ "$ONLY" = malaysia ]; then home=Malaysia first='Kuala Lumpur first'; else home=Singapore first='City centre first'; fi
+adb shell input text $home
 sleep 2; shot
 adb shell input keyevent 4 # puts the keyboard away
-tap '.*City centre first'
+tap ".*$first"
 tap 'Download, '
 sleep 8; shot
 # still there twice, five seconds apart: a slow emulator may just have reported the screen before
@@ -130,6 +132,27 @@ sleep 2; shot
 adb shell input keyevent 4
 tap 'Allow$' # the notice
 sleep 60; shot
+if [ "$ONLY" = malaysia ]; then
+  tap 'Find a place'; sleep 5; shot
+  tap 'Get them, '
+  # 211 MB; the search opens by itself once they are here
+  for _ in $(seq 20); do
+    sleep 30
+    if [ -n "$(where 'Name, street or postcode|Find a place$' last)" ] && [ -z "$(where 'Stop$|Try again')" ]; then break; fi
+    if [ -n "$(where 'Try again')" ]; then tap 'Try again'; fi
+  done
+  shot
+  adb emu geo fix 101.7117 3.1579 # beside the Petronas towers
+  for _ in $(seq 40); do ! adb logcat -d -s ReactNativeJS | grep 'names: ' || break; sleep 5; done # busy opening 570,000 names, it drops keys
+  type_in b a t u %s c a v e s; sleep 20; shot
+  tap 'Batu Caves.*'; adb emu geo fix 101.7117 3.1579; tap 'Drive, [0-9].*'; sleep 30; shot
+  tap 'Steps'; sleep 5; shot
+  tap 'Hide steps'; tap 'Start$'; sleep 60; shot
+  adb shell pidof "$app"
+  adb logcat -d > emulator/log.txt
+  clean emulator/log.txt '|ReactNativeJS.*(map:|map tile|way:|places:|roads:)'
+  exit
+fi
 tap 'Grandpa, ' # the pretend family: fly to him, with his card open. He has a photo
 sleep 60; shot
 if [ "${ONLY:-}" = directions ]; then
@@ -152,6 +175,11 @@ if [ "${ONLY:-}" = directions ]; then
   tap 'Back'; tap 'Find a place'; type_in u e %s s q; sleep 10; shot
   tap 'UE Square.*'; tap 'Bus, [0-9].*'; sleep 30; shot # with the pretend bus times
   tap 'Tell my family'; tap 'Start$'; sleep 60; shot
+  tap 'End$'
+  for _ in 1 2 3 4 5 6 7 8 9; do if [ -n "$(where 'Earth$')" ]; then break; fi; tap 'Zoom out'; done # a place can be looked for from the globe too
+  sleep 30; shot
+  tap 'Find a place'; type_in l i b r a r y; sleep 10; shot
+  tap '.*Library.*'; tap 'Walk, [0-9].*'; sleep 45; shot
   adb shell pidof "$app"
   adb logcat -d > emulator/log.txt
   clean emulator/log.txt '|ReactNativeJS.*(map:|map tile|way:|places:)'

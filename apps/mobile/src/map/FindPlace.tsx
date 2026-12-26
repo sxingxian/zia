@@ -1,5 +1,5 @@
 // Looking for a place by name, and the places someone goes to often. What is typed stays on this phone and is not kept.
-import { useDeferredValue, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Keyboard, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import type { LonLat } from '@zia/shared';
 import { avatarOf } from '../family/avatars';
@@ -33,15 +33,18 @@ export function FindPlace({ area, from, home, people, now, room, onGo, onClose }
   const { c, fonts, radius } = useTheme();
   const [typed, setTyped] = useState('');
   const [all, setAll] = useState<Names | null>(null);
+  const [done, setDone] = useState(false); // all of them are in
   const [failed, setFailed] = useState(false);
   const saved = usePlaces();
   useEffect(() => {
     let gone = false;
-    names(area.code).then((n) => { if (!gone) { if (n) setAll(n); else setFailed(true); } }, (e: Error) => { console.warn('roads: names', e.message); if (!gone) setFailed(true); });
+    names(area.code, from, (n) => { if (!gone) setAll(n); return !gone; }).then((n) => { if (!gone) { if (n) { setAll(n); setDone(true); } else setFailed(true); } }, (e: Error) => { console.warn('roads: names', e.message); if (!gone) setFailed(true); });
     return () => { gone = true; };
   }, [area.code]);
-  const asked = useDeferredValue(typed.trim());
-  const found = useMemo(() => (all && asked ? find(all, asked, from) : []), [all, asked, from?.lon, from?.lat]);
+  const [asked, setAsked] = useState('');
+  // a moment after the last letter. Not useDeferredValue: the map's screen is drawn again and again, and that kept putting it off
+  useEffect(() => { const t = setTimeout(() => setAsked(typed.trim()), 150); return () => clearTimeout(t); }, [typed]);
+  const found = useMemo(() => (all && asked ? find(all, asked, from) : []), [all, asked, from?.lon.toFixed(3), from?.lat.toFixed(3)] /* about 100 m: a phone in a pocket moves all the time */);
   const off = (p: LonLat) => (from ? metres(km(from, p) * 1000) : '');
 
   const row = (key: string, face: ReactNode, name: string, note: string, far: string, goal: Goal, first: boolean) => (
@@ -75,7 +78,7 @@ export function FindPlace({ area, from, home, people, now, room, onGo, onClose }
         {asked
           ? found.length
             ? found.map((p, i) => row(`${p.lon},${p.lat},${p.name}`, <Dot name="pin" size={42} />, p.name, p.note, p.metres === null ? '' : metres(p.metres), { lon: p.lon, lat: p.lat, name: p.name }, !i))
-            : !failed && <View style={{ paddingVertical: 18 }}><Small>{all ? `Nothing in ${area.name} is called that.` : 'Opening the names of places.'}</Small></View>
+            : !failed && <View style={{ paddingVertical: 18 }}><Small>{done ? `Nothing in ${area.name} is called that. To look somewhere else, move the map there and zoom in first.` : 'Opening the names of places.'}</Small></View>
           : own.map((p, i) => row(p.key, p.face, p.name, p.note, off(p.goal), p.goal, !i))}
       </ScrollView>
       <Small>Or hold a finger on the map. What you type stays on this phone.</Small>
