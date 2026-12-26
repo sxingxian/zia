@@ -3,9 +3,9 @@ import { Linking, Pressable, ScrollView, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import Svg, { Path } from 'react-native-svg';
 import { BUS_OFF_WHY, type BusLine, type BusOff, type BusStop, type LonLat } from '@zia/shared';
-import { coming, fresh, nearest, note, sorted, STALE, walk, when } from '../bus/say';
+import { coming, fresh, nearest, note, sorted, STALE, towards, walk, when } from '../bus/say';
 import { bus, useBus } from '../bus/store';
-import { clock, far } from '../family/say';
+import { byBus, clock, far, plate, upper } from '../family/say';
 import { useNow } from '../family/store';
 import { useTheme } from '../theme';
 import { Button } from '../ui';
@@ -14,7 +14,7 @@ import { Panel } from './FamilySheets';
 export const BUS_PATH = 'M7 4h10a3 3 0 013 3v7a3 3 0 01-3 3H7a3 3 0 01-3-3V7a3 3 0 013-3zM4 11h16M8 17v2.5M16 17v2.5M8 14.2h.01M16 14.2h.01';
 const CREDIT: Record<string, [from: string, licence: string, url: string]> = {
   SG: ['LTA DataMall, under the', 'Singapore Open Data Licence', 'https://data.gov.sg/open-data-licence'],
-  HK: ['KMB, Citybus and New Lantao Bus via DATA.GOV.HK, under its', 'terms of use', 'https://data.gov.hk/en/terms-and-conditions'],
+  HK: ['KMB, Citybus, New Lantao Bus, MTR and the Transport Department (green minibuses) via DATA.GOV.HK, under its', 'terms of use', 'https://data.gov.hk/en/terms-and-conditions'],
   GB: ['Transport for London (Powered by TfL Open Data; contains OS data © Crown copyright and database rights 2016 and Geomni UK Map data © and database rights 2019), under its', 'terms', 'https://tfl.gov.uk/corporate/terms-and-conditions/transport-data-service'],
   TW: ['Taipei City Public Transportation Office and New Taipei City Transportation Bureau, under the', 'Open Government Data License 1.0', 'https://data.gov.tw/en/license'],
   MY: ['data.gov.my, under', 'CC BY 4.0', 'https://creativecommons.org/licenses/by/4.0/'],
@@ -48,7 +48,7 @@ export function Number({ no, live, small }: { no: string; live: boolean; small?:
   const { c, fonts } = useTheme();
   return (
     <View style={{ minWidth: small ? 40 : 54, minHeight: small ? 26 : 34, paddingHorizontal: 8, borderRadius: small ? 8 : 11, alignItems: 'center', justifyContent: 'center', backgroundColor: live ? c.accent : c.line }}>
-      <Text style={{ color: live ? c.accentInk : c.ink, fontFamily: fonts.heavy, fontSize: small ? 13 : 17 }}>{no}</Text>
+      <Text style={{ color: live ? c.accentInk : c.ink, fontFamily: fonts.heavy, fontSize: small ? 13 : 17 }}>{plate(no)}</Text>
     </View>
   );
 }
@@ -82,7 +82,7 @@ export function NearSheet({ around, here, room, onPick, onClose }: { around: Lon
           {near.map(({ stop, km }, i) => {
             const lines = sorted(s.times[stop.code]?.lines ?? [], now);
             return (
-              <Pressable key={stop.code} accessibilityRole="button" accessibilityLabel={`${stop.name}, ${here ? walk(km) : stop.road || 'bus stop'}. ${lines.length ? `Buses ${lines.map((l) => l.no).join(', ')}` : ''}`} onPress={() => onPick(stop)}
+              <Pressable key={stop.code} accessibilityRole="button" accessibilityLabel={`${stop.name}, ${here ? walk(km) : stop.road || 'bus stop'}. ${lines.length ? upper(lines.map((l) => byBus(l.no)).join(', ')) : ''}`} onPress={() => onPick(stop)}
                 style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 60, paddingVertical: 8, borderTopWidth: i ? 1 : 0, borderColor: c.line, opacity: pressed ? 0.6 : 1 })}>
                 <Svg width={24} height={24} viewBox="0 0 24 24"><Path d={BUS_PATH} stroke={c.accentText} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" fill="none" /></Svg>
                 <View style={{ flex: 1, gap: 2 }}>
@@ -113,11 +113,11 @@ function Line({ line, now, to, first, live, planned, picked, onPress }: { line: 
   const says = note(line, now, planned);
   const on = live && !!coming(line, now)[0]?.live;
   return (
-    <Pressable accessibilityRole="radio" accessibilityState={{ checked: picked }} onPress={onPress} accessibilityLabel={`Bus ${line.no}${to ? ` to ${to}` : ''}, ${w.first}${w.then ? `, ${w.then}${on || !planned ? ' minutes' : ''}` : ''}. ${says}`}
+    <Pressable accessibilityRole="radio" accessibilityState={{ checked: picked }} onPress={onPress} accessibilityLabel={`${upper(byBus(line.no))}${to ? ` to ${to}` : ''}, ${w.first}${w.then ? `, ${w.then}${on || !planned ? ' minutes' : ''}` : ''}. ${says}`}
       style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 58, padding: 8, borderWidth: 2, borderRadius: 14, borderColor: picked ? c.accent : 'transparent', marginTop: first ? 0 : 2, opacity: pressed ? 0.6 : 1 })}>
       <Number no={line.no} live={on} />
       <View style={{ flex: 1, gap: 2 }}>
-        <Text numberOfLines={1} style={{ color: c.ink, fontFamily: fonts.bold, fontSize: 15 }}>{to ? `To ${to}` : `Bus ${line.no}`}</Text>
+        <Text numberOfLines={1} style={{ color: c.ink, fontFamily: fonts.bold, fontSize: 15 }}>{to ? `To ${to}` : upper(byBus(line.no))}</Text>
         {!!says && <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 13 }}>{says}</Text>}
       </View>
       <View style={{ alignItems: 'flex-end' }}>
@@ -158,13 +158,13 @@ export function StopSheet({ stop, room, line, onLine, onBoard, onClose }: { stop
       )}
       {lines.length > 0 ? (
         <ScrollView accessibilityRole="radiogroup" style={{ maxHeight: room, flexGrow: 0, marginHorizontal: -8 }}>
-          {lines.map((l, i) => <Line key={l.no + l.to} line={l} picked={l.no === line?.no && l.to === line.to} onPress={() => onLine(l)} now={now} to={name.get(l.to)?.replace(/ (Bus Terminus|Public Transport Interchange)$| \/ .*$/, '')} first={!i} live={live} planned={planned} />)}
+          {lines.map((l, i) => <Line key={l.no + l.to} line={l} picked={l.no === line?.no && l.to === line.to} onPress={() => onLine(l)} now={now} to={towards(name.get(l.to) ?? '')} first={!i} live={live} planned={planned} />)}
         </ScrollView>
       ) : !!t && <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 15, lineHeight: 22 }}>{planned ? 'No bus is planned here in the next 6 hours.' : 'No bus is on its way here right now.'}</Text>}
       <View style={{ flexDirection: 'row', gap: 10 }}>
         <Button ghost grow={1} title={saved ? 'Saved' : 'Save stop'} onPress={() => bus.save(stop.code)} />
         {!!s.failed && <Button grow={1} title="Try again" onPress={() => bus.again()} />}
-        {!s.failed && line && onBoard && <Button grow={1.4} title={`I’m on bus ${line.no}`} onPress={() => onBoard(line)} />}
+        {!s.failed && line && onBoard && <Button grow={1.4} title={`I’m on ${byBus(line.no)}`} onPress={() => onBoard(line)} />}
       </View>
       <Credit />
     </Panel>

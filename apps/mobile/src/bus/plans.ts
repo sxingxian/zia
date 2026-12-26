@@ -97,7 +97,7 @@ export class Plans {
   private add(area: Area, version: string, t: Timetable) {
     t.lines = t.lines.map((l) => ({ ...l, no: plainNo(l.no) || '-' }));
     this.have.set(area.name, { area, version, t });
-    const codes = t.stops.map(([id]) => codeOf(area.name, area.times ? id.split('+')[0]! : id)); // a stop of two companies keeps its code when the second one changes
+    const codes = t.stops.map(([id]) => codeOf(area.name, area.times ? id.split(/[+.]/)[0]! : id)); // a stop of several companies or signs keeps its code when a later one changes
     this.stops = [...this.stops, ...t.stops.map(([id, name, lon, lat, sign], i) => { this.where.set(codes[i]!, [area.name, id]); return { code: codes[i]!, name, road: sign ? `Stop ${sign}` : '', lon: lon / 1e5, lat: lat / 1e5 }; })];
     codes.forEach((code, i) => this.codes.set(`${area.name}:${i}`, code));
     const dirs = new Map<string, number>();
@@ -130,7 +130,8 @@ export class Plans {
         const same = t.lines.filter((x) => x.route === l.to || (l.to.endsWith(':') && x.route.startsWith(l.to))); // New Lantao Bus does not say which way, London not which of several ways
         const on = same.find((x) => x.stops.slice(0, -1).includes(at));
         if (same.length && !on) continue; // it ends here
-        const no = plainNo(l.no) || '-';
+        const no = on?.no ?? plainNo(l.no); // of a minibus only the file knows it
+        if (!no) continue;
         const end = on?.stops.at(-1);
         const line = lines.find((x) => x.no === no && (x.end === end || (x.end !== undefined && end !== undefined && km(place(x.end), place(end)) < SAME_END)));
         if (line) line.times = [...line.times, ...l.times].sort((x, y) => x.at - y.at).slice(0, 3);

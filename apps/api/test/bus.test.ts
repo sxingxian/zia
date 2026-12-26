@@ -65,6 +65,31 @@ describe('Hong Kong', () => {
     const nlb = ask([{ route: 'N1', dir: null, eta: '' }, { route: '1', dir: null, eta: eta(12), departed: '1', noGPS: '0' }, { route: '1', dir: null, eta: eta(25), departed: '0', noGPS: '0' }]);
     expect(await nlb.hk.lines('N7')).toEqual([{ no: '1', to: 'N1:', times: [bus(12, true), bus(25, false)] }]);
   });
+  it('reads green minibuses, and leaves out who arrives where a round trip starts', async () => {
+    const row = (route_id: number, stop_seq: number, ...e: [number, string | null][]) => ({ route_id, route_seq: 1, stop_seq, enabled: true, eta: e.map(([m, remarks_en]) => ({ timestamp: eta(m), remarks_en })) });
+    const { asked, hk } = ask([row(2000410, 43, [3, null]), row(2000410, 1, [20, 'Scheduled'], [12, null]), row(2000511, 8, [14, null]), row(2000961, 1), { route_id: 5, route_seq: 1, stop_seq: 2, enabled: false }]);
+    expect(await hk.lines('G20003337')).toEqual([
+      { no: '', to: 'G2000410:1', times: [bus(12, true), bus(20, false)] }, { no: '', to: 'G2000511:1', times: [bus(14, true)] },
+    ]);
+    expect(asked).toEqual(['https://data.etagmb.gov.hk/eta/stop/20003337']);
+  });
+  it('asks MTR once for each line, and says where its buses are', async () => {
+    const b = (lineRef: string, comes: number, goes: number, isScheduled = '1', lat = 0) => ({ lineRef, arrivalTimeInSecond: String(comes), departureTimeInSecond: String(goes), isScheduled, busLocation: { latitude: lat, longitude: lat && 114 } });
+    const asked: string[] = [];
+    const answers: Record<string, unknown> = {
+      K76: { busStop: [{ busStopId: 'K76-D010', bus: [b('K76_TH', 108000, 505)] }, { busStopId: 'K76-D020', bus: [b('K76_TH', 355, 397, '0', 22.4), b('K76_TH', 60, 70)] }] },
+      K14: { busStop: null }, // "Arrival time temporarily not available"
+    };
+    const hk = hkSource(straight, async (_u, init) => { const { routeName } = JSON.parse(String(init!.body)); asked.push(routeName); return answers[routeName] ? Response.json(answers[routeName]) : new Response('', { status: 500 }); });
+    const t = Date.now();
+    const [start] = await hk.lines('MK76-D010');
+    expect([start!.no, start!.to, Math.round((start!.times[0]!.at - t) / 1000)]).toEqual(['K76', 'MK76_TH', 505]); // no bus arrives where it starts
+    asked.length = 0;
+    const [next, ...none] = await hk.lines('MK76-D020.K76-U030.K14-D030.K99-D010');
+    expect([none, asked]).toEqual([[], ['K76', 'K14', 'K99']]);
+    expect(next!.times.map((x) => [Math.round((x.at - t) / 1000), x.live, x.place])).toEqual([[60, false, null], [355, true, { lon: 114, lat: 22.4 }]]);
+    await expect(hk.lines('MK99-D010')).rejects.toThrow(/^hk M 500$/);
+  });
   it('does not name the stop when it fails', async () => {
     await expect(hkSource(straight, async () => new Response('', { status: 429 })).lines('C001027')).rejects.toThrow(/^hk C 429$/);
   });
@@ -123,7 +148,8 @@ describe('bus routes', () => {
     expect(await (await get('/HK/times/KA3ADFCDF8487ADB9,C001027')).json()).toEqual({ KA3ADFCDF8487ADB9: [] });
     expect((await get('/HK/times/C001027')).status).toBe(503);
     for (const bad of ['490015832e', 'A', Array(4).fill('490015832E').join()]) expect((await get(`/GB/times/${bad}`)).status).toBe(400);
-    for (const bad of ['03031', 'K..', 'KA3ADFCDF8487ADB9,', 'X1', Array(10).fill('N1').join()]) expect((await get(`/HK/times/${bad}`)).status).toBe(400);
+    expect((await get('/HK/times/G20003337,MK12-U010.K52-nD120.506-U050')).status).toBe(200);
+    for (const bad of ['MK12', 'MK12-U010.', 'G1', '03031', 'K..', 'KA3ADFCDF8487ADB9,', 'X1', Array(16).fill('N1').join()]) expect((await get(`/HK/times/${bad}`)).status).toBe(400);
     expect((await get('/HK/stops/0')).status).toBe(404); // they come in a file
   });
   it('says so when bus times are off, down or asked too often', async () => {

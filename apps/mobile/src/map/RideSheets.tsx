@@ -12,7 +12,7 @@ import { avatarOf } from '../family/avatars';
 import { useClosed } from '../family/closedStore';
 import { Face } from '../family/Face';
 import type { Person } from '../family/family';
-import { ago, clock, list, nameOf, paused } from '../family/say';
+import { ago, byBus, clock, list, nameOf, paused } from '../family/say';
 import { useTheme } from '../theme';
 import { Button, TextButton, Toggle } from '../ui';
 import { Number } from './BusSheets';
@@ -63,7 +63,7 @@ export function BoardSheet({ line, stop, found, spaces, people, me, room, onClos
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
         <Number no={line.no} live />
         <View style={{ flex: 1, gap: 2 }}>
-          <Text accessibilityRole="header" style={{ color: c.ink, fontFamily: fonts.bold, fontSize: 21 }}>Are you on bus {line.no}?</Text>
+          <Text accessibilityRole="header" style={{ color: c.ink, fontFamily: fonts.bold, fontSize: 21 }}>Are you on {byBus(line.no)}?</Text>
           <Text style={small}>{found ? 'Your phone is moving with it. ' : ''}From {stop.name}{w ? `, towards ${w.stops.at(-1)!.name}` : ''}</Text>
         </View>
       </View>
@@ -124,7 +124,7 @@ export function RideCard({ person: p, ride, space, me, now, follow, onFollow, on
   const name = nameOf(p);
   const stop = s.stops.find((x) => x.code === ride.off);
   const home = !!w && !!ride.off && nearHome(w, space.home) === ride.off;
-  const title = me && ride.done ? 'You have arrived' : me ? `You’re on bus ${ride.no}` : ride.done ? `${name} got off bus ${ride.no}` : `${name} is on bus ${ride.no}`;
+  const title = me && ride.done ? 'You have arrived' : me ? `You’re on ${byBus(ride.no)}` : ride.done ? `${name} got off ${byBus(ride.no)}` : `${name} is on ${byBus(ride.no)}`;
   return (
     <Panel onClose={onClose}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>

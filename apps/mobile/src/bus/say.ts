@@ -1,6 +1,6 @@
 // What to say about buses and stops. Pure, tested in Node.
 import type { BusLine, BusStop, BusTime, LonLat, Ride, Riding } from '@zia/shared';
-import { clock } from '../family/say.ts';
+import { clock, plate, upper } from '../family/say.ts';
 import { km } from '../maps/pack.ts';
 
 export const STALE = 90_000; // times older than this are no longer called live
@@ -23,7 +23,7 @@ export const minutes = (t: BusTime, now: number) => Math.max(0, Math.floor((t.at
 
 // "14" before "14A" before "65" before "NR1"
 const order = new Intl.Collator('en', { numeric: true });
-export const sorted = (lines: BusLine[], now: number) => lines.filter((l) => coming(l, now).length).sort((a, b) => order.compare(a.no, b.no));
+export const sorted = (lines: BusLine[], now: number) => lines.filter((l) => coming(l, now).length).sort((a, b) => order.compare(plate(a.no), plate(b.no)) || order.compare(a.no, b.no));
 
 // `planned`: from a timetable. A planned bus gets its time by the clock: minutes would promise more than is known.
 export function when(l: BusLine, now: number, planned = false) {
@@ -37,8 +37,11 @@ export function when(l: BusLine, now: number, planned = false) {
 const LOAD = { seats: 'Seats free', standing: 'Standing room', full: 'Nearly full' } as const;
 export function note(l: BusLine, now: number, planned = false) {
   const next = coming(l, now)[0];
-  return !next ? '' : !next.live ? (planned ? 'Planned' : 'Timetable only') : planned ? 'Estimated' : next.load ? LOAD[next.load] : '';
+  const says = !next ? '' : !next.live ? (planned ? 'Planned' : 'Timetable only') : planned ? 'Estimated' : next.load ? LOAD[next.load] : '';
+  return plate(l.no) === l.no ? says : upper(['minibus', says.toLowerCase()].filter(Boolean).join(', '));
 }
+// Where a line goes, without what only helps to find the stop there
+export const towards = (name: string) => name.replace(/ (Bus Terminus|Public Transport Interchange)$| \/ .*$|,? (outside|near|opposite)( to)? .*$/i, '');
 export function fresh(at: number, now: number) {
   const s = Math.max(0, Math.round((now - at) / 1000));
   return s < 10 ? 'Updated now' : s < 60 ? `Updated ${s} sec ago` : `Updated ${Math.floor(s / 60)} min ago`;

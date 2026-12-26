@@ -3,6 +3,11 @@ import type { LonLat } from '@zia/shared';
 import { km } from '../maps/pack.ts';
 import type { Person } from './family.ts';
 
+// Hong Kong's minibus 1 is not its bus 1: in the data it is "GMB-1", and people read "minibus 1"
+export const plate = (no: string) => no.replace(/^GMB-/, '');
+export const byBus = (no: string) => `${plate(no) === no ? 'bus' : 'minibus'} ${plate(no)}`;
+export const upper = (s: string) => s[0]!.toUpperCase() + s.slice(1);
+
 export const OLD = 45 * 60_000; // then the marker turns grey: a phone that lies still says so every half hour
 const MOVING = 5 * 60_000; // nobody who said so longer ago is still said to be moving
 const HOME = 0.1; // km
@@ -26,7 +31,7 @@ export function status(p: Person, home: LonLat | null, now: number, abroad?: str
   const until = paused(p, now);
   if (!p.sharing) return 'Not sharing';
   if (until) return `Paused to ${clock(until)}`;
-  if (p.ride && !p.ride.done) return `Bus ${p.ride.no}`;
+  if (p.ride && !p.ride.done) return upper(byBus(p.ride.no));
   if (!p.place) return 'No place yet';
   if (abroad) return abroad;
   if (isOld(p, now)) return ago(now - p.place.at);

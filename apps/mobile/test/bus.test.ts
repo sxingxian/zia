@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { BusLine, BusOff, BusStop } from '@zia/shared';
 import { Bus, withRoads } from '../src/bus/bus';
-import { find, fresh, minutes, nearest, note, sorted, when } from '../src/bus/say';
-import { clock } from '../src/family/say';
+import { find, fresh, minutes, nearest, note, sorted, towards, when } from '../src/bus/say';
+import { byBus, clock } from '../src/family/say';
 
 const stop = (code: string, lon: number, lat: number, name = `Stop ${code}`, road = 'Main Rd'): BusStop => ({ code, name, road, lon, lat });
 const NOW = 1_800_000_000_000;
@@ -29,6 +29,14 @@ describe('what the bus screens say', () => {
     l.times[0]!.live = false;
     expect(note(l, NOW)).toBe('Timetable only');
     expect(note(line('14', -5), NOW)).toBe('');
+  });
+  it('calls a minibus a minibus', () => {
+    const l = line('GMB-44', 3);
+    expect([byBus('44'), byBus('GMB-44'), note(l, NOW)]).toEqual(['bus 44', 'minibus 44', 'Minibus, seats free']);
+    l.times[0]!.load = null;
+    expect(note(l, NOW)).toBe('Minibus');
+    expect(sorted([line('65', 3), l, line('44', 3), line('GMB-9', 1)], NOW).map((x) => x.no)).toEqual(['GMB-9', '44', 'GMB-44', '65']);
+    expect(['Ho Pong Street, outside Block 2', 'Kwai Shing Circuit near Lift', 'Star Ferry Bus Terminus', 'Outside Road'].map(towards)).toEqual(['Ho Pong Street', 'Kwai Shing Circuit', 'Star Ferry', 'Outside Road']);
   });
   it('says how old the times are', () => {
     expect([fresh(NOW, NOW + 3_000), fresh(NOW, NOW + 40_000), fresh(NOW, NOW + 130_000)]).toEqual(['Updated now', 'Updated 40 sec ago', 'Updated 2 min ago']);

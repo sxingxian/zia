@@ -24,7 +24,7 @@ export const BUS_PLACES: BusPlace[] = [
     state('sarawak', 'Sarawak', 'Kuching', 'mybas-kuching'),
     state('terengganu', 'Terengganu', 'Kuala Terengganu', 'mybas-kuala-terengganu'),
   ] },
-  { id: 'HK', name: 'Hong Kong', has: 'The whole city' },
+  { id: 'HK', name: 'Hong Kong', has: 'The whole city, with green minibuses' },
   { id: 'GB', name: 'United Kingdom', has: 'Only London for now', in: [{ id: 'GB.england', name: 'England', has: 'London', areas: ['gb'], key: 'tfl' }] },
   { id: 'TW', name: 'Taiwan', has: 'Only Taipei and New Taipei for now', in: [{ id: 'TW.taipei', name: 'Taipei and New Taipei', has: 'Both cities', areas: ['tw'] }] },
 ];

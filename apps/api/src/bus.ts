@@ -64,7 +64,7 @@ export function ltaSource(withKey: WithKey, keep: Keep, f: typeof fetch = fetch)
   };
 }
 
-// ---------- Hong Kong: KMB and Long Win (K), Citybus (C) and New Lantao Bus (N), by DATA.GOV.HK ----------
+// ---------- Hong Kong: KMB and Long Win (K), Citybus (C), New Lantao Bus (N), green minibuses (G) and MTR buses (M), by DATA.GOV.HK ----------
 // Open to all, without a key. Stops and lines come from zia-maps (bus/hongkong.py there names them the same way).
 type HkBus = { route: string; dir?: string | null; service_type?: number | string; eta?: string | null; rmk?: string | null; rmk_en?: string | null; noGPS?: number | string | null; departed?: number | string | null };
 const HK = {
@@ -73,13 +73,64 @@ const HK = {
   N: (id: string) => `https://rt.data.gov.hk/v1/transport/batch/stop-eta/NLB/${id}?lang=en`,
 };
 
+type Minibus = { route_id: number; route_seq: number; stop_seq: number; eta?: { timestamp: string; remarks_en: string | null }[] };
+type MtrBus = { lineRef: string; arrivalTimeInSecond: string; departureTimeInSecond: string; isScheduled: string; busLocation?: { latitude: number; longitude: number } | null };
+type MtrStop = { busStopId: string; bus: MtrBus[] };
+const MTR = 'https://rt.data.gov.hk/v1/transport/mtr/bus/getSchedule';
+const NEVER = 100_000; // seconds: 108000 where a line starts, as no bus arrives there
+
 export function hkSource(keep: Keep, f: typeof fetch = fetch): BusSource {
+  const ask = async <T>(co: string, url: string, init: RequestInit = {}) => {
+    const res = await f(url, { ...init, headers: { accept: 'application/json', ...init.headers }, signal: AbortSignal.timeout(8_000) });
+    if (!res.ok) throw new Error(`hk ${co} ${res.status}`); // without the address: it names the stop
+    return (await res.json()) as T;
+  };
+  const sorted = (lines: Map<string, BusLine>) => {
+    for (const l of lines.values()) l.times.sort((x, y) => x.at - y.at).splice(3);
+    return [...lines.values()];
+  };
+  const add = (lines: Map<string, BusLine>, no: string, to: string, time: BusLine['times'][number]) => {
+    const line = lines.get(to) ?? { no, to, times: [] };
+    line.times.push(time);
+    lines.set(to, line);
+  };
+  // Minibuses are named by the number of the route, and the app knows what stands on them
+  const minibuses = async (id: string) => {
+    const { data } = await ask<{ data?: Minibus[] }>('G', `https://data.etagmb.gov.hk/eta/stop/${id}`);
+    if (!Array.isArray(data)) throw new Error('hk G: no list');
+    const lines = new Map<string, BusLine>();
+    for (const r of data) {
+      // a round trip ends where it starts: who waits there wants to leave
+      if (r.stop_seq > 1 && data.some((x) => x.route_id === r.route_id && x.route_seq === r.route_seq && x.stop_seq === 1)) continue;
+      for (const e of r.eta ?? []) {
+        const at = Date.parse(e.timestamp);
+        if (!Number.isNaN(at)) add(lines, '', `G${r.route_id}:${r.route_seq}`, { at, live: !/schedul/i.test(e.remarks_en ?? ''), load: null, place: null });
+      }
+    }
+    return sorted(lines);
+  };
+  // MTR answers for a whole line at once, and has a sign for each line at a stop: "K12-U010.K14-D030"
+  const mtr = async (signs: string[]) => {
+    const lines = new Map<string, BusLine>();
+    const nos = [...new Set(signs.map((s) => s.split('-')[0]!))];
+    const got = await Promise.allSettled(nos.map((no) => keep(`hk/mtr/${no}`, 20, async () => {
+      const { busStop } = await ask<{ busStop?: MtrStop[] | null }>('M', MTR, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ language: 'en', routeName: no }) });
+      return { at: Date.now(), stops: (busStop ?? []).map(({ busStopId, bus }) => ({ busStopId, bus })) };
+    })));
+    const good = got.flatMap((g, i) => (g.status === 'fulfilled' ? [{ no: nos[i]!, ...g.value }] : []));
+    if (!good.length) throw (got[0] as PromiseRejectedResult).reason;
+    for (const { no, at, stops } of good) for (const s of stops) if (signs.includes(s.busStopId)) for (const b of s.bus) {
+      const [comes, goes] = [Number(b.arrivalTimeInSecond), Number(b.departureTimeInSecond)];
+      const place = b.busLocation?.latitude ? { lon: b.busLocation.longitude, lat: b.busLocation.latitude } : null;
+      add(lines, no, `M${b.lineRef}`, { at: at + (comes < NEVER ? comes : goes) * 1000, live: b.isScheduled === '0', load: null, place });
+    }
+    return sorted(lines);
+  };
   return {
-    lines: (stop) => keep(`hk/lines/${stop}`, 20, async () => {
+    lines: (stop) => stop[0] === 'M' ? mtr(stop.slice(1).split('.')) : keep(`hk/lines/${stop}`, 20, async () => {
+      if (stop[0] === 'G') return minibuses(stop.slice(1));
       const co = stop[0] as keyof typeof HK;
-      const res = await f(HK[co](stop.slice(1)), { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(8_000) });
-      if (!res.ok) throw new Error(`hk ${co} ${res.status}`); // without the address: it names the stop
-      const { data } = (await res.json()) as { data?: HkBus[] };
+      const { data } = await ask<{ data?: HkBus[] }>(co, HK[co](stop.slice(1)));
       if (!Array.isArray(data)) throw new Error(`hk ${co}: no list`);
       const lines = new Map<string, BusLine>();
       const seen = new Set<string>();
@@ -92,12 +143,9 @@ export function hkSource(keep: Keep, f: typeof fetch = fetch): BusSource {
         const to = `${co}${b.route}:${b.dir ?? ''}${co === 'K' ? `:${b.service_type}` : ''}`;
         // New Lantao Bus says whether the bus is on its way and seen; the others say when a time is only the plan
         const live = co === 'N' ? Number(b.departed) === 1 && Number(b.noGPS) !== 1 : Number(b.noGPS) !== 1 && !/schedul/i.test(b.rmk_en ?? b.rmk ?? '');
-        const line = lines.get(to) ?? { no: b.route, to, times: [] };
-        line.times.push({ at, live, load: null, place: null });
-        lines.set(to, line);
+        add(lines, b.route, to, { at, live, load: null, place: null });
       }
-      for (const l of lines.values()) l.times.sort((x, y) => x.at - y.at).splice(3);
-      return [...lines.values()];
+      return sorted(lines);
     }),
   };
 }
