@@ -60,3 +60,17 @@ it('finds Chinese names by any part of them, and by their English ones', async (
   expect(first('central')).toBe('中環 Central');
   expect(first('環')).toBe('中環 Central');
 });
+it('finds a house by the numbers of its street', async () => {
+  const n = await index([JSON.stringify([
+    ['忠孝東路四段', 'n', '臺北市大安區', 12155000, 2504100, 'Section 4, Zhongxiao East Road', '1,-900,3;2,-900,-3;101,0,3;200,310,-3;210,350,-3;300,900,-3'],
+    ['中正路100巷', 'n', '新北市板橋區', 12146000, 2501000, '', '1,0,0;3,20,0;9,60,0'],
+    ['中正路100巷', 'n', '臺中市北區', 12068000, 2415000, '', '1,0,0;5,20,0'],
+  ] satisfies Row[])], async () => undefined);
+  const first = (q: string) => find(n, q, null)[0];
+  for (const q of ['忠孝東路四段200號', '台北市大安區忠孝東路四段200號', '忠孝東路四段 200', 'zhongxiao east road section 4 200', '200 zhongxiao east road'])
+    expect(first(q), q).toEqual({ name: '忠孝東路四段200號 Section 4, Zhongxiao East Road', note: '臺北市大安區', lon: 121.5531, lat: 25.04097, metres: null });
+  expect(first('忠孝東路四段206號')).toMatchObject({ lon: 121.5535 }); // the closest there is
+  expect(first('忠孝東路四段900號')).toMatchObject({ name: '忠孝東路四段 Section 4, Zhongxiao East Road' }); // no such house: the street
+  expect(first('板橋區中正路100巷5之1號')).toMatchObject({ name: '中正路100巷5號', note: '新北市板橋區' });
+  expect(find(n, '中正路100巷5號', { lon: 120.68, lat: 24.15 }).map((x) => x.note)).toEqual(['臺中市北區', '新北市板橋區']);
+});
