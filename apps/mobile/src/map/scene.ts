@@ -143,6 +143,7 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
   const over = { now: 0, goal: 0 }; // metres the camera stands higher than it would, to clear a roof
   let resting = false; // the names are out
   let told = 0; // when they were last placed
+  let clear: { tip: number; at: number } | null = null; // tilted this much, but less where a building would be in the way; until a finger moves the map
   const lift = { now: 0, goal: 0 }; // points the middle of the map stands above the middle of the screen, clear of the card below
 
   // --- tiles ---
@@ -584,6 +585,10 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
     if (m !== minute || Math.hypot(now.x - litAt.x, now.y - litAt.y) > 50_000) { minute = m; light(); }
     drive(dt);
     if (space) return orbit(dt);
+    if (clear && time - clear.at > 500) { // again and again, as the buildings may arrive only now
+      clear.at = time;
+      goal.tip = tipped(goal.distance, 0, clearTip(goal.distance, clear.tip, goal.turn, (e, n) => roof(goal.x + e, goal.y + n, 0)));
+    }
 
     ready.shift()?.();
     const size = goal.distance;
@@ -681,7 +686,7 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
     },
     // look around: the place in the middle stays, the camera goes round it, and up or down
     look(dx: number, dy: number) {
-      ease = 90;
+      ease = 90; clear = null;
       if (space) return spin(dx, dy);
       goal.turn -= dx * TURN;
       goal.tip = tipped(goal.distance, goal.tip, -dy * TIP);
@@ -696,13 +701,14 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
     drive(d: Drive | null) { keys = d; },
     // the ground follows the fingers
     pan(dx: number, dy: number) {
-      ease = 70;
+      ease = 70; clear = null;
       if (space) return spin(dx, dy);
       const g = ground(dx, dy);
       to(goal.x - g.x, goal.y - g.y);
     },
     // zoom in on a point on the screen, given from its middle
     pinch(scale: number, px = 0, py = 0) {
+      clear = null;
       if (space) return rise(aim.distance / scale, px, py);
       if (scale < 1 && goal.distance / scale > FURTHEST) deps.onLeave();
       const d = clamp(goal.distance / scale, NEAREST, FURTHEST);
@@ -725,7 +731,8 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
       if (base && free(goal.x, goal.y)) safe = { x: goal.x, y: goal.y };
       if (v.distance) goal.distance = clamp(v.distance, NEAREST, FURTHEST);
       if (v.turn !== undefined) goal.turn = v.turn + Math.round((goal.turn - v.turn) / (2 * Math.PI)) * 2 * Math.PI; // the short way round
-      if (v.tip !== undefined) goal.tip = tipped(goal.distance, 0, v.clear ? clearTip(goal.distance, v.tip, goal.turn, (e, n) => roof(goal.x + e, goal.y + n, 0)) : v.tip);
+      if (v.tip !== undefined) goal.tip = tipped(goal.distance, 0, v.tip);
+      clear = v.clear && v.tip !== undefined ? { tip: v.tip, at: 0 } : null;
     },
     zoom(by: number) {
       if (space) { ease = 260; return rise(aim.distance / by); }
