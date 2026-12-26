@@ -3,7 +3,7 @@
 # keep sharing when Zia is closed. Then closes it, walks about, and restarts the phone.
 # With ONLY=ride it rides a pretend bus with Zia closed instead.
 # With ONLY=look it stops at the globe; with ONLY=directions it walks a pretend way to someone, and stops there;
-# with ONLY=malaysia it finds a place in Kuala Lumpur and drives there.
+# with ONLY=malaysia or hongkong it finds a place there and drives to it.
 # Keeps screenshots and the log. Fails if the app crashed or the map did not open.
 set -euo pipefail
 app=studio.midnightpoetry.zia.trial
@@ -112,8 +112,12 @@ fi
 adb shell monkey -p "$app" -c android.intent.category.LAUNCHER 1 > /dev/null
 tap 'Choose your home country|Change home country'
 tap 'Country, state or city' # the hint in the search box
-if [ "$ONLY" = malaysia ]; then home=Malaysia first='Kuala Lumpur first'; else home=Singapore first='City centre first'; fi
-adb shell input text $home
+abroad='' home=Singapore first='City centre first'
+case "$ONLY" in
+  malaysia) abroad='101.7117 3.1579' home=Malaysia first='Kuala Lumpur first' word='b a t u %s c a v e s' goal='Batu Caves.*' ;; # from beside the Petronas towers
+  hongkong) abroad='114.1582 22.2820' home='Hong%sKong' word='f e r r y' goal='.*Ferry.*' ;; # from Central
+esac
+adb shell input text "$home"
 sleep 2; shot
 adb shell input keyevent 4 # puts the keyboard away
 tap ".*$first"
@@ -132,20 +136,23 @@ sleep 2; shot
 adb shell input keyevent 4
 tap 'Allow$' # the notice
 sleep 60; shot
-if [ "$ONLY" = malaysia ]; then
+if [ -n "$abroad" ]; then
   tap 'Find a place'; sleep 5; shot
   tap 'Get them, '
-  # 211 MB; the search opens by itself once they are here
+  # up to 211 MB; the search opens by itself once they are here
   for _ in $(seq 20); do
     sleep 30
     if [ -n "$(where 'Name, street or postcode|Find a place$' last)" ] && [ -z "$(where 'Stop$|Try again')" ]; then break; fi
     if [ -n "$(where 'Try again')" ]; then tap 'Try again'; fi
   done
   shot
-  adb emu geo fix 101.7117 3.1579 # beside the Petronas towers
-  for _ in $(seq 40); do ! adb logcat -d -s ReactNativeJS | grep 'names: ' || break; sleep 5; done # busy opening 570,000 names, it drops keys
-  type_in b a t u %s c a v e s; sleep 20; shot
-  tap 'Batu Caves.*'; adb emu geo fix 101.7117 3.1579; tap 'Drive, [0-9].*'; sleep 30; shot
+  # shellcheck disable=SC2086
+  adb emu geo fix $abroad
+  for _ in $(seq 40); do ! adb logcat -d -s ReactNativeJS | grep 'names: ' || break; sleep 5; done # busy opening them, it drops keys
+  # shellcheck disable=SC2086
+  type_in $word; sleep 20; shot
+  # shellcheck disable=SC2086
+  tap "$goal"; adb emu geo fix $abroad; tap 'Drive, [0-9].*'; sleep 30; shot
   tap 'Steps'; sleep 5; shot
   tap 'Hide steps'; tap 'Start$'; sleep 60; shot
   adb shell pidof "$app"

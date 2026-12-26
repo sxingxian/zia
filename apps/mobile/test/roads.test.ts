@@ -48,6 +48,9 @@ it('can look for a place from every view', () => {
   expect(areaToSearch(kl, true, sg, held).code).toBe('MY'); // close up: where the map is
   expect(areaToSearch(kl, false, sg, held).code).toBe('SG'); // from afar: no other download for a globe that stands a little off
   expect(areaToSearch(kl, false, null, {}).code).toBe('MY');
+  expect(areaToSearch({ lon: 114.16, lat: 22.28 }, true, sg, held).code).toBe('HK');
+  expect(areaToSearch({ lon: 121.52, lat: 25.05 }, true, sg, held).code).toBe('TW');
+  expect(areaToSearch({ lon: 114.06, lat: 22.54 }, true, sg, held).code).toBe('SG'); // Shenzhen lies in the box of Hong Kong, and its roads are not all there
   expect(areaToSearch(tokyo, true, tokyo, held).code).toBe('SG');
   expect(areaToSearch(null, false, null, {}).code).toBe('SG');
 });

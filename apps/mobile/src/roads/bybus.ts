@@ -2,6 +2,7 @@
 // Chosen on this phone. Only the times at stops near this phone are asked for, never those where someone gets off. Pure.
 import { BUS_STOPS_AT_ONCE, type BusLine, type BusRoute, type BusStop, type BusTimes, type LonLat } from '@zia/shared';
 import { nearest } from '../bus/say.ts';
+import { byBus } from '../family/say.ts';
 import { onRoad, road } from '../bus/timetable.ts';
 import { km } from '../maps/pack.ts';
 import { left, type Way } from './way.ts';
@@ -76,7 +77,7 @@ export function join(cc: string, c: Choice, before: Way | null, after: Way | nul
   const [start, ...turns] = after?.steps ?? [];
   const steps: Way['steps'] = [
     ...(before?.steps.slice(0, -1) ?? []),
-    { turn: 'on', text: `Get on bus ${c.route.no} at ${first.name}`, at: stopsAt[0]!, seconds: ((stopsAt.at(-1)! - stopsAt[0]!) / 1000) * PACE },
+    { turn: 'on', text: `Get on ${byBus(c.route.no)} at ${first.name}`, at: stopsAt[0]!, seconds: ((stopsAt.at(-1)! - stopsAt[0]!) / 1000) * PACE },
     { turn: 'off', text: `Get off at ${last.name}`, at: stopsAt.at(-1)!, seconds: start?.seconds ?? 0 },
     ...(after ? turns.map((s) => ({ ...s, at: s.at + at[off]! })) : [{ turn: 'end' as const, text: 'You arrive', at: at.at(-1)!, seconds: 0 }]),
   ];

@@ -6,7 +6,7 @@ import { useBus } from '../bus/store';
 import { avatarOf } from '../family/avatars';
 import { Face } from '../family/Face';
 import type { Person } from '../family/family';
-import { ago, clock } from '../family/say';
+import { ago, byBus, clock, upper } from '../family/say';
 import { amount, mb } from '../maps/pack';
 import { busLeft } from '../roads/bybus';
 import { samePlace, savePlace, usePlaces } from '../roads/places';
@@ -224,8 +224,8 @@ export function NextTurn({ now }: { now: number }) {
   let [big, text] = [metres(s.at - t.along), s.text];
   if (s.turn === 'on' && s.at - t.along < 40) { // at the stop
     const { leaves } = busLeft(way, t.along, t.leg, lines, now);
-    big = leaves === null ? `Bus ${way.bus!.no}` : leaves - now < 60_000 ? 'Now' : minutes((leaves - now) / 1000);
-    text = leaves === null ? 'Get on when it comes' : `Then get on bus ${way.bus!.no}`;
+    big = leaves === null ? upper(byBus(way.bus!.no)) : leaves - now < 60_000 ? 'Now' : minutes((leaves - now) / 1000);
+    text = leaves === null ? 'Get on when it comes' : `Then get on ${byBus(way.bus!.no)}`;
   } else if (s.turn === 'off') {
     const n = way.bus!.at.filter((x) => x > t.along + 20).length;
     big = n > 1 ? `${n} stops` : 'Next stop';

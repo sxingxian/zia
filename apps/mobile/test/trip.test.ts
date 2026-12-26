@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { LonLat } from '@zia/shared';
 import ways from './ways.json';
 import { Trip, type Fix } from '../src/roads/trip.ts';
-import { left, locate, metres, minutes, parseWay, part, point, question, spoken, type Mode } from '../src/roads/way.ts';
+import { left, locate, metres, minutes, parseWay, part, point, question, spoken, type Mode, sayable } from '../src/roads/way.ts';
 
 const answer = (m: Exclude<Mode, 'bus'>) => JSON.stringify(ways[m]); // real ones, in Toa Payoh and down to Marina Bay
 const walk = parseWay(answer('walk'), 'walk')!;
@@ -117,4 +117,10 @@ describe('on the way', () => {
     await trip.open(lena, null);
     expect(trip.get().error).toMatch('needs your location');
   });
+});
+it('leaves out of what is said what an English voice cannot read', () => {
+  expect(sayable('In 50 metres: Turn left onto 忠孝東路 Zhongxiao East Road.')).toBe('In 50 metres: Turn left onto Zhongxiao East Road.');
+  expect(sayable('Turn left onto 忠孝東路.')).toBe('Turn left.');
+  expect(sayable('Turn left onto 忠孝東路')).toBe('Turn left');
+  expect(sayable('Turn left on Jalan Ampang')).toBe('Turn left on Jalan Ampang');
 });

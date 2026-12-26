@@ -134,4 +134,10 @@ export function left(w: Way, along: number) {
 
 export const metres = (m: number) => (m < 995 ? `${Math.max(10, Math.round(m / 10) * 10)} m` : `${m < 9_950 ? (m / 1000).toFixed(1) : Math.round(m / 1000)} km`);
 export const minutes = (s: number) => { const n = Math.max(1, Math.round(s / 60)); return n < 60 ? `${n} min` : `${Math.floor(n / 60)} h ${n % 60} min`; };
+// Chinese, Japanese and Korean signs are left out of what an English voice says: "Turn left onto 忠孝東路 Zhongxiao East Road"
+const SIGNS = /[\u2e80-\u9fff\uac00-\ud7af\uf900-\ufaff\uff00-\uffef]+/g;
+export function sayable(s: string) {
+  const t = s.replace(SIGNS, ' ');
+  return t === s ? s : t.replace(/\s+/g, ' ').replace(/ (onto|along|on|toward|towards|for|at)(?= ?([.,/]|$))/g, '').replace(/ (?=[.,])/g, '').trim();
+}
 export const spoken = (m: number) => (m < 995 ? `${m < 100 ? Math.max(10, Math.round(m / 10) * 10) : Math.round(m / 50) * 50} metres` : `${(m / 1000).toFixed(1).replace('.0', '')} kilometres`);
