@@ -27,7 +27,12 @@ function along(n: number): LonLat {
   }
   return part.at(-1)!;
 }
+// and one more line for the test with Zia closed (scripts/trial-emulator.sh): its bus is always where this phone is
+const seven: BusStop[] = Array.from({ length: 14 }, (_, i) => ({ code: `888${10 + i}`, name: `Test stop ${i + 1}`, road: 'Test Road', lon: 103.83 + i * 0.004, lat: 1.33 })); // far from the others, which are looked for by name
+let pocket: LonLat | null = null;
+export const trialHere = (h: LonLat) => { pocket = { lon: h.lon, lat: h.lat }; };
 function lines(code: string): BusLine[] {
+  if (seven.some((s) => s.code === code)) return pocket ? [{ no: '7', to: seven.at(-1)!.code, times: [{ at: Date.now() + 60_000, live: true, load: 'seats', place: pocket }] }] : [];
   const i = stops.findIndex((s) => s.code === code);
   const at = stops[i];
   if (!at) return [];
@@ -55,7 +60,7 @@ const planned = {
 };
 function buses(path: string): BusStop[] | BusRoute[] | BusTimes {
   const [, , , what, which = ''] = path.split('/');
-  return what === 'times' ? Object.fromEntries(which.split(',').map((k) => [k, lines(k)])) : which !== '0' ? [] : what === 'stops' ? stops : routes;
+  return what === 'times' ? Object.fromEntries(which.split(',').map((k) => [k, lines(k)])) : which !== '0' ? [] : what === 'stops' ? [...stops, ...seven] : [...routes, { no: '7', dir: 1, stops: seven.map((s) => s.code) }];
 }
 // Lena rides bus 195 to Clarke Quay, near home, and then again: 6 minutes on the way, 1 minute there
 const RIDE = 360_000;

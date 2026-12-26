@@ -121,7 +121,7 @@ export class Rider {
   private finish() { this.round++; this.cancel?.(); this.set({ ride: null, way: null }); }
 
   // What the family's room has of this person: a ride from before the app was closed goes on
-  heard(ride: Ride | undefined, find: (r: Ride) => Way | null) {
+  heard(ride: Ride | Riding | undefined, find: (r: Ride) => Way | null) {
     if (!ride || ride.done || this.s.ride) return;
     if (this.over.has(ride.on)) return this.d.say(null);
     const { at: _, ...mine } = ride as Riding;
@@ -184,15 +184,21 @@ export class Rider {
     this.d.say(next);
   }
 
+  // While the app is closed nothing runs between two positions, so each one brings the times up to date too
+  async follow(here: Here) {
+    this.here = here;
+    this.cancel?.();
+    await this.look(++this.round, true);
+  }
   wake(on: boolean) { if (on !== this.awake) { this.awake = on; this.again(); } }
   private again() {
     this.cancel?.();
     this.round++;
     void this.look(this.round);
   }
-  private async look(round: number) {
+  private async look(round: number, once = false) {
     const { ride, way: w } = this.s;
-    if (!ride || !this.awake) return;
+    if (!ride || !(this.awake || once)) return;
     if (w) {
       const codes = [...new Set([w.stops[this.at.next]!.code, ...(stopAt(w, ride.off) ? [ride.off!] : [])])];
       try { this.times = await this.d.times(ride.cc, codes); } catch { this.times = {}; } // then by distance
@@ -200,7 +206,7 @@ export class Rider {
     if (round !== this.round) return;
     if (this.d.now() - ride.on > 2.9 * 3_600_000) return this.stop();
     if (this.here) this.moved(this.here); else this.work(); // also when nothing moves: that may be the news
-    if (round !== this.round) return;
+    if (once || round !== this.round) return;
     this.cancel = this.d.later(EVERY, () => void this.look(round));
   }
 }

@@ -1,22 +1,23 @@
-// The app's one Closed, wired to this phone. index.js loads this file first, because the phone starts Zia without
-// any screen when it has a new position.
+// The app's one Closed, wired to this phone. The positions come in through tasks.ts.
 import { useSyncExternalStore } from 'react';
 import { AppState, PermissionsAndroid, Platform } from 'react-native';
 import * as Battery from 'expo-battery';
 import * as Location from 'expo-location';
 import * as SecureStore from 'expo-secure-store';
-import * as TaskManager from 'expo-task-manager';
 import type { Pass } from '@zia/shared';
 import { api, sendHere } from '../api';
 import { BACKGROUND } from '../background';
 import { TRIAL } from '../trial';
-import { Closed, EVERY, type Notice, type Saved, type Sharing } from './closed';
+import { Closed, EVERY, type Notice, type Rides, type Saved, type Sharing } from './closed';
 import type { Family } from './family';
 
-const TASK = 'zia.here';
+export const TASK = 'zia.here'; // rough places, all the time
+export const CLOSE = 'zia.close'; // exact ones beside them, for a bus ride (bus/pocketStore.ts)
 const KEY = 'zia.here';
 // The phone is locked most of the time when this is read
 const LOCKED_TOO = { keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY };
+
+export const stopTask = async (t: string) => { if (await Location.hasStartedLocationUpdatesAsync(t)) await Location.stopLocationUpdatesAsync(t); };
 
 export const closed = new Closed({
   load: async () => { const text = await SecureStore.getItemAsync(KEY, LOCKED_TOO); return text ? (JSON.parse(text) as Saved) : null; },
@@ -33,23 +34,13 @@ export const closed = new Closed({
     pausesUpdatesAutomatically: false, showsBackgroundLocationIndicator: true, // iPhone
     foregroundService: { notificationTitle: n.title, notificationBody: n.body }, // Android
   }),
-  end: async () => { if (await Location.hasStartedLocationUpdatesAsync(TASK)) await Location.stopLocationUpdatesAsync(TASK); },
+  end: async () => { await stopTask(CLOSE); await stopTask(TASK); },
   battery: async () => { const n = await Battery.getBatteryLevelAsync(); return n >= 0 && n <= 1 ? Math.round(n * 100) : null; },
   now: Date.now,
 });
 
-if (BACKGROUND) {
-  TaskManager.defineTask<{ locations: Location.LocationObject[] }>(TASK, async ({ data, error }) => {
-    const at = data?.locations?.at(-1);
-    // while Zia is open its live line says where this phone is
-    if (error || !at || AppState.currentState === 'active') return;
-    const { longitude: lon, latitude: lat, accuracy, speed } = at.coords;
-    await closed.report({ lon, lat, acc: accuracy ?? 1_000, speed }).catch(() => undefined);
-  });
-}
-
 // Keeps it in line with the family's rules while Zia is open. Returns how to stop that; the sharing goes on.
-export function startClosed(me: string, family: Family) {
+export function startClosed(me: string, family: Family, rides: { get(): Rides | null | undefined; subscribe(f: () => void): () => void }) {
   if (!BACKGROUND) return () => undefined;
   let was = '';
   let retry: ReturnType<typeof setTimeout> | undefined;
@@ -57,20 +48,18 @@ export function startClosed(me: string, family: Family) {
     const { ready, me: known, spaces, people } = family.get();
     if (!ready || known !== me || AppState.currentState !== 'active') return;
     const shared = spaces.flatMap((s): Sharing[] => { const p = people[s.id]?.find((q) => q.id === me); return p?.sharing ? [{ id: s.id, name: s.name, me: p, people: people[s.id]! }] : []; });
-    const text = JSON.stringify([closed.get().on, shared.map((s) => [s.id, s.name, (s.me.pausedUntil ?? 0) > Date.now() && s.me.pausedUntil, s.me.pauseLocked, s.people.map((p) => [p.displayName, p.role])])]);
+    const text = JSON.stringify([rides.get(), closed.get().on, shared.map((s) => [s.id, s.name, (s.me.pausedUntil ?? 0) > Date.now() && s.me.pausedUntil, s.me.pauseLocked, s.people.map((p) => [p.displayName, p.role])])]);
     if (!again && text === was) return;
     was = text;
     clearTimeout(retry);
     const soon = () => { clearTimeout(retry); retry = setTimeout(() => go(true), 60_000); };
-    closed.arrange(me, shared).then((ok) => { if (!ok) soon(); }).catch((e) => { console.warn('closed:', (e as Error).message); soon(); });
+    closed.arrange(me, shared, rides.get()).then((ok) => { if (!ok) soon(); }).catch((e) => { console.warn('closed:', (e as Error).message); soon(); });
   };
   go();
-  const offs = [family.subscribe(go), closed.subscribe(go)];
+  const offs = [family.subscribe(go), closed.subscribe(go), rides.subscribe(go)];
   const sub = AppState.addEventListener('change', (s) => { if (s === 'active') go(true); }); // back from the phone's settings
   return () => { clearTimeout(retry); sub.remove(); for (const off of offs) off(); };
 }
-
-export const forgetClosed = async () => { if (BACKGROUND) await closed.forget().catch((e) => console.warn('closed:', (e as Error).message)); };
 
 // The phone's own questions, after ours. False: it is set to less than "all the time".
 export async function askPhone() {
