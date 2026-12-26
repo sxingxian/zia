@@ -7,6 +7,9 @@ import * as Location from 'expo-location';
 import * as Speech from 'expo-speech';
 import { download } from '../api';
 import { free } from '../maps/disk';
+import { bus } from '../bus/store';
+import { km } from '../maps/pack';
+import { choices, join, running, toAsk } from './bybus';
 import { checks, maps, wait } from '../maps/maps';
 import { TRIAL, trialSpot } from '../trial';
 import { files, path } from './disk';
@@ -15,7 +18,7 @@ import { index, nameAt, type Names } from './names';
 import { forgetPlaces } from './places';
 import { areaOf, Roads } from './roads';
 import { Trip, type Deps, type Fix } from './trip';
-import { parseWay, point, question } from './way';
+import { parseWay, point, question, type Mode, type Way } from './way';
 
 const native = requireOptionalNativeModule<{ route(config: string, question: string): Promise<string>; names(path: string): Promise<string>; close(): Promise<void> }>('ZiaRoads');
 export const canRoute = !!native; // Android only so far (modules/zia-roads)
@@ -29,14 +32,34 @@ const AWAKE = 'trip';
 const where = (on: (f: Fix) => void) => Location.watchPositionAsync({ accuracy: Location.Accuracy.BestForNavigation, timeInterval: 1_000, distanceInterval: 2 },
   ({ coords: { longitude: lon, latitude: lat, accuracy, speed } }) => on({ lon, lat, acc: accuracy ?? 1_000, speed })).then((s) => () => s.remove());
 
+async function route(mode: Exclude<Mode, 'bus'>, from: LonLat, to: LonLat, turn?: number) {
+  const area = areaOf(from, to);
+  const folder = area && roads.folder(area.code);
+  if (!native || !folder) return null;
+  const config = JSON.stringify({ ...engine, mjolnir: { ...engine.mjolnir, tile_dir: path(folder) } });
+  return parseWay(await native.route(config, question(mode, from, to, turn)), mode);
+}
+// The server hears of the stops near this phone, as it does when someone opens "Buses near you", and of nothing else
+async function byBus(from: LonLat, to: LonLat): Promise<Way | null> {
+  const cc = areaOf(from, to)?.code;
+  if (!cc) return null;
+  bus.around(from);
+  await bus.open(cc);
+  await bus.route();
+  const s = bus.get();
+  const all = s.cc === cc && s.routes ? choices(s.routes, s.stops, from, to) : [];
+  if (!all.length) return null;
+  const foot = (a: LonLat, b: LonLat) => (km(a, b) < 0.03 ? null : route('walk', a, b));
+  for (const c of running(all, await bus.timesOf(cc, toAsk(all)), Date.now()).slice(0, 3)) {
+    const [on, off] = [c.stops[0]!, c.stops.at(-1)!];
+    const [before, after] = [await foot(from, on), await foot(off, to)];
+    if ((before || km(from, on) < 0.03) && (after || km(off, to) < 0.03)) return join(cc, c, before, after, from, to);
+  }
+  return null;
+}
+
 export const trip: Trip = new Trip({
-  async route(mode, from, to, turn) {
-    const area = areaOf(from, to);
-    const folder = area && roads.folder(area.code);
-    if (!native || !folder) return null;
-    const config = JSON.stringify({ ...engine, mjolnir: { ...engine.mjolnir, tile_dir: path(folder) } });
-    return parseWay(await native.route(config, question(mode, from, to, turn)), mode);
-  },
+  route: (mode, from, to, turn) => (mode === 'bus' ? byBus(from, to) : route(mode, from, to, turn)),
   async watch(on) {
     const { granted } = await Location.requestForegroundPermissionsAsync();
     if (TRIAL) return trialTrip(on, granted);
@@ -54,9 +77,10 @@ async function trialTrip(on: (f: Fix) => void, granted: boolean): ReturnType<Dep
   if (real && areaOf({ lon: real.coords.longitude, lat: real.coords.latitude })) return where(on);
   const start = trialSpot(); // the pretend family rides buses: stay where the way begins
   const t = setInterval(() => {
-    const { going, along, mode } = trip.get();
-    const speed = mode === 'walk' ? 6 : 20;
-    on({ ...(going && trip.way ? point(trip.way, along + speed) : start), acc: 5, speed });
+    const { going, along, mode, leg } = trip.get();
+    const speed = mode === 'drive' || leg === 1 ? 20 : 6;
+    const on1 = trip.way?.bus?.at[0]; // the pretend bus is at the stop as soon as they are
+    on({ ...(going && trip.way ? point(trip.way, on1 !== undefined && !leg && along > on1 - 8 ? on1 + 70 : along + speed) : start), acc: 5, speed });
   }, 1_000);
   return () => clearInterval(t);
 }
