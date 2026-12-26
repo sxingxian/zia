@@ -11,7 +11,7 @@ export type Area = { code: string; name: string; countries: string[]; box: [numb
 export const AREAS: Area[] = [ // zia-maps roads/areas.json; the smallest first
   { code: 'SG', name: 'Singapore', countries: ['SG', 'MY'], box: [103.5, 1, 104.25, 1.75], bytes: 41e6 },
   { code: 'HK', name: 'Hong Kong', countries: ['HK'], box: [113.75, 22, 114.5, 22.75], bytes: 38.1e6 },
-  { code: 'TW', name: 'Taiwan', countries: ['TW'], box: [118, 21.75, 122.25, 26.5], bytes: 150e6 },
+  { code: 'TW', name: 'Taiwan', countries: ['TW'], box: [118, 21.75, 122.25, 26.5], bytes: 142.2e6 },
   { code: 'MY-EA', name: 'Sabah, Sarawak and Brunei', countries: ['MY', 'BN'], box: [109.5, 0.75, 119.5, 7.5], bytes: 53e6 },
   { code: 'MY', name: 'Peninsular Malaysia and Singapore', countries: ['MY', 'SG'], box: [99.5, 1, 104.75, 7], bytes: 211e6 },
 ];
