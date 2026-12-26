@@ -1,7 +1,7 @@
 // Which tiles to show for a view. Pure, tested in Node. Coordinates are the pack's: metres, x east, y north.
 import { beside, type Archive, type Lod, type Manifest } from '../maps/pack.ts';
 
-export type View = { x: number; y: number; distance: number }; // the point in the middle, and how far the camera is from it
+export type View = { x: number; y: number; distance: number; fine?: number }; // the point in the middle, how far the camera is from it, and how much of the street level a slow phone shows
 export type Want = { lod: Lod; i: number; j: number; archive: Archive; away: number };
 
 export const NEAREST = 90;
@@ -50,7 +50,7 @@ export class Levels {
   wanted(v: View): Want[] {
     const out: Want[] = [];
     for (const lod of ['island', 'area', 'street'] as const) {
-      const r = reach(lod, v.distance);
+      const r = reach(lod, v.distance) * (lod === 'street' ? v.fine ?? 1 : 1);
       if (!r) continue;
       const t = this.tile(lod);
       for (let i = Math.floor((v.x - r) / t); i * t <= v.x + r; i++) for (let j = Math.floor((v.y - r) / t); j * t <= v.y + r; j++) {
@@ -105,7 +105,7 @@ export class Land {
     return [(i + 0.5) * t + this.x, (j + 0.5) * t + this.y];
   }
   wanted(v: View): Piece[] {
-    const own = { x: (v.x - this.x) / this.by, y: (v.y - this.y) / this.by, distance: v.distance / this.by };
+    const own = { x: (v.x - this.x) / this.by, y: (v.y - this.y) / this.by, distance: v.distance / this.by, fine: v.fine };
     const r = reach('island', own.distance);
     const [w, s, e, n] = this.box;
     if (own.x < w - r || own.y < s - r || own.x > e + r || own.y > n + r) return [];

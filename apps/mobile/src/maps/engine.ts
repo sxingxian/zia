@@ -175,9 +175,9 @@ export class Maps {
     await this.begin();
   }
 
-  // Ask once a day, on any connection: it is a few bytes for each country. A failed check is not worth telling anyone about.
+  // Ask once an hour at most, on any connection: it is a few bytes for each country. A failed check is not worth telling anyone about.
   private async update() {
-    if (this.d.now() - this.s.checked < DAY || !(await this.d.net()).online) return;
+    if (this.d.now() - this.s.checked < HOUR || !(await this.d.net()).online) return;
     try {
       for (const [cc, c] of Object.entries(this.s.countries)) {
         const version = await this.newest(cc, new AbortController().signal);
