@@ -1,7 +1,7 @@
 // The detailed look, for maps made with more in them (Singapore so far): glass that mirrors the sky, weathered paint,
 // paving, grass, asphalt, tiled roofs, leaves and rippled water. All of it is drawn, so it adds nothing to a download.
 import * as THREE from 'three/webgpu';
-import { abs, attribute, cameraPosition, cross, dot, float, floor, fract, fwidth, max, mix, modelScale, normalize, normalWorld, positionLocal, positionWorld, reflect, renderGroup, sin, smoothstep, step, texture, uniform, vec2, vec3 } from 'three/tsl';
+import { abs, attribute, cameraPosition, cos, cross, dot, float, floor, Fn, fract, fwidth, max, mix, modelScale, normalize, normalLocal, normalWorld, positionLocal, positionWorld, reflect, renderGroup, sin, smoothstep, step, texture, uniform, vec2, vec3 } from 'three/tsl';
 import { band, color, flat, glow, night, STREET, WARM, WINDOWS } from './materials.ts';
 
 // Where the light comes from and the colour of the sky, for glass and water. Set by the scene.
@@ -341,6 +341,7 @@ export function detailed(name: string, far = false) {
   if (name === 'land' || name === 'pave' || name === 'green' || name.startsWith('road')) return ground(name);
   if (name.startsWith('roof')) return roof(name);
   if (name === 'tree') return leaves();
+  if (name === 'grove') return planted();
   return flat(name);
 }
 
@@ -381,3 +382,25 @@ function tree(clumps: Clump[], detail: number, trunk: boolean) {
 // Every tree is a simple one; the nearest ones get the full crown around it
 export const farTree = () => tree([[0, 4.7, 0, 2.5]], 0, true);
 export const nearTree = () => tree([[0, 5.4, 0, 2.1], [1.5, 4.5, 0.5, 1.6], [-1.3, 4.7, 0.9, 1.6], [0.2, 4.4, -1.6, 1.7], [-0.9, 4.1, -0.9, 1.4], [0.5, 4.1, 1.6, 1.4]], 1, false);
+
+// All the simple trees of a tile: one tree, drawn at each `spot` (x east, z south, how large). three.js's own InstancedMesh makes
+// a new program for every tile, and a phone stands still for each.
+export function grove(one: THREE.BufferGeometry, trees: [number, number, number][]) {
+  const g = new THREE.InstancedBufferGeometry();
+  // attributes of its own on the same numbers: they go when the tile goes
+  for (const k of ['position', 'normal', 'color']) { const a = one.attributes[k]!; g.setAttribute(k, new THREE.BufferAttribute(a.array, a.itemSize)); }
+  g.setAttribute('spot', new THREE.InstancedBufferAttribute(new Float32Array(trees.flat()), 3));
+  g.instanceCount = trees.length;
+  return g;
+}
+function planted() {
+  const m = leaves();
+  m.positionNode = Fn(() => {
+    const spot = attribute<'vec3'>('spot', 'vec3');
+    const [s, c] = [sin(spot.x), cos(spot.x)]; // each turned its own way
+    const turned = (v: THREE.Node<'vec3'>) => vec3(v.x.mul(c).add(v.z.mul(s)), v.y, v.z.mul(c).sub(v.x.mul(s)));
+    normalLocal.assign(turned(normalLocal));
+    return turned(positionLocal).mul(spot.z).add(vec3(spot.x, 0, spot.y));
+  })();
+  return m;
+}

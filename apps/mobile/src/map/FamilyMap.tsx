@@ -76,7 +76,7 @@ export default function FamilyMap() {
   const [view, setView] = useState<Seen | null>(null);
   const [stopped, setStopped] = useState<{ x: number; y: number } | null>(null);
   const [choosing, setChoosing] = useState(false);
-  const [fps, setFps] = useState(0);
+  const [fps, setFps] = useState('');
   const [under, setUnder] = useState<Listed | null>(null); // the country in the middle of the globe
   const [space, setSpace] = useState(false);
   const [dark, setDark] = useState(false);
@@ -140,7 +140,7 @@ export default function FamilyMap() {
       sharp: earthPictures,
       onMoved: (p) => moved.current?.(p),
       onPlaced: setPlaced,
-      onSpeed: TRIAL ? setFps : undefined,
+      onSpeed: TRIAL ? (n, work) => setFps(`${Math.round(n)} frames a second, ${work.toFixed(1)} ms code`) : undefined,
     });
     began.then(
       (m) => { if (gone) m.stop(); else { live.current = m; setScene(m); } },
@@ -494,7 +494,7 @@ export default function FamilyMap() {
           <View style={{ flex: 1 }}>
             <Text accessibilityRole="header" numberOfLines={1} style={{ color: c.ink, fontFamily: fonts.bold, fontSize: 16 }}>{seeking ? 'Find a place' : want ? 'Directions' : t.goal ? (t.there ? t.goal.name : `To ${t.goal.name}`) : space ? 'Earth' : group?.name ?? place ?? country?.name}</Text>
             {(seeking || want || t.goal) ? <Text numberOfLines={1} style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 13 }}>{seeking ? seeking.name : want ? want.area.name : t.there ? 'You are there' : 'From where you are'}</Text>
-              : (space || !!group || !!place || !!fps) && <Text numberOfLines={1} style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 13 }}>{[space ? 'As it is right now' : group && place, !space && (group || place) && country?.name, fps && `${Math.round(fps)} frames a second, map ${manifest?.version}`].filter(Boolean).join(', ')}</Text>}
+              : (space || !!group || !!place || !!fps) && <Text numberOfLines={1} style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 13 }}>{[space ? 'As it is right now' : group && place, !space && (group || place) && country?.name, fps && `${fps}, map ${manifest?.version}`].filter(Boolean).join(', ')}</Text>}
           </View>
           {many > 1 && !t.goal && !want && <TextButton title={choosing ? 'Close' : 'Maps'} onPress={() => setChoosing(!choosing)} />}
         </View>}

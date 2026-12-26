@@ -27,6 +27,7 @@ describe('levels', () => {
   });
   it('asks for the nearest tiles first and stays within reach', () => {
     const w = l.wanted({ x: 1100, y: 1100, distance: 500 }).filter((x) => x.lod === 'street');
+    expect(l.wanted({ x: 1100, y: 1100, distance: 500, fine: 0.55 }).filter((x) => x.lod === 'street').length).toBeLessThanOrEqual(w.length);
     expect([w[0]!.i, w[0]!.j]).toEqual([2, 2]);
     expect(w.every((x) => x.away <= reach('street', 500))).toBe(true);
     expect(w.length).toBeLessThan(25);
