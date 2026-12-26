@@ -8,7 +8,7 @@ export type Names = { rows: Row[]; keys: string[]; own: number[] }; // own: how 
 
 const fold = (s: string) => {
   const low = s.toLowerCase();
-  return (/[^\x20-\x7e]/.test(low) ? low.normalize('NFD').replace(/\p{M}/gu, '') : low).replace(/['’.]/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  return (/[^\x20-\x7e]/.test(low) ? low.normalize('NFD').replace(/\p{M}/gu, '') : low).replace(/['’.]/g, '').replace(/臺/g, '台').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 };
 // What people write short, or say of a block of flats. Anything else that is cut short is found by its beginning
 const SHORT: Record<string, string> = { rd: 'road', blvd: 'boulevard', jln: 'jalan', bt: 'bukit', upp: 'upper', nth: 'north', sth: 'south', amk: 'ang mo kio', mrt: 'station', lrt: 'station', blk: '', block: '' };
@@ -41,7 +41,10 @@ export async function index(files: string[], rest: () => Promise<void>, part: (n
 }
 
 const metres = (r: Row, p: LonLat) => Math.hypot((r[3] / 1e5 - p.lon) * Math.cos((p.lat * Math.PI) / 180), r[4] / 1e5 - p.lat) * 111_195;
-const found = (r: Row, near: LonLat | null): Found => ({ name: r[0], note: r[1] === 't' ? 'Station' : r[2] || { a: 'Area', s: 'Street', b: 'Building', p: '' }[r[1]], lon: r[3] / 1e5, lat: r[4] / 1e5, metres: near && metres(r, near) });
+const SIGN = /[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/; // Chinese and the like: no spaces between the words, so a word may begin anywhere
+// With the English name too where the first one is only in Chinese: 台北101 Taipei 101
+const called = (r: Row) => (r[5] && SIGN.test(r[0]) && !/[A-Za-z]{2}/.test(r[0]) ? `${r[0]} ${r[5]}` : r[0]);
+const found = (r: Row, near: LonLat | null): Found => ({ name: called(r), note: r[1] === 't' ? 'Station' : r[2] || { a: 'Area', s: 'Street', b: 'Building', p: '' }[r[1]], lon: r[3] / 1e5, lat: r[4] / 1e5, metres: near && metres(r, near) });
 
 const KEEP = 500;
 // Every word has to begin a word of the place, and a number has to be that number unless it is still being typed. Those with
@@ -50,9 +53,9 @@ const KEEP = 500;
 export function find({ rows, keys, own }: Names, typed: string, near: LonLat | null, most = 20): Found[] {
   const all = fold(typed).split(' ');
   const words = all.map((w) => SHORT[w] ?? w).join(' ').split(' ').filter(Boolean);
-  if (!words.length || words.join('').length < 2) return [];
+  if (!words.length || (words.join('').length < 2 && !SIGN.test(words[0]!))) return [];
   const whole = ` ${words.join(' ')}`;
-  const parts = words.map((w, i) => (/^\d+$/.test(w) && i < words.length - 1 ? ` ${w} ` : ` ${w}`));
+  const parts = words.map((w, i) => (SIGN.test(w) ? w : /^\d+$/.test(w) && i < words.length - 1 ? ` ${w} ` : ` ${w}`));
   type Hit = { r: Row; exact: boolean; address: boolean; d: number };
   const order = (a: Hit, b: Hit) => +a.address - +b.address || a.d - b.d || +b.exact - +a.exact;
   let hits: Hit[] = [];
@@ -92,5 +95,5 @@ export function nameAt({ rows }: Names, p: LonLat): string | null {
     const d = metres(r, p);
     if (d < 80 && (!best || d < best.d)) best = { r, d };
   }
-  return best ? best.r[0] : null;
+  return best ? called(best.r) : null;
 }

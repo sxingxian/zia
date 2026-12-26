@@ -29,8 +29,8 @@ describe('finding a place', () => {
   });
   it('needs no accents, and takes other scripts and names', () => {
     expect(names('cafe ete')).toEqual(['Café Été']);
-    expect(names('中山')).toEqual(['中山公园']);
-    expect(names('zhongshan')).toEqual(['中山公园']);
+    expect(names('中山')).toEqual(['中山公园 Zhongshan Park']);
+    expect(names('zhongshan')).toEqual(['中山公园 Zhongshan Park']);
   });
   it('finds nothing for next to nothing', () => { expect(names(' ')).toEqual([]); expect(names('.*')).toEqual([]); expect(names('blk')).toEqual([]); });
   it('names a spot after what stands there', () => {
@@ -47,4 +47,16 @@ it('can be searched while the rest is still being opened, and stops when nobody 
 it('finds the nearest of thousands of the same', async () => {
   const n = await index([JSON.stringify(Array.from({ length: 9_000 }, (_, i): Row => [`Jalan ${i}`, 's', '', 10_380_000 + i * 50, 130_000]))], async () => undefined);
   expect(find(n, 'jalan', { lon: 103.8 + 8_000 * 0.0005, lat: 1.3 }, 1)[0]!.name).toBe('Jalan 8000');
+});
+it('finds Chinese names by any part of them, and by their English ones', async () => {
+  const n = await index([JSON.stringify([
+    ['臺北車站', 't', '', 12151700, 2504800, 'Taipei Main Station'], ['忠孝東路四段200號', 'b', '', 12155000, 2504100], ['中環 Central', 't', '', 11415800, 2228200],
+  ] satisfies Row[])], async () => undefined);
+  const first = (q: string) => find(n, q, null)[0]?.name;
+  expect(first('車站')).toBe('臺北車站 Taipei Main Station');
+  expect(first('台北')).toBe('臺北車站 Taipei Main Station');
+  expect(first('taipei main')).toBe('臺北車站 Taipei Main Station');
+  expect(first('四段200')).toBe('忠孝東路四段200號');
+  expect(first('central')).toBe('中環 Central');
+  expect(first('環')).toBe('中環 Central');
 });

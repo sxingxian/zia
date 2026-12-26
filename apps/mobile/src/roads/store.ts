@@ -19,7 +19,7 @@ import { index, nameAt, type Names } from './names';
 import { forgetPlaces } from './places';
 import { areaOf, cellsAway, Roads } from './roads';
 import { Trip, type Deps, type Fix } from './trip';
-import { parseWay, point, question, type Mode, type Way } from './way';
+import { parseWay, point, question, sayable, type Mode, type Way } from './way';
 
 const native = requireOptionalNativeModule<{ route(config: string, question: string): Promise<string>; names(path: string): Promise<string>; close(): Promise<void> }>('ZiaRoads');
 export const canRoute = !!native; // Android only so far (modules/zia-roads)
@@ -68,7 +68,7 @@ export const trip: Trip = new Trip({
     if (!granted) throw new Error('no location');
     return where(on);
   },
-  say(text) { void Speech.stop(); if (text) Speech.speak(text, { language: 'en-GB' }); },
+  say(text) { void Speech.stop(); if (text) Speech.speak(sayable(text), { language: 'en-GB' }); },
   awake: (on) => void (on ? activateKeepAwakeAsync(AWAKE) : deactivateKeepAwake(AWAKE)).catch(() => undefined),
   now: Date.now,
 });
