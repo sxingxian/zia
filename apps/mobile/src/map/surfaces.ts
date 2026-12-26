@@ -317,7 +317,7 @@ function afar(name: string) {
     glow(m, sky3(away.y).mul(edge).mul(float(1).sub(night.mul(0.35)))); // as `water`, with a calm surface
   } else if (name === 'green') { // crowns of trees, here closer together, there open grass
     const crowns = grain(at, 62.5);
-    m.colorNode = mix(vec3(0.16, 0.235, 0.075), vec3(0.08, 0.145, 0.045), smoothstep(0.42, 0.6, crowns.g.mul(0.7).add(wide.mul(0.3)))).mul(crowns.r.mul(0.5).add(0.75));
+    m.colorNode = mix(vec3(0.145, 0.215, 0.072), vec3(0.098, 0.165, 0.052), smoothstep(0.3, 0.72, crowns.g.mul(0.45).add(wide.mul(0.55)))).mul(crowns.r.mul(0.28).add(0.86)); // soft: strong patches look like camouflage
   }
   else if (name.startsWith('road')) {
     m.colorNode = vec3(name === 'road' ? 0.13 : 0.1);

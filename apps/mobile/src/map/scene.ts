@@ -68,6 +68,15 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
     renderer.contextNode = on ? final : plain;
   }
   renderer.shadowMap.enabled = true;
+  // three.js 0.184 draws the shadows in the middle of recording the first tile, and then forgets to note the rest of that
+  // tile. What it did not note keeps an old camera: treetops beside their trunks, bare land through the grass.
+  const maker = renderer as unknown as { _currentRenderBundle: object | null; _renderBundle(...a: unknown[]): void };
+  const record = maker._renderBundle;
+  maker._renderBundle = function (...a) {
+    const outer = this._currentRenderBundle;
+    record.apply(this, a);
+    this._currentRenderBundle = outer;
+  };
 
   const scene = new THREE.Scene();
   const sky = new THREE.Color(); // low over the horizon
