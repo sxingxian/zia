@@ -175,6 +175,11 @@ if [ "${ONLY:-}" = directions ]; then
   tap 'Back'; tap 'Find a place'; type_in u e %s s q; sleep 10; shot
   tap 'UE Square.*'; tap 'Bus, [0-9].*'; sleep 30; shot # with the pretend bus times
   tap 'Tell my family'; tap 'Start$'; sleep 60; shot
+  tap 'End$'
+  for _ in 1 2 3 4 5 6 7 8 9; do if [ -n "$(where 'Earth$')" ]; then break; fi; tap 'Zoom out'; done # a place can be looked for from the globe too
+  sleep 30; shot
+  tap 'Find a place'; type_in l i b r a r y; sleep 10; shot
+  tap '.*Library.*'; tap 'Walk, [0-9].*'; sleep 45; shot
   adb shell pidof "$app"
   adb logcat -d > emulator/log.txt
   clean emulator/log.txt '|ReactNativeJS.*(map:|map tile|way:|places:)'

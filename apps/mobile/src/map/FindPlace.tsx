@@ -78,7 +78,7 @@ export function FindPlace({ area, from, home, people, now, room, onGo, onClose }
         {asked
           ? found.length
             ? found.map((p, i) => row(`${p.lon},${p.lat},${p.name}`, <Dot name="pin" size={42} />, p.name, p.note, p.metres === null ? '' : metres(p.metres), { lon: p.lon, lat: p.lat, name: p.name }, !i))
-            : !failed && <View style={{ paddingVertical: 18 }}><Small>{done ? `Nothing in ${area.name} is called that.` : 'Opening the names of places.'}</Small></View>
+            : !failed && <View style={{ paddingVertical: 18 }}><Small>{done ? `Nothing in ${area.name} is called that. To look somewhere else, move the map there and zoom in first.` : 'Opening the names of places.'}</Small></View>
           : own.map((p, i) => row(p.key, p.face, p.name, p.note, off(p.goal), p.goal, !i))}
       </ScrollView>
       <Small>Or hold a finger on the map. What you type stays on this phone.</Small>

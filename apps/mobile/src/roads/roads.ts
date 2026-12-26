@@ -4,6 +4,7 @@
 // A folder <area>/<version> with a manifest.json is complete: the manifest is written last. One without is a download that
 // was cut short, and goes on where it stopped.
 import type { LonLat } from '@zia/shared';
+import { countryAt } from '../maps/countries';
 import { newer } from '../maps/pack.ts';
 
 export type Area = { code: string; name: string; countries: string[]; box: [number, number, number, number]; bytes: number }; // countries: whose roads are in it, as the box is wider; bytes: about
@@ -16,6 +17,19 @@ export const AREAS: Area[] = [ // zia-maps roads/areas.json; the smallest first
 export function areaOf(places: LonLat[], held: Snapshot['held'] = {}) {
   const all = AREAS.filter(({ box: [w, s, e, n] }) => places.every((p) => p.lon > w && p.lon < e && p.lat > s && p.lat < n));
   return all.find((a) => held[a.code]) ?? all[0];
+}
+// The same, but only for a place in one of its countries: the box also covers a piece of their neighbours
+export function roadsFor(places: LonLat[], held: Snapshot['held'] = {}) {
+  const area = areaOf(places, held);
+  const country = area && countryAt(places[0]!);
+  return !country || area.countries.includes(country.code) ? area : undefined;
+}
+// Where a name is looked for: close up, where the map is. From afar the middle of the screen says little, so there it is
+// what is on the phone, or where the person is
+export function areaToSearch(middle: LonLat | null, close: boolean, mine: LonLat | null, held: Snapshot['held']): Area {
+  const there = middle ? roadsFor([middle], held) : undefined;
+  if (there && (close || held[there.code])) return there;
+  return (mine && roadsFor([mine], held)) ?? AREAS.find((a) => held[a.code]) ?? there ?? AREAS[0]!;
 }
 // How far a file of names is from a place, about, in degrees: nothing for the one it is in
 export const cellsAway = (file: string, p: LonLat) => {

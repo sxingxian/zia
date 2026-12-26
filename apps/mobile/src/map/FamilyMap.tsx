@@ -21,7 +21,7 @@ import { maps, useMaps } from '../maps/maps';
 import { stateAt } from '../maps/states';
 import { km, spot, unproject, type Manifest } from '../maps/pack';
 import { useTheme } from '../theme';
-import { areaOf, type Area } from '../roads/roads';
+import { areaToSearch, roadsFor, type Area } from '../roads/roads';
 import { canRoute, roads, spotName, trip, useRoads, useTrip } from '../roads/store';
 import type { Goal } from '../roads/trip';
 import { heading, part, point } from '../roads/way';
@@ -194,17 +194,14 @@ export default function FamilyMap() {
   const hands = useRef(0); // when a finger was last on the map
   useEffect(() => { void roads.open(); return () => { trip.close(); void maps.check(); }; }, []);
   const roadsHeld = useRoads().held;
-  function areaHere(...places: Spot[]) {
-    const area = canRoute ? areaOf(places, roadsHeld) : undefined;
-    const c0 = area && countryAt(places[0]!);
-    return !c0 || area.countries.includes(c0.code) ? area : undefined;
-  }
+  const areaHere = (...places: Spot[]) => (canRoute ? roadsFor(places, roadsHeld) : undefined);
   function goTo(goal: Goal) {
     const from = f.here ?? people.find((p) => p.id === f.me)?.place;
     const area = areaHere(goal, ...(from && !TRIAL ? [from] : []));
     if (!area) return otherApp(goal);
     setFollow(false); setBuses(false); bus.pick(null); setSeeking(null);
     if (!goal.person) setPicked(null);
+    if (space) { const to = landAt(goal, s.countries, Infinity); if (to) void land(to.code, to.at); } // from the globe down to it
     setWant({ goal, area });
   }
   useReady(want, (goal) => {
@@ -212,8 +209,10 @@ export default function FamilyMap() {
     setWant(null);
   });
   const looking = view && manifest ? (([lon, lat]) => ({ lon, lat }))(unproject(manifest.origin, view.x, view.y)) : null;
-  const known = looking ? areaHere(looking) : undefined; // places can be looked for here
-  function seek() { show(null); showBuses(false); setWant({ area: known! }); }
+  function seek() {
+    show(null); showBuses(false);
+    setWant({ area: areaToSearch(space ? middle.current : looking, !space && !!view && view.distance < 25_000, f.here ?? people.find((p) => p.id === f.me)?.place ?? null, roadsHeld) });
+  }
   const holdRef = useRef(async (_x: number, _y: number) => {});
   holdRef.current = async (x, y) => {
     const spot1 = !t.goal && !want && !seeking && !pin ? scene?.at(x, y) : null;
@@ -247,7 +246,7 @@ export default function FamilyMap() {
     scene.fly({ x, y, distance: t.mode === 'drive' || aboard ? 420 : 230, tip: 0.12, ...ahead });
   }, [scene, manifest, way, t.going, t.along]);
   useEffect(() => { // before it: all of it
-    if (!scene || !manifest || !way || t.going || t.there) return;
+    if (!scene || !manifest || space || !way || t.going || t.there) return;
     const all = way.points.map((p) => spot(manifest, p));
     const [xs, ys] = [all.map((p) => p[0]), all.map((p) => p[1])];
     const [w, e, s0, n] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
@@ -256,7 +255,7 @@ export default function FamilyMap() {
     const metre = height / (2 * Math.tan(Math.PI / 8));
     const free = { across: width - 200, up: Math.max(80, height - covered - inset.top - 200) };
     scene.fly({ x: (w + e) / 2, y: (s0 + n) / 2, distance: Math.max(400, ((n - s0) * metre) / free.up, ((e - w) * metre) / free.across), turn: 0, tip: -0.5 });
-  }, [scene, manifest, way, t.going, covered]);
+  }, [scene, manifest, space, way, t.going, covered]);
 
   const crowd = manifest ? people.flatMap((p) => {
     const at1 = p.id === f.me && t.goal ? onWay ?? t.here ?? p.place : p.place;
@@ -543,7 +542,7 @@ export default function FamilyMap() {
       <View pointerEvents="box-none" onLayout={(e) => setFoot(e.nativeEvent.layout.height)} style={[s1.bottom, { paddingBottom: Math.max(inset.bottom, typing) + 12 }]}>
         {!failed && manifest && !t.going && (
           <View onLayout={(e) => setTools(e.nativeEvent.layout.height + 10)} {...(tall && { pointerEvents: 'none' as const, accessibilityElementsHidden: true, importantForAccessibility: 'no-hide-descendants' as const })} style={[s1.tools, card, tall && { opacity: 0 }]}>
-            {!space && !!known && !t.goal && !want && <Icon label="Find a place" path="M11 4a7 7 0 100 14 7 7 0 000-14M16 16l4.5 4.5" onPress={seek} />}
+            {canRoute && !t.goal && !want && !seeking && <Icon label="Find a place" path="M11 4a7 7 0 100 14 7 7 0 000-14M16 16l4.5 4.5" onPress={seek} />}
             {!space && <Icon label={buses ? 'Hide buses' : 'Buses'} on={buses} path={BUS_PATH} onPress={() => showBuses(!buses)} />}
             <Icon label="Zoom in" path="M12 5v14M5 12h14" onPress={() => scene?.zoom(1.8)} />
             <Icon label="Zoom out" path="M5 12h14" onPress={() => scene?.zoom(1 / 1.8)} />
@@ -553,7 +552,7 @@ export default function FamilyMap() {
         )}
         {failed ? <Sheet title="No 3D map" note={failed} />
           : !manifest ? <Opening name={country?.name} />
-          : space ? <Below country={under} onOpen={(code) => void land(code, s.countries[code]!.places[0]!)} />
+          : space && !seeking && !want && !t.goal ? <Below country={under} onOpen={(code) => void land(code, s.countries[code]!.places[0]!)} />
           : seeking ? <FindPlace area={seeking} from={f.here ?? people.find((p) => p.id === f.me)?.place ?? null} home={group?.home ? { ...group.home, name: 'Home', of: group.name } : undefined} people={people.filter((p) => p.id !== f.me)} now={now}
               room={size.current.height - inset.top - inset.bottom - typing - 290} onGo={goTo} onClose={() => setSeeking(null)} />
           : want ? <GetRoads area={want.area} onClose={() => { void roads.stop(); setWant(null); }} />
