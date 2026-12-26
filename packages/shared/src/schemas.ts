@@ -104,7 +104,7 @@ export const BUS_STOP_IDS: Partial<Record<string, RegExp>> = {
 export type BusStop = LonLat & { code: string; name: string; road: string };
 // at: ms. live: worked out from where the bus is; otherwise it is only the timetable
 export type BusTime = { at: number; live: boolean; load: 'seats' | 'standing' | 'full' | null; place: LonLat | null };
-export type BusLine = { no: string; to: string; times: BusTime[] }; // to: code of the last stop; from our server for Hong Kong, London and Taipei: its name of the line
+export type BusLine = { no: string; to: string; says?: string; times: BusTime[] }; // says: the place on the front of the bus, which may lie before the last stop; to: code of the last stop; from our server for Hong Kong, London and Taipei: its name of the line
 export type BusTimes = Record<string, BusLine[]>; // by stop
 export type BusRoute = { no: string; dir: number; stops: string[]; road?: string }; // stop codes in driving order; a page may begin or end inside one. road: an encoded polyline
 
