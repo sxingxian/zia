@@ -2,7 +2,7 @@
 // The rules come from the database (0004_live_location.sql) through `sync`; this room enforces them on every
 // message, because a phone can say anything. Nothing here is ever logged.
 import { DurableObject } from 'cloudflare:workers';
-import { CLOSED, fix, RIDE_DONE_MS, RIDE_MS, RIDE_QUIET_MS, rideSaid, SEND_GAP_MS, STALE_MS, type Fix, type Live, type Place, type Ride, type Riding, type RoomMessage, type Rules, type Told } from '@zia/shared';
+import { CLOSED, fix, RIDE_DONE_MS, RIDE_MS, RIDE_QUIET_MS, rideSaid, SEND_GAP_MS, STALE_MS, type Fix, type Live, type Place, type Ride, type Riding, type RoomMessage, type Rules, type Said, type Told } from '@zia/shared';
 import type { Rooms } from './app';
 
 const LIFE_MS = 30 * 60_000; // then connect again, which checks the session and the membership afresh
@@ -93,7 +93,7 @@ export class FamilyRoom extends DurableObject {
     if (said.success) await this.put(user, said.data);
   }
 
-  // --- sharing passes: places from phones where Zia is closed ---
+  // --- sharing passes: places and rides from phones where Zia is closed ---
 
   grant(user: string, session: string, pass: string, until: number) {
     if (!this.rows().some((r) => r.id === user && r.sharing)) return false;
@@ -106,10 +106,10 @@ export class FamilyRoom extends DurableObject {
   end(session: string) { this.sql.exec('delete from passes where session = ?', session); }
 
   // null: this pass is not, or no longer, good for anything
-  async report(pass: string, said: Fix): Promise<Told | null> {
+  async report(pass: string, said: Said): Promise<Told | null> {
     const user = this.sql.exec<{ person: string }>('select person from passes where pass = ? and until > ?', pass, Date.now()).toArray()[0]?.person;
     if (!user) return null;
-    await this.put(user, said);
+    await ('ride' in said ? this.ride(user, said.ride) : this.put(user, said));
     const until = this.rows().find((r) => r.id === user)?.paused_until ?? 0;
     return { pausedUntil: until > Date.now() ? until : null };
   }

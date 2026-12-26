@@ -3,12 +3,13 @@ import { Pressable, ScrollView, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import type { BusLine, BusStop, Riding, Space } from '@zia/shared';
 import type { Found } from '../bus/notice';
-import { noticing } from '../bus/noticing';
+import { noticing, ridesClosed } from '../bus/noticing';
 import { nearHome, way } from '../bus/ride';
 import { arrivals, fetchWay, rider, useRider, useWaiting, wayOf } from '../bus/rider';
 import { goingTo, heardLately, rows } from '../bus/say';
 import { bus, useBus } from '../bus/store';
 import { avatarOf } from '../family/avatars';
+import { useClosed } from '../family/closedStore';
 import { Face } from '../family/Face';
 import type { Person } from '../family/family';
 import { ago, clock, list, nameOf, paused } from '../family/say';
@@ -23,6 +24,8 @@ export function BoardSheet({ line, stop, found, spaces, people, me, room, onClos
 }) {
   const { c, fonts } = useTheme();
   const s = useBus();
+  const closed = useClosed();
+  const whenClosed = !!closed.on.length && !!closed.allowed && !!ridesClosed(); // then the ride goes on without the app
   const w = found ? found.way : s.routes ? way(s.routes, s.stops, line, stop.code) : null;
   const home = spaces.find((x) => x.home)?.home ?? null;
   const [chosen, setChosen] = useState<string | null | undefined>(undefined); // undefined: not touched yet
@@ -73,7 +76,7 @@ export function BoardSheet({ line, stop, found, spaces, people, me, room, onClos
       </View>
       <View style={part}>
         <Text style={strong}>{seen.length ? `${list(seen)} will see` : until ? 'Your location is paused' : 'You’re not sharing with your family'}</Text>
-        <Text style={small}>{seen.length ? 'The bus, the next stop and when you should arrive. It ends when you get off. Keep Zia open for the times to stay right.'
+        <Text style={small}>{seen.length ? 'The bus, the next stop and when you should arrive. It ends when you get off.' + (whenClosed ? '' : ' Keep Zia open for the times to stay right.')
           : until ? `Nobody would see your ride. Sharing starts again at ${clock(until)}.` : 'Your ride goes where your location goes, so nobody would see it.'}</Text>
       </View>
       {found && !!seen.length && <View style={part}><Toggle label="Always share my rides" note="Zia asks only when it is not sure. You can turn it off any time." value={always} onChange={setAlways} /></View>}

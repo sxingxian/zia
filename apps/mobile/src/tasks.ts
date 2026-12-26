@@ -1,0 +1,31 @@
+// What the phone starts Zia for while it is closed. index.js loads this file first, because then there is no screen,
+// only a new position or a tapped button. Off unless the build has it (background.ts).
+import { AppState } from 'react-native';
+import * as Location from 'expo-location';
+import * as Notifications from 'expo-notifications';
+import * as TaskManager from 'expo-task-manager';
+import { BACKGROUND } from './background';
+import { PLACE } from './bus/pocket';
+import { ANSWERS, answered, pocket } from './bus/pocketStore';
+import { CLOSE, closed, TASK } from './family/closedStore';
+import { TRIAL, trialHere } from './trial';
+
+if (BACKGROUND) {
+  for (const task of [TASK, CLOSE]) {
+    TaskManager.defineTask<{ locations: Location.LocationObject[] }>(task, async ({ data, error }) => {
+      const at = data?.locations?.at(-1);
+      // while Zia is open its live line says where this phone is
+      if (error || !at || AppState.currentState === 'active') return;
+      const { longitude: lon, latitude: lat, accuracy, speed } = at.coords;
+      const here = { lon, lat, acc: accuracy ?? 1_000, speed };
+      if (TRIAL) trialHere(here);
+      const riding = await pocket.moved(here).catch((e) => { console.warn('pocket:', (e as Error).message); return false; });
+      await closed.report(here, riding ? PLACE : undefined).catch(() => undefined);
+    });
+  }
+  TaskManager.defineTask<Notifications.NotificationTaskPayload>(ANSWERS, async ({ data, error }) => {
+    if (!error && data && 'actionIdentifier' in data) await answered(data).catch(() => undefined);
+  });
+  // the same buttons, when Zia is still running behind other apps, or on an iPhone. Twice does no harm
+  Notifications.addNotificationResponseReceivedListener((r) => void answered(r).catch(() => undefined));
+}

@@ -54,7 +54,7 @@ jobs:
     needs: build
     if: ${{ !cancelled() && (needs.build.result == 'success' || github.event.label.name == 'trial-open') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 100
     permissions:
       contents: write # to put the app on the release page
       actions: read
@@ -64,9 +64,9 @@ jobs:
       PAGE: ${{ inputs.only || 'map' }}-trial
     steps:
       - uses: actions/checkout@v5
-      - name: Get the app this run built, or for "trial-open" the newest one
+      - name: Get the app this run built, or for "trial-open" the newest one of this branch
         run: |
-          id=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=zia-map-trial&per_page=100" --jq '.artifacts | (map(select(.workflow_run.id == (env.GITHUB_RUN_ID | tonumber)))[0] // max_by(.created_at)).id')
+          id=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=zia-map-trial&per_page=100" --jq '.artifacts | (map(select(.workflow_run.id == (env.GITHUB_RUN_ID | tonumber)))[0] // (map(select(.workflow_run.head_branch == env.GITHUB_HEAD_REF)) | max_by(.created_at))).id')
           gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > app.zip
           unzip app.zip -d apk
       - name: Put the app on the release page, where a phone can open it
@@ -78,7 +78,19 @@ jobs:
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: A bus ride with Zia closed, on an emulator
+        if: ${{ !inputs.only }}
+        env: { ONLY: ride }
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -dns-server 1.1.1.1,8.8.8.8 # the runner can answer github.com with its own address
+          script: bash apps/mobile/scripts/trial-emulator.sh
       - name: Open it on an emulator
+        if: ${{ !cancelled() }}
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34

@@ -2,7 +2,7 @@ import { Platform } from 'react-native';
 import Constants from 'expo-constants';
 import * as SecureStore from 'expo-secure-store';
 import { fetch as streamingFetch } from 'expo/fetch';
-import type { ApiError, Fix, Told } from '@zia/shared';
+import type { ApiError, Said, Told } from '@zia/shared';
 import { TRIAL, trialApi, trialSocket, trialUrl } from './trial';
 
 // Web runs on the same origin as the API and signs in with an http-only cookie.
@@ -41,24 +41,29 @@ export async function api<T>(path: string, init: { method?: string; body?: unkno
   const headers: Record<string, string> = { 'x-zia-csrf': '1', ...(init.as ?? (await auth())) };
   if (init.body !== undefined) headers['content-type'] = 'application/json';
   let res: Response;
+  const stop = new AbortController(); // a phone in a pocket would wait for ever on a net that comes and goes
+  const timer = setTimeout(() => stop.abort(), 30_000);
   try {
     res = await fetch(`${base}/api/v1${path}`, {
+      signal: stop.signal,
       method: init.method ?? (init.body === undefined ? 'GET' : 'POST'),
       headers,
       body: init.body === undefined ? undefined : JSON.stringify(init.body),
       credentials: 'same-origin',
     });
   } catch {
+    clearTimeout(timer);
     throw offline();
   }
   const json = await res.json().catch(() => null);
+  clearTimeout(timer);
   if (!res.ok) throw refused(res.status, json);
   return json as T;
 }
 
 // Where this phone is, with a sharing pass instead of the session. Null: the pass has ended.
-export const sendHere = (pass: string, fix: Fix) =>
-  api<Told>('/here', { body: fix, as: { authorization: `Bearer ${pass}` } }).catch((e) => { if (e instanceof HttpError && e.status === 401) return null; throw e; });
+export const sendHere = (pass: string, said: Said) =>
+  api<Told>('/here', { body: said, as: { authorization: `Bearer ${pass}` } }).catch((e) => { if (e instanceof HttpError && e.status === 401) return null; throw e; });
 
 // A file, with progress. Gives up as soon as more than `max` bytes arrive.
 export async function download(path: string, signal: AbortSignal, max: number, onBytes?: (n: number) => void) {

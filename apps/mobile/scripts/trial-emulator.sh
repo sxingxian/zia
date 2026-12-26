@@ -1,36 +1,54 @@
 #!/usr/bin/env bash
 # Opens the trial on a running emulator the way a person would: choose Singapore, download it, open the map,
 # keep sharing when Zia is closed. Then closes it, walks about, and restarts the phone.
+# With ONLY=ride it rides a pretend bus with Zia closed instead.
 # With ONLY=look it stops at the globe; with ONLY=directions it walks a pretend way to someone, and stops there.
 # Keeps screenshots and the log. Fails if the app crashed or the map did not open.
 set -euo pipefail
 app=studio.midnightpoetry.zia.trial
 mkdir -p emulator
+ONLY=${ONLY:-}
 n=0
-shot() { n=$((n + 1)); adb exec-out screencap -p > "emulator/$n.png"; }
-finish() { shot; adb logcat -d >> emulator/log.txt; }
+shot() { n=$((n + 1)); adb exec-out screencap -p > "emulator/$ONLY$n.png"; [ -s "emulator/$ONLY$n.png" ] || rm "emulator/$ONLY$n.png"; } # GitHub takes no empty file
+finish() { shot || true; adb logcat -d >> "emulator/${ONLY}log.txt" || true; }
 trap finish EXIT
 
-# Prints the middle of whatever has this text or label, or nothing
+# Prints the middle of whatever has this text or label, or nothing. With "last": the last one, as a switch comes after its text
 where() {
   # it gives up while the screen is busy: without a new list there is no answer, never one from the list before
   adb shell 'rm -f /sdcard/ui.xml; uiautomator dump /sdcard/ui.xml' > /dev/null 2>&1 || true
   adb exec-out 'cat /sdcard/ui.xml 2> /dev/null' | python3 -c '
 import re, sys
 want = re.compile(sys.argv[1])
+at = None
 for node in re.findall(r"<node [^>]*>", sys.stdin.read()):
     a = dict(re.findall(r"([\w-]+)=\"([^\"]*)\"", node))
     if want.match(a.get("text", "")) or want.match(a.get("content-desc", "")):
         x0, y0, x1, y1 = map(int, re.findall(r"-?\d+", a["bounds"]))
-        print((x0 + x1) // 2, (y0 + y1) // 2)
-        break' "$1"
+        at = ((x0 + x1) // 2, (y0 + y1) // 2)
+        if sys.argv[2:] != ["last"]: break
+if at: print(*at)' "$@"
+}
+
+# Fails if the app crashed, or said one of these. Android's own tool for listing the screen crashes now and then too
+clean() { ! grep -E "FATAL EXCEPTION|Fatal signal$2" "$1" | grep -v 'FATAL EXCEPTION: UiAutomation'; }
+
+# Takes the app off the list of open apps, with the call Android's own list makes when it is swiped away there: a swipe
+# by adb is often too slow for it. Then makes sure it is gone from there
+away() {
+  adb shell input keyevent 3; sleep 3
+  adb shell dumpsys activity recents > emulator/open.txt
+  adb shell am stack remove "$(grep -oE "Task\{[^ ]+ #[0-9]+ .*$app" emulator/open.txt | head -1 | grep -oE '#[0-9]+' | tr -d '#')"; sleep 5
+  adb shell dumpsys activity recents > emulator/open.txt
+  if grep -q "Task{.*$app" emulator/open.txt; then echo 'it could not be swiped away'; return 1; fi
+  echo 'swiped away'
 }
 
 # Waits until it is on screen and has stopped moving (the keyboard pushes buttons about), then taps it
 tap() {
   local at before=
   for _ in $(seq 1 40); do
-    at=$(where "$1")
+    at=$(where "$@")
     # shellcheck disable=SC2086
     if [ -n "$at" ] && [ "$at" = "$before" ]; then echo "tap $1 at $at"; adb shell input tap $at; return; fi
     before=${at:-$before}
@@ -46,9 +64,50 @@ type_in() { sleep 20; for k in "$@"; do adb shell input text "$k"; sleep 4; done
 adb shell settings put global hide_error_dialogs 1
 adb shell am force-stop com.google.android.apps.nexuslauncher
 sleep 60 # just after starting, Android's own system screens hang and restart, and taps get lost
+# maps wait for Wi-Fi, and now and then the emulator does not find its own
+wifi() { for _ in $(seq 15); do adb shell cmd wifi status > emulator/wifi.txt; ! grep -q 'Wifi is connected' emulator/wifi.txt || return 0; sleep 2; done; return 1; }
+wifi || { adb shell svc wifi disable; sleep 5; adb shell svc wifi enable; sleep 10; wifi; } || { adb shell cmd wifi connect-network AndroidWifi open; wifi; } || echo 'no Wi-Fi'
 adb install -r apk/*.apk
 adb logcat -G 16M # the walk is counted from the log
 adb logcat -c
+
+# --- A bus ride with Zia closed: ONLY=ride ---
+# On an emulator of its own: ending an app that draws a map can take the emulator's graphics down with it.
+if [ "$ONLY" = ride ]; then
+for p in ACCESS_FINE_LOCATION ACCESS_COARSE_LOCATION ACCESS_BACKGROUND_LOCATION POST_NOTIFICATIONS; do adb shell pm grant "$app" "android.permission.$p"; done
+page() { adb shell am start -a android.intent.action.VIEW -d "'zia://$1'" "$app" > /dev/null; }
+page 'family/closed?space=trial'
+tap 'Keep sharing$'
+sleep 5; shot
+page 'family/rides?space=trial'
+tap 'Also when Zia is closed' last
+sleep 10; shot
+away; shot
+# A pretend bus 7: five minutes at its first stop, then along the line with a halt at each stop
+go() { adb emu geo fix "103.$1" 1.33 > /dev/null; sleep 5; }
+notices() { adb shell dumpsys notification --noredact > emulator/notices.txt; grep -q "$1" emulator/notices.txt; }
+rode() { adb logcat -d -s ReactNativeJS | grep -c 'sent while closed.*{"ride":{' || true; }
+for _ in $(seq 60); do go 830000; done
+asked=
+for i in $(seq 0 117); do
+  go $((830000 + i * 444))
+  if [ $((i % 9)) = 0 ]; then go $((830000 + i * 444)); go $((830000 + i * 444 + 5)); go $((830000 + i * 444)); fi
+  if [ -z "$asked" ] && notices 'Are you on bus 7'; then
+    asked=1; before=$(rode); echo "asked at step $i; rides sent before the yes: $before"
+    adb shell cmd statusbar expand-notifications; sleep 3; shot
+    tap 'Yes, share ride'; sleep 5; shot
+    notices 'Your family sees you on bus 7' || echo 'the notice did not change'
+    adb shell cmd statusbar collapse
+  fi
+done
+rides=$(rode); echo "rides sent: $rides, and $(adb logcat -d -s ReactNativeJS | grep -c 'sent while closed.*{"lon' || true) places"
+notices 'on bus 7' && echo 'the notice is still there after the ride'
+adb logcat -d > emulator/ridelog.txt
+if [ -z "$asked" ] || [ "$before" != 0 ] || [ "$rides" -lt 2 ]; then echo 'the bus ride was not noticed, or shared too early'; exit 1; fi
+clean emulator/ridelog.txt ''
+exit
+fi
+
 adb shell monkey -p "$app" -c android.intent.category.LAUNCHER 1 > /dev/null
 tap 'Choose your home country|Change home country'
 tap 'Country, state or city' # the hint in the search box
@@ -60,6 +119,7 @@ tap 'Download, '
 sleep 8; shot
 # still there twice, five seconds apart: a slow emulator may just have reported the screen before
 if [ -n "$(where 'Download, ')" ] && sleep 5 && [ -n "$(where 'Download, ')" ]; then echo 'the first tap on Download did nothing'; tap 'Download, ' || true; fi
+[ -z "$(where 'Use mobile data')" ] || tap 'Use mobile data'
 tap 'Open the map'
 tap 'Keep sharing$'; sleep 3; shot
 tap 'Open settings'
@@ -94,14 +154,18 @@ if [ "${ONLY:-}" = directions ]; then
   tap 'Tell my family'; tap 'Start$'; sleep 60; shot
   adb shell pidof "$app"
   adb logcat -d > emulator/log.txt
-  ! grep -E "FATAL EXCEPTION|Fatal signal|ReactNativeJS.*(map:|map tile|way:|places:)" emulator/log.txt
+  clean emulator/log.txt '|ReactNativeJS.*(map:|map tile|way:|places:)'
   exit
 fi
 tap 'Close'
 tap 'Zoom out'; tap 'Zoom out'
 sleep 30; shot
 tap 'Buses' # the pretend ones: the nearest stops, then the times at one
-sleep 45; shot
+sleep 45
+[ -z "$(where 'Not on it')" ] || tap 'Not on it' # Zia may have noticed the pretend bus, and its question covers the list
+# the question whether you are on a bus leaves by itself, and the buttons move down with it: the tap may have missed
+if [ -z "$(where 'Buses near you')" ]; then tap 'Buses'; sleep 45; fi
+shot
 tap 'Opposite High Street Centre'
 sleep 45; shot
 tap 'I.m on bus' # share a ride, look at it, and end it
@@ -120,7 +184,7 @@ sleep 60; shot
 adb shell pidof "$app"
 if [ "${ONLY:-}" = look ]; then
   adb logcat -d > emulator/log.txt
-  ! grep -E "FATAL EXCEPTION|Fatal signal|ReactNativeJS.*(map:|map tile|globe:)" emulator/log.txt
+  clean emulator/log.txt '|ReactNativeJS.*(map:|map tile|globe:)'
   exit
 fi
 
@@ -138,15 +202,14 @@ grep -q 'Sharing with The Tans' emulator/notices.txt || { echo 'the notice is no
 adb shell cmd statusbar collapse
 walk 5
 behind=$(sent); echo "sent from behind: $behind"
-adb shell input keyevent 187; sleep 5; shot
-adb shell input swipe 540 1200 540 100 200; sleep 5; shot # swiped away
+away; shot
 walk 5
 away=$(sent); echo "and swiped away: $((away - behind))"
 adb shell cmd statusbar expand-notifications; sleep 5; shot
 adb logcat -d > emulator/log.txt
 if [ "$behind" -lt 2 ] || [ "$away" -le "$behind" ]; then echo 'places are not sent while Zia is closed'; exit 1; fi
 # the app's own lines only: Android's "munmap: Invalid argument" is no failure of the map
-! grep -E "FATAL EXCEPTION|Fatal signal|ReactNativeJS.*(map:|map tile)" emulator/log.txt
+clean emulator/log.txt '|ReactNativeJS.*(map:|map tile)'
 
 # After a restart Android itself decides how often a closed app hears where it is, so this only reports
 adb reboot

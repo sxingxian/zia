@@ -11,6 +11,8 @@ import { useSession } from '../../../src/session';
 import { useTheme } from '../../../src/theme';
 import { Button, ErrorText, Field, Label, Screen, Title } from '../../../src/ui';
 
+const COLS = 5; // both lists fill their last row
+const rows = <T,>(all: T[]) => Array.from({ length: Math.ceil(all.length / COLS) }, (_, i) => all.slice(i * COLS, (i + 1) * COLS));
 const TABS = [['pal', 'Animals'], ['hobby', 'Hobbies'], ['photo', 'Photo']] as const;
 
 export default function Marker() {
@@ -61,11 +63,16 @@ export default function Marker() {
             Only people in your families can see it. Zia keeps a small copy, without where and when it was taken. Choose an animal or a hobby again, and the copy is deleted.
           </Text>
         </View>
-      ) : <View accessibilityRole="radiogroup" style={{ flexDirection: 'row', flexWrap: 'wrap', rowGap: 10 }}>
-        {avatars.filter((a) => a.id.startsWith(tab!)).map((a) => (
-          <Pressable key={a.id} accessibilityRole="radio" accessibilityLabel={a.name} accessibilityState={{ checked: a.id === id }} onPress={() => setId(a.id)} style={{ width: '20%', alignItems: 'center' }}>
-            <View style={{ padding: 3, borderWidth: 3, borderRadius: 40, borderColor: a.id === id ? c.accent : 'transparent' }}><Face id={a.id} size={54} /></View>
-          </Pressable>
+      ) : <View accessibilityRole="radiogroup" style={{ gap: 12 }}>
+        {rows(avatars.filter((a) => a.id.startsWith(tab!))).map((row) => (
+          // rows of their own: five times 20% can round up to more than the screen, and then the fifth wraps
+          <View key={row[0]!.id} style={{ flexDirection: 'row' }}>
+            {row.map((a) => (
+              <Pressable key={a.id} accessibilityRole="radio" accessibilityLabel={a.name} accessibilityState={{ checked: a.id === id }} onPress={() => setId(a.id)} style={{ flex: 1, alignItems: 'center' }}>
+                <View style={{ padding: 2, borderWidth: 3, borderRadius: 40, borderColor: a.id === id ? c.accent : 'transparent' }}><Face id={a.id} size={50} /></View>
+              </Pressable>
+            ))}
+          </View>
         ))}
       </View>}
       <ErrorText>{error}</ErrorText>
