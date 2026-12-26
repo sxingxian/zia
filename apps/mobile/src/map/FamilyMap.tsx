@@ -243,7 +243,7 @@ export default function FamilyMap() {
     if (!scene || !manifest || !way || !onWay || Date.now() - hands.current < HANDS) return;
     const [x, y] = spot(manifest, onWay);
     const ahead = t.along < way.metres - 5 ? { turn: (-heading(onWay, point(way, t.along + (t.mode === 'drive' || aboard ? 80 : 50))) * Math.PI) / 180 } : {};
-    scene.fly({ x, y, distance: t.mode === 'drive' || aboard ? 420 : 230, tip: 0.12, ...ahead });
+    scene.fly({ x, y, distance: t.mode === 'drive' || aboard ? 420 : 230, tip: 0.12, clear: true, ...ahead });
   }, [scene, manifest, way, t.going, t.along]);
   useEffect(() => { // before it: all of it
     if (!scene || !manifest || space || !way || t.going || t.there) return;
