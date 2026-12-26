@@ -69,6 +69,8 @@ it('finds a house by the numbers of its street', async () => {
   const first = (q: string) => find(n, q, null)[0];
   for (const q of ['忠孝東路四段200號', '台北市大安區忠孝東路四段200號', '忠孝東路四段 200', 'zhongxiao east road section 4 200', '200 zhongxiao east road'])
     expect(first(q), q).toEqual({ name: '忠孝東路四段200號 Section 4, Zhongxiao East Road', note: '臺北市大安區', lon: 121.5531, lat: 25.04097, metres: null });
+  const lane = await index([JSON.stringify([['忠孝東路四段17巷', 'n', '臺北市大安區', 12151700, 2504700, '', '1,0,0'], ['忠孝東路四段', 'n', '臺北市大安區', 12155000, 2504100, '', '200,0,0']] satisfies Row[])], async () => undefined);
+  expect(find(lane, '台北市大安區忠孝東路四段200號', { lon: 121.517, lat: 25.047 })[0]!.name).toBe('忠孝東路四段200號'); // not the nearer lane without a 200
   expect(first('忠孝東路四段206號')).toMatchObject({ lon: 121.5535 }); // the closest there is
   expect(first('忠孝東路四段900號')).toMatchObject({ name: '忠孝東路四段 Section 4, Zhongxiao East Road' }); // no such house: the street
   expect(first('板橋區中正路100巷5之1號')).toMatchObject({ name: '中正路100巷5號', note: '新北市板橋區' });

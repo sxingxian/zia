@@ -93,8 +93,8 @@ export function find({ rows, keys, own }: Names, typed: string, near: LonLat | n
   const asked = numbered(words);
   const street = asked && begins(asked.words);
   const turned = asked && words.some((w) => w.endsWith('號')) ? begins([String(asked.no), ...asked.words]) : null; // 彌敦道546號 is 546 彌敦道 Nathan Road on the map of Hong Kong
-  type Hit = { r: Row; exact: boolean; address: boolean; d: number };
-  const order = (a: Hit, b: Hit) => +a.address - +b.address || a.d - b.d || +b.exact - +a.exact;
+  type Hit = { r: Row; exact: boolean; address: number; d: number }; // address: 0 all in the name, 1 some in the address, 2 the street without the number asked for
+  const order = (a: Hit, b: Hit) => a.address - b.address || a.d - b.d || +b.exact - +a.exact;
   let hits: Hit[] = [];
   let worst: Hit | undefined;
   for (let i = 0; i < keys.length; i++) {
@@ -106,7 +106,7 @@ export function find({ rows, keys, own }: Names, typed: string, near: LonLat | n
     const r = (inStreet && house(rows[i]!, asked!.no)) || rows[i]!;
     const exact = key.includes(whole) && isCalled(key.slice(0, own[i]), r[1] === 't', whole);
     const d = near ? metres(r, near) : 0;
-    const hit = { r, exact, address: last >= own[i]! || (!!inStreet && r === rows[i]), d: exact ? d * (r[1] === 'a' || r[1] === 't' ? 0.05 : 0.3) : d };
+    const hit = { r, exact, address: inStreet && r === rows[i] ? 2 : +(last >= own[i]!), d: exact ? d * (r[1] === 'a' || r[1] === 't' ? 0.05 : 0.3) : d };
     if (worst && order(hit, worst) >= 0) continue;
     hits.push(hit);
     if (hits.length === KEEP * 4) { hits = hits.sort(order).slice(0, KEEP); worst = hits.at(-1); } // "jalan" is on every other street
