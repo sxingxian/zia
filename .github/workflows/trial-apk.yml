@@ -1,6 +1,6 @@
 # Builds the 3D map as an Android app that installs beside Zia and needs no sign-in, opens it on an emulator
-# and puts it on the release page "map-trial", or on "look-trial" or "directions-trial" when only how
-# the map looks or the directions are tried. The app is there first, the pictures of the emulator follow.
+# and puts it on the release page "map-trial", or on "look-trial", "directions-trial" or "malaysia-trial" when only
+# how the map looks or the directions are tried. The app is there first, the pictures of the emulator follow.
 # Run it by hand, or put the label "trial-apk" on a pull request. The label "trial-open" repeats
 # only the emulator part with the newest app already built.
 name: Trial APK
@@ -10,7 +10,7 @@ on:
       only:
         description: Try only this on the emulator
         type: choice
-        options: ['', look, directions]
+        options: ['', look, directions, malaysia]
   pull_request:
     types: [labeled]
 permissions:
