@@ -1,5 +1,5 @@
 // Looking for a place by name, and the places someone goes to often. What is typed stays on this phone and is not kept.
-import { useDeferredValue, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Keyboard, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import type { LonLat } from '@zia/shared';
 import { avatarOf } from '../family/avatars';
@@ -41,7 +41,9 @@ export function FindPlace({ area, from, home, people, now, room, onGo, onClose }
     names(area.code, from, (n) => { if (!gone) setAll(n); return !gone; }).then((n) => { if (!gone) { if (n) { setAll(n); setDone(true); } else setFailed(true); } }, (e: Error) => { console.warn('roads: names', e.message); if (!gone) setFailed(true); });
     return () => { gone = true; };
   }, [area.code]);
-  const asked = useDeferredValue(typed.trim());
+  const [asked, setAsked] = useState('');
+  // a moment after the last letter. Not useDeferredValue: the map's screen is drawn again and again, and that kept putting it off
+  useEffect(() => { const t = setTimeout(() => setAsked(typed.trim()), 150); return () => clearTimeout(t); }, [typed]);
   const found = useMemo(() => (all && asked ? find(all, asked, from) : []), [all, asked, from?.lon.toFixed(3), from?.lat.toFixed(3)] /* about 100 m: a phone in a pocket moves all the time */);
   const off = (p: LonLat) => (from ? metres(km(from, p) * 1000) : '');
 
