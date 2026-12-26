@@ -71,6 +71,22 @@ export const STALE_MS = 24 * 3_600_000; // an older place is deleted
 export const SEND_GAP_MS = 5_000; // the room ignores anything faster
 export const CLOSED = { again: 4000, out: 4001 } as const; // connect again; you are no longer in this family
 
+// ---------- Superior Niko (apps/api/src/niko.ts): who is home, in words, never a place ----------
+export const NIKO_CODE = 8; // letters and numbers, from INVITE_ALPHABET
+export const nikoCode = z.object({ code: z.string().transform((v) => v.toUpperCase().replace(/[\s-]/g, '')).pipe(z.string().regex(new RegExp(`^[${INVITE_ALPHABET}]{${NIKO_CODE}}$`))) });
+export const nikoWho = z.object({ who: z.string().max(60).nullable() }); // null: everyone
+export const nikoPause = z.object({ hours: z.number().int().min(0).max(8) }); // 0 ends it
+export type NikoLink = { linkedAt: number | null; may: boolean };
+export type NikoPerson = { id: string; name: string; me: boolean } & (
+  | { state: 'off' }
+  | { state: 'paused'; until: number }
+  | { state: 'home'; ago: number }
+  | ({ ride?: { no: string; left: number; offAt: number | null } } & (
+      | { state: 'unknown' }
+      | { state: 'no_home'; ago: number; moving: boolean }
+      | { state: 'out'; km: number; ago: number; moving: boolean })));
+export type NikoFamily = { name: string; people: NikoPerson[] };
+
 // ---------- buses (apps/api/src/bus.ts) ----------
 export const BUS_COUNTRIES: readonly string[] = ['SG']; // a service tells the times
 export const BUS_ROADS: readonly string[] = ['SG']; // the service gives only stops; the roads between them are in a file from OpenStreetMap

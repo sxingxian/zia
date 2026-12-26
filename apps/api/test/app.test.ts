@@ -3,7 +3,7 @@ import type { PGlite } from '@electric-sql/pglite';
 import { freshDb } from '../../../db/test/helpers';
 import { createApp } from '../src/app';
 import type { Db } from '../src/db';
-import { PHOTO_PATTERN, type Rules } from '@zia/shared';
+import { PHOTO_PATTERN, type Live, type Place, type Rules } from '@zia/shared';
 import { PHOTO, TOO_TALL } from './photo.fixtures';
 
 let pg: PGlite;
@@ -12,6 +12,7 @@ let app: ReturnType<typeof createApp>;
 let room: Rules[]; // what the live room was told
 let roomDown: number; // how many calls to it fail
 let passes: { space: string; user: string; session: string; pass: string; until: number }[];
+let places: Record<string, Place | null>; let ride: Live['ride']; // what the room knows
 let asked: number; // queries to the database
 
 const testDb = (pg: PGlite): Db => ({
@@ -29,6 +30,7 @@ beforeEach(async () => {
   room = [];
   roomDown = 0;
   passes = [];
+  places = {}; ride = undefined;
   const db = testDb(pg);
   app = createApp(() => ({ db: { run: (...a) => { asked++; return db.run(...a); } }, pepper: 'p'.repeat(32), mail: async (to, code, why) => void (sent[why === 'delete' ? `delete ${to}` : to] = code),
     rooms: {
@@ -40,6 +42,7 @@ beforeEach(async () => {
         return ok;
       },
       report: async (space, pass) => (passes.some((p) => p.space === space && p.pass === pass) ? { pausedUntil: null } : null),
+      live: async () => room.at(-1)!.people.map((p) => ({ ...p, place: p.sharing && !p.pausedUntil ? places[p.id] ?? null : null, ...(ride && places[p.id] && { ride }) })),
       end: async (_, session) => { if (roomDown-- > 0) throw new Error('down'); passes = passes.filter((p) => p.session !== session); },
     },
   }));
@@ -342,5 +345,96 @@ describe('deleting an account', () => {
     roomDown = 99;
     expect((await call('/me/delete', { token: t, body: { code: sent['delete a@b.co'], families: { [id]: null } } })).status).toBe(200);
     expect((await call('/me', { token: t })).status).toBe(401);
+  });
+});
+
+describe('Superior Niko', () => {
+  const HOME = { lon: 103.8, lat: 1.35 };
+  const spot = (km: number, ago = 2, moving = true) => ({ lon: HOME.lon, lat: HOME.lat + km / 111.2, acc: 10, moving, battery: 50, at: Date.now() - ago * 60_000 });
+  async function family() {
+    const [mum, nora, kid] = [await signIn('mum@x.co'), await signIn('nora@x.co'), await signIn('kid@x.co')];
+    for (const [t, displayName] of [[mum, 'Mum'], [nora, 'Nora Tan'], [kid, 'Aiden']]) await call('/me', { token: t, method: 'PATCH', body: { displayName } });
+    const { id } = (await call('/spaces', { token: mum, body: { name: 'The Tans' } })).json;
+    for (const [t, role] of [[nora, 'adult'], [kid, 'child']]) await call('/invites/accept', { token: t, body: { code: (await call(`/spaces/${id}/invites`, { token: mum, body: { role } })).json.code } });
+    for (const t of [mum, nora, kid]) await call(`/spaces/${id}/sharing`, { token: t, body: {} });
+    await call(`/spaces/${id}/home`, { token: mum, method: 'PUT', body: HOME });
+    const ids = Object.fromEntries((await call(`/spaces/${id}/members`, { token: mum })).json.map((m: any) => [m.displayName.split(' ')[0], m.id]));
+    return { mum, nora, kid, id, ids };
+  }
+  const link = async (token: string) => (await call('/niko/exchange', { body: { code: (await call('/me/niko', { token, body: {} })).json.code } })).json.token as string;
+  const where = (token: string, who: string | null) => call('/niko/where', { token, body: { who } });
+
+  it('swaps a code once for a token that opens nothing else, and ends', async () => {
+    const f = await family();
+    expect((await call('/me/niko', { token: f.mum })).json).toEqual({ linkedAt: null, may: true });
+    const { code } = (await call('/me/niko', { token: f.mum, body: {} })).json;
+    expect(code).toMatch(/^[2-9A-HJKMNP-Z]{8}$/);
+    const typed = `${code.slice(0, 4).toLowerCase()}-${code.slice(4)}`;
+    const first = await call('/niko/exchange', { body: { code: typed } });
+    expect(first.status).toBe(201);
+    expect((await call('/niko/exchange', { body: { code } })).json.error.code).toBe('wrong_code');
+    const kept = JSON.stringify((await pg.query('select * from app.niko_links')).rows);
+    expect(kept).not.toContain(first.json.token);
+    expect((await call('/me/niko', { token: f.mum })).json.linkedAt).toBeGreaterThan(Date.now() - 60_000);
+    for (const path of ['/me', '/spaces', `/spaces/${f.id}/members`, '/me/niko']) expect((await call(path, { token: first.json.token })).status).toBe(401);
+    expect((await where(f.mum, null)).status).toBe(401); // and a session is no link
+    expect((await where(first.json.token, null)).status).toBe(200);
+    expect((await call('/niko', { token: first.json.token, method: 'DELETE' })).status).toBe(200);
+    expect((await where(first.json.token, null)).status).toBe(401);
+  });
+
+  it('is for grown-ups only, also when one becomes a child elsewhere', async () => {
+    const f = await family();
+    expect((await call('/me/niko', { token: f.kid, body: {} })).status).toBe(403);
+    expect((await call('/me/niko', { token: await signIn('alone@x.co'), body: {} })).status).toBe(403);
+    const t = await link(f.nora);
+    await pg.query(`update app.space_members set role = 'child', guardian_id = $2 where user_id = $1`, [f.ids.Nora, f.ids.Mum]);
+    expect((await where(t, null)).status).toBe(401);
+  });
+
+  it('says where people are in words, never a place, and notes the look', async () => {
+    const f = await family(), t = await link(f.mum);
+    places = { [f.ids.Nora]: spot(3.2), [f.ids.Aiden]: spot(0.05, 6, false) };
+    const all = await where(t, null);
+    expect(all.json.families).toEqual([{ name: 'The Tans', people: [
+      { id: f.ids.Nora, name: 'Nora Tan', me: false, state: 'out', km: 3, ago: 2, moving: true },
+      { id: f.ids.Aiden, name: 'Aiden', me: false, state: 'home', ago: 6 },
+    ] }]);
+    expect(JSON.stringify(all.json)).not.toMatch(/lon|lat|103\.|1\.3/);
+    const looks = await call(`/spaces/${f.id}/looks`, { token: f.nora });
+    expect(looks.json).toMatchObject([{ viewerId: f.ids.Mum }]);
+    expect((await where(t, 'nora')).json.families[0].people.map((p: any) => p.name)).toEqual(['Nora Tan']);
+    expect((await where(t, 'Zed')).json.families).toEqual([]);
+    ride = { cc: 'SG', no: '14e', dir: 1, from: '03031', off: '17009', on: Date.now(), next: '03032', nextAt: null, left: 5, offAt: 99, done: false, at: Date.now() };
+    expect((await where(t, 'nora')).json.families[0].people[0].ride).toEqual({ no: '14e', left: 5, offAt: 99 });
+  });
+
+  it('leaves out who was not asked about, and keeps a pause', async () => {
+    const f = await family(), t = await link(f.mum);
+    places = { [f.ids.Nora]: spot(3) };
+    await where(t, 'nora');
+    expect((await call(`/spaces/${f.id}/looks`, { token: f.kid })).json).toEqual([]);
+    await call(`/spaces/${f.id}/members/${f.ids.Nora}/pause`, { token: f.nora, body: { hours: 2 } });
+    const [p] = (await where(t, 'nora')).json.families[0].people;
+    expect(p).toMatchObject({ state: 'paused' });
+    expect(p.km).toBeUndefined();
+  });
+
+  it('pauses only your own location', async () => {
+    const f = await family(), t = await link(f.mum);
+    expect((await call('/niko/pause', { token: t, body: { hours: 9 } })).status).toBe(400);
+    expect((await call('/niko/pause', { token: t, body: { hours: 1, user: f.ids.Aiden } })).json).toEqual({ families: ['The Tans'] });
+    const now = () => Object.fromEntries(room.at(-1)!.people.map((p) => [p.id, !!p.pausedUntil]));
+    expect(now()).toEqual({ [f.ids.Mum]: true, [f.ids.Nora]: false, [f.ids.Aiden]: false });
+    await call('/niko/pause', { token: t, body: { hours: 0 } });
+    expect(now()[f.ids.Mum]).toBe(false);
+  });
+
+  it('stops after 120 questions in an hour', async () => {
+    const f = await family(), t = await link(f.mum);
+    await pg.query('update app.niko_links set asked = 120');
+    expect((await where(t, 'nora')).status).toBe(200); // a new hour for this link
+    await pg.query('update app.niko_links set asked = 120');
+    expect((await where(t, 'nora')).status).toBe(429);
   });
 });
