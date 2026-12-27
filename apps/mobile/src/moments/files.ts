@@ -59,8 +59,8 @@ export const files = {
     try {
       await unpack(b, f, key, NTH[size]);
       if ((await printOf(await f.bytes())) !== print) throw new Error('another photo');
-      move(f, from, id, size);
-    } finally { if (f.exists) f.delete(); }
+    } catch (e) { if (f.exists) f.delete(); throw e; }
+    move(f, from, id, size); // after this `f` is the photo where it stays, so nothing may tidy it up
     return found(id, size)!.uri;
   },
   bytes: async (id: string, size: Size) => found(id, size)?.bytes() ?? null,

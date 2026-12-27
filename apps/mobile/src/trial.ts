@@ -305,7 +305,8 @@ const LATEST = Number.MAX_SAFE_INTEGER, PHONE = '0'.repeat(32), all = new Map<st
 const locked = (t: Thing): Passed => (isLocked(t.kind) ? { ...t, data: t.data && { s: JSON.stringify(t.data), c: '-' } } as Passed : t as Passed);
 export async function trialLock(question: object): Promise<unknown> {
   const q = question as { do: string; space: string; id: string; data: string; before: number; n: number; rows: (Omit<Thing, 'data'> & { s?: string })[] }, guest = q.space === 'party' ? 'mei' : 'grandpa', lock = { phones: [{ user: 'trial', phone: PHONE }], turn: 0 };
-  const opened = all.get(q.space) ?? new Map<string, Thing>(); all.set(q.space, opened);
+  // the real one keeps what it opened, also when Zia is started again
+  const d = q.space === 'party' ? party?.desk : desk, opened = all.get(q.space) ?? new Map([...(d?.kept ?? [])].filter(([, t]) => isLocked(t.kind) && t.data)); all.set(q.space, opened);
   if (q.do === 'me') return { phone: PHONE };
   if (q.do === 'phones') return { ...lock, phones: [...lock.phones, { user: guest, phone: '1'.repeat(32) }] };
   if (q.do === 'code') return new Promise((go) => setTimeout(() => go({ code: '482913570264' }), 400));
