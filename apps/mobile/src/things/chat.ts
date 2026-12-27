@@ -89,9 +89,11 @@ const GAP = 5 * 60_000;
 export function lines(messages: Message[], me: string | null, moved: Chat['moved'] = []): Line[] {
   const out: Line[] = [], left = [...moved];
   const dayOf = (t: number) => new Date(t).toDateString();
+  let latest = -Infinity; // a day is named once. What was written offline yesterday and came today stands under today
   messages.forEach((m, i) => {
     const before = messages[i - 1], after = messages[i + 1];
-    const starts = !before || dayOf(before.at) !== dayOf(m.at);
+    const starts = !before || (m.at > latest && dayOf(latest) !== dayOf(m.at));
+    latest = Math.max(latest, m.at);
     while (left[0] && left[0].rev < m.rev) { const { id, by, phone } = left.shift()!; out.push({ note: id, by, phone }); }
     if (starts) out.push({ day: dayOf(m.at) });
     if (m.shut) { const l = out.at(-1); if (l && 'shut' in l && l.shut) l.shut++; else out.push({ note: m.id, shut: 1 }); return; }

@@ -247,6 +247,11 @@ fi
 if [ "$ONLY" = chat ]; then
   adb shell am force-stop "$app"
   page() { adb shell am start -a android.intent.action.VIEW -d "'zia://$1'" "$app" > /dev/null; }
+  # back in the chat until this is well in view
+  older() {
+    for _ in $(seq 10); do if [ -n "$(where "$1")" ]; then adb shell input swipe 540 1000 540 1300 800; sleep 3; echo "saw: $1"; return; fi; adb shell input swipe 540 1000 540 1600 800; sleep 3; done
+    echo "never saw, also further up: $1"; return 1
+  }
   page chat; sees 'Lena: Dinner.*'; shot
   adb logcat -d -s ReactNativeJS | grep 'trial: lock works' || { adb logcat -d -s ReactNativeJS | grep 'trial: lock'; exit 1; } # the real one, on a real Android
   for i in $(seq 30); do adb logcat -d -s ReactNativeJS | grep -q 'trial: video' && break; sleep 2; done # it takes a few seconds
@@ -264,7 +269,7 @@ if [ "$ONLY" = chat ]; then
   sees 'You: later.*'; shot
   at=$(where 'Lena: Dinner.*'); adb shell input swipe $at $at 1500; sees 'Who has seen it'; shot; adb shell input keyevent 4
   # a photo: looked at closely, and one sent without internet
-  tap 'Dad: Photo.*'; sees 'Look what we saw!'; adb shell input tap 540 1000; adb shell input tap 540 1000; sleep 3; shot; tap 'Back'
+  older 'Dad: Photo.*'; tap 'Dad: Photo.*'; sees 'Look what we saw!'; adb shell input tap 540 1000; adb shell input tap 540 1000; sleep 3; shot; tap 'Back'
   adb push "emulator/${ONLY}1.png" /sdcard/Pictures/walk.png > /dev/null
   adb shell content call --method scan_volume --uri content://media --arg external_primary > /dev/null; sleep 5
   adb shell cmd connectivity airplane-mode enable; sees 'No internet.*'
@@ -284,7 +289,7 @@ if [ "$ONLY" = chat ]; then
   # photos of the chat are kept here: not asked for again after a restart
   given() { adb logcat -d -s ReactNativeJS | grep -c 'trial: photo given big'; }
   [ "$(given)" = 1 ] || { echo "asked for $(given) times"; exit 1; }
-  adb shell am force-stop "$app"; page chat; sees 'Dad: Photo.*'; sleep 8; shot
+  adb shell am force-stop "$app"; page chat; sees 'Lena: Dinner.*'; older 'Dad: Photo.*'; sleep 8; shot
   [ "$(given)" = 1 ] || { echo 'the photo was not kept'; exit 1; }
   page account; tap 'Sign out'; sees 'Sign out[?]'; shot; tap 'Stay'
   # and handing the space over: the pretend family says yes, and asks to give it back

@@ -281,6 +281,10 @@ describe('the chat', () => {
     const day = 86_400_000, c = chatOf(shelf({ ...msg(1, 'dad', 'a'), at: day }, { ...msg(2, 'dad', 'b'), at: day + 1_000 }, { ...msg(3, 'mum', 'c'), at: day + 2_000 }, { ...msg(4, 'dad', 'd'), at: 3 * day }), 'mum');
     expect(lines(c.messages, 'mum').map((l) => ('day' in l ? 'day' : 'note' in l ? l.note : [l.m.text, l.name, l.face, l.foot]))).toEqual(['day', ['a', true, false, false], ['b', false, true, true], ['c', false, false, true], 'day', ['d', true, true, true]]);
   });
+  it('names a day once, also when a message was written before the ones above it', () => {
+    const day = 86_400_000, c = chatOf(shelf({ ...msg(1, 'dad', 'a'), at: day }, { ...msg(2, 'dad', 'b'), at: 2 * day }, { ...msg(3, 'mum', 'late'), at: day + 9_000 }, { ...msg(4, 'dad', 'c'), at: 2 * day + 9_000 }, { ...msg(5, 'dad', 'd'), at: 3 * day }), 'mum');
+    expect(lines(c.messages, 'mum').map((l) => ('day' in l ? new Date(l.day).getDate() - new Date(day).getDate() : 'm' in l && l.m.text))).toEqual([0, 'a', 1, 'b', 'late', 'c', 2, 'd']);
+  });
 });
 
 describe('photos that only phones have', () => {
