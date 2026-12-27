@@ -286,10 +286,12 @@ plan(5, 'dad', 9, { title: 'Camping', days: 3, who: ['trial', 'aiden', 'dad'], p
 const tea = Date.now() + 20 * 60_000; // so that a reminder can be seen: it rings ten minutes after Zia first opened
 plan(6, 'lena', 0, { title: 'Tea with Lena', day: dayAt(tea, zone), from: timeAt(tea, zone), who: ['trial', 'lena'], remind: 10 });
 // and pretend photos
-const shotOf = ['goal', 'kopi', 'night', 'sea', 'cake', 'sea'];
+const shotOf = ['goal', 'kopi', 'night', 'sea', 'cake', 'sea', ...Array<string>(7).fill(''), 'beach', 'night', 'kopi'];
 const shot = (n: number, by: string, minutes: number, lon: number, lat: number, text?: string) => keep({ id: line(80 + n), kind: 'moment', by, at: 0, data: { ...(text && { text }), at: { lon, lat }, taken: Date.now() - minutes * 60_000, w: 480, h: 600 } });
 shot(0, 'aiden', 190, 103.8541, 1.2905, 'We won 3 to 1!'); shot(1, 'grandpa', 260, 103.8462, 1.2851, 'Kopi with Uncle Lim'); shot(2, 'lena', 1_300, 103.8463, 1.2852);
 shot(3, 'dad', 1_460, 103.8558, 1.2868, 'Look at that sky'); shot(4, 'lena', 4_400, 103.8478, 1.2874, 'Happy birthday, Dad!');
+// and earlier ones, for the film of the year
+shot(13, 'dad', 45 * DAYS / 60_000, 103.912, 1.3015, 'East Coast, at last'); shot(14, 'lena', 130 * DAYS / 60_000, 103.8605, 1.2835, 'City lights'); shot(15, 'grandpa', 230 * DAYS / 60_000, 103.874, 1.3035);
 for (const who of ['lena', 'dad', 'grandpa']) keep({ id: `${line(80)}:${who}`, kind: 'like', by: who, at: 0, data: { e: '❤️' } });
 // and a pretend fridge door
 const noted = (n: number, by: string, minutes: number, data: Note) => keep({ id: line(70 + n), kind: 'note', by, at: Date.now() - minutes * 60_000, data });
