@@ -1,5 +1,6 @@
 // Trial builds (EXPO_PUBLIC_MAP_TRIAL=1) work before our own server exists: nobody signs in, the family is made up, and the
 // maps come straight from the public releases of zia-maps. Every other build never runs this and only talks to our server.
+import { SHOTS } from './trialShots';
 import { dayAt, timeAt, PASS_MS, type BusLine, type BusRoute, type BusStop, type BusTimes, type Live, type LonLat, type Me, type Member, type Pass, type Place, type Plan, type Put, type Ride, type Riding, type RoomMessage, type Sos, type SosAct, type Space, type Thing, type ThingsMessage, type Told } from '@zia/shared';
 import * as Network from 'expo-network';
 import { onRoad, road } from './bus/timetable';
@@ -172,6 +173,7 @@ export function trialApi<T>(path: string, body?: unknown): T {
     console.log('trial: sent while closed', JSON.stringify(body));
     return { pausedUntil: seen(family[0]!).pausedUntil, ...(alarmsOn.trial?.ended === null && { sos: true as const }) } satisfies Told as T;
   }
+  if (path.includes('/moments/')) return Network.getNetworkStateAsync().then((n) => { if (!n.isConnected) throw Object.assign(new Error('offline'), { status: 0 }); console.log('trial: photo sent'); return { ok: true }; }) as T;
   const [, , , , id, what] = path.split('/');
   const m = family.find((p) => p.id === id);
   if (m && what === 'pause') { const { hours } = body as { hours: number }; m.pausedUntil = hours ? Date.now() + hours * HOUR : null; }
@@ -212,6 +214,12 @@ plan(4, 'grandpa', 4, { title: 'Dinner at Grandpa’s', from: '19:30', note: 'Br
 plan(5, 'dad', 9, { title: 'Camping', days: 3, who: ['trial', 'aiden', 'dad'], place: 'East Coast Park', remind: 1_440 });
 const tea = Date.now() + 13 * 60_000; // so that a reminder can be seen: it rings two minutes after Zia opened
 plan(6, 'lena', 0, { title: 'Tea with Lena', day: dayAt(tea, zone), from: timeAt(tea, zone), who: ['trial', 'lena'], remind: 10 });
+// and pretend photos
+const shotOf = ['goal', 'kopi', 'night', 'sea', 'cake'];
+const shot = (n: number, by: string, minutes: number, lon: number, lat: number, text?: string) => keep({ id: line(80 + n), kind: 'moment', by, at: 0, data: { ...(text && { text }), at: { lon, lat }, taken: Date.now() - minutes * 60_000, w: 480, h: 600 } });
+shot(0, 'aiden', 190, 103.8541, 1.2905, 'We won 3 to 1!'); shot(1, 'grandpa', 260, 103.8462, 1.2851, 'Kopi with Uncle Lim'); shot(2, 'lena', 1_300, 103.8463, 1.2852);
+shot(3, 'dad', 1_460, 103.8558, 1.2868, 'Look at that sky'); shot(4, 'lena', 4_400, 103.8478, 1.2874, 'Happy birthday, Dad!');
+for (const who of ['lena', 'dad', 'grandpa']) keep({ id: `${line(80)}:${who}`, kind: 'react', by: who, at: 0, data: { e: '❤️' } });
 let talks = 100;
 function chat(said: { since: number } | { older: number } | { put: Put[] }, answer: (m: ThingsMessage) => void) {
   const all = [...kept.values()];
@@ -253,6 +261,7 @@ let index: { of: string; packs: Map<string, { pack: string; offset: number; byte
 // Our server's path -> where the same bytes are on GitHub
 export async function trialUrl(path: string, signal: AbortSignal): Promise<{ url: string; headers?: Record<string, string> } | { json: unknown } | { bytes: Uint8Array }> {
   if (path.startsWith('/photos/')) return { bytes: Uint8Array.from(atob(BEACH), (x) => x.charCodeAt(0)) };
+  if (path.includes('/moments/')) return { bytes: Uint8Array.from(atob(SHOTS[shotOf[Number(path.split('/')[4]!.slice(24, 36)) - 80]!] ?? BEACH), (x) => x.charCodeAt(0)) };
   if (path.startsWith('/bus/')) return { json: planned.file() };
   const [, what, cc = '', version, file = ''] = path.split('/');
   const name = `${what === 'roads' ? 'roads-' : ''}${cc.toLowerCase()}`;

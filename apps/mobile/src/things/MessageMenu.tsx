@@ -67,7 +67,7 @@ export function MessageMenu({ space, m, all, who, others, onReply, onClose }: { 
   );
 }
 
-function Report({ space, m, name, onClose }: { space: string; m: Message; name: string; onClose: () => void }) {
+export function Report({ space, m, name, what = 'message', onClose }: { space: string; m: { id: string; by: string }; name: string; what?: 'message' | 'photo'; onClose: () => void }) {
   const [hide, setHide] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -84,7 +84,7 @@ function Report({ space, m, name, onClose }: { space: string; m: Message; name: 
   );
   return (
     <Over onClose={onClose}>
-      <View style={{ gap: 4 }}><Title>Report this message?</Title><Body mute>{`The team behind Zia reads this one message. ${name} is not told.`}</Body></View>
+      <View style={{ gap: 4 }}><Title>{`Report this ${what}?`}</Title><Body mute>{`The team behind Zia sees this one ${what}. ${name} is not told.`}</Body></View>
       <Toggle label={`Also hide ${name} from me`} note="You can undo this in the chat settings" value={hide} onChange={setHide} />
       <ErrorText>{error}</ErrorText>
       <View style={{ flexDirection: 'row', gap: 10 }}><Button ghost grow={1} title="Cancel" onPress={onClose} /><Button danger grow={1.4} busy={busy} title="Report" onPress={() => void go()} /></View>

@@ -3,7 +3,7 @@
 // Everything it touches comes in through Deps, so it is tested without a phone (test/things.test.ts).
 import { MESSAGE_KEEP_MS, PUTS, type DataOf, type Kind, type No, type Put, type Thing, type ThingsMessage } from '@zia/shared';
 
-export type Waiting = Put & { at: number; failed?: true }; // failed: our server does not take it
+export type Waiting = Put & { at: number; failed?: true; held?: true }; // failed: our server does not take it. held: its photo has to go first
 export type Deps = {
   load(name: string): Promise<string | null>;
   save(name: string, text: string | null): Promise<void>;
@@ -130,7 +130,7 @@ export class Things {
       if (!w) continue;
       if (why === 'no') {
         // a message stays, so that nothing someone wrote disappears without a word; anything else goes back to what it was
-        if (w.kind === 'msg' && w.data) { s.flying.delete(w); s.out = s.out.map((x) => (x === w ? { ...w, failed: true } : x)); } else drop(w);
+        if ((w.kind === 'msg' || w.kind === 'moment') && w.data) { s.flying.delete(w); s.out = s.out.map((x) => (x === w ? { ...w, failed: true } : x)); } else drop(w);
       } else { s.flying.delete(w); wait = Math.max(wait, why === 'slow' ? SLOW : FULL); }
     }
     this.saveOut(space, s);
@@ -139,7 +139,7 @@ export class Things {
 
   private flush(space: string, s: State) {
     if (!s.caught || s.flying.size || this.all.get(space) !== s) return; // one batch after the other keeps the order
-    const batch = s.out.filter((w) => !w.failed).slice(0, PUTS);
+    const batch = s.out.filter((w) => !w.failed && !w.held).slice(0, PUTS);
     if (!batch.length) return;
     for (const w of batch) s.flying.add(w);
     if (!this.d.send(space, JSON.stringify({ put: batch.map(({ id, kind, data }) => ({ id, kind, data })) }))) s.flying.clear();
@@ -147,17 +147,24 @@ export class Things {
 
   // --- what people do ---
 
-  put<K extends Kind>(space: string, kind: K, id: string, data: DataOf<K> | null) {
+  put<K extends Kind>(space: string, kind: K, id: string, data: DataOf<K> | null, held = false) {
     const s = this.open(space);
     // changed again before it was sent: only the last one counts
     const before = s.out.find((w) => w.id === id && !s.flying.has(w));
     const never = !!before && !s.held.has(id) && !s.out.some((w) => w.id === id && s.flying.has(w)); // our server has not heard of it at all
-    const w = { id, kind, data, at: before?.at ?? this.d.now() } as Waiting;
+    const w = { id, kind, data, at: before?.at ?? this.d.now(), ...(data && (held || before?.held) && { held: true }) } as Waiting;
     if (before && data === null && never) s.out = s.out.filter((x) => x !== before);
     else s.out = before ? s.out.map((x) => (x === before ? w : x)) : [...s.out, w];
     this.saveOut(space, s);
     this.tell(s);
     this.flush(space, s);
+  }
+  // Its photo has arrived, or never will
+  release(space: string, id: string, ok: boolean) {
+    const s = this.all.get(space);
+    if (!s) return;
+    s.out = s.out.map((w) => (w.id === id && w.held ? (({ held, ...rest }) => (ok ? rest : { ...rest, held, failed: true }) as Waiting)(w) : w));
+    this.saveOut(space, s); this.tell(s); this.flush(space, s);
   }
   again(space: string, id: string) {
     const s = this.all.get(space);

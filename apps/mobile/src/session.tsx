@@ -6,6 +6,7 @@ import { maps } from './maps/maps';
 import { forgetRoads } from './roads/store';
 import { forgetSos } from './sos/store';
 import { shelf } from './things/disk';
+import { forgetMoments } from './moments/store';
 import { cancelRings } from './plans/rings';
 import { forgetThings } from './things/store';
 import { api, HttpError, tokenStore } from './api';
@@ -34,7 +35,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         await forgetClosed();
         await forgetSos();
         await cancelRings();
-        await forgetThings();
+        await forgetMoments();
+    await forgetThings();
         setMe(null);
       } else setMe((m) => (m === undefined ? null : m));
     }
@@ -57,6 +59,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     await forgetSos();
     await tokenStore.clear();
     await cancelRings();
+    await forgetMoments();
     await forgetThings();
     setMe(null);
     forgetPhotos();

@@ -97,6 +97,22 @@ describe('what waits on this phone', () => {
     expect(x.get(S).waiting).toEqual([]);
   });
 
+  it('waits for its photo, which has to go first', async () => {
+    await begin();
+    const photo = { at: null, taken: 5, w: 3, h: 4 };
+    x.put(S, 'moment', ID(1), photo, true);
+    expect(puts()).toEqual([]);
+    x.again(S, ID(1)); // still not without the photo
+    expect(puts()).toEqual([]);
+    x.release(S, ID(1), true);
+    expect(puts()).toEqual([[{ id: ID(1), kind: 'moment', data: photo }]]);
+    x.put(S, 'moment', ID(2), photo, true);
+    x.release(S, ID(2), false); // the photo was refused
+    expect(x.get(S).waiting.find((w) => w.id === ID(2))).toMatchObject({ failed: true, held: true });
+    x.put(S, 'moment', ID(2), null);
+    expect(x.get(S).waiting.map((w) => w.id)).toEqual([ID(1)]);
+  });
+
   it('goes in batches of twenty', async () => {
     for (let i = 1; i <= 45; i++) x.put(S, 'msg', ID(i), { text: `${i}` });
     await begin();

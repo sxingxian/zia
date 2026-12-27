@@ -73,8 +73,8 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "Zia opens your photos only when you choose one as your marker.",
-          "cameraPermission": false,
+          "photosPermission": "Zia opens your photos only when you choose one, as your marker or to show it to your family.",
+          "cameraPermission": "Zia opens the camera only when you take a photo for your family.",
           "microphonePermission": false
         }
       ],

@@ -5,6 +5,7 @@
 # With ONLY=look it stops at the globe; with ONLY=directions it walks a pretend way to someone, and stops there;
 # with ONLY=chat it writes messages, also without internet;
 # with ONLY=plans it plans something, also without internet, and waits for a reminder;
+# with ONLY=moments it looks at photos, adds one without internet, and puts it on the map;
 # with ONLY=sos it sends an SOS, without internet first, and answers a pretend one;
 # with ONLY=malaysia or hongkong it finds a place there and drives to it.
 # Keeps screenshots and the log. Fails if the app crashed or the map did not open.
@@ -213,6 +214,31 @@ if [ "$ONLY" = plans ]; then
   adb shell pidof "$app"
   adb logcat -d > emulator/log.txt
   clean emulator/log.txt '|ReactNativeJS.*(map:|map tile|push:|plans:)'
+  exit
+fi
+if [ "$ONLY" = moments ]; then
+  adb shell am force-stop "$app"
+  page() { adb shell am start -a android.intent.action.VIEW -d "'zia://$1'" "$app" > /dev/null; }
+  adb push "emulator/${ONLY}1.png" /sdcard/Pictures/walk.png > /dev/null # a photo to choose
+  adb shell content call --method scan_volume --uri content://media --arg external_primary > /dev/null; sleep 5
+  page moments; sees 'Photo from Aiden.*'; shot
+  tap 'Photo from Aiden.*'; sees 'We won.*'; shot; tap 'Send a heart.*'; tap 'More$'; sleep 3; shot; tap 'Save or send'; sleep 6; shot
+  adb shell input keyevent 4; sleep 3; tap 'See it on the map'; sleep 60; shot
+  # without internet it waits, also through a restart, and then goes by itself
+  page moments; adb shell cmd connectivity airplane-mode enable; sees 'No internet.*'
+  tap 'Add a moment'; tap 'Choose from this phone'; sleep 8; shot; tap '.*[Pp]hoto taken.*|.*taken on.*'; sleep 8; shot
+  [ -n "$(where 'New moment')" ] || tap 'Done.*|Add.*|Select.*'
+  sees 'New moment'; tap 'Where$|Where,.*'; tap 'Show it on the map'; sleep 40; shot; tap 'Put it here'; sees 'New moment'; shot; tap 'Share$'
+  sees '.*Waiting for internet'; shot
+  adb shell am force-stop "$app"; page moments; sees '.*Waiting for internet'; shot
+  adb shell cmd connectivity airplane-mode disable
+  for _ in $(seq 40); do [ -n "$(where '.*Waiting for internet')" ] || break; sleep 3; done
+  [ -z "$(where '.*Waiting for internet')" ] || { echo 'it was not sent'; exit 1; }
+  adb logcat -d -s ReactNativeJS | grep 'trial: photo sent'; shot
+  page map; sleep 60; shot
+  adb shell pidof "$app"
+  adb logcat -d > emulator/log.txt
+  clean emulator/log.txt '|ReactNativeJS.*(map:|map tile|push:|moments:)'
   exit
 fi
 if [ "$ONLY" = sos ]; then
