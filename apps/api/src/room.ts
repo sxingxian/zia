@@ -2,10 +2,14 @@
 // The rules come from the database (0004_live_location.sql) through `sync`; this room enforces them on every
 // message, because a phone can say anything. Nothing here is ever logged.
 import { DurableObject } from 'cloudflare:workers';
-import { CLOSED, EVENT_KEEP_MS, fix, RIDE_DONE_MS, RIDE_MS, RIDE_QUIET_MS, rideSaid, SEND_GAP_MS, sosSaid, STALE_MS, type Fix, type Live, type Place, type Ride, type Riding, type RoomMessage, type Rules, type Said, type SosAct, type Told } from '@zia/shared';
+import { CLOSED, EVENT_KEEP_MS, fix, RIDE_DONE_MS, RIDE_MS, RIDE_QUIET_MS, rideSaid, SEND_GAP_MS, sosSaid, STALE_MS, thingsSaid, type Fix, type Live, type Place, type Ride, type Riding, type RoomMessage, type Rules, type Said, type SosAct, type Told } from '@zia/shared';
 import type { Rooms } from './app';
+import { photoBucket, type Bucket, type Used } from './bucket';
+import { neonDb } from './db';
+import { keyring } from './keys';
+import { Post } from './post';
 import { SosDesk } from './sos';
-import { Things, type Phone } from './things';
+import { Things, type Bin, type Phone } from './things';
 
 const LIFE_MS = 30 * 60_000; // then connect again, which checks the session and the membership afresh
 const MAX_SOCKETS = 5; // per person
@@ -14,7 +18,7 @@ const RIDE_GAP_MS = 250;
 const USER = 'x-zia-user'; // set by the Worker below, never by a phone
 
 type Row = { id: string; sharing: number; paused_until: number | null; place: string | null; ride: string | null; ride_until: number | null };
-type Tag = { user: string; until: number; n: number; things?: true }; // n: counts up with each connection of this person. things: it asked for them
+type Tag = { user: string; until: number; n: number; things?: true; awake?: true }; // n: counts up with each connection of this person. things: it asked for them. awake: only here to hand photos on
 
 export const durableRooms = (ns: DurableObjectNamespace<FamilyRoom>): Rooms => ({
   sync: async (space, rules) => { await ns.get(ns.idFromName(space)).sync(rules); },
@@ -28,23 +32,39 @@ export const durableRooms = (ns: DurableObjectNamespace<FamilyRoom>): Rooms => (
   sos: async (space, user, act) => ns.get(ns.idFromName(space)).act(user, act),
   pastSos: async (space) => ns.get(ns.idFromName(space)).pastSos(),
   message: async (space, user, id) => ns.get(ns.idFromName(space)).message(user, id),
-  keepPicture: async (space, user, id, small, big) => ns.get(ns.idFromName(space)).keepPicture(user, id, small, big),
-  picture: async (space, user, id, size) => ns.get(ns.idFromName(space)).picture(user, id, size),
+  keepPicture: async (space, user, ...photo) => ns.get(ns.idFromName(space)).keepPicture(user, ...photo),
+  give: async (space, user, id, ask, photo) => ns.get(ns.idFromName(space)).give(user, id, ask, photo),
+  mayFull: async (space, user, id) => ns.get(ns.idFromName(space)).mayFull(user, id),
+  keptFull: async (space, user, id, bytes) => { await ns.get(ns.idFromName(space)).keptFull(user, id, bytes); },
+  asked: async (space, by, whom) => { await ns.get(ns.idFromName(space)).asked(by, whom); },
+  picture: async (space, user, id, size) => ns.get(ns.idFromName(space)).picture(user, id, size, space),
   clear: async (space) => { await ns.get(ns.idFromName(space)).clear(); },
   end: async (space, session) => { await ns.get(ns.idFromName(space)).end(session); },
 });
+
+// A family's own part of the bucket
+const binOf = (bucket: Bucket, room: string): Bin => {
+  const name = (of: string) => `${room}/${of}`;
+  return { name, put: (of, data) => bucket.put(name(of), data), get: (of) => bucket.get(name(of)), drop: (id) => bucket.drop(name(id)) };
+};
+type Keys = { DATABASE_URL: string; KEYS_SECRET: string; ENVIRONMENT: string; PHOTOS_KEY?: string; EXPO_ACCESS_TOKEN?: string };
+export const bucketOf = (env: Keys, key = keyring(neonDb(env.DATABASE_URL), env.KEYS_SECRET, env.ENVIRONMENT === 'development' ? { photos: env.PHOTOS_KEY } : {})) => photoBucket(key('photos'), env.KEYS_SECRET);
+
+export type Stored = Used & { at: number };
 
 export class FamilyRoom extends DurableObject {
   private sql = this.ctx.storage.sql;
   private sos: SosDesk;
   private things: Things;
+  private post = new Post();
+  private counting?: Promise<void>;
   private rode = new Map<string, number>(); // when each person last sent a ride
 
   constructor(ctx: DurableObjectState, env: unknown) {
     super(ctx, env as never);
-    const token = (env as { EXPO_ACCESS_TOKEN?: string }).EXPO_ACCESS_TOKEN;
+    const token = (env as Keys).EXPO_ACCESS_TOKEN;
     this.sos = new SosDesk(this.sql, token);
-    this.things = new Things(this.sql, token);
+    this.things = new Things(this.sql, binOf(bucketOf(env as Keys), ctx.id.toString()), token);
     this.tables();
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong')); // answered without waking up
   }
@@ -58,7 +78,7 @@ export class FamilyRoom extends DurableObject {
   }
 
   // The rules as the database has them. Older than what is known here: ignored.
-  async sync({ rev, people, ends }: Rules) {
+  async sync({ rev, people, plan, ends }: Rules) {
     const known = this.sql.exec<{ rev: number }>('select rev from rules').toArray()[0]?.rev ?? 0;
     if (rev <= known) return;
     this.sql.exec('insert into rules values (1, ?) on conflict (one) do update set rev = excluded.rev', rev);
@@ -79,11 +99,12 @@ export class FamilyRoom extends DurableObject {
       }
     }
     this.sos.know(people);
-    const left = this.things.know(people);
+    const left = this.things.know(people, plan);
     if (this.over()) this.close();
     await this.wakeBy(this.wakeEvent());
     this.tell({ all: this.all() });
     if (left) for (const p of this.phones()) this.things.catchUp(p, 0);
+    await this.wakeBy(this.things.due());
   }
 
   // --- an event (0020_events.sql): after its end nobody is on the map, and later nothing is left ---
@@ -95,9 +116,12 @@ export class FamilyRoom extends DurableObject {
   async clear() {
     if (!this.over()) return; // never a family
     for (const ws of this.ctx.getWebSockets()) this.shut(ws, CLOSED.out);
+    const photos = await this.things.leave();
     await this.ctx.storage.deleteAlarm();
     await this.ctx.storage.deleteAll();
     this.tables(); this.sos.tables(); this.things.tables(); // empty, for as long as this object is awake
+    this.things.later(photos); // Backblaze did not answer, or there are many: the alarm tries again
+    await this.wakeBy(this.things.due());
   }
 
   override async fetch(req: Request) {
@@ -133,23 +157,49 @@ export class FamilyRoom extends DurableObject {
   // --- messages and more (things.ts) ---
 
   private phone(ws: WebSocket): Phone { return { user: (ws.deserializeAttachment() as Tag).user, send: (m) => { try { ws.send(JSON.stringify(m)); } catch { /* closing */ } } }; }
-  private phones() { return this.ctx.getWebSockets().filter((ws) => { const t = ws.deserializeAttachment() as Tag; return t.things && Date.now() <= t.until; }).map((ws) => this.phone(ws)); }
+  private phones(as: 'things' | 'awake' = 'things') { return this.ctx.getWebSockets().filter((ws) => { const t = ws.deserializeAttachment() as Tag; return t[as] && Date.now() <= t.until; }).map((ws) => this.phone(ws)); }
   private async hearThings(ws: WebSocket, user: string, json: unknown) {
     if (!this.rows().some((r) => r.id === user)) return false;
     // an older app never asks, and would not know what to do with them
     if (typeof json === 'object' && json && 'since' in json) ws.serializeAttachment({ ...(ws.deserializeAttachment() as Tag), things: true } satisfies Tag);
-    if (!this.things.hear(json, this.phone(ws), () => this.phones())) return false;
+    if (typeof json === 'object' && json && ('have' in json || 'lack' in json)) {
+      const said = thingsSaid.safeParse(json);
+      if (said.success && ('have' in said.data || 'lack' in said.data)) this.post.says(user, said.data);
+      return true;
+    }
+    const awake = typeof json === 'object' && json && 'awake' in json;
+    if (awake) ws.serializeAttachment({ ...(ws.deserializeAttachment() as Tag), awake: true } satisfies Tag);
+    else if (!this.things.hear(json, this.phone(ws), () => this.phones())) return false;
+    // it may have photos that others wait for
+    if (awake || (typeof json === 'object' && json && 'since' in json)) for (const other of this.ctx.getWebSockets()) if (other !== ws && (other.deserializeAttachment() as Tag).things) this.phone(other).send({ back: true });
+    if (awake) return true;
     await this.wakeBy(this.things.due());
     return true;
   }
   async keepPicture(user: string, id: string, small: Uint8Array, big: Uint8Array) {
     if (!this.rows().some((r) => r.id === user)) return 'no' as const;
     if (this.over()) return 'no' as const;
-    const answer = this.things.keepPicture(user, id, small, big);
+    const answer = await this.things.keepPicture(user, id, small, big);
     await this.wakeBy(this.things.due());
     return answer;
   }
-  picture(user: string, id: string, size: 'small' | 'big') { return this.rows().some((r) => r.id === user) ? this.things.pictureFor(user, id, size) : null; }
+  // 'later': it is a photo of the chat, and no phone that is there now has it
+  async picture(user: string, id: string, size: 'small' | 'big' | 'full', space: string) {
+    if (!this.rows().some((r) => r.id === user)) return null;
+    const chat = size !== 'small' && this.things.chatPhoto(user, id, size);
+    if (!chat) return this.things.pictureFor(user, id, size);
+    const phones = [...this.phones(), ...this.phones('awake')].filter((p) => chat.readers.includes(p.user));
+    const photo = await this.post.get(id, size, chat.print, [...phones.filter((p) => p.user === chat.by), ...phones.filter((p) => p.user !== chat.by)]);
+    if (!photo && user !== chat.by && !phones.some((p) => p.user === chat.by)) this.ctx.waitUntil(this.things.wake(chat.by, space));
+    return photo ?? 'later' as const;
+  }
+  give(user: string, id: string, ask: string, photo: Uint8Array) { return this.rows().some((r) => r.id === user) && this.post.give(user, id, ask, photo); }
+  mayFull(user: string, id: string) { return !this.over() && this.rows().some((r) => r.id === user) ? this.things.mayFull(user, id) : 'no' as const; }
+  async keptFull(user: string, id: string, bytes: number) {
+    this.things.keptFull(user, id, bytes);
+    await this.wakeBy(this.things.due());
+  }
+  asked(by: string, whom: string) { return this.things.asked(by, whom); }
   message(user: string, id: string) { return this.rows().some((r) => r.id === user) ? this.things.message(user, id) : null; }
 
   // --- decided in the admin portal (apps/admin), which reaches this room by itself ---
@@ -157,6 +207,16 @@ export class FamilyRoom extends DurableObject {
   async removeThing(id: string) {
     this.things.remove(id, () => this.phones());
     await this.wakeBy(this.things.due());
+  }
+  // How full the bucket for moments is, which only this Worker has the key for. Asked of a room that is no family's
+  // ('storage'), counted at most once a day and meanwhile answered with what is known. Null: not counted yet
+  async stored(): Promise<Stored | null> {
+    const known = await this.ctx.storage.get<Stored>('stored');
+    if (known && Date.now() - known.at < 86_400_000) return known;
+    this.counting ??= bucketOf(this.env as Keys).used().then((u) => this.ctx.storage.put('stored', { ...u, at: Date.now() } satisfies Stored))
+      .catch((e: Error) => console.error('stored:', e.name, e.message)).finally(() => { this.counting = undefined; });
+    this.ctx.waitUntil(this.counting);
+    return known ?? null;
   }
   // A closed account: its phones go now, and the passes of its closed phones are worth nothing
   signOut(user: string) {
@@ -252,6 +312,7 @@ export class FamilyRoom extends DurableObject {
     await Promise.all([this.sos.ring(), this.things.ring()]);
     const now = Date.now();
     this.things.tidy(now);
+    await this.things.sweep();
     for (const person of this.sos.tidy(now)) this.afterSos(person);
     let next = Math.min(this.sos.next(), this.things.due(), this.wakeEvent());
     this.sql.exec('delete from rides where ride_until <= ?', now);

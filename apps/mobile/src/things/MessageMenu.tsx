@@ -1,12 +1,15 @@
 // A message was held: react, answer, copy, see who has read it, report or delete it
 import { useState } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { Platform, Pressable, Text, View } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import { REACTIONS } from '@zia/shared';
 import { api } from '../api';
 import { avatarOf } from '../family/avatars';
 import { Face } from '../family/Face';
 import { useFamily } from '../family/store';
+import { files } from '../moments/files';
+import { pass } from '../moments/Glass';
+import { best } from '../moments/store';
 import { Over } from '../Over';
 import { Line, Lines } from '../parts';
 import { P } from '../paths';
@@ -35,17 +38,17 @@ export function MessageMenu({ space, m, all, who, others, onReply, onClose }: { 
       </Over>
     );
   }
-  if (page === 'report') return <Report space={space} m={m} name={who(m.by).name} onClose={onClose} />;
+  if (page === 'report') return <Report what={m.pic ? 'photo' : 'message'} space={space} m={m} name={who(m.by).name} onClose={onClose} />;
   if (page === 'delete') return (
     <Over onClose={onClose}>
-      <View style={{ gap: 4 }}><Title>Delete this message?</Title><Body mute>It goes away for everyone.</Body></View>
+      <View style={{ gap: 4 }}><Title>{`Delete this ${m.pic ? 'photo' : 'message'}?`}</Title><Body mute>It goes away for everyone.</Body></View>
       <View style={{ flexDirection: 'row', gap: 10 }}><Button ghost grow={1} title="Keep it" onPress={onClose} /><Button danger grow={1.4} title="Delete" onPress={() => { chat.remove(space, m.id); onClose(); }} /></View>
     </Over>
   );
   return (
     <Over sheet={false} onClose={onClose}>
       <View pointerEvents="box-none" style={{ paddingHorizontal: 20, gap: 12, width: '100%', maxWidth: 460, alignSelf: 'center' }}>
-        <View pointerEvents="none" style={{ maxHeight: 220, overflow: 'hidden', alignItems: mine ? 'flex-end' : 'flex-start' }}><Said m={m} mine={mine} who={who} /></View>
+        <View pointerEvents="none" style={{ maxHeight: 220, overflow: 'hidden', alignItems: mine ? 'flex-end' : 'flex-start' }}><Said space={space} m={m} mine={mine} who={who} /></View>
         {sent && (
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', backgroundColor: c.card, borderRadius: 30, padding: 6 }}>
             {REACTIONS.map((e) => (
@@ -58,7 +61,8 @@ export function MessageMenu({ space, m, all, who, others, onReply, onClose }: { 
         )}
         <Lines>
           {sent && <Line icon={P.reply} title="Reply" onPress={onReply} />}
-          <Line icon={P.copy} title="Copy" onPress={() => { void Clipboard.setStringAsync(m.text).catch(() => undefined); onClose(); }} />
+          {m.pic && Platform.OS !== 'web' && <Line icon={P.share} title="Save or send" onPress={() => { onClose(); void best(space, m.id, { by: m.by, ...m.pic! }).then(pass); }} />}
+          {!!m.text && <Line icon={P.copy} title="Copy" onPress={() => { void Clipboard.setStringAsync(m.text).catch(() => undefined); onClose(); }} />}
           {sent && <Line icon={P.eye} title="Who has seen it" onPress={() => setPage('seen')} />}
           {mine ? <Line danger icon={P.bin} title="Delete" onPress={() => { if (sent) setPage('delete'); else { chat.remove(space, m.id); onClose(); } }} /> : <Line danger icon={P.flag} title="Report" onPress={() => setPage('report')} />}
         </Lines>
@@ -67,14 +71,15 @@ export function MessageMenu({ space, m, all, who, others, onReply, onClose }: { 
   );
 }
 
-export function Report({ space, m, name, what = 'message', onClose }: { space: string; m: { id: string; by: string }; name: string; what?: 'message' | 'photo' | 'note'; onClose: () => void }) {
+export function Report({ space, m, name, what = 'message', onClose }: { space: string; m: { id: string; by: string; pic?: unknown }; name: string; what?: 'message' | 'photo' | 'note'; onClose: () => void }) {
   const [hide, setHide] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState(false);
   async function go() {
     setBusy(true); setError(null);
-    try { await api(`/spaces/${space}/reports`, { body: { message: m.id } }); if (hide) chat.hide(space, m.by, true); setDone(true); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+    // our server does not have the photos of the chat
+    try { await api(`/spaces/${space}/reports`, { body: { message: m.id, ...(m.pic ? { picture: (await files.base64(m.id, 'big')) ?? undefined } : null) } }); if (hide) chat.hide(space, m.by, true); setDone(true); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   }
   if (done) return (
     <Over onClose={onClose}>

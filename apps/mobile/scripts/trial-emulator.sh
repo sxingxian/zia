@@ -253,8 +253,30 @@ if [ "$ONLY" = chat ]; then
   [ -z "$(where 'Waiting to be sent')" ] || { echo 'it was not sent'; exit 1; }
   sees 'You: later.*'; shot
   at=$(where 'Lena: Dinner.*'); adb shell input swipe $at $at 1500; sees 'Who has seen it'; shot; adb shell input keyevent 4
+  # a photo: looked at closely, and one sent without internet
+  tap 'Dad: Photo.*'; sees 'Look what we saw!'; adb shell input tap 540 1000; adb shell input tap 540 1000; sleep 3; shot; tap 'Back'
+  adb push "emulator/${ONLY}1.png" /sdcard/Pictures/walk.png > /dev/null
+  adb shell content call --method scan_volume --uri content://media --arg external_primary > /dev/null; sleep 5
+  adb shell cmd connectivity airplane-mode enable; sees 'No internet.*'
+  tap 'Send a photo'; tap 'Choose from this phone'; sleep 8; tap '.*[Pp]hoto taken.*|.*taken on.*'; sleep 8
+  [ -n "$(where 'To The Tans')" ] || tap 'Done.*|Add.*|Select.*'
+  sees 'To The Tans'; shot; tap 'Send$'; sees 'You: Photo.*'; sees 'Waiting to be sent'; shot
+  adb shell cmd connectivity airplane-mode disable
+  for _ in $(seq 40); do [ -n "$(where 'Waiting to be sent')" ] || break; sleep 3; done
+  [ -z "$(where 'Waiting to be sent')" ] || { echo 'the photo was not sent'; exit 1; }
+  for _ in $(seq 10); do ! adb logcat -d -s ReactNativeJS | grep 'trial: photo handed on' || break; sleep 2; done
+  adb logcat -d -s ReactNativeJS | grep 'trial: photo handed on'; shot
   tap 'Chat settings'; sees 'Quiet for 1 hour'; shot; tap 'Back'
-  tap 'Family$'; sees 'Invite someone'; shot; tap 'Home$'; sees 'Get the map'; shot
+  # photos of the chat are kept here: not asked for again after a restart
+  given() { adb logcat -d -s ReactNativeJS | grep -c 'trial: photo given big'; }
+  [ "$(given)" = 1 ] || { echo "asked for $(given) times"; exit 1; }
+  adb shell am force-stop "$app"; page chat; sees 'Dad: Photo.*'; sleep 8; shot
+  [ "$(given)" = 1 ] || { echo 'the photo was not kept'; exit 1; }
+  page account; tap 'Sign out'; sees 'Sign out[?]'; shot; tap 'Stay'
+  # and handing the space over: the pretend family says yes, and asks to give it back
+  page account; tap 'Hand over The Tans,.*'; sees 'Who takes over.'; shot; tap 'Ask Dad'; sees 'You asked Dad'; tap 'Done$'
+  sleep 45; adb shell input keyevent 3; sleep 3; page account; tap 'Take over$'; sees 'Hand over The Tans,.*'; shot
+  page family; sees 'Invite someone'; shot; tap 'Home$'; sees 'Get the map'; shot
   adb shell pidof "$app"
   adb logcat -d > emulator/log.txt
   clean emulator/log.txt '|ReactNativeJS.*(map:|map tile|push:)'

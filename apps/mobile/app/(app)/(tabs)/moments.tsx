@@ -9,10 +9,10 @@ import { useOver } from '../../../src/events/store';
 import { NoLine } from '../../../src/family/NoLine';
 import { nameOf } from '../../../src/family/say';
 import { useFamily, useLate, useNow, useSpace } from '../../../src/family/store';
+import { AddPhoto } from '../../../src/moments/AddPhoto';
 import { byDay, type Shot } from '../../../src/moments/moments';
 import { choose, useMoments, usePicture } from '../../../src/moments/store';
-import { Over } from '../../../src/Over';
-import { Above, Banner, Head, HEAD, Line, Lines, Round } from '../../../src/parts';
+import { Above, Banner, Head, HEAD, Round } from '../../../src/parts';
 import { P } from '../../../src/paths';
 import { dayNamed } from '../../../src/plans/plans';
 import { here } from '../../../src/plans/store';
@@ -21,7 +21,7 @@ import { useTheme } from '../../../src/theme';
 import { mayChat } from '../../../src/things/chat';
 import { SafeFirst, useSafe } from '../../../src/things/SafeFirst';
 import { useChat } from '../../../src/things/store';
-import { Body, Button, ErrorText, Title } from '../../../src/ui';
+import { Body, Button, Title } from '../../../src/ui';
 
 const GAP = 6, SIDE = 16;
 type Row = { day: string } | { shots: Shot[]; key: string };
@@ -47,7 +47,7 @@ export default function MomentsTab() {
         ListEmptyComponent={all.ready ? <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 14, padding: 32 }}><Body mute>{over ? 'No photos' : space.ends ? 'Photos of the day, where they happened' : 'Photos of your family, where they happened'}</Body>{!over && <Button small title="  Add the first  " onPress={() => setAdding(true)} />}</View> : <></>}
         renderItem={({ item }) => ('day' in item ? <View style={{ paddingTop: 16, paddingBottom: 12 }}><Above>{dayNamed(item.day, today)}</Above></View>
           : <View style={{ flexDirection: 'row', gap: GAP, marginBottom: GAP }}>{item.shots.map((s) => <Tile key={s.id} space={space.id} s={s} side={side} avatar={avatarOf(who(s.by) ?? { id: s.by, avatar: null })} name={s.by === f.me ? 'You' : who(s.by) ? nameOf(who(s.by)!) : 'Someone'} />)}</View>)} />
-      {adding && <Add here={f.here ?? who(f.me ?? '')?.place ?? null} onClose={() => setAdding(false)} />}
+      {adding && <AddPhoto title="Add a moment" choose={(from) => choose(space.id, from, f.here ?? who(f.me ?? '')?.place ?? null)} onDone={() => router.push('/moments/new')} onClose={() => setAdding(false)} />}
     </View>
   );
 }
@@ -56,27 +56,11 @@ function Tile({ space, s, side, avatar, name }: { space: string; s: Shot; side: 
   const { c } = useTheme();
   const uri = usePicture(space, s.id, 'small');
   return (
-    <Pressable accessibilityRole="imagebutton" accessibilityLabel={[`Photo from ${name}`, s.text, s.state === 'waiting' ? 'Waiting for internet' : s.state === 'failed' && 'Not sent'].filter(Boolean).join(', ')} onPress={() => router.push(`/moments/${s.id}?space=${space}`)}
+    <Pressable accessibilityRole="imagebutton" accessibilityLabel={[`Photo from ${name}`, s.text, s.state === 'waiting' ? 'Waiting for internet' : s.state !== 'sent' && 'Not sent'].filter(Boolean).join(', ')} onPress={() => router.push(`/moments/${s.id}?space=${space}`)}
       style={({ pressed }) => ({ width: side, height: side, borderRadius: 16, overflow: 'hidden', backgroundColor: c.line, opacity: pressed ? 0.7 : 1 })}>
       {uri && <Image source={{ uri }} style={{ width: side, height: side }} fadeDuration={150} />}
       <View style={{ position: 'absolute', left: 6, bottom: 6, borderRadius: 16, borderWidth: 2, borderColor: '#FFFFFF' }}><Face id={avatar} size={24} /></View>
-      {s.state !== 'sent' && <View style={{ position: 'absolute', right: 6, top: 6, width: 26, height: 26, borderRadius: 13, backgroundColor: 'rgba(10,11,18,0.72)', alignItems: 'center', justifyContent: 'center' }}><Ic path={s.state === 'failed' ? P.close : P.clock} color="#FFB86B" size={16} /></View>}
+      {s.state !== 'sent' && <View style={{ position: 'absolute', right: 6, top: 6, width: 26, height: 26, borderRadius: 13, backgroundColor: 'rgba(10,11,18,0.72)', alignItems: 'center', justifyContent: 'center' }}><Ic path={s.state === 'waiting' ? P.clock : P.close} color="#FFB86B" size={16} /></View>}
     </Pressable>
-  );
-}
-
-function Add({ here: at, onClose }: { here: { lon: number; lat: number } | null; onClose: () => void }) {
-  const [error, setError] = useState<string | null>(null), [busy, setBusy] = useState(false);
-  async function go(from: 'camera' | 'photos') {
-    if (busy) return;
-    setBusy(true); setError(null);
-    try { if (await choose(from, at)) { onClose(); router.push('/moments/new'); } } catch (e) { setError(e instanceof Error && e.message.startsWith('Zia') ? e.message : 'This photo can’t be used. Try another one.'); } finally { setBusy(false); }
-  }
-  return (
-    <Over onClose={onClose}>
-      <Title>Add a moment</Title>
-      <Lines><Line icon={P.camera} title="Take a photo" onPress={() => void go('camera')} /><Line icon={P.photo} title="Choose from this phone" onPress={() => void go('photos')} /></Lines>
-      <ErrorText>{error}</ErrorText>
-    </Over>
   );
 }

@@ -8,10 +8,12 @@ import { NoLine } from '../../../src/family/NoLine';
 import { nameOf, people as howMany } from '../../../src/family/say';
 import { useFamily, useLate, useSpace } from '../../../src/family/store';
 import { useKeyboard } from '../../../src/map/FindPlace';
+import { AddPhoto } from '../../../src/moments/AddPhoto';
+import { chooseForChat } from '../../../src/moments/store';
 import { Banner, Head, Round } from '../../../src/parts';
 import { P } from '../../../src/paths';
 import { Bubble, Day, type Who } from '../../../src/things/Bubble';
-import { dayName, lines, mayChat, seenBy, type Message } from '../../../src/things/chat';
+import { dayName, inShort, lines, mayChat, seenBy, type Message } from '../../../src/things/chat';
 import { MessageMenu } from '../../../src/things/MessageMenu';
 import { SafeFirst, useSafe } from '../../../src/things/SafeFirst';
 import { chat, useChat } from '../../../src/things/store';
@@ -51,6 +53,8 @@ function Talk({ in: { id: space, name, ...of } }: { in: Space }) {
   const [text, setText] = useState(() => drafts.get(space) ?? '');
   const [re, setRe] = useState<Message | null>(null);
   const [held, setHeld] = useState<Message | null>(null);
+  const [adding, setAdding] = useState(false);
+  const look = useCallback((m: Message) => router.push(`/chat/photo?space=${space}&id=${m.id}`), [space]);
   const box = useRef<TextInputInstance>(null), list = useRef<FlatList>(null);
   const who = useCallback((id: string): Who => { const p = members.find((m) => m.id === id); return { id, name: p ? nameOf(p) : 'Someone who left', avatar: p?.avatar ?? null }; }, [members]);
   const rows = useMemo(() => lines(all.messages, f.me).reverse(), [all.messages, f.me]);
@@ -88,19 +92,20 @@ function Talk({ in: { id: space, name, ...of } }: { in: Space }) {
           contentContainerStyle={{ paddingHorizontal: 16, paddingVertical: 8, width: '100%', maxWidth: 560, alignSelf: 'center' }} onEndReached={() => chat.older(space)} onEndReachedThreshold={1}
           maintainVisibleContentPosition={{ minIndexForVisible: 0, autoscrollToTopThreshold: 120 }}
           renderItem={({ item }) => ('day' in item ? <Day name={dayName(item.day, day)} />
-            : <Bubble line={item} mine={item.m.by === f.me} who={who} seen={item.m === last && item.m.by === f.me && item.m.state === 'sent' ? seenBy(item.m, all, others).length : 0} of={others.length} onHold={setHeld} onAgain={() => chat.again(space, item.m.id)} />)} />
+            : <Bubble space={space} line={item} mine={item.m.by === f.me} who={who} seen={item.m === last && item.m.by === f.me && item.m.state === 'sent' ? seenBy(item.m, all, others).length : 0} of={others.length} onHold={setHeld} onAgain={() => chat.again(space, item.m.id)} onOpen={look} />)} />
       )}
       {over ? <View style={{ padding: 16, alignItems: 'center' }}><Body mute>{`The event is over. All of it is deleted on ${goneOn({ id: space, name, ...of })}.`}</Body></View> : <View style={{ paddingHorizontal: 16, paddingTop: 6, paddingBottom: 10, gap: 8, width: '100%', maxWidth: 560, alignSelf: 'center' }}>
         {re && (
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, borderLeftWidth: 3, borderColor: c.accent, paddingLeft: 12 }}>
             <View style={{ flex: 1 }}>
               <Text style={{ color: c.ink, fontFamily: fonts.bold, fontSize: 13 }}>{re.by === f.me ? 'You' : who(re.by).name}</Text>
-              <Text numberOfLines={1} style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 14 }}>{re.text}</Text>
+              <Text numberOfLines={1} style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 14 }}>{inShort(re)}</Text>
             </View>
             <Round path={P.close} label="Do not answer this message" onPress={() => setRe(null)} />
           </View>
         )}
         <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8 }}>
+          <Round size={48} path={P.photo} label="Send a photo" onPress={() => setAdding(true)} />
           <TextInput ref={box} value={text} onChangeText={write} multiline maxLength={MESSAGE_MAX} placeholder={`Message ${name}`} placeholderTextColor={c.mute} accessibilityLabel={`Message to ${name}`}
             onKeyPress={(e) => { const k = e.nativeEvent as { key: string; shiftKey?: boolean }; if (Platform.OS === 'web' && k.key === 'Enter' && !k.shiftKey) { e.preventDefault(); send(); } }}
             {...(Platform.OS === 'web' && { rows: Math.min(5, text.split('\n').length) })}
@@ -108,6 +113,7 @@ function Talk({ in: { id: space, name, ...of } }: { in: Space }) {
           <Round main size={48} path={P.up} label="Send" disabled={!text.trim()} onPress={send} />
         </View>
       </View>}
+      {adding && <AddPhoto title="Send a photo" choose={(from) => chooseForChat(space, from)} onDone={() => { router.push(`/chat/send${re ? `?re=${re.id}` : ''}`); setRe(null); }} onClose={() => setAdding(false)} />}
       {held && <MessageMenu space={space} m={all.messages.find((x) => x.id === held.id) ?? held} all={all} who={who} others={others} onReply={() => { setRe(held); setHeld(null); setTimeout(() => box.current?.focus(), 200); }} onClose={() => setHeld(null)} />}
     </View>
   );

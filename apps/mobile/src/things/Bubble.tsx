@@ -1,8 +1,9 @@
 import { memo } from 'react';
-import { Linking, Pressable, Text, View } from 'react-native';
+import { Image, Linking, Pressable, Text, View } from 'react-native';
 import { avatarOf } from '../family/avatars';
 import { Face } from '../family/Face';
 import { clock } from '../family/say';
+import { isHere, useChatPicture } from '../moments/store';
 import { P } from '../paths';
 import { Ic } from '../sos/parts';
 import { useTheme } from '../theme';
@@ -26,25 +27,35 @@ export function Words({ text, color, link }: { text: string; color: string; link
 }
 
 // What was written: the bubble alone, also shown above the choices when it is held
-export function Said({ m, mine, who }: { m: Message; mine: boolean; who: (id: string) => Who }) {
+export function Said({ m, mine, who, space }: { m: Message; mine: boolean; who: (id: string) => Who; space: string }) {
   const { c, fonts } = useTheme();
   const ink = mine ? c.accentInk : c.ink;
   return (
-    <View style={{ backgroundColor: mine ? c.accent : c.card, borderWidth: 1, borderColor: mine ? c.accent : c.line, borderRadius: 18, borderBottomRightRadius: mine ? 6 : 18, borderBottomLeftRadius: mine ? 18 : 6, paddingHorizontal: 14, paddingVertical: 9, gap: 6, opacity: m.state === 'waiting' ? 0.65 : 1 }}>
+    <View style={{ backgroundColor: mine ? c.accent : c.card, borderWidth: 1, borderColor: mine ? c.accent : c.line, borderRadius: 18, borderBottomRightRadius: mine ? 6 : 18, borderBottomLeftRadius: mine ? 18 : 6, paddingHorizontal: m.pic ? 4 : 14, paddingVertical: m.pic ? 4 : 9, gap: 6, opacity: m.state === 'waiting' ? 0.65 : 1 }}>
       {m.re && (
-        <View style={{ borderLeftWidth: 3, borderColor: mine ? c.accentInk : c.accent, paddingLeft: 9, opacity: 0.85 }}>
+        <View style={{ borderLeftWidth: 3, borderColor: mine ? c.accentInk : c.accent, paddingLeft: 9, opacity: 0.85, ...(m.pic && { marginLeft: 10, marginTop: 6 }) }}>
           {m.re.by ? <><Text style={{ color: ink, fontFamily: fonts.bold, fontSize: 13 }}>{who(m.re.by).name}</Text><Text numberOfLines={2} style={{ color: ink, fontFamily: fonts.regular, fontSize: 13, lineHeight: 18 }}>{m.re.text}</Text></>
             : <Text style={{ color: ink, fontFamily: fonts.regular, fontSize: 13 }}>An earlier message</Text>}
         </View>
       )}
-      <Words text={m.text} color={ink} link={mine ? c.accentInk : c.accentText} />
+      {m.pic && <Photo m={m} ink={ink} from={mine ? null : who(m.by).name} />}
+      {!!m.text && <View style={m.pic && { paddingHorizontal: 10, paddingBottom: 5 }}><Words text={m.text} color={ink} link={mine ? c.accentInk : c.accentText} /></View>}
     </View>
   );
 }
 
-export const Bubble = memo(function Bubble({ line, mine, who, seen, of, onHold, onAgain }: { line: Extract<Line, { m: Message }>; mine: boolean; who: (id: string) => Who; seen: number; of: number; onHold: (m: Message) => void; onAgain: () => void }) {
+// As wide as a bubble may be, and not taller than half a screen
+const WIDE = 244;
+function Photo({ m, ink, from }: { m: Message; ink: string; from: string | null }) {
   const { c, fonts } = useTheme();
-  const { m } = line, by = who(m.by);
+  const { uri, waits } = useChatPicture(m.id), { w, h } = m.pic!;
+  if (waits) return <View style={{ width: WIDE, maxWidth: '100%', flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 10, paddingVertical: 10 }}><Ic path={P.photo} color={ink} size={22} /><Text style={{ flex: 1, color: ink, fontFamily: fonts.medium, fontSize: 15, lineHeight: 20 }}>{from ? `Waiting for ${from}’s phone` : 'Waiting for a phone that has it'}</Text></View>;
+  return <View style={{ width: WIDE, maxWidth: '100%', aspectRatio: Math.max(0.75, Math.min(1.9, w / h)), borderRadius: 14, overflow: 'hidden', backgroundColor: c.line }}>{uri && <Image source={{ uri }} resizeMode="cover" fadeDuration={150} style={{ width: '100%', height: '100%' }} />}</View>;
+}
+
+export const Bubble = memo(function Bubble({ space, line, mine, who, seen, of, onHold, onAgain, onOpen }: { space: string; line: Extract<Line, { m: Message }>; mine: boolean; who: (id: string) => Who; seen: number; of: number; onHold: (m: Message) => void; onAgain: () => void; onOpen: (m: Message) => void }) {
+  const { c, fonts } = useTheme();
+  const { m } = line, by = who(m.by), failed = m.state === 'failed' || m.state === 'full';
   const small = { color: c.mute, fontFamily: fonts.medium, fontSize: 12, lineHeight: 16 } as const;
   const foot = [clock(m.at), seen > 0 && (seen === of ? 'Seen by all' : `Seen by ${seen}`)].filter(Boolean).join(', ');
   const marks = m.reactions.map((r) => `${r.e}${r.by.length > 1 ? ` ${r.by.length}` : ''}`);
@@ -53,10 +64,10 @@ export const Bubble = memo(function Bubble({ line, mine, who, seen, of, onHold, 
       {!mine && <View style={{ width: FACE, alignSelf: 'flex-end', marginBottom: line.foot ? 20 : 0 }}>{line.face && <Face id={avatarOf(by)} size={FACE} />}</View>}
       <View style={{ maxWidth: '80%', alignItems: mine ? 'flex-end' : 'flex-start' }}>
         {line.name && <Text numberOfLines={1} style={{ ...small, fontFamily: fonts.semibold, fontSize: 13, paddingLeft: 4, paddingBottom: 3 }}>{by.name}</Text>}
-        <Pressable accessibilityRole="button" accessibilityLabel={`${mine ? 'You' : by.name}: ${m.text}. ${foot}${marks.length ? `. Reactions: ${marks.join(', ')}` : ''}`} accessibilityHint="Hold for choices" delayLongPress={280} onLongPress={() => onHold(m)}
-          accessibilityActions={[{ name: 'longpress', label: 'Choices' }]} onAccessibilityAction={() => onHold(m)} onPress={m.state === 'failed' ? onAgain : undefined}
+        <Pressable accessibilityRole="button" accessibilityLabel={`${mine ? 'You' : by.name}: ${m.pic ? `Photo. ${m.text}` : m.text}. ${foot}${marks.length ? `. Reactions: ${marks.join(', ')}` : ''}`} accessibilityHint="Hold for choices" delayLongPress={280} onLongPress={() => onHold(m)}
+          accessibilityActions={[{ name: 'longpress', label: 'Choices' }]} onAccessibilityAction={() => onHold(m)} onPress={failed ? onAgain : m.pic ? () => { if (isHere(m.id)) onOpen(m); } : undefined}
           style={({ pressed }) => ({ opacity: pressed ? 0.8 : 1 })}>
-          <Said m={m} mine={mine} who={who} />
+          <Said space={space} m={m} mine={mine} who={who} />
         </Pressable>
         {marks.length > 0 && (
           <View style={{ flexDirection: 'row', gap: 4, marginTop: -7, marginRight: mine ? 10 : 0, marginLeft: mine ? 0 : 10 }}>
@@ -65,8 +76,8 @@ export const Bubble = memo(function Bubble({ line, mine, who, seen, of, onHold, 
         )}
         {line.foot && (m.state === 'sent' ? <Text style={{ ...small, paddingHorizontal: 4, paddingTop: 4 }}>{foot}</Text>
           : <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 4, paddingTop: 4 }}>
-              <Ic path={m.state === 'failed' ? P.flag : P.clock} color={m.state === 'failed' ? c.dangerText : c.mute} size={13} />
-              <Text style={{ ...small, color: m.state === 'failed' ? c.dangerText : c.mute }}>{m.state === 'failed' ? 'Not sent. Tap to try again' : 'Waiting to be sent'}</Text>
+              <Ic path={failed ? P.flag : P.clock} color={failed ? c.dangerText : c.mute} size={13} />
+              <Text style={{ ...small, color: failed ? c.dangerText : c.mute }}>{m.state === 'full' ? 'Not sent: no room for more photos' : failed ? 'Not sent. Tap to try again' : 'Waiting to be sent'}</Text>
             </View>)}
       </View>
     </View>

@@ -3,13 +3,15 @@
 // Everything it touches comes in through Deps, so it is tested without a phone (test/things.test.ts).
 import { MESSAGE_KEEP_MS, PUTS, PUT_LETTERS, type DataOf, type Kind, type No, type Put, type Thing, type ThingsMessage } from '@zia/shared';
 
-export type Waiting = Put & { at: number; failed?: true; held?: true }; // failed: our server does not take it. held: its photo has to go first
+export type Waiting = Put & { at: number; failed?: true | 'full'; held?: true }; // failed: our server does not take it, or has no room for its photo. held: its photo has to go first
 export type Deps = {
   load(name: string): Promise<string | null>;
   save(name: string, text: string | null): Promise<void>;
   send(space: string, text: string): boolean; // false: no line now
   now(): number;
   later(ms: number, f: () => void): () => void;
+  keep?(space: string): number; // how long messages stay, in ms
+  gone?(id: string): void; // our server says that this was deleted
 };
 export type Shelf = {
   things: ReadonlyMap<string, Thing>; // with what waits already in place
@@ -95,7 +97,7 @@ export class Things {
     const s = this.all.get(space);
     if ('things' in m) {
       if (!s) return true;
-      if (m.fresh) s.held.clear();
+      if (m.fresh) { s.held.clear(); s.end = false; } // it comes in parts: until the last one, some are missing
       this.keep(s, m.things);
       if (m.end !== undefined) s.end = m.end;
       if (m.rev !== undefined) {
@@ -116,7 +118,7 @@ export class Things {
   }
   private keep(s: State, things: Thing[]) {
     for (const t of things) {
-      if (t.data) { if ((s.held.get(t.id)?.rev ?? -1) <= t.rev) s.held.set(t.id, t); } else if (t.rev === 0 || (s.held.get(t.id)?.rev ?? 0) <= t.rev) s.held.delete(t.id);
+      if (t.data) { if ((s.held.get(t.id)?.rev ?? -1) <= t.rev) s.held.set(t.id, t); } else if (t.rev === 0 || (s.held.get(t.id)?.rev ?? 0) <= t.rev) { s.held.delete(t.id); if (t.kind === 'msg') this.d.gone?.(t.id); }
     }
   }
 
@@ -161,10 +163,10 @@ export class Things {
     this.flush(space, s);
   }
   // Its photo has arrived, or never will
-  release(space: string, id: string, ok: boolean) {
+  release(space: string, id: string, ok: boolean, full = false) {
     const s = this.all.get(space);
     if (!s) return;
-    s.out = s.out.map((w) => (w.id === id && w.held ? (({ held, ...rest }) => (ok ? rest : { ...rest, held, failed: true }) as Waiting)(w) : w));
+    s.out = s.out.map((w) => (w.id === id && w.held ? (({ held, ...rest }) => (ok ? rest : { ...rest, held, failed: full ? 'full' : true }) as Waiting)(w) : w));
     this.saveOut(space, s); this.tell(s); this.flush(space, s);
   }
   again(space: string, id: string) {
@@ -187,7 +189,7 @@ export class Things {
   private saveSoon(space: string, s: State) {
     s.saving ??= this.d.later(SOON, () => {
       s.saving = undefined;
-      const old = this.d.now() - MESSAGE_KEEP_MS;
+      const old = this.d.now() - (this.d.keep?.(space) ?? MESSAGE_KEEP_MS.plus);
       const messages = [...s.held.values()].filter((t) => t.kind === 'msg').sort((a, b) => a.rev - b.rev);
       for (const m of messages) if (m.at < old) s.held.delete(m.id);
       const kept = messages.filter((m) => m.at >= old).slice(-KEEP), first = kept[0]?.rev ?? 0;
