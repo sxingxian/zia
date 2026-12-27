@@ -36,6 +36,7 @@ export type Deps = {
   onPlaced(p: Placed[] | null): void; // where people and buses stand on the screen while the map rests; null while it moves
   onSpeed?(fps: number, work: number): void; // and how many ms of each picture go to this code
   sharp?: Sharp; // close pictures of the Earth
+  clock?(at: Spot): number; // the time to light the map for; without it, now
 };
 export type Pin = Spot & { home: boolean };
 type Shown = { land: Land; lod: Lod; i: number; j: number; x: number; y: number; group: THREE.BundleGroup; high: number; shown: boolean; open: [number, number][] | null; trees: [number, number, number][]; top: (() => Uint16Array) | null; bytes: number; used: number };
@@ -59,15 +60,24 @@ const AROUND = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]] as const;
 const ABOVE = 4; // metres the camera keeps over a roof
 export type Drive = { right: number; ahead: number; turn: number; zoom: number }; // held keys, each -1 to 1
 
+// The graphics chip as the map has opened it. A second scene beside it, the picture of an invitation, uses the same one: opening
+// it twice costs memory and time.
+type Chip = GPUDevice & { lost: Promise<unknown> };
+let chip: Chip | null = null;
+
 export async function startScene(screen: RNCanvasContext, deps: Deps) {
   const canvas = screen.canvas as unknown as HTMLCanvasElement;
-  const renderer = new THREE.WebGPURenderer({ canvas, context: screen, antialias: true });
+  const renderer = new THREE.WebGPURenderer({ canvas, context: screen, antialias: true, ...(chip && { device: chip }) });
   await renderer.init();
+  const own = chip ? null : (renderer.backend as unknown as { device: Chip }).device;
+  if (own) { chip = own; void own.lost.then(() => { if (chip === own) chip = null; }); }
   let dots = Math.min(PixelRatio.get(), 2); // of the screen to a point
   renderer.setPixelRatio(dots);
   // Each thing is drawn in its final colours straight onto the screen. three.js's usual way, a large picture in half floats that
   // is copied over at the end, costs a phone more than the whole town. Only the globe, which adds light on light, takes it.
   const [plain, final] = [renderer.contextNode, context({ getOutput: (out: THREE.Node<'vec4'>, b: THREE.NodeBuilder) => (b.renderer.getRenderTarget() ? out : renderOutput(out, THREE.ACESFilmicToneMapping, THREE.SRGBColorSpace)) })];
+  let paper: THREE.RenderTarget | null = null; // a picture for a file, in its final colours too; shadows are pictures as well and stay as they are
+  const onPaper = context({ getOutput: (out: THREE.Node<'vec4'>, b: THREE.NodeBuilder) => (b.renderer.getRenderTarget() === paper ? renderOutput(out, THREE.ACESFilmicToneMapping, THREE.SRGBColorSpace) : out) });
   function straight(on: boolean) {
     renderer.toneMapping = on ? THREE.NoToneMapping : THREE.ACESFilmicToneMapping;
     renderer.outputColorSpace = on ? THREE.LinearSRGBColorSpace : THREE.SRGBColorSpace;
@@ -507,8 +517,8 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
   function shine() { air.intensity = power[0]! * BRIGHT; sun.intensity = power[1]! * BRIGHT; }
   function light() {
     if (!base) return;
-    const time = Date.now();
     const { lon, lat } = where(now.x, now.y);
+    const time = deps.clock?.({ lon, lat }) ?? Date.now();
     const [sunSpot, moonSpot] = [sunAt(time), moonAt(time)];
     const s = toward({ lon, lat }, sunSpot);
     const m = toward({ lon, lat }, moonSpot);
@@ -800,6 +810,27 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
     route(points: Point[], done: number) { route.set(points, done); dirty = true; },
     hitStop: (x: number, y: number) => (space ? undefined : signs?.hit(x, y)),
     pins(list: Pin[]) { pins = list; space?.pins(list); dirty = true; },
+    // The map as it stands, once all of it is in (`coming`: also what is still to be fetched) or after `within` ms: side x side dots of red, green, blue and
+    // alpha, from the top. The canvas must be square. null: there is nothing to see here.
+    async print(side: number, within: number, coming: boolean): Promise<Uint8Array | null> {
+      const end = Date.now() + within;
+      const lacks = () => replan || !!ready.length || !resting || wanted.some((w) => !tiles.has(w.key) && (coming || have.has(w.archive.sha256)));
+      while (!stopped && lacks() && Date.now() < end) await new Promise((r) => setTimeout(r, 100));
+      if (stopped || space || ![...tiles.values()].some((t) => t?.shown)) return null;
+      paper = new THREE.RenderTarget(side, side, { samples: renderer.samples });
+      try {
+        straight(true);
+        renderer.contextNode = onPaper;
+        renderer.setRenderTarget(paper);
+        renderer.render(scene, camera);
+        renderer.setRenderTarget(null);
+        return new Uint8Array((await renderer.readRenderTargetPixelsAsync(paper, 0, 0, side, side)).buffer as ArrayBuffer);
+      } finally {
+        renderer.setRenderTarget(null);
+        paper.dispose();
+        paper = null;
+      }
+    },
     // another screen is in front: nothing is drawn, so that it, an SOS above all, has the phone to itself
     rest(on: boolean) { if (!stopped) void renderer.setAnimationLoop(on ? null : frame); },
     stop() {
@@ -814,6 +845,7 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
       route.dispose();
       leafy.near.geometry.dispose(); (leafy.near.material as THREE.Material).dispose(); leafy.near.dispose(); sea.geometry.dispose();
       material.dispose();
+      if (chip === own) chip = null; // it goes with the renderer that opened it
       renderer.dispose();
     },
   };

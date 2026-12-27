@@ -31,7 +31,7 @@ async function ours(pepper: string, who: string, said: string, now = Date.now())
 export const signers = (key: WithKey) => (): Promise<string[]> => key(async (text) => printsIn(text) ?? []).catch((e) => { if (e instanceof KeyMissing) return []; throw e; });
 const origins = (prints: string[]) => prints.map((p) => `android:apk-key-hash:${b64(Uint8Array.from(p.split(':'), (x) => parseInt(x, 16)))}`);
 // Android asks our address for this before it lets the app use our passkeys
-export const assetLinks = (app: string, prints: string[]) => (prints.length ? [{ relation: ['delegate_permission/common.get_login_creds'], target: { namespace: 'android_app', package_name: app, sha256_cert_fingerprints: prints } }] : []);
+export const assetLinks = (app: string, prints: string[]) => (prints.length ? [{ relation: ['delegate_permission/common.get_login_creds', 'delegate_permission/common.handle_all_urls'], target: { namespace: 'android_app', package_name: app, sha256_cert_fingerprints: prints } }] : []);
 
 const site = (url: string, prints: string[]) => ({ expectedRPID: new URL(url).hostname, expectedOrigin: [new URL(url).origin, ...origins(prints)], requireUserVerification: true });
 

@@ -1,6 +1,6 @@
 // What the phone starts Zia for while it is closed. index.js loads this file first, because then there is no screen,
-// only a new position or a tapped button. Off unless the build has it (background.ts), but for an SOS and for handing on
-// a photo of the chat, which every build has.
+// only a new position or a tapped button. Off unless the build has it (background.ts), but for an SOS, for handing on
+// a photo of the chat and for a link to a trip, which every build has.
 import { AppState, Platform } from 'react-native';
 import * as Location from 'expo-location';
 import * as Notifications from 'expo-notifications';
@@ -10,9 +10,11 @@ import { PLACE } from './bus/pocket';
 import { ANSWERS, answered, pocket } from './bus/pocketStore';
 import { CLOSE, closed, TASK } from './family/closedStore';
 import { handOnClosed } from './moments/store';
+import { trip } from './roads/store';
 import { PHOTOS } from './sos/push';
 import { fixOf, own, SOS_TASK } from './sos/store';
 import { TRIAL, trialHere } from './trial';
+import { moved, TRIP_TASK } from './trips/store';
 
 if (Platform.OS !== 'web') {
   TaskManager.defineTask<{ locations: Location.LocationObject[] }>(SOS_TASK, async ({ data, error }) => {
@@ -26,6 +28,14 @@ if (Platform.OS !== 'web') {
     if (error || !data || 'actionIdentifier' in data || AppState.currentState === 'active') return;
     const said = JSON.parse(data.data?.dataString ?? '{}') as { photos?: unknown };
     if (typeof said.photos === 'string') await handOnClosed(said.photos).catch((e) => console.warn('photos:', (e as Error).message));
+  });
+  // A link to a trip: here in front too, as this also comes when nobody moves
+  TaskManager.defineTask<{ locations: Location.LocationObject[] }>(TRIP_TASK, async ({ data, error }) => {
+    const at = data?.locations?.at(-1);
+    if (error || !at || TRIAL) return;
+    const { longitude: lon, latitude: lat, accuracy, speed } = at.coords, here = { lon, lat, acc: accuracy ?? 1_000, speed };
+    if (AppState.currentState !== 'active') trip.seen(here);
+    await moved(here).catch((e) => console.warn('trip:', (e as Error).message));
   });
 }
 if (BACKGROUND) {

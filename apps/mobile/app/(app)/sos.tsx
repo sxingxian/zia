@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { BackHandler, Linking, Platform, Pressable, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
+import { inFamilies } from '../../src/events/events';
 import { avatarOf } from '../../src/family/avatars';
 import { Face } from '../../src/family/Face';
 import { clock, far, nameOf } from '../../src/family/say';
@@ -55,7 +56,7 @@ export default function SosScreen() {
   }
 
   const here = f.here ?? Object.values(f.people).flat().find((p) => p.id === f.me)?.place ?? null;
-  const people = answered(f.people, f.me, mine.id);
+  const people = answered(inFamilies(f), f.me, mine.id);
   const alone = trouble === 'alone' || (mine.sent && f.ready && !people.length);
 
   if (!mine.sent && (trouble || late)) {

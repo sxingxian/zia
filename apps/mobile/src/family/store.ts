@@ -73,6 +73,6 @@ export function pickSpace(id: string) {
 export function useSpace() {
   const id = useSyncExternalStore((f) => { told.add(f); return () => void told.delete(f); }, () => chosen, () => chosen);
   const { spaces } = useFamily();
-  return spaces.find((s) => s.id === id) ?? spaces[0];
+  return spaces.find((s) => s.id === id) ?? spaces[0]; // families come first (family.ts)
 }
 export const guards = (role: string | undefined) => role === 'owner' || role === 'guardian';

@@ -6,6 +6,7 @@ import { api } from '../../../src/api';
 import { avatarOf } from '../../../src/family/avatars';
 import { Face } from '../../../src/family/Face';
 import { clock, nameOf } from '../../../src/family/say';
+import { goneOn } from '../../../src/events/events';
 import { family, guards, useFamily, useNow } from '../../../src/family/store';
 import { Above, Line, Lines, Place } from '../../../src/parts';
 import { P } from '../../../src/paths';
@@ -35,7 +36,7 @@ export default function ChatSettings() {
   if (!f.ready) return null;
   if (!space || !mayChat(space.role, all, f.me)) return <Redirect href="/chat" />;
   const people = f.people[id] ?? [];
-  const children = guards(space.role) ? people.filter((p) => p.role === 'child') : [];
+  const children = guards(space.role) && !space.ends ? people.filter((p) => p.role === 'child') : [];
   const hidden = people.filter((p) => all.hidden.includes(p.id));
   const off = all.quiet >= ALWAYS, quiet = !off && all.quiet > now;
   return (
@@ -62,7 +63,7 @@ export default function ChatSettings() {
       <Above>For everyone</Above>
       <Lines>
         <Line icon={P.file} title="Files" note={`Everything sent to ${space.name}`} end={<Chevron />} onPress={() => router.push(`/chat/files?space=${id}`)} />
-        {rules}
+        {space.ends ? <Line icon={P.clock} title={`Kept until ${goneOn(space)}`} note="Then all of the event is deleted for good" /> : rules}
         <Line icon={P.shield} title="Locked end to end" note={`Only phones of ${space.name} can open it. We only see what is reported.`} />
       </Lines>
       <ErrorText>{error}</ErrorText>

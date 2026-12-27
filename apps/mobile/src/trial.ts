@@ -3,7 +3,7 @@
 import { HttpError } from './api';
 import { trialPlus } from './plus/trialShop';
 import { FILM, SHOTS } from './trialShots';
-import { dayAt, hasPlus, timeAt, PASS_MS, type BusLine, type BusRoute, type BusStop, type BusTimes, type Live, type LonLat, type Me, type Member, type Pass, type Passkey, type Place, type Note, type Plan, type Put, type Ride, type Riding, type RoomMessage, type Sos, type SosAct, type Space, type Thing, type ThingsMessage, type Told, isLocked, type Passed, type Video } from '@zia/shared';
+import { dayAt, hasPlus, timeAt, PASS_MS, type BusLine, type BusRoute, type BusStop, type BusTimes, type EventCode, type InviteLook, type Live, type LonLat, type Me, type Member, type Pass, type Passkey, type Place, type Note, type Plan, type Put, type Ride, type Riding, type RoomMessage, type Sos, type SosAct, type Space, type Thing, type ThingsMessage, type Told, isLocked, type Passed, type Video, type TripLink, type TripSaid, type TripTold } from '@zia/shared';
 import * as Network from 'expo-network';
 import { onRoad, road } from './bus/timetable';
 import { newer } from './maps/pack';
@@ -116,7 +116,7 @@ Object.assign(family[2]!, { number: '+12025550143' }); // from the numbers that 
 Object.assign(family[3]!, { alarm: 'sound' });
 Object.assign(family[4]!, { alarm: 'off', number: '+12025550168' });
 const me: Me = { id: 'trial', email: '', displayName: 'You', avatar: 'pal:bunny', number: null };
-const space: Space = { id: 'trial', name: 'The Tans', role: 'owner', members: family.length, home: { lon: 103.8478, lat: 1.2874 }, plus: false, full: true, keep: null, offer: null };
+const space: Space = { id: 'trial', name: 'The Tans', role: 'owner', members: family.length, home: { lon: 103.8478, lat: 1.2874 }, ends: null, place: null, plus: false, full: true, keep: null, offer: null };
 const place = (lon: number, lat: number, minutes: number, moving = false): Place => ({ lon, lat, acc: 12, moving, battery: 62, at: Date.now() - minutes * 60_000 });
 let step = 0;
 const places: Record<string, () => Place> = {
@@ -125,6 +125,22 @@ const places: Record<string, () => Place> = {
   lena: () => lena().place,
   grandpa: () => place(103.8541, 1.2932, 40),
   dad: () => place(103.7618, 1.4655, 4),
+};
+// A pretend event: started on this phone, or joined with any code. Its guests are around its place
+type Party = { space: Space; people: Member[]; desk: Desk };
+let party: Party | null = null;
+function gather(s: Pick<Space, 'name' | 'role' | 'home' | 'place'> & { ends: number }) {
+  const guests = [person('mei', 'Mei', 'pal:panda', 'adult'), person('raj', 'Raj', 'pal:owl', 'adult'), person('sofia', 'Sofia', 'pal:bunny', 'adult')];
+  if (s.role !== 'owner') guests[0]!.role = 'owner';
+  const people = [{ ...family[0]!, role: s.role, sharing: false, pausedUntil: null }, ...guests, { ...family[2]! }];
+  party = { space: { ...s, plus: false, full: true, keep: null, offer: null, id: 'party', members: people.length }, people, desk: { rev: 0, kept: new Map(), heard: new Set() } };
+  keep({ id: line(300), kind: 'msg', by: 'mei', at: Date.now() - 60_000, data: { text: 'I’m near the entrance 👋' } }, party.desk);
+  return party.space;
+}
+const partySeen = (m: Member): Live => {
+  const at = party!.space.home ?? { lon: 103.8515, lat: 1.2895 }, off = ({ mei: [0.0002, 0.0002], raj: [-0.0003, 0.0003], sofia: [0.003, -0.002] } as Record<string, [number, number]>)[m.id];
+  const over = party!.space.ends! <= Date.now(), pausedUntil = (m.pausedUntil ?? 0) > Date.now() ? m.pausedUntil : null;
+  return { id: m.id, sharing: m.sharing, pausedUntil, place: over || pausedUntil || !m.sharing ? null : off ? place(at.lon + off[0], at.lat + off[1], 1) : places[m.id]!() };
 };
 const seen = (m: Member): Live => {
   const pausedUntil = (m.pausedUntil ?? 0) > Date.now() ? m.pausedUntil : null;
@@ -189,13 +205,28 @@ export function trialApi<T>(path: string, body?: unknown): T {
     trialSos(body as SosAct);
     return { sent: 1, missed: 0 };
   }) as T;
+  if (path === '/trips') return { token: `Trial${'0'.repeat(39)}`, key: 'trial', until: Date.now() + 2 * HOUR } satisfies TripLink as T;
+  if (path === '/trips/at') return Network.getNetworkStateAsync().then((n) => {
+    if (!n.isConnected) throw Object.assign(new Error('offline'), { status: 0 });
+    const { state, place, line } = body as TripSaid;
+    console.log('trial: trip', state, !!place, line.length > 0);
+    return { watching: 2, until: Date.now() + 2 * HOUR } satisfies TripTold;
+  }) as T;
   if (path === '/here') { // the emulator test looks for this line (scripts/trial-emulator.sh)
     console.log('trial: sent while closed', JSON.stringify(body));
     return { pausedUntil: seen(family[0]!).pausedUntil, ...(alarmsOn.trial?.ended === null && !alarmsOn.trial.practice && { sos: true as const }) } satisfies Told as T;
   }
   if (path.includes('/pictures/')) return Network.getNetworkStateAsync().then((n) => { if (!n.isConnected) throw Object.assign(new Error('offline'), { status: 0 }); console.log(path.includes('?ask=') ? 'trial: photo handed on' : 'trial: photo sent'); return { ok: true }; }) as T;
-  const [, , , , id, what] = path.split('/');
-  const m = family.find((p) => p.id === id);
+  if (path === '/events') { const e = body as { name: string; ends: number; place: (LonLat & { name: string }) | null }; return gather({ name: e.name, role: 'owner', ends: e.ends, home: e.place, place: e.place?.name ?? null }) as T; }
+  if (path === '/spaces/trial/invites') return { code: 'K7M2P9QX' } as T;
+  if (path === '/invites/look') return { name: 'New Year visiting', ends: Date.now() + 26 * HOUR, role: 'adult', inside: false } satisfies InviteLook as T;
+  if (path === '/invites/accept') { gather({ name: 'New Year visiting', role: 'adult', ends: Date.now() + 26 * HOUR, home: { lon: 103.8545, lat: 1.2868 }, place: 'Merlion Park' }); return { spaceId: 'party' } as T; }
+  if (path === '/spaces/party/code') return { code: body ? 'NEWC0DE234' : 'K7M2P9QXHV', ends: party!.space.ends! } satisfies EventCode as T;
+  if (path === '/spaces/party/end') { party!.space.ends = (body as { ends: number | null }).ends ?? Date.now(); allTold(); return { ends: party!.space.ends } as T; }
+  if (path === '/spaces/party/sharing') { party!.people[0]!.sharing = true; allTold(); return { ok: true } as T; }
+  const [, , of, , id, what] = path.split('/');
+  if (of === 'party' && id && !what && !body && party) { party.people = party.people.filter((p) => p.id !== id); if (id === 'trial') party = null; allTold(); return { ok: true } as T; }
+  const m = (of === 'party' ? party?.people ?? [] : family).find((p) => p.id === id);
   if (m && what === 'pause') { const { hours } = body as { hours: number }; m.pausedUntil = hours ? Date.now() + hours * HOUR : null; }
   if (m && what === 'lock') { m.pauseLocked = (body as { locked: boolean }).locked; if (m.pauseLocked) m.pausedUntil = null; }
   if (m && what === 'alarms') m.alarmsOff = !(body as { on: boolean }).on;
@@ -211,7 +242,7 @@ export function trialApi<T>(path: string, body?: unknown): T {
   const answers: Record<string, unknown> = {
     '/me/passkeys': [...keys], '/auth/passkey/start': { challenge: 'AAAA', rpId: 'localhost' },
     '/me/passkeys/start': { challenge: 'AAAA', rp: { id: 'localhost', name: 'Zia' }, user: { id: 'dHJpYWw', name: 'you@family.com', displayName: 'You' }, pubKeyCredParams: [{ type: 'public-key', alg: -7 }], authenticatorSelection: { residentKey: 'required', userVerification: 'required' } },
-    '/me': { ...me }, '/spaces': [space], '/spaces/trial/members': family.map((p) => ({ ...p })),
+    '/me': { ...me }, '/spaces': [space, ...(party ? [{ ...party.space, members: party.people.length }] : [])], '/spaces/party/members': party?.people.map((p) => ({ ...p })), '/spaces/party/looks': [], '/spaces/trial/members': family.map((p) => ({ ...p })),
     '/me/niko': body ? { code: 'M4HT9WKC' } : { linkedAt: null, may: true },
     '/spaces/trial/looks': [{ viewerId: 'lena', at: Date.now() - 10 * 60_000 }],
   };
@@ -219,11 +250,10 @@ export function trialApi<T>(path: string, body?: unknown): T {
 }
 
 // A pretend chat: Dad answers what you write. Its line breaks in flight mode, so that waiting messages can be tried
-let rev = 0;
 const KEY = `${'A'.repeat(43)}=`;
-const kept = new Map<string, Thing>();
-const heard = new Set<(m: ThingsMessage) => void>();
-const keep = (t: Omit<Thing, 'rev'>) => { const x = { ...t, rev: ++rev } as Thing; kept.set(x.id, x); return x; };
+type Desk = { rev: number; kept: Map<string, Thing>; heard: Set<(m: ThingsMessage) => void> };
+const desk: Desk = { rev: 0, kept: new Map(), heard: new Set() };
+const keep = (t: Omit<Thing, 'rev'>, d = desk) => { const x = { ...t, rev: ++d.rev } as Thing; d.kept.set(x.id, x); return x; };
 const line = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const wrote = (n: number, by: string, minutes: number, text: string, re?: number) => keep({ id: line(n), kind: 'msg', by, at: Date.now() - minutes * 60_000, data: { text, ...(re && { re: line(re) }) } });
 keep({ id: line(88), kind: 'msg', by: 'dad', at: Date.now() - 9 * 24 * 60 * 60_000, data: { text: '', file: { name: 'Insurance papers.pdf', bytes: 12_400_000, key: KEY } } });
@@ -236,7 +266,7 @@ const FORM = 'JVBERi0xLjQKMSAwIG9iajw8L1R5cGUvQ2F0YWxvZy9QYWdlcyAyIDAgUj4+IGVuZG
 keep({ id: line(87), kind: 'msg', by: 'lena', at: Date.now() - 26 * 60_000, data: { text: '', file: { name: 'School trip form.pdf', bytes: 618, key: KEY } } });
 keep({ id: `${line(4)}:lena`, kind: 'react', by: 'lena', at: 0, data: { e: '❤️' } }); keep({ id: `${line(4)}:aiden`, kind: 'react', by: 'aiden', at: 0, data: { e: '❤️' } });
 keep({ id: 'chat:aiden', kind: 'chat', by: 'dad', at: 0, data: { on: true } });
-keep({ id: 'seen:trial', kind: 'seen', by: 'trial', at: 0, data: { rev } });
+keep({ id: 'seen:trial', kind: 'seen', by: 'trial', at: 0, data: { rev: desk.rev } });
 // a video that comes by itself, a round note, and a large one that waits for a tap
 const PRINT = 'c7cb123faaeb8f9436a56df5859a0bee4f55c87489e598ad570907ebbac845e2', filmed = (n: number, by: string, minutes: number, text: string, video: Partial<Video>) => keep({ id: line(n), kind: 'msg', by, at: Date.now() - minutes * 60_000, data: { text, pic: { w: 640, h: 360, print: PRINT, key: KEY }, video: { ms: 6_000, bytes: 25_097, key: KEY, ...video } } });
 filmed(92, 'grandpa', 1_400, '', { ms: 130_000, bytes: 38_000_000 });
@@ -270,12 +300,13 @@ noted(4, 'lena', 60, { paper: 'yellow', text: 'Shopping', list: [{ k: 'milk', t:
 keep({ id: `${line(74)}:bread`, kind: 'tick', by: 'dad', at: 0, data: { on: true } });
 let talks = 100;
 // Nothing is really locked here: the pretend lock only does as if, in the same words as the real one (modules/zia-lock)
-const LATEST = Number.MAX_SAFE_INTEGER, PHONE = '0'.repeat(32), opened = new Map<string, Thing>();
+const LATEST = Number.MAX_SAFE_INTEGER, PHONE = '0'.repeat(32), all = new Map<string, Map<string, Thing>>();
 const locked = (t: Thing): Passed => (isLocked(t.kind) ? { ...t, data: t.data && { s: JSON.stringify(t.data), c: '-' } } as Passed : t as Passed);
 export async function trialLock(question: object): Promise<unknown> {
-  const q = question as { do: string; id: string; data: string; before: number; n: number; rows: (Omit<Thing, 'data'> & { s?: string })[] }, lock = { phones: [{ user: 'trial', phone: PHONE }], turn: 0 };
+  const q = question as { do: string; space: string; id: string; data: string; before: number; n: number; rows: (Omit<Thing, 'data'> & { s?: string })[] }, guest = q.space === 'party' ? 'mei' : 'grandpa', lock = { phones: [{ user: 'trial', phone: PHONE }], turn: 0 };
+  const opened = all.get(q.space) ?? new Map<string, Thing>(); all.set(q.space, opened);
   if (q.do === 'me') return { phone: PHONE };
-  if (q.do === 'phones') return { ...lock, phones: [...lock.phones, { user: 'grandpa', phone: '1'.repeat(32) }] };
+  if (q.do === 'phones') return { ...lock, phones: [...lock.phones, { user: guest, phone: '1'.repeat(32) }] };
   if (q.do === 'code') return new Promise((go) => setTimeout(() => go({ code: '482913570264' }), 400));
   if (q.do === 'load') return new Promise((go) => setTimeout(() => go((question as { password?: string }).password === 'wrong password' ? { fault: 'password' } : { spaces: [{ space: 'trial' }], files: [] }), 900));
   if (q.do === 'merge') return { added: 214 };
@@ -284,45 +315,47 @@ export async function trialLock(question: object): Promise<unknown> {
   if (q.do === 'proof') { const t = opened.get(q.id); return t ? { data: JSON.stringify(t.data), k: KEY } : null; }
   if (q.do === 'hear') {
     const things = q.rows.map(({ s, id, kind, by, at, rev }) => ({ id, kind, by, at, rev, data: s ? JSON.parse(s) : null }) as Thing);
-    if (things.some((t) => t.id === line(2))) things.push({ id: 'lock:1', kind: 'phone', by: 'grandpa', at: Date.now() - 1_480 * 60_000, rev: kept.get(line(3))!.rev - 0.5, data: { phone: '1'.repeat(32) } } as never);
+    if (guest === 'grandpa' && things.some((t) => t.id === line(2))) things.push({ id: 'lock:1', kind: 'phone', by: 'grandpa', at: Date.now() - 1_480 * 60_000, rev: desk.kept.get(line(3))!.rev - 0.5, data: { phone: '1'.repeat(32) } } as never);
     for (const t of things) if (t.data) opened.set(t.id, t); else opened.delete(t.id);
-    return { things, ...lock, phones: [...lock.phones, { user: 'grandpa', phone: '1'.repeat(32) }] };
+    return { things, ...lock, phones: [...lock.phones, { user: guest, phone: '1'.repeat(32) }] };
   }
   if (q.do === 'said') {
-    const all = [...opened.values()], msgs = all.filter((t) => t.kind === 'msg' && t.rev < q.before).sort((a, b) => a.rev - b.rev), some = msgs.slice(-q.n);
-    return { things: [...some, ...all.filter((t) => t.kind === 'react' || t.kind === 'vote')], end: some.length === msgs.length, rev: 0 };
+    const own = [...opened.values()], msgs = own.filter((t) => t.kind === 'msg' && t.rev < q.before).sort((a, b) => a.rev - b.rev), some = msgs.slice(-q.n);
+    return { things: [...some, ...own.filter((t) => t.kind === 'react' || t.kind === 'vote')], end: some.length === msgs.length, rev: 0 };
   }
   return {};
 }
-function chat(said: { since: number } | { put: Put[] } | { stamps: number }, answer: (m: ThingsMessage) => void) {
+function chat(said: { since: number } | { put: Put[] } | { stamps: number }, answer: (m: ThingsMessage) => void, d: Desk) {
   if ('stamps' in said) return answer({ stamps: said.stamps === LATEST ? [{ id: line(999), kind: 'msg', by: 'trial', at: 0, rev: 0, c: '-' }] : [], end: true });
-  const all = [...kept.values()];
+  const { kept, heard } = d, all = [...kept.values()];
   if ('since' in said) {
-    answer({ things: (said.since > rev ? all : all.filter((t) => t.rev > said.since)).map(locked), ...(said.since > rev || !said.since ? { fresh: true as const } : {}), rev });
-    return answer({ lock: { turn: 0, v: 0, tidy: false, stay: [{ user: 'trial', phone: PHONE }, { user: 'grandpa', phone: '1'.repeat(32) }], people: ['trial', ...family.map((p) => p.id)] } });
+    answer({ things: (said.since > d.rev ? all : all.filter((t) => t.rev > said.since)).map(locked), ...(said.since > d.rev || !said.since ? { fresh: true as const } : {}), rev: d.rev });
+    return answer({ lock: { turn: 0, v: 0, tidy: false, stay: [{ user: 'trial', phone: PHONE }, { user: d === desk ? 'grandpa' : 'mei', phone: '1'.repeat(32) }], people: ['trial', ...(d === desk ? family : party?.people ?? []).map((p) => p.id)] } });
   }
-  const now = said.put.map((p) => keep({ ...p, ...(isLocked(p.kind) && p.data && { data: JSON.parse((p.data as unknown as { s: string }).s) }), by: p.kind === 'plan' || p.kind === 'note' ? kept.get(p.id)?.by ?? 'trial' : 'trial', at: kept.get(p.id)?.at ?? Date.now() } as Omit<Thing, 'rev'>));
-  for (const f of heard) f({ things: now.map(locked), rev });
+  const now = said.put.map((p) => keep({ ...p, ...(isLocked(p.kind) && p.data && { data: JSON.parse((p.data as unknown as { s: string }).s) }), by: p.kind === 'plan' || p.kind === 'note' ? kept.get(p.id)?.by ?? 'trial' : 'trial', at: kept.get(p.id)?.at ?? Date.now() } as Omit<Thing, 'rev'>, d));
+  for (const f of heard) f({ things: now.map(locked), rev: d.rev });
   answer({ ok: said.put.map((p) => p.id), no: [] });
   if (!now.some((t) => t.kind === 'msg' && t.data)) return;
-  const tell = (x: Thing) => { for (const f of heard) f({ things: [locked(x)], rev }); };
+  const who = d === desk ? 'dad' : 'mei';
+  const tell = (x: Thing) => { for (const f of heard) f({ things: [locked(x)], rev: d.rev }); };
   const pic = now.find((t) => t.kind === 'msg' && (t.data?.pic || t.data?.file));
   if (pic) setTimeout(() => { for (const f of heard) f({ want: { ask: 'dad', id: pic.id, size: pic.kind === 'msg' && pic.data?.file ? 'p0' : 'big' } }); }, 500); // Dad’s phone asks for it
-  setTimeout(() => tell(keep({ id: 'seen:dad', kind: 'seen', by: 'dad', at: 0, data: { rev } })), 2_500);
-  setTimeout(() => tell(keep({ id: line(++talks), kind: 'msg', by: 'dad', at: Date.now(), data: { text: ['Got it 👍', 'On my way', 'Sounds good!'][talks % 3]! } })), 6_000);
+  setTimeout(() => tell(keep({ id: `seen:${who}`, kind: 'seen', by: who, at: 0, data: { rev: d.rev } }, d)), 2_500);
+  setTimeout(() => tell(keep({ id: line(++talks), kind: 'msg', by: who, at: Date.now(), data: { text: ['Got it 👍', 'On my way', 'Sounds good!'][talks % 3]! } }, d)), 6_000);
 }
 
-export async function trialSocket(on: { open(): void; message(text: string): void; close(code: number): void }) {
+export async function trialSocket(path: string, on: { open(): void; message(text: string): void; close(code: number): void }) {
   if (!(await Network.getNetworkStateAsync()).isConnected) throw new Error('offline');
-  const all = () => on.message(JSON.stringify({ all: family.map(seen) } satisfies RoomMessage));
+  const at = path.includes('/party/') ? party : null, { heard } = at?.desk ?? desk;
+  const all = () => { if (at && party !== at) { close(); return on.close(1006); } on.message(JSON.stringify({ all: at ? at.people.map(partySeen) : family.map(seen) } satisfies RoomMessage)); };
   const hears = (m: ThingsMessage) => on.message(JSON.stringify(m));
-  const walk = setInterval(() => { step++; on.message(JSON.stringify({ one: seen(family[2]!) } satisfies RoomMessage)); }, 5_000);
+  const walk = setInterval(() => { if (at) return; step++; on.message(JSON.stringify({ one: seen(family[2]!) } satisfies RoomMessage)); }, 5_000);
   const close = () => { told.delete(all); heard.delete(hears); clearInterval(walk); net.remove(); };
   const net = Network.addNetworkStateListener((n) => { if (!n.isConnected) { close(); on.close(1006); } });
   told.add(all); heard.add(hears);
   setTimeout(() => { on.open(); all(); }, 100);
   const send = (text: string) => {
-    if (/^\{"(since|put|stamps)"/.test(text)) return chat(JSON.parse(text), hears);
+    if (/^\{"(since|put|stamps)"/.test(text)) return chat(JSON.parse(text), hears, at?.desk ?? desk);
     if (!text.startsWith('{"ride"')) return;
     const { ride } = JSON.parse(text) as { ride: Ride | null };
     mine = ride ? { ...ride, at: Date.now() } : undefined;

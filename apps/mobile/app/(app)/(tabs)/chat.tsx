@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, FlatList, Platform, Text, TextInput, View, type TextInputInstance } from 'react-native';
 import { router, useIsFocused } from 'expo-router';
-import { MESSAGE_MAX } from '@zia/shared';
+import { MESSAGE_MAX, type Space } from '@zia/shared';
+import { goneOn } from '../../../src/events/events';
+import { useOver } from '../../../src/events/store';
 import { NoLine } from '../../../src/family/NoLine';
 import { nameOf, people as howMany } from '../../../src/family/say';
 import { useFamily, useLate, useSpace } from '../../../src/family/store';
@@ -45,12 +47,12 @@ export default function ChatTab() {
     <Page title="Chat" note={space.name}>
       <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32, gap: 8 }}>
         <Text accessibilityRole="header" style={{ color: c.ink, fontSize: 20, fontFamily: 'PlusJakartaSans_700Bold', textAlign: 'center' }}>{all.ready ? 'The chat is off for you' : 'One moment'}</Text>
-        {all.ready && <Body mute>A guardian can turn it on.</Body>}
+        {all.ready && <Body mute>{space.ends ? 'At an event, children only see the map.' : 'A guardian can turn it on.'}</Body>}
       </View>
     </Page>
   );
   if (space.role === 'child' && safe.read === false) return <SafeFirst me={me} onDone={safe.done} />;
-  return <Talk key={space.id} space={space.id} name={space.name} />;
+  return <Talk key={space.id} in={space} />;
 }
 
 function Page({ title, note, end, children }: { title: string; note?: string; end?: React.ReactNode; children: React.ReactNode }) {
@@ -60,7 +62,7 @@ function Page({ title, note, end, children }: { title: string; note?: string; en
 
 const drafts = new Map<string, string>(); // what was being written, while Zia is open
 
-function Talk({ space, name }: { space: string; name: string }) {
+function Talk({ in: { id: space, name, ...of } }: { in: Space }) {
   const { c, fonts } = useTheme();
   const f = useFamily(), all = useChat(space), keyboard = useKeyboard(), front = useIsFocused();
   const members = f.people[space] ?? [];
@@ -84,7 +86,7 @@ function Talk({ space, name }: { space: string; name: string }) {
   const newest = all.messages.reduce((n, m) => (m.rev !== LATER && m.rev > n ? m.rev : n), 0);
   useEffect(() => { if (front && active && all.unread && newest > (all.seen[f.me ?? ''] ?? 0)) chat.seen(space, newest); }, [front, active, newest, all.unread]);
 
-  const late = useLate(space);
+  const late = useLate(space), over = useOver({ id: space, name, ...of });
   const [mine, setMine] = useState<string | null>(null), [give, setGive] = useState<{ phone: string; whose: string } | null>(null);
   useEffect(() => { void things.myPhone().then(setMine, () => undefined); }, []);
   const newPhone = (by: string, phone: string) => {
@@ -124,7 +126,7 @@ function Talk({ space, name }: { space: string; name: string }) {
             : 'note' in item ? item.shut ? <Note>{`${item.shut === 1 ? 'A message' : `${item.shut} messages`} from before this phone was in the chat`}</Note> : newPhone(item.by!, item.phone!)
             : <Bubble space={space} line={item} mine={item.m.by === f.me} who={who} seen={item.m === last && item.m.by === f.me && item.m.state === 'sent' ? seenBy(item.m, all, others).length : 0} of={others.length} onHold={setHeld} onAgain={() => (item.m.video && !item.m.pic?.print ? again(item.m.id) : chat.again(space, item.m.id))} onOpen={look} />)} />
       )}
-      <View style={{ paddingHorizontal: 16, paddingTop: 6, paddingBottom: 10, gap: 8, width: '100%', maxWidth: 560, alignSelf: 'center' }}>
+      {over ? <View style={{ padding: 16, alignItems: 'center' }}><Body mute>{`The event is over. All of it is deleted on ${goneOn({ id: space, name, ...of })}.`}</Body></View> : <View style={{ paddingHorizontal: 16, paddingTop: 6, paddingBottom: 10, gap: 8, width: '100%', maxWidth: 560, alignSelf: 'center' }}>
         {re && (
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, borderLeftWidth: 3, borderColor: c.accent, paddingLeft: 12 }}>
             <View style={{ flex: 1 }}>
@@ -142,7 +144,7 @@ function Talk({ space, name }: { space: string; name: string }) {
             style={{ flex: 1, minHeight: 48, maxHeight: 132, backgroundColor: c.card, borderColor: c.line, borderWidth: 1, borderRadius: 24, paddingHorizontal: 18, paddingTop: 12, paddingBottom: 12, color: c.ink, fontFamily: fonts.medium, fontSize: 16, lineHeight: 22, outlineColor: c.accent }} />
           {text.trim() ? <Round main size={48} path={P.up} label="Send" onPress={send} /> : <Round size={48} path={P.round} label="Record a video note" onPress={() => { play(null); router.push(`/chat/round?space=${space}${re ? `&re=${re.id}` : ''}`); setRe(null); }} />}
         </View>
-      </View>
+      </View>}
       {adding && <AddPhoto title={`Send to ${name}`} onFile={chooseFile} onPoll={() => { setAdding(false); router.push(`/chat/poll?space=${space}`); }} room={plus ? 'Up to 100 MB' : 'Up to 20 MB'} choose={(from) => chooseForChat(space, from, (uri) => take(space, uri))} onVideo={() => { router.push(`/chat/film${re ? `?re=${re.id}` : ''}`); setRe(null); }} onDone={() => { router.push(`/chat/send${re ? `?re=${re.id}` : ''}`); setRe(null); }} onClose={() => setAdding(false)} />}
       {sending && <SendPaper key={sending.uri} space={space} name={name} c={sending} plus={plus} own={f.spaces.find((s) => s.id === space)?.role === 'owner'} re={re?.id} onOther={chooseFile} onPhoto={() => { setSending(null); setAdding(true); }} onSent={() => { setSending(null); setRe(null); list.current?.scrollToOffset({ offset: 0, animated: true }); }} onClose={() => setSending(null)} />}
       {shown && <PaperSheet space={space} m={shown} mine={shown.by === f.me} from={shown.by === f.me ? 'you' : who(shown.by).name} onClose={() => setPaper(null)} />}

@@ -54,8 +54,8 @@ let n = 0;
 type P = Partial<Rules['people'][number]> & { id: string };
 const person = (id: string, more: Partial<P> = {}): P => ({ id, name: id[0]!.toUpperCase() + id.slice(1), role: 'adult', ...more });
 const mum = person('mum', { role: 'owner' }), dad = person('dad', { role: 'guardian' }), gran = person('gran'), kid = person('kid', { role: 'child' });
-const sync = (room: string, rev: number, people: P[], plan?: Rules['plan']) =>
-  mf.dispatchFetch(`http://x${room}`, { method: 'POST', body: JSON.stringify({ rev, plan, people: people.map((p) => ({ sharing: true, pausedUntil: null, phones: [], ...p })) }) });
+const sync = (room: string, rev: number, people: P[], plan?: Rules['plan'], more: { ends?: number } = {}) =>
+  mf.dispatchFetch(`http://x${room}`, { method: 'POST', body: JSON.stringify({ rev, plan, ...more, people: people.map((p) => ({ sharing: true, pausedUntil: null, phones: [], ...p })) }) });
 const bucket = (id: string) => [...cloud.keys()].map((k) => k.split('/').slice(1).join('/')).filter((k) => k.startsWith(id));
 const ask = async (room: string, ...call: unknown[]) => (await mf.dispatchFetch(`http://x${room}`, { method: 'PUT', body: JSON.stringify(call) })).json();
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -760,5 +760,64 @@ describe('decided in the admin portal', () => {
     expect(await ask(r, 'report', 'pass', { lon: 1, lat: 1, acc: 1, moving: false, battery: null })).toBeNull();
     a.write('still here');
     await until(() => a.texts().includes('still here'));
+  });
+});
+
+describe('events', () => {
+  const place = { lon: 103.85, lat: 1.29, acc: 12, moving: true, battery: 62 };
+  const live = async (r: string) => (await ask(r, 'live')) as { id: string; place: object | null }[];
+  const soon = (ms = 1_500) => Date.now() + ms;
+  it('are a chat and a map for the guests, and only a map for a child', async () => {
+    const r = `/event-${n++}`;
+    await sync(r, 1, [mum, gran, kid], undefined, { ends: soon(60_000) });
+    const [m, g, k] = await Promise.all([phone(r, 'mum'), phone(r, 'gran'), phone(r, 'kid')]);
+    const id = m.write('Welcome');
+    await until(() => g.things.has(id));
+    m.put('chat', 'chat:kid', { on: true }); // no guardian can open it here
+    k.write('Hello'); k.put('plan', randomUUID(), { title: 'Football', day: '2027-01-04', from: '17:00', to: '18:30', zone: 'Asia/Singapore', who: ['kid'], every: 'week', until: null, remind: 60 });
+    k.put('quiet', 'quiet:kid', { until: 0 });
+    await until(() => m.no.length === 1 && k.no.length === 2 && k.ok.length === 1);
+    expect([...k.things.keys()]).toEqual(['quiet:kid']);
+    k.say(place); await wait(60);
+    expect((await live(r)).find((p) => p.id === 'kid')?.place).toBeTruthy();
+    expect(await ask(r, 'sos', 'mum', { do: 'start', id: randomUUID(), practice: false, place })).toBe(false);
+  });
+  it('stop showing anybody when they end, and keep what was said to read', async () => {
+    const r = `/event-${n++}`, ends = soon();
+    await sync(r, 1, [mum, gran], undefined, { ends });
+    const m = await phone(r, 'mum');
+    m.say(place); const id = m.write('Bye all'); await until(() => m.things.has(id));
+    expect(await ask(r, 'grant', 'mum', 's', 'p1', Date.now() + 60_000)).toBe(true);
+    expect((await live(r)).find((p) => p.id === 'mum')?.place).toBeTruthy();
+    await wait(ends - Date.now() + 100);
+    expect((await live(r)).every((p) => p.place === null)).toBe(true);
+    m.say(place); const late = m.write('Too late'); await until(() => m.no.some((x) => x.id === late));
+    expect(await ask(r, 'report', 'p1', place)).toBeNull();
+    expect(await ask(r, 'grant', 'mum', 's', 'p2', Date.now() + 60_000)).toBe(false);
+    expect(await ask(r, 'keepPicture', 'mum', randomUUID(), { b64: btoa('x') }, { b64: btoa('y') })).toBe('no');
+    const g = await phone(r, 'gran'); expect(g.texts()).toEqual(['Bye all']);
+    m.put('msg', id, null); await until(() => !g.things.has(id)); // one may still take back what one said
+    expect((await live(r)).every((p) => p.place === null)).toBe(true);
+  });
+  it('take their photos with them, out of the bucket too', async () => {
+    const r = `/event-${n++}`, id = randomUUID(), pic = (x: string) => ({ b64: btoa(x) });
+    await sync(r, 1, [mum, gran], undefined, { ends: soon(60_000) });
+    const m = await phone(r, 'mum');
+    expect(await ask(r, 'keepPicture', 'mum', id, pic('small'), pic('large'))).toBe('ok');
+    m.put('moment', id, { text: 'Fireworks', at: null, taken: 1_798_000_000_000, w: 1600, h: 1200 }); await until(() => m.things.has(id));
+    expect(bucket(id)).toHaveLength(1);
+    await sync(r, 2, [mum, gran], undefined, { ends: soon(-8 * 24 * 3_600_000) });
+    for (let i = 0; i < 100 && bucket(id).length; i++) await wait(20);
+    expect(bucket(id)).toEqual([]);
+  });
+  it('are empty afterwards; a family never is', async () => {
+    const r = `/event-${n++}`, f = await family(mum);
+    await sync(r, 1, [mum, gran], undefined, { ends: soon(-8 * 24 * 3_600_000) });
+    const gone = async () => ((await live(r)) ?? []).length === 0;
+    for (let i = 0; i < 100 && !(await gone()); i++) await wait(20); // its own alarm
+    expect(await gone()).toBe(true);
+    const one = await phone(f, 'mum'); one.write('Dinner'); await until(() => one.texts().length);
+    await ask(f, 'clear'); await wait(50);
+    expect((await phone(f, 'mum')).texts()).toEqual(['Dinner']);
   });
 });

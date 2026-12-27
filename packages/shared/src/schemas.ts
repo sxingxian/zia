@@ -33,7 +33,8 @@ export const acceptInvite = z.object({ code: inviteCode });
 export const deleteMe = z.object({ code: emailCode, families: z.record(z.uuid(), z.uuid().nullable()).default({}) });
 
 export type Space = {
-  id: string; name: string; role: 'owner' | 'guardian' | 'adult' | 'child'; members: number; home: LonLat | null;
+  id: string; name: string; role: 'owner' | 'guardian' | 'adult' | 'child'; members: number; home: LonLat | null; // home: of an event, where it is
+  ends: number | null; place: string | null; // ms: an event, which is over then and deleted EVENT_KEEP_MS later. null: a family
   plus: boolean; full: boolean; // its owner has Zia Plus; the owner wants photos in full size (which counts only with Zia Plus)
   keep: number | null; // Zia Plus is over here: until then nothing old is deleted
   offer: string | null; // who was asked to take it over. Only the owner and that person know
@@ -41,6 +42,15 @@ export type Space = {
 export const spaceChoice = z.object({ full: z.boolean() });
 export const offerSpace = z.object({ person: z.uuid().nullable() }); // null: nobody any more
 export const answerOffer = z.object({ yes: z.boolean() });
+
+// ---------- events (0020_events.sql): spaces that end by themselves ----------
+export const EVENT_KEEP_MS = 7 * 24 * 3_600_000; // how long everything can still be read
+export const EVENT_LONGEST = 8 * 24 * 3_600_000;
+export const EVENT_PEOPLE = 50;
+export const createEvent = z.object({ name: spaceName, ends: z.number().int().positive(), place: z.object({ name: z.string().trim().min(1).max(80), lon: z.number().min(-180).max(180), lat: z.number().min(-85).max(85) }).nullable().default(null) });
+export const endEvent = z.object({ ends: z.number().int().positive().nullable() }); // null: now
+export type EventCode = { code: string; ends: number };
+export type InviteLook = { name: string; ends: number | null; role: Space['role']; inside: boolean }; // what a code leads to
 export type Me = { id: string; email: string; displayName: string | null; avatar: string | null; number: string | null };
 export type ApiError = { error: { code: string; message: string } };
 
@@ -87,7 +97,7 @@ export type Fix = z.infer<typeof fix>;
 export type Place = Fix & { at: number };
 export type Rule = { id: string; sharing: boolean; pausedUntil: number | null };
 // `phones`: where alarms go. Only the server and the room know them; the room never passes them on
-export type Rules = { rev: number; people: (Rule & { name: string | null; role: Space['role']; phones: string[]; quiet?: boolean })[]; plan?: Plan }; // quiet: no SOS rings for them
+export type Rules = { rev: number; people: (Rule & { name: string | null; role: Space['role']; phones: string[]; quiet?: boolean })[]; plan?: Plan; ends?: number }; // ends: an event. quiet: no SOS rings for them
 // What the owner's Zia Plus means in this space (0022). Until when it is paid, until when old things stay, and the owner's switch
 type Plan = { plus: number | null; keep: number | null; full: boolean };
 export type Live = Rule & { place: Place | null; ride?: Riding; sos?: Sos };
