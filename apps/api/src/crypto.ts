@@ -35,3 +35,11 @@ export function newSessionToken() {
 
 // To know a photo again
 export const printOf = async (b: Uint8Array) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', b as Uint8Array<ArrayBuffer>))].map((x) => x.toString(16).padStart(2, '0')).join('');
+
+// The promise a phone makes about a message before anyone here can read it (`promise` in apps/mobile/modules/zia-lock/rust/src/lib.rs).
+// Each part with its length before it, so that no two messages can look the same
+export async function promiseOf(k: string, ...parts: string[]) {
+  const key = await crypto.subtle.importKey('raw', Uint8Array.from(atob(k), (c) => c.charCodeAt(0)), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const all = parts.flatMap((p) => { const b = enc.encode(p), n = new Uint8Array(4); new DataView(n.buffer).setUint32(0, b.length); return [...n, ...b]; });
+  return btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.sign('HMAC', key, new Uint8Array(all)))));
+}

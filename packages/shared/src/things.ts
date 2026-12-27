@@ -57,6 +57,8 @@ export type Note = z.infer<typeof note>;
 
 // What a photo of the chat must be, so that nobody can pass on another one: SHA-256
 const print = z.string().regex(/^[0-9a-f]{64}$/);
+const base64 = (min: number, max = min) => z.string().min(min).max(max).regex(/^[A-Za-z0-9+/]+={0,2}$/);
+const key = base64(44); // what a photo or file of the chat is locked with. It only travels inside the locked message
 
 // Another file in the chat, such as a PDF. Like photos it is only on the phones of the family, which hand it to each other
 // in pieces, each with its own print. alone: up to this size it comes by itself, a larger one when someone taps it.
@@ -74,18 +76,34 @@ export function fileName(v: string) {
 const file = z.object({
   name: z.string().max(400).refine((v) => v === fileName(v) && !refused(v), 'This kind of file cannot be sent.'),
   bytes: z.number().int().min(1).max(FILE.plus),
-  prints: z.array(print).min(1).max(Math.ceil(FILE.plus / FILE.piece)),
-}).refine((f) => f.prints.length === Math.ceil(f.bytes / FILE.piece));
+  key,
+});
+export const piecesOf = (bytes: number) => Math.ceil(bytes / FILE.piece);
 export type Papers = z.infer<typeof file>;
+
+// Messages and their reactions are locked on the phone (apps/mobile/modules/zia-lock): our server sees who and when, never
+// what. What it is given instead of the words:
+export const sealed = z.object({
+  s: base64(1, 24_000).optional(), // the locked words. Taken out of the room after LOCK_KEEP_MS, as every phone has them by then
+  c: base64(44), // a promise about them: with it a report can be proven, and without a report it says nothing
+  p: z.object({ big: print.optional(), full: print.optional(), parts: z.array(print).min(1).max(Math.ceil(FILE.plus / FILE.piece)).optional() }).refine((p) => (p.parts ? !p.big && !p.full : !!p.big)).optional(), // the prints of its photo or its file, locked as they travel
+});
+export type Sealed = z.infer<typeof sealed>;
+export const LOCKED = ['msg', 'react'] as const;
+export type Locked = (typeof LOCKED)[number];
+export const isLocked = (kind: string): kind is Locked => (LOCKED as readonly string[]).includes(kind);
+export const phoneName = z.string().regex(/^[0-9a-f]{32}$/); // made by the lock of each phone
+export type Card = { user: string; phone: string };
 
 export const KINDS = {
   msg: z.object({
     text: z.string().max(2 * MESSAGE_MAX).transform(clean).pipe(z.string().max(MESSAGE_MAX)),
     re: uuid.optional(), // the message it answers
-    pic: z.object({ w: side, h: side, print, full: print.optional() }).optional(), // it comes with a photo, which is only on the phones of the family
+    pic: z.object({ w: side, h: side, print, full: print.optional(), key }).optional(), // it comes with a photo, which is only on the phones of the family
     file: file.optional(),
   }).refine((m) => (m.pic && m.file ? false : m.text || m.pic || m.file)),
-  react: z.object({ e: z.enum(HEARTS) }),
+  react: z.object({ e: z.enum(HEARTS) }), // to a message
+  like: z.object({ e: z.enum(HEARTS) }), // to a moment
   seen: z.object({ rev: z.number().int().min(0) }), // everything up to here
   quiet: z.object({ until: z.number().int().min(0).max(1e14) }), // no notifications of messages until then. Only its owner sees it
   hide: z.object({}), // does not want to read this person. Only its owner sees it
@@ -100,10 +118,15 @@ export type DataOf<K extends Kind> = z.infer<(typeof KINDS)[K]>;
 export type Thing<K extends Kind = Kind> = {
   [P in K]: { id: string; kind: P; by: string; at: number; rev: number; data: DataOf<P> | null }; // null: deleted
 }[K];
+// The same as it is in the room and on the way
+type Stamp = { id: string; by: string; at: number; rev: number };
+export type LockRow = Stamp & { kind: 'lock'; data: { s: string; phone: string } }; // a phone came in, or phones were taken out
+export type Passed = Thing<Exclude<Kind, Locked>> | (Stamp & { kind: Locked; data: Sealed | null }) | LockRow;
 
 // Messages have an id of their own. Of the others there is one for each person, or for each pair, so it is named after them.
 export const idOf = {
   react: (message: string, me: string) => `${message}:${me}`,
+  like: (moment: string, me: string) => `${moment}:${me}`,
   tick: (note: string, line: string) => `${note}:${line}`,
   seen: (me: string) => `seen:${me}`,
   quiet: (me: string) => `quiet:${me}`,
@@ -115,22 +138,27 @@ export const put = z.object({ id: z.string().min(1).max(90), kind: z.enum(Object
 export type Put = { [K in Kind]: { id: string; kind: K; data: DataOf<K> | null } }[Kind];
 export const PUTS = 20, PUT_LETTERS = 90_000; // at once
 export const thingsSaid = z.union([
-  z.object({ since: z.number().int().min(0) }), // what is new since then; 0: this phone has nothing
-  z.object({ older: z.number().int().min(1) }), // messages from before that one
-  z.object({ put: z.array(put).min(1).max(PUTS) }),
+  z.object({ since: z.number().int().min(0), phone: phoneName.optional() }), // what is new since then; 0: this phone has nothing. phone: it can lock and open
+  z.object({ put: z.array(put).min(1).max(PUTS), turn: z.number().int().min(0).optional() }), // turn: the last change of the lock that this phone knew when it locked them
+  z.object({ door: z.literal(true) }), // it wants to come in: what does it need for that?
+  z.object({ lock: z.object({ s: base64(1, 90_000), info: base64(1, 90_000), turn: z.number().int().min(0), v: z.number().int().min(0), tidy: z.boolean() }) }), // it comes in, or takes out those who may not read any more (tidy)
   z.object({ have: z.string().max(40) }), // the photo that was asked for: it comes now (PUT …/pictures/:id?ask=…)
   z.object({ lack: z.string().max(40) }), // or it is not on this phone
   z.object({ awake: z.literal(true) }), // a closed phone that was woken to hand photos on, and wants to hear of nothing else
 ]);
-export type ThingsSaid = { since: number } | { older: number } | { put: Put[] } | { have: string } | { lack: string } | { awake: true };
+export type ThingsSaid = { since: number; phone?: string } | { put: (Omit<Put, 'data'> & { data: unknown })[]; turn?: number } | { door: true } | { lock: { s: string; info: string; turn: number; v: number; tidy: boolean } } | { have: string } | { lack: string } | { awake: true };
 export type Part = `p${number}`; // a piece of a file, counted from 0
 export type Want = { ask: string; id: string; size: 'big' | 'full' | Part };
 export const partOf = (size: unknown) => { const m = /^p(\d{1,2})$/.exec(String(size)); return m ? Number(m[1]) : null; };
-// slow: again in a moment. The others are final.
-export type No = { id: string; why: 'slow' | 'full' | 'no' };
+// slow: again in a moment. late: locked before the last change of the lock, so lock it again. The others are final.
+export type No = { id: string; why: 'slow' | 'full' | 'late' | 'no' };
+// The lock as the room knows it. turn: its last change. stay: the phones that may read. tidy: others have to be taken out
+// before anyone may write. people: the family, so that nothing is kept of who left
+export type LockState = { turn: number; v: number; stay: Card[]; tidy: boolean; people: string[] };
 export type ThingsMessage =
-  | { things: Thing[]; fresh?: true; rev?: number; end?: boolean } // fresh: forget what you had. rev: you now have everything up to here. end: whether there are no older messages
-  | { older: Thing[]; end: boolean }
+  | { things: Passed[]; fresh?: true; rev?: number } // fresh: forget what you had, but for the messages. rev: you now have everything up to here
+  | { lock: LockState } // after everything that came before
+  | { door: { info: string | null; turn: number } } // info null: nobody is in, so begin
   | { want: Want } // someone in the family is waiting for a photo of the chat
   | { back: true } // another phone is there now: it may have photos that this one lacks
   | { ok: string[]; no: No[] }; // what became of each `put`, after the things themselves
@@ -138,6 +166,7 @@ export type ThingsMessage =
 // Messages, and on the phones their photos. Moments, notes and plans to come stay until someone deletes them
 const DAYS = 24 * 3_600_000;
 export const MESSAGE_KEEP_MS = { free: 183 * DAYS, plus: 731 * DAYS } as const;
+export const LOCK_KEEP_MS = 30 * DAYS; // a phone that was away for longer has to come in anew
 export const PLAN_KEEP_MS = 365 * DAYS; // after it is over
 export const ALWAYS = 1e14; // quiet until turned on again
-export const reportMessage = z.object({ message: uuid, picture: jpeg(MOMENT.bigBytes).optional() }); // picture: from the phone, as our server does not keep those of the chat
+export const reportMessage = z.object({ message: uuid, picture: jpeg(MOMENT.bigBytes).optional(), proof: z.object({ data: z.string().max(12_000), k: key }).optional() }); // picture: from the phone, as our server does not keep those of the chat. proof: the words of a message, which only phones can read
