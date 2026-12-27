@@ -6,6 +6,7 @@ import { useTheme } from '../theme';
 import { FILM } from './film';
 import { lines, short } from './words';
 
+const LOGO = 3_000; // ms. Android tells nothing (no onLoad) when the logo is in its memory already, as after an invitation: then it stands there from the start
 const W = FILM.wide, HIGH = { title: 700, words: 420, end: 1_000 } as const;
 export type Said = { family: string; year: number; count: number; stops: { month: string; text?: string }[] };
 
@@ -27,7 +28,10 @@ export function Words({ said, onMade }: { said: Said; onMade: (png: { title: str
     void Promise.all(all.map(({ high }, i) => new Promise<string>((done) => { refs.current[i]!.toDataURL((b) => done(b.replace(/\s/g, '')), { width: W, height: high }); })))
       .then(([title, end, ...words]) => onMade({ title: title!, end: end!, words }));
   }
-  useEffect(go);
+  useEffect(() => {
+    const there = setTimeout(() => { icon.current = true; go(); }, LOGO);
+    return () => clearTimeout(there);
+  }, []);
   return (
     <View pointerEvents="none" aria-hidden importantForAccessibility="no-hide-descendants" style={{ position: 'absolute', left: 0, top: 0 }}>
       {all.map((a, i) => <Svg key={i} style={{ position: 'absolute', left: 0, top: 0 }} ref={(r) => { refs.current[i] = r; }} width={108} height={a.high / 10} viewBox={`0 0 ${W} ${a.high}`}>{a.body}</Svg>)}
