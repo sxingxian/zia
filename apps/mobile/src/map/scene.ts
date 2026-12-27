@@ -793,6 +793,8 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
     route(points: Point[], done: number) { route.set(points, done); dirty = true; },
     hitStop: (x: number, y: number) => (space ? undefined : signs?.hit(x, y)),
     pins(list: Pin[]) { pins = list; space?.pins(list); dirty = true; },
+    // another screen is in front: nothing is drawn, so that it, an SOS above all, has the phone to itself
+    rest(on: boolean) { if (!stopped) void renderer.setAnimationLoop(on ? null : frame); },
     stop() {
       stopped = true;
       renderer.setAnimationLoop(null);

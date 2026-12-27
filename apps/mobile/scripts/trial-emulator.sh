@@ -166,14 +166,12 @@ if [ -n "$abroad" ]; then
   exit
 fi
 if [ "$ONLY" = sos ]; then
-  # a short touch, on the home screen: beside a map that is loading, `input` holds the finger down for seconds
+  # on the home screen: a map that is loading stops this machine for a minute at a time, and `input` then holds the finger down for seconds
   adb shell am force-stop "$app"
   adb shell am start -a android.intent.action.VIEW -d 'zia://home' "$app" > /dev/null; sleep 20
   hold 300; shot; sleep 5
   adb logcat -d -s ReactNativeJS | grep 'trial: button let go'
   if adb logcat -d -s ReactNativeJS | grep -q "'trial: sos', 'start'"; then echo 'a short touch sent it'; exit 1; fi
-  adb shell am force-stop "$app"
-  adb shell monkey -p "$app" -c android.intent.category.LAUNCHER 1 > /dev/null; sleep 60
   adb shell cmd connectivity airplane-mode enable; sleep 5
   hold 1800; sees 'Not sent yet.*'; shot
   adb shell cmd connectivity airplane-mode disable
@@ -189,16 +187,20 @@ if [ "$ONLY" = sos ]; then
   adb shell cmd statusbar expand-notifications; sleep 5; shot; adb shell cmd statusbar collapse
   adb shell monkey -p "$app" -c android.intent.category.LAUNCHER 1 > /dev/null
   tap 'I.m safe'; sleep 5; shot
-  sees 'Lena needs help'; sleep 20; shot
+  sees 'Lena needs help'; shot
   adb shell dumpsys notification --noredact > emulator/notices.txt
   grep -q 'SOS from Lena' emulator/notices.txt || { echo 'no alarm'; exit 1; }
   grep -E "mId='sos'.*" emulator/notices.txt | grep -m1 -oE 'mSound=[^,]*|mAudioAttributes=[^,]*USAGE[A-Z_]*|mImportance=[0-9]' || true
   adb shell cmd statusbar expand-notifications; sleep 5; shot; adb shell cmd statusbar collapse
-  tap 'I.m coming'; sleep 10; shot
+  tap 'Lena needs help'; tap 'I.m coming'; sleep 5; shot
+  adb shell am force-stop com.google.android.apps.maps; adb shell am force-stop com.android.chrome
+  adb shell am start -n "$(adb shell cmd package resolve-activity --brief "$app" | tail -1)" > /dev/null; sleep 90; shot # her red ring, once the map is there
   adb shell pidof "$app"
-  adb shell am force-stop com.android.chrome; adb shell am start -n "$(adb shell cmd package resolve-activity --brief "$app" | tail -1)" > /dev/null
-  for _ in $(seq 60); do [ -z "$(where 'Lena is safe')" ] || break; sleep 3; done
+  for _ in $(seq 90); do [ -z "$(where 'Lena is safe')" ] || break; sleep 3; done
   sees 'Lena is safe'; shot; tap 'Done'
+  # the map rests behind another screen, and draws again afterwards
+  adb shell am start -a android.intent.action.VIEW -d 'zia://numbers' "$app" > /dev/null; sees 'Emergency numbers'; adb shell input keyevent 4; sleep 5
+  tap 'Zoom out'; sleep 60; shot
   adb logcat -d > emulator/log.txt
   clean emulator/log.txt '|ReactNativeJS.*(map:|map tile|sos:|push:)'
   exit

@@ -130,7 +130,7 @@ const seen = (m: Member): Live => {
 const told = new Set<() => void>();
 
 // A pretend SOS. Yours is heard after a moment, seen by Lena and answered by Grandpa. Half a minute after you say that you
-// are safe, Lena sends one, so that the other side can be tried on the same phone: it rings, and she is safe two minutes later.
+// are safe, Lena sends one, so that the other side can be tried on the same phone: it rings, and she is safe four minutes later.
 const alarmsOn: Record<string, Sos> = {};
 const allTold = () => { for (const f of told) f(); };
 export const trialRing: { now?: (title: string, body: string, sos: string, person: string, over?: boolean) => unknown } = {};
@@ -151,7 +151,7 @@ function trialSos(act: SosAct) {
       alarmsOn.lena = { id, practice: false, at, ended: null, by: null, answers: Object.fromEntries(['aiden', 'grandpa', 'dad', 'trial'].map((p) => [p, { state: p === 'grandpa' ? 'seen' : 'sent', at }])) };
       allTold();
       void trialRing.now?.('SOS from Lena', 'Open Zia to see where Lena is.', id, 'lena');
-      setTimeout(() => { change('lena', { ended: Date.now(), by: 'lena' }); void trialRing.now?.('Lena is safe', 'Lena ended the SOS.', id, 'lena', true); }, 120_000);
+      setTimeout(() => { change('lena', { ended: Date.now(), by: 'lena' }); void trialRing.now?.('Lena is safe', 'Lena ended the SOS.', id, 'lena', true); }, 240_000);
     }, 30_000);
   } else if (hers?.id === act.id && act.do !== 'end') change('lena', { answers: { ...hers.answers, trial: { state: act.do as 'seen' | 'coming', at: Date.now() } } });
   allTold();

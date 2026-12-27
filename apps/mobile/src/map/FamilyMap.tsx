@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import { Animated, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
-import { router, useLocalSearchParams } from 'expo-router';
+import { router, useIsFocused, useLocalSearchParams } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
@@ -158,6 +158,8 @@ export default function FamilyMap() {
     );
     return () => { gone = true; clearTimeout(wait); live.current?.stop(); live.current = null; };
   }, []);
+  const front = useIsFocused();
+  useEffect(() => scene?.rest(!front), [scene, front]);
 
   useEffect(() => {
     let gone = false;
