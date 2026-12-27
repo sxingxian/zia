@@ -268,7 +268,7 @@ if [ "$ONLY" = notes ]; then
   for s in '300 900 500 1300' '500 1300 800 850' '400 1450 850 1450'; do adb shell input swipe $s 700; sleep 2; done; shot
   tap 'Blue pen'; adb shell input swipe 300 700 800 700 700; tap 'Pink paper'; shot; tap 'Put it up'
   sees '.*A drawing, Waiting for internet'; shot
-  tap 'New note'; tap 'List'; tap 'Title'; type_in c a m p; tap 'Line 1'; type_in t e n t; adb shell input keyevent 66; type_in r o p e; shot; adb shell input keyevent 4; tap 'Put it up'
+  tap 'New note'; tap 'List'; tap 'Title'; type_in c a m p; shot; tap 'Line 1'; type_in t e n t; tap 'Line 2'; type_in r o p e; shot; adb shell input keyevent 4; tap 'Put it up'
   sees '.*camp, tent, rope.*Waiting for internet|.*Camp, .*Waiting for internet'; shot
   adb shell am force-stop "$app"; page notes; sees '.*A drawing, Waiting for internet'
   adb shell cmd connectivity airplane-mode disable
