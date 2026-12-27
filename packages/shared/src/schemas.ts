@@ -22,7 +22,15 @@ export const acceptInvite = z.object({ code: inviteCode });
 // for each family you own: who takes over, or null to delete it
 export const deleteMe = z.object({ code: emailCode, families: z.record(z.uuid(), z.uuid().nullable()).default({}) });
 
-export type Space = { id: string; name: string; role: 'owner' | 'guardian' | 'adult' | 'child'; members: number; home: LonLat | null };
+export type Space = {
+  id: string; name: string; role: 'owner' | 'guardian' | 'adult' | 'child'; members: number; home: LonLat | null;
+  plus: boolean; full: boolean; // its owner has Zia Plus; the owner wants photos in full size (which counts only with Zia Plus)
+  keep: number | null; // Zia Plus is over here: until then nothing old is deleted
+  offer: string | null; // who was asked to take it over. Only the owner and that person know
+};
+export const spaceChoice = z.object({ full: z.boolean() });
+export const offerSpace = z.object({ person: z.uuid().nullable() }); // null: nobody any more
+export const answerOffer = z.object({ yes: z.boolean() });
 export type Me = { id: string; email: string; displayName: string | null; avatar: string | null };
 export type ApiError = { error: { code: string; message: string } };
 
@@ -62,7 +70,9 @@ export type Fix = z.infer<typeof fix>;
 export type Place = Fix & { at: number };
 export type Rule = { id: string; sharing: boolean; pausedUntil: number | null };
 // `phones`: where alarms go. Only the server and the room know them; the room never passes them on
-export type Rules = { rev: number; people: (Rule & { name: string | null; role: Space['role']; phones: string[] })[] };
+export type Rules = { rev: number; people: (Rule & { name: string | null; role: Space['role']; phones: string[] })[]; plan?: Plan };
+// What the owner's Zia Plus means in this space (0022). Until when it is paid, until when old things stay, and the owner's switch
+type Plan = { plus: number | null; keep: number | null; full: boolean };
 export type Live = Rule & { place: Place | null; ride?: Riding; sos?: Sos };
 export type RoomMessage = { all: Live[] } | { one: Live };
 export const PASS_MS = 14 * 24 * 3_600_000; // a sharing pass: lets a phone say where its owner is, and on which bus, while Zia is closed, and nothing else
@@ -97,7 +107,11 @@ export const phoneAddress = z.object({ address: z.string().regex(/^Expo(nent)?Pu
 export const NIKO_CODE = 8; // letters and numbers, from INVITE_ALPHABET
 export const nikoCode = z.object({ code: z.string().transform((v) => v.toUpperCase().replace(/[\s-]/g, '')).pipe(z.string().regex(new RegExp(`^[${INVITE_ALPHABET}]{${NIKO_CODE}}$`))) });
 // ---------- Zia Plus: more than one space of one's own, bought in Google Play (apps/api/src/plus.ts) ----------
-export const PLUS = { product: 'zia_plus', app: 'studio.midnightpoetry.zia', most: 10 } as const; // most: spaces of one person
+export const PLUS = {
+  product: 'zia_plus', app: 'studio.midnightpoetry.zia',
+  most: 10, // spaces of one person
+  notice: 30 * 24 * 3_600_000, // after it ends, before anything old is deleted
+} as const;
 export const plusToken = z.object({ token: z.string().regex(/^[\w.~-]{20,1000}$/) }); // Google's name for a purchase
 export type Plus = {
   state: 'none' | 'pending' | 'on' | 'unpaid' | 'ended';

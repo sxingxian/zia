@@ -26,15 +26,17 @@ export const plan = z.object({
 });
 export type Plan = z.infer<typeof plan>;
 
-// A photo, where it was taken. The picture itself goes to our server first (PUT /spaces/:id/moments/:moment).
+// A photo, where it was taken. The picture itself goes to our server first (PUT /spaces/:id/pictures/:id).
+const side = z.number().int().min(1).max(4_000);
 export const moment = z.object({
   text: words(200).optional(),
   at: z.object({ lon: z.number().min(-180).max(180), lat: z.number().min(-90).max(90) }).nullable(), // null: no place
   taken: z.number().int().min(0).max(8.64e15),
-  w: z.number().int().min(1).max(4_000), h: z.number().int().min(1).max(4_000),
+  w: side, h: side,
 });
 export type Moment = z.infer<typeof moment>;
-export const MOMENT = { small: 320, big: 1_600, smallBytes: 40_000, bigBytes: 600_000 } as const; // the longest side, and what is taken at most
+// The longest side, and what is taken at most. `full`: as it was taken, only where the owner of the space has Zia Plus
+export const MOMENT = { small: 320, big: 1_600, full: 12_000, smallBytes: 40_000, bigBytes: 600_000, fullBytes: 15_000_000 } as const;
 const jpeg = (bytes: number) => z.string().max(Math.ceil(bytes / 3) * 4).regex(/^[A-Za-z0-9+/]+={0,2}$/, 'This is not a photo.');
 export const momentPicture = z.object({ small: jpeg(MOMENT.smallBytes), big: jpeg(MOMENT.bigBytes) });
 
@@ -52,7 +54,11 @@ export const note = z.object({
 export type Note = z.infer<typeof note>;
 
 export const KINDS = {
-  msg: z.object({ text: words(MESSAGE_MAX), re: uuid.optional() }), // re: the message it answers
+  msg: z.object({
+    text: z.string().max(2 * MESSAGE_MAX).transform(clean).pipe(z.string().max(MESSAGE_MAX)),
+    re: uuid.optional(), // the message it answers
+    pic: z.object({ w: side, h: side }).optional(), // it comes with a photo, which goes to our server first, like that of a moment
+  }).refine((m) => m.text || m.pic),
   react: z.object({ e: z.enum(HEARTS) }),
   seen: z.object({ rev: z.number().int().min(0) }), // everything up to here
   quiet: z.object({ until: z.number().int().min(0).max(1e14) }), // no notifications of messages until then. Only its owner sees it
@@ -95,7 +101,9 @@ export type ThingsMessage =
   | { older: Thing[]; end: boolean }
   | { ok: string[]; no: No[] }; // what became of each `put`, after the things themselves
 
-export const MESSAGE_KEEP_MS = 365 * 24 * 3_600_000;
-export const PLAN_KEEP_MS = MESSAGE_KEEP_MS; // after it is over
+// Messages and their photos. Moments, notes and plans to come stay until someone deletes them
+const DAYS = 24 * 3_600_000;
+export const MESSAGE_KEEP_MS = { free: 183 * DAYS, plus: 731 * DAYS } as const;
+export const PLAN_KEEP_MS = 365 * DAYS; // after it is over
 export const ALWAYS = 1e14; // quiet until turned on again
 export const reportMessage = z.object({ message: uuid });

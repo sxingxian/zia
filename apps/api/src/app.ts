@@ -29,32 +29,38 @@ export type Rooms = {
   pastSos(space: string): Promise<s.PastSos[]>;
   message(space: string, user: string, id: string): Promise<{ by: string; at: number; text: string; picture: Uint8Array | null; drawing: string | null } | null>; // a message or a moment that they can read
   keepPicture(space: string, user: string, id: string, small: Uint8Array, big: Uint8Array): Promise<'ok' | 'no' | 'slow' | 'full'>;
-  picture(space: string, user: string, id: string, size: 'small' | 'big'): Promise<Uint8Array | null>;
+  picture(space: string, user: string, id: string, size: 'small' | 'big' | 'full'): Promise<Uint8Array | { name: string } | null>; // name: where it is in `photos`
+  mayFull(space: string, user: string, id: string): Promise<{ put: string } | 'ok' | 'no' | 'full'>;
+  keptFull(space: string, user: string, id: string, bytes: number): Promise<void>;
+  asked(space: string, by: string, whom: string): Promise<void>; // to take the space over: a notification
   live(space: string): Promise<s.Live[]>; // everyone's latest, by the same rules as on the map
 };
-export type Deps = { db: Db; mail: Mailer; pepper: string; maps?: Maps; rooms?: Rooms; bus?: Partial<Record<string, BusSource>>; feed?: AskFeed; plans?: Plans; roads?: Roads; switches?: () => Promise<s.BusSwitches>; shop?: Shop; secret?: string };
+export type Deps = { db: Db; mail: Mailer; pepper: string; maps?: Maps; rooms?: Rooms; photos?: Pick<R2Bucket, 'put' | 'get'>; bus?: Partial<Record<string, BusSource>>; feed?: AskFeed; plans?: Plans; roads?: Roads; switches?: () => Promise<s.BusSwitches>; shop?: Shop; secret?: string };
 type Env = { Variables: { deps: Deps; userId: string; tokenHash: string } };
 
 type PlusRow = { state: 'pending' | 'on' | 'unpaid' | 'ended'; until: number | null; renews: boolean; age: number; iv: string; sealed: string };
 const MY_PLUS = `select state, floor(extract(epoch from until) * 1000)::float8 as until, renews, extract(epoch from now() - checked_at)::float8 * 1000 as age, encode(iv, 'hex') as iv, encode(sealed, 'hex') as sealed from app.my_plus()`;
+type Till = { db: Db; shop: Shop; secret: string; rooms?: Rooms };
 // Google is told that we have a purchase only after it is saved: otherwise it could be paid for and lost
-async function savePlus(db: Db, shop: Shop, secret: string, userId: string, token: string, b: Bought) {
+async function savePlus({ db, shop, secret, rooms }: Till, userId: string, token: string, b: Bought) {
   const [{ iv, sealed }, hash] = [await seal(secret, 'purchase', token), hex(await sha256(token))];
   const save = (told: boolean) => db.run(userId, "select app.save_plus(decode($1, 'hex'), decode($2, 'hex'), decode($3, 'hex'), $4, $5, $6, $7)", [hash, iv, sealed, b.state, b.until, b.renews, told]);
   await save(b.told);
+  // Every space of this person hears of it. If one does not, it asks the next time someone opens it
+  if (rooms) for (const { space, rules } of await db.run<{ space: string; rules: s.Rules }>(userId, 'select space, rules from app.my_space_rules()')) await rooms.sync(space, rules).catch((e: Error) => console.error('room:', e.message));
   if (b.told || b.state === 'pending' || b.state === 'ended') return;
   try { await shop.tell(token); await save(true); } catch (e) { console.error('plus:', (e as Error).message); } // the clock below tries again
 }
-async function askAgain(db: Db, shop: Shop, secret: string, p: { userId: string; until: number | null; iv: string; sealed: string }) {
-  const token = await open(secret, 'purchase', p.iv, p.sealed), b = await shop.look(token);
+async function askAgain(till: Till, p: { userId: string; until: number | null; iv: string; sealed: string }) {
+  const token = await open(till.secret, 'purchase', p.iv, p.sealed), b = await till.shop.look(token);
   if (!b && (p.until ?? 0) > Date.now()) throw new Error('google does not know a paid purchase'); // more likely our fault than theirs
-  await savePlus(db, shop, secret, p.userId, token, b ?? { state: 'ended', until: null, renews: false, told: true, account: null });
+  await savePlus(till, p.userId, token, b ?? { state: 'ended', until: null, renews: false, told: true, account: null });
 }
 // By the clock (index.ts): renewed, paid late, given back
-export async function plusByClock({ db, shop, secret }: Deps) {
+export async function plusByClock({ db, shop, secret, rooms }: Deps) {
   if (!shop || !secret || !(await shop.ready())) return;
   for (const p of await db.run<{ userId: string; until: number | null; iv: string; sealed: string }>(null, `select user_id as "userId", floor(extract(epoch from until) * 1000)::float8 as until, encode(iv, 'hex') as iv, encode(sealed, 'hex') as sealed from app.plus_due(20)`)) {
-    await askAgain(db, shop, secret, p).catch((e) => console.error('plus:', (e as Error).message));
+    await askAgain({ db, shop, secret, rooms }, p).catch((e) => console.error('plus:', (e as Error).message));
   }
 }
 
@@ -73,6 +79,7 @@ const DB_ERRORS: Record<string, [ApiError['status'], string]> = {
   not_signed_in: [401, 'Please sign in again.'],
   pause_locked: [403, 'A guardian keeps your location on. Ask them if you need a break.'],
   forbidden: [403, 'You cannot do that in this space.'],
+  offer_over: [409, 'You are not asked any more.'],
   plan_required: [402, 'Owning another space needs Zia Plus.'],
   too_many_spaces: [409, 'You have 10 spaces of your own already.'],
   not_yours: [409, 'This Zia Plus belongs to another account.'],
@@ -143,8 +150,8 @@ export function createApp(getDeps: (env: unknown) => Deps) {
 
   app.use(secureHeaders({ contentSecurityPolicy: { defaultSrc: ["'none'"], frameAncestors: ["'none'"] } }));
   const limit = (maxSize: number) => bodyLimit({ maxSize, onError: (c) => c.json({ error: { code: 'too_large', message: 'Request too large.' } }, 413) });
-  const [small, forPhoto, forMoment] = [limit(16 * 1024), limit(56 * 1024), limit(900 * 1024)];
-  app.use((c, next) => (c.req.path === '/api/v1/me/photo' ? forPhoto : /^\/api\/v1\/spaces\/[^/]+\/moments\/[^/]+$/.test(c.req.path) ? forMoment : small)(c, next));
+  const [small, forPhoto, forPicture, forFull] = [limit(16 * 1024), limit(56 * 1024), limit(900 * 1024), limit(s.MOMENT.fullBytes)];
+  app.use((c, next) => (c.req.path === '/api/v1/me/photo' ? forPhoto : /^\/api\/v1\/spaces\/[^/]+\/pictures\/[^/]+$/.test(c.req.path) ? (c.req.query('size') === 'full' ? forFull : forPicture) : small)(c, next));
   app.use(async (c, next) => {
     c.set('deps', getDeps(c.env));
     c.header('cache-control', 'no-store');
@@ -429,8 +436,10 @@ export function createApp(getDeps: (env: unknown) => Deps) {
         c,
         `select s.id, s.name, m.role,
                 case when s.home_lon is not null then json_build_object('lon', s.home_lon, 'lat', s.home_lat) end as home,
-                (select count(*)::int from app.space_members x where x.space_id = s.id) as members
+                (select count(*)::int from app.space_members x where x.space_id = s.id) as members,
+                p.plus, s.full_photos as "full", floor(extract(epoch from p.keep) * 1000)::float8 as keep, o.user_id as offer
            from app.spaces s join app.space_members m on m.space_id = s.id and m.user_id = app.uid()
+           cross join lateral app.space_plan(s.id) p left join app.handovers o on o.space_id = s.id
           order by m.joined_at`,
       ),
     ),
@@ -444,7 +453,7 @@ export function createApp(getDeps: (env: unknown) => Deps) {
       await refreshPlus(c); // perhaps it was renewed a moment ago
       return make();
     });
-    return c.json({ id: r!.id, name: name, role: 'owner', members: 1, home: null } satisfies s.Space, 201);
+    return c.json({ id: r!.id, name: name, role: 'owner', members: 1, home: null, plus: (await run<{ p: boolean }>(c, 'select plus as p from app.space_plan($1)', [r!.id]))[0]!.p, full: true, keep: null, offer: null } satisfies s.Space, 201);
   });
 
   const spaceId = (c: Context) => {
@@ -453,8 +462,30 @@ export function createApp(getDeps: (env: unknown) => Deps) {
     return r.data;
   };
 
-  const momentId = (c: Context) => {
-    const r = uuid.safeParse(c.req.param('moment'));
+  // The owner's switch for photos in full size
+  app.patch('/spaces/:id', async (c) => {
+    const id = spaceId(c), { full } = await body(c, s.spaceChoice);
+    await run(c, 'select app.set_full_photos($1, $2)', [id, full]);
+    await syncRoom(c, id);
+    return c.json({ ok: true });
+  });
+  // The owner asks someone to take the space over, and that person says yes or no
+  app.put('/spaces/:id/offer', async (c) => {
+    const id = spaceId(c), { person } = await body(c, s.offerSpace);
+    await run(c, 'select app.offer_space($1, $2)', [id, person]);
+    if (person) { await syncRoom(c, id); await later(c, rooms(c).asked(id, c.get('userId'), person)); }
+    return c.json({ ok: true });
+  });
+  app.post('/spaces/:id/offer', async (c) => {
+    const id = spaceId(c), { yes } = await body(c, s.answerOffer);
+    const answer = () => run(c, 'select app.answer_offer($1, $2)', [id, yes]);
+    await answer().catch(async (e: Error) => { if (e.message !== 'plan_required') throw e; await refreshPlus(c); return answer(); });
+    if (yes) await syncRoom(c, id);
+    return c.json({ ok: true });
+  });
+
+  const pictureId = (c: Context) => {
+    const r = uuid.safeParse(c.req.param('picture'));
     if (!r.success) throw new ApiError(404, 'not_found', 'This photo is not there any more.');
     return r.data;
   };
@@ -495,7 +526,7 @@ export function createApp(getDeps: (env: unknown) => Deps) {
     const { db, shop, secret } = c.get('deps'), userId = c.get('userId');
     const [p] = await run<PlusRow>(c, MY_PLUS);
     if (!p || p.state === 'ended' || !shop || !secret || p.age < 60_000) return p;
-    try { await askAgain(db, shop, secret, { userId, ...p }); } catch (e) { console.error('plus:', (e as Error).message); return p; } // what was known still counts
+    try { await askAgain({ db, shop, secret, rooms: c.get('deps').rooms }, { userId, ...p }); } catch (e) { console.error('plus:', (e as Error).message); return p; } // what was known still counts
     return (await run<PlusRow>(c, MY_PLUS))[0];
   };
   const plusOf = async (c: Context<Env>): Promise<s.Plus> => {
@@ -512,7 +543,7 @@ export function createApp(getDeps: (env: unknown) => Deps) {
     const b = await shop.look(token).catch((e: Error) => { console.error('plus:', e.message); throw new ApiError(503, 'shop_off', 'We cannot check purchases right now. Yours is safe, and Zia tries again by itself.'); });
     if (!b) throw new ApiError(404, 'not_found', 'Google Play does not know this purchase.');
     if (b.account !== (await accountOf(c))) throw new ApiError(409, 'not_yours', DB_ERRORS.not_yours![1]);
-    await savePlus(db, shop, secret, c.get('userId'), token, b);
+    await savePlus({ db, shop, secret, rooms: c.get('deps').rooms }, c.get('userId'), token, b);
     return c.json(await plusOf(c));
   });
 
@@ -590,30 +621,47 @@ export function createApp(getDeps: (env: unknown) => Deps) {
     return c.json(await rooms(c).pastSos(id));
   });
 
-  // The picture of a moment. It is here before the moment, which comes over the live line like everything else a family
-  // writes, and it is kept in the family's room only. Sending it twice counts once.
-  app.put('/spaces/:id/moments/:moment', async (c) => {
-    const id = spaceId(c), moment = momentId(c), { small, big } = await body(c, s.momentPicture);
-    const plain = (text: string, side: number, most: number) => {
-      let b: Uint8Array | null = null;
-      try { b = plainJpeg(Uint8Array.from(atob(text), (x) => x.charCodeAt(0)), (w, h) => w > 0 && h > 0 && w <= side && h <= side); } catch { /* not base64 after all */ }
-      if (!b || b.length > most) throw new ApiError(400, 'bad_photo', 'This photo can’t be used. Try another one.');
-      return b;
-    };
-    const two = [plain(small, s.MOMENT.small, s.MOMENT.smallBytes), plain(big, s.MOMENT.big, s.MOMENT.bigBytes)] as const;
+  // The photo of a moment or a message. It is here before the thing itself, which comes over the live line like everything
+  // else a family writes. The family's room decides who sends and who opens one. Sending it twice counts once.
+  const pictures = (c: Context<Env>) => { const p = c.get('deps').photos; if (!p) throw new ApiError(503, 'live_off', 'Photos are not set up on this server yet.'); return p; };
+  const plain = (b: Uint8Array | null, side: number, most: number) => {
+    const p = b && plainJpeg(b, (w, h) => w > 0 && h > 0 && w <= side && h <= side);
+    if (!p || p.length > most) throw new ApiError(400, 'bad_photo', 'This photo can’t be used. Try another one.');
+    return p;
+  };
+  const read = (text: string) => { try { return Uint8Array.from(atob(text), (x) => x.charCodeAt(0)); } catch { return null; } }; // not base64 after all
+  const NOT_KEPT = {
+    full: () => new ApiError(409, 'full', 'There is no room for more photos. Delete some old ones first.'),
+    slow: () => new ApiError(429, 'rate_limited', 'Too many tries. Wait a while and try again.'),
+    no: () => new ApiError(403, 'forbidden', 'You cannot do that in this space.'),
+  };
+  app.put('/spaces/:id/pictures/:picture', async (c) => {
+    const id = spaceId(c), picture = pictureId(c), user = c.get('userId');
+    if (c.req.query('size') === 'full') { // as it was taken: only after the others, and only with the owner's Zia Plus
+      await syncRoom(c, id); // checks membership
+      const may = await rooms(c).mayFull(id, user, picture);
+      if (may === 'ok') return c.json({ ok: true }, 201);
+      if (typeof may === 'string') throw NOT_KEPT[may]();
+      const b = plain(new Uint8Array(await c.req.arrayBuffer()), s.MOMENT.full, s.MOMENT.fullBytes);
+      await pictures(c).put(may.put, b);
+      await rooms(c).keptFull(id, user, picture, b.length);
+      return c.json({ ok: true }, 201);
+    }
+    const { small, big } = await body(c, s.momentPicture);
+    const two = [plain(read(small), s.MOMENT.small, s.MOMENT.smallBytes), plain(read(big), s.MOMENT.big, s.MOMENT.bigBytes)] as const;
     await syncRoom(c, id); // checks membership
-    const answer = await rooms(c).keepPicture(id, c.get('userId'), moment, ...two);
-    if (answer === 'full') throw new ApiError(409, 'full', 'There is no room for more photos. Delete some old ones first.');
-    if (answer === 'slow') throw new ApiError(429, 'rate_limited', 'Too many tries. Wait a while and try again.');
-    if (answer === 'no') throw new ApiError(403, 'forbidden', 'You cannot do that in this space.');
+    const answer = await rooms(c).keepPicture(id, user, picture, ...two);
+    if (answer !== 'ok') throw NOT_KEPT[answer]();
     return c.json({ ok: true }, 201);
   });
-  app.get('/spaces/:id/moments/:moment', async (c) => {
-    const picture = await rooms(c).picture(spaceId(c), c.get('userId'), momentId(c), c.req.query('size') === 'small' ? 'small' : 'big'); // the room knows who is in it
-    if (!picture) throw new ApiError(404, 'not_found', 'This photo is not there any more.');
+  app.get('/spaces/:id/pictures/:picture', async (c) => {
+    const size = c.req.query('size');
+    const found = await rooms(c).picture(spaceId(c), c.get('userId'), pictureId(c), size === 'small' || size === 'full' ? size : 'big'); // the room knows who is in it
+    const data = found && 'name' in found ? (await pictures(c).get(found.name))?.body : (found as Uint8Array<ArrayBuffer> | null);
+    if (!data) throw new ApiError(404, 'not_found', 'This photo is not there any more.');
     c.header('content-type', 'image/jpeg');
     c.header('cache-control', 'private, no-store'); // the phone keeps its own copy, and forgets it when it is deleted
-    return c.body(picture as Uint8Array<ArrayBuffer>);
+    return c.body(data);
   });
 
   // Someone reports a message, a moment or a note. Its text comes from the room, so nobody can put words into another's mouth

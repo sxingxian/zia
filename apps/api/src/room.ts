@@ -5,7 +5,7 @@ import { DurableObject } from 'cloudflare:workers';
 import { CLOSED, fix, RIDE_DONE_MS, RIDE_MS, RIDE_QUIET_MS, rideSaid, SEND_GAP_MS, sosSaid, STALE_MS, type Fix, type Live, type Place, type Ride, type Riding, type RoomMessage, type Rules, type Said, type SosAct, type Told } from '@zia/shared';
 import type { Rooms } from './app';
 import { SosDesk } from './sos';
-import { Things, type Phone } from './things';
+import { Things, type Bin, type Phone } from './things';
 
 const LIFE_MS = 30 * 60_000; // then connect again, which checks the session and the membership afresh
 const MAX_SOCKETS = 5; // per person
@@ -29,9 +29,18 @@ export const durableRooms = (ns: DurableObjectNamespace<FamilyRoom>): Rooms => (
   pastSos: async (space) => ns.get(ns.idFromName(space)).pastSos(),
   message: async (space, user, id) => ns.get(ns.idFromName(space)).message(user, id),
   keepPicture: async (space, user, id, small, big) => ns.get(ns.idFromName(space)).keepPicture(user, id, small, big),
+  mayFull: async (space, user, id) => ns.get(ns.idFromName(space)).mayFull(user, id),
+  keptFull: async (space, user, id, bytes) => { await ns.get(ns.idFromName(space)).keptFull(user, id, bytes); },
+  asked: async (space, by, whom) => { await ns.get(ns.idFromName(space)).asked(by, whom); },
   picture: async (space, user, id, size) => ns.get(ns.idFromName(space)).picture(user, id, size),
   end: async (space, session) => { await ns.get(ns.idFromName(space)).end(session); },
 });
+
+// A family's own part of the bucket
+const binOf = (bucket: R2Bucket, room: string): Bin => {
+  const name = (of: string) => `${room}/${of}`;
+  return { name, put: (of, data) => bucket.put(name(of), data), get: async (of) => { const o = await bucket.get(name(of)); return o && new Uint8Array(await o.arrayBuffer()); }, drop: (of) => bucket.delete(of.map(name)) };
+};
 
 export class FamilyRoom extends DurableObject {
   private sql = this.ctx.storage.sql;
@@ -43,7 +52,7 @@ export class FamilyRoom extends DurableObject {
     super(ctx, env as never);
     const token = (env as { EXPO_ACCESS_TOKEN?: string }).EXPO_ACCESS_TOKEN;
     this.sos = new SosDesk(this.sql, token);
-    this.things = new Things(this.sql, token);
+    this.things = new Things(this.sql, binOf((env as { PHOTOS: R2Bucket }).PHOTOS, ctx.id.toString()), token);
     this.tables();
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong')); // answered without waking up
   }
@@ -56,7 +65,7 @@ export class FamilyRoom extends DurableObject {
   }
 
   // The rules as the database has them. Older than what is known here: ignored.
-  sync({ rev, people }: Rules) {
+  async sync({ rev, people, plan }: Rules) {
     const known = this.sql.exec<{ rev: number }>('select rev from rules').toArray()[0]?.rev ?? 0;
     if (rev <= known) return;
     this.sql.exec('insert into rules values (1, ?) on conflict (one) do update set rev = excluded.rev', rev);
@@ -76,9 +85,10 @@ export class FamilyRoom extends DurableObject {
       }
     }
     this.sos.know(people);
-    const left = this.things.know(people);
+    const left = this.things.know(people, plan);
     this.tell({ all: this.all() });
     if (left) for (const p of this.phones()) this.things.catchUp(p, 0);
+    await this.wakeBy(this.things.due());
   }
 
   override async fetch(req: Request) {
@@ -125,11 +135,17 @@ export class FamilyRoom extends DurableObject {
   }
   async keepPicture(user: string, id: string, small: Uint8Array, big: Uint8Array) {
     if (!this.rows().some((r) => r.id === user)) return 'no' as const;
-    const answer = this.things.keepPicture(user, id, small, big);
+    const answer = await this.things.keepPicture(user, id, small, big);
     await this.wakeBy(this.things.due());
     return answer;
   }
-  picture(user: string, id: string, size: 'small' | 'big') { return this.rows().some((r) => r.id === user) ? this.things.pictureFor(user, id, size) : null; }
+  picture(user: string, id: string, size: 'small' | 'big' | 'full') { return this.rows().some((r) => r.id === user) ? this.things.pictureFor(user, id, size) : null; }
+  mayFull(user: string, id: string) { return this.rows().some((r) => r.id === user) ? this.things.mayFull(user, id) : 'no' as const; }
+  async keptFull(user: string, id: string, bytes: number) {
+    this.things.keptFull(user, id, bytes);
+    await this.wakeBy(this.things.due());
+  }
+  asked(by: string, whom: string) { return this.things.asked(by, whom); }
   message(user: string, id: string) { return this.rows().some((r) => r.id === user) ? this.things.message(user, id) : null; }
 
   // --- decided in the admin portal (apps/admin), which reaches this room by itself ---
@@ -231,6 +247,7 @@ export class FamilyRoom extends DurableObject {
     await Promise.all([this.sos.ring(), this.things.ring()]);
     const now = Date.now();
     this.things.tidy(now);
+    await this.things.sweep();
     for (const person of this.sos.tidy(now)) this.afterSos(person);
     let next = Math.min(this.sos.next(), this.things.due());
     this.sql.exec('delete from rides where ride_until <= ?', now);
