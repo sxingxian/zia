@@ -45,7 +45,7 @@ export const noticer = new Noticer({
 function begin(f: Found, off: string | null) {
   rider.start({ cc: f.cc, no: f.way.no, from: f.way.stops[0]!.code, off, on: f.on }, f.way);
 }
-const home = () => family.get().spaces.find((x) => x.home)?.home ?? null;
+const home = () => family.get().spaces.find((x) => x.home && !x.ends)?.home ?? null;
 const choose = (p: Partial<Choices>) => {
   const choices = { ...s.choices, ...p };
   set({ choices });

@@ -12,7 +12,7 @@
   "assets": {
     "directory": "../mobile/dist",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api/*"]
+    "run_worker_first": ["/api/*", "/.well-known/assetlinks.json"]
   },
   "vars": {
     "ENVIRONMENT": "production",
@@ -22,9 +22,9 @@
   },
   "r2_buckets": [{ "binding": "MAPS", "bucket_name": "zia-maps" }],
   "triggers": { "crons": ["10 */6 * * *"] }, // Zia Plus: what was renewed or paid late (src/plus.ts)
-  // Live places: one object per family (src/room.ts). Live bus positions: one per country (src/feeds.ts). The free plan has them with SQLite storage only.
-  "durable_objects": { "bindings": [{ "name": "ROOMS", "class_name": "FamilyRoom" }, { "name": "FEEDS", "class_name": "LiveFeeds" }] },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["FamilyRoom"] }, { "tag": "v2", "new_sqlite_classes": ["LiveFeeds"] }],
+  // Live places: one object per family (src/room.ts). Live bus positions: one per country (src/feeds.ts). Trips shared by a link: one per link (src/trips.ts). The free plan has them with SQLite storage only.
+  "durable_objects": { "bindings": [{ "name": "ROOMS", "class_name": "FamilyRoom" }, { "name": "FEEDS", "class_name": "LiveFeeds" }, { "name": "TRIPS", "class_name": "SharedTrip" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["FamilyRoom"] }, { "tag": "v2", "new_sqlite_classes": ["LiveFeeds"] }, { "tag": "v3", "new_sqlite_classes": ["SharedTrip"] }],
   // No request log: map addresses say which streets a family looks at. Errors are still logged.
   "observability": { "logs": { "enabled": true, "invocation_logs": false } },
   "env": {
@@ -35,7 +35,7 @@
         "MAPS_REPO": "sxingxian/zia-maps",
         "MAPS_CACHE_LIMIT_BYTES": "1000000000"
       },
-      "durable_objects": { "bindings": [{ "name": "ROOMS", "class_name": "FamilyRoom" }, { "name": "FEEDS", "class_name": "LiveFeeds" }] },
+      "durable_objects": { "bindings": [{ "name": "ROOMS", "class_name": "FamilyRoom" }, { "name": "FEEDS", "class_name": "LiveFeeds" }, { "name": "TRIPS", "class_name": "SharedTrip" }] },
       "r2_buckets": [{ "binding": "MAPS", "bucket_name": "zia-maps-dev" }]
     }
   }

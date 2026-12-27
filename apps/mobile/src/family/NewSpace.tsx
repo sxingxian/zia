@@ -5,6 +5,7 @@ import { router } from 'expo-router';
 import { acceptInvite, spaceName, type Space } from '@zia/shared';
 import { api, HttpError } from '../api';
 import { Body, Button, ErrorText, Field, Screen, TextButton, Title } from '../ui';
+import { invited } from '../events/store';
 import { Face } from './Face';
 import { family, pickSpace } from './store';
 
@@ -18,11 +19,17 @@ export function NewSpace({ first, join: joining = false }: { first?: boolean; jo
   const [error, setError] = useState<string | null>(null);
 
   async function go() {
-    const v = join ? acceptInvite.safeParse({ code: text }) : spaceName.safeParse(text);
-    if (!v.success) return setError(join ? 'Invite codes are 10 letters and numbers.' : 'Give your space a name of up to 40 letters.');
+    if (join) {
+      const v = acceptInvite.safeParse({ code: text });
+      if (!v.success) return setError('Codes are 10 letters and numbers.');
+      invited.set(v.data.code); // the next screen says what it leads to
+      return first ? router.push('/family/join') : router.replace('/family/join');
+    }
+    const v = spaceName.safeParse(text);
+    if (!v.success) return setError('Give your space a name of up to 40 letters.');
     setBusy(true); setError(null);
     try {
-      const id = join ? (await api<{ spaceId: string }>('/invites/accept', { body: v.data })).spaceId : (await api<Space>('/spaces', { body: { name: v.data } })).id;
+      const { id } = await api<Space>('/spaces', { body: { name: v.data } });
       await family.refresh();
       pickSpace(id);
       // a new family: ask about sharing, once
@@ -33,7 +40,7 @@ export function NewSpace({ first, join: joining = false }: { first?: boolean; jo
 
   return (
     <Screen footer={<View style={{ flex: 1, gap: 10 }}>
-      <Button title={join ? 'Join' : 'Start our space'} busy={busy} onPress={() => void go()} />
+      <Button title={join ? 'Next' : 'Start our space'} busy={busy} onPress={() => void go()} />
       <Button ghost title={first ? (join ? 'Start a space instead' : 'I have a code') : 'Cancel'} onPress={first ? change : () => (router.canGoBack() ? router.back() : router.dismissTo('/map'))} />
     </View>}>
       {first && (
@@ -42,8 +49,8 @@ export function NewSpace({ first, join: joining = false }: { first?: boolean; jo
         </View>
       )}
       <View style={{ gap: 8 }}>
-        <Title>{join ? 'Join your family' : first ? 'Who is in your family?' : 'Start a space'}</Title>
-        <Body mute>{join ? 'Ask a parent or guardian for a code. It works once.' : first ? 'Start a space for them, or join one with a code.' : 'With its own map and its own chat.'}</Body>
+        <Title>{join ? 'Join with a code' : first ? 'Who is in your family?' : 'Start a space'}</Title>
+        <Body mute>{join ? 'From your family, or from whoever started the event.' : first ? 'Start a space for them, or join one with a code.' : 'With its own map and its own chat.'}</Body>
       </View>
       <Field key={join ? 'code' : 'name'} label={join ? 'Code' : 'Name of your space'} value={text} onChangeText={setText} placeholder={join ? 'ABCD-23XYZ9' : 'The Tan family'}
         autoCapitalize={join ? 'characters' : 'words'} autoCorrect={false} maxLength={join ? 12 : 40} onSubmitEditing={() => void go()} />

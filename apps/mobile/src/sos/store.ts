@@ -8,8 +8,9 @@ import * as SecureStore from 'expo-secure-store';
 import type { Fix, Pass, SosAct, Space } from '@zia/shared';
 import { api, sendHere } from '../api';
 import { load, save } from '../bus/disk';
-import { closedAgain, stopTask } from '../family/closedStore';
 import type { Here, Person } from '../family/family';
+import { letGo, whenFreed } from '../family/service';
+import { families, inFamilies } from '../events/events';
 import { family, useFamily } from '../family/store';
 import { countryAt } from '../maps/countries';
 import { useMaps } from '../maps/maps';
@@ -38,6 +39,12 @@ async function lastPlace(): Promise<Here | null> {
   return at && { lon: at.coords.longitude, lat: at.coords.latitude, acc: at.coords.accuracy ?? 1_000, speed: at.coords.speed };
 }
 
+const follow = () => Location.startLocationUpdatesAsync(SOS_TASK, {
+  accuracy: Location.Accuracy.High, timeInterval: 10_000, distanceInterval: 0, pausesUpdatesAutomatically: false, showsBackgroundLocationIndicator: true,
+  foregroundService: { notificationTitle: 'Your SOS is on', notificationBody: 'Your family sees where you are. Open Zia to say you are safe.', notificationColor: '#C8262A' },
+});
+whenFreed(SOS_TASK, () => { const { mine } = own.get(); if (mine && !mine.ending) void follow().catch(() => undefined); });
+
 export const own = new Own({
   load: async () => { const text = native ? await SecureStore.getItemAsync(KEY, LOCKED_TOO) : sessionStorage.getItem(KEY); return text ? (JSON.parse(text) as Mine) : null; },
   save: async (m) => {
@@ -47,7 +54,7 @@ export const own = new Own({
   newId: () => Crypto.randomUUID(),
   place: async () => { const h = await lastPlace(); return h && fixOf(h); },
   post, say,
-  spaces: async () => { const known = family.get().spaces; return (known.length ? known : await api<Space[]>('/spaces')).map((s) => s.id); },
+  spaces: async () => { const known = family.get().spaces; return families(known.length ? known : await api<Space[]>('/spaces')).map((s) => s.id); },
   newPass: (space) => api<Pass>(`/spaces/${space}/pass`, { body: {} }),
   send: sendHere,
   // Begun while Zia is in front, this goes on behind other apps and with the screen off, and needs no "all the time"
@@ -56,16 +63,11 @@ export const own = new Own({
     if (!native) return;
     if (!TRIAL && !(await Location.getForegroundPermissionsAsync()).granted) await Location.requestForegroundPermissionsAsync();
     family.need(false); family.need(true); // it may be allowed only now
-    await Location.startLocationUpdatesAsync(SOS_TASK, {
-      accuracy: Location.Accuracy.High, timeInterval: 10_000, distanceInterval: 0, pausesUpdatesAutomatically: false, showsBackgroundLocationIndicator: true,
-      foregroundService: { notificationTitle: 'Your SOS is on', notificationBody: 'Your family sees where you are. Open Zia to say you are safe.', notificationColor: '#C8262A' },
-    });
+    await follow();
   },
   end: async () => {
     family.need(false);
-    if (!native || !(await Location.hasStartedLocationUpdatesAsync(SOS_TASK))) return;
-    await stopTask(SOS_TASK);
-    closedAgain();
+    if (native) await letGo(SOS_TASK);
   },
   buzz: () => Vibration.vibrate(400),
   now: Date.now,
@@ -97,8 +99,8 @@ export function startSos(me: string) {
   const ready = own.open(me);
   void load('sos-done').then((t) => { if (t) { done = JSON.parse(t) as string[]; tell(); } }).catch(() => undefined);
   const hear = () => {
-    const { me: known, people, ready: whole } = family.get();
-    if (known === me && whole) void keepNumbers(relatives(people, me).flatMap((p) => p.number ?? []).join()).catch(() => undefined);
+    const { me: known, people, spaces, ready: whole } = family.get();
+    if (known === me && whole) void keepNumbers(relatives(inFamilies({ spaces, people }), me).flatMap((p) => p.number ?? []).join()).catch(() => undefined);
     if (known === me) void own.heard(Object.values(people).flatMap((l) => l.flatMap((p) => (p.id === me && p.sos ? [p.sos] : []))));
   };
   void ready.then(hear);

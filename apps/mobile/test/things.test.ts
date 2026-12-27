@@ -1,16 +1,17 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { idOf, type Put, type Thing, type ThingsMessage } from '@zia/shared';
-import { chatOf, lines, mayChat, seenBy } from '../src/things/chat.ts';
+import { chatOf, inShort, lines, mayChat, seenBy } from '../src/things/chat.ts';
 import { Things } from '../src/things/things.ts';
 
 const ID = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const S = 's1';
-let disk: Map<string, string>, sent: any[], online: boolean, t: number, timers: { at: number; f: () => void }[], x: Things;
+let gone: string[] = [], disk: Map<string, string>, sent: any[], online: boolean, t: number, timers: { at: number; f: () => void }[], x: Things;
 const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
 const pass = async (ms: number) => { t += ms; const due = timers.filter((q) => q.at <= t); timers = timers.filter((q) => q.at > t); for (const d of due) d.f(); await settle(); };
 const make = () => new Things({
   load: async (n) => disk.get(n) ?? null, save: async (n, v) => void (v === null ? disk.delete(n) : disk.set(n, v)),
   send: (_, text) => { if (online) sent.push(JSON.parse(text)); return online; },
+  gone: (id) => void gone.push(id),
   now: () => t, later: (ms, f) => { const q = { at: t + ms, f }; timers.push(q); return () => { timers = timers.filter((y) => y !== q); }; },
 });
 const msg = (n: number, by: string, text: string, more = {}): Thing => ({ id: ID(n), kind: 'msg', by, at: 1_000 * n, rev: n, data: { text, ...more } });
@@ -76,6 +77,22 @@ describe('what waits on this phone', () => {
     expect(puts()).toHaveLength(1);
     await hear({ ok: ['quiet:mum'], no: [] });
     expect(puts()[1]).toEqual([{ id: 'quiet:mum', kind: 'quiet', data: { until: 11 } }]);
+  });
+
+  it('keeps a photo back until it is there, and says when there is no room for it', async () => {
+    await begin();
+    x.put(S, 'msg', ID(1), { text: '', pic: { w: 3, h: 4, print: 'x' } }, true);
+    x.put(S, 'msg', ID(2), { text: 'two' });
+    expect(puts()).toEqual([[{ id: ID(2), kind: 'msg', data: { text: 'two' } }]]);
+    x.release(S, ID(1), false, true);
+    const one = () => chatOf(x.get(S), 'mum').messages.find((m) => m.id === ID(1))!;
+    expect([one().state, inShort(one())]).toEqual(['full', 'Photo']);
+    x.again(S, ID(1)); // it goes with its photo, not before
+    expect(one().state).toBe('waiting');
+    expect(x.get(S).waiting.find((w) => w.id === ID(1))!.held).toBe(true);
+    await hear({ ok: [ID(2)], no: [] });
+    x.release(S, ID(1), true);
+    expect(puts()[1]).toEqual([{ id: ID(1), kind: 'msg', data: { text: '', pic: { w: 3, h: 4, print: 'x' } } }]);
   });
 
   it('waits when told to slow down, and says so when it is refused', async () => {
@@ -179,5 +196,21 @@ describe('the chat', () => {
   it('stands together by day and person', () => {
     const day = 86_400_000, c = chatOf(shelf({ ...msg(1, 'dad', 'a'), at: day }, { ...msg(2, 'dad', 'b'), at: day + 1_000 }, { ...msg(3, 'mum', 'c'), at: day + 2_000 }, { ...msg(4, 'dad', 'd'), at: 3 * day }), 'mum');
     expect(lines(c.messages, 'mum').map((l) => ('day' in l ? 'day' : [l.m.text, l.name, l.face, l.foot]))).toEqual(['day', ['a', true, false, false], ['b', false, true, true], ['c', false, false, true], 'day', ['d', true, true, true]]);
+  });
+});
+
+describe('photos that only phones have', () => {
+  it('go when our server says so, and not while the messages are still coming in', async () => {
+    gone = [];
+    await begin();
+    await hear({ things: [msg(1, 'dad', 'a'), msg(2, 'dad', 'b')], rev: 2 });
+    expect(x.get(S).end).toBe(true);
+    await hear({ things: [{ ...msg(1, 'dad', ''), rev: 3, data: null } as Thing], rev: 3 });
+    expect(gone).toEqual([ID(1)]);
+    await hear({ things: [msg(4, 'dad', 'c')], fresh: true }); // the first part of all
+    expect(x.get(S).end).toBe(false);
+    await hear({ things: [msg(2, 'dad', 'b')], rev: 4, end: true });
+    expect(x.get(S).end).toBe(true);
+    expect(gone).toEqual([ID(1)]);
   });
 });

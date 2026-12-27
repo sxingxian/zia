@@ -6,6 +6,7 @@ import { Face } from '../family/Face';
 import type { Person } from '../family/family';
 import { Line, Lines } from '../parts';
 import { P } from '../paths';
+import { OnBar } from '../TabBar';
 import { Body, Button, Screen, Title } from '../ui';
 import { shelf } from './disk';
 
@@ -17,7 +18,7 @@ export function useSafe(me: string | null) {
 
 export function SafeFirst({ me, onDone }: { me: Person | undefined; onDone: () => void }) {
   return (
-    <Screen footer={<Button grow={1} title="I understand" onPress={onDone} />}>
+    <OnBar><Screen footer={<Button grow={1} title="I understand" onPress={onDone} />}>
       {me && <Face id={avatarOf(me)} size={84} />}
       <View style={{ gap: 6 }}><Title>Before your first message</Title><Body mute>{`Three things${me?.displayName ? `, ${me.displayName}` : ''}.`}</Body></View>
       <Lines>
@@ -25,6 +26,6 @@ export function SafeFirst({ me, onDone }: { me: Person | undefined; onDone: () =
         <Line icon={P.eye} title="Think before you write" note="Never share passwords, even here." />
         <Line icon={P.flag} title="Something feels wrong?" note="Hold the message and tap Report." />
       </Lines>
-    </Screen>
+    </Screen></OnBar>
   );
 }

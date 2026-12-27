@@ -7,6 +7,7 @@ import { api } from '../api';
 import { TRIAL, trialRing } from '../trial';
 
 const android = Platform.OS === 'android';
+export const PHOTOS = 'zia.photos'; // the task that hears, without a notice, that someone waits for a photo
 export const canPush = Platform.OS !== 'web';
 
 // Android asks the channel how loud something is, not the message: a channel that is not there keeps the alarm silent.
@@ -53,6 +54,8 @@ async function register() {
   if (now === said) return;
   await api('/me/phone', { method: 'PUT', body: { address, alarm } });
   said = now;
+  // shortcut: Android only. An iPhone wakes for this once its build has the background mode for it
+  if (address && android) await Notifications.registerTaskAsync(PHOTOS);
 }
 
 export function startPush() {
@@ -69,11 +72,17 @@ export function startPush() {
 // An alarm that was tapped, now or to open Zia: whose it is. A practice leads nowhere: its strip is over every screen
 export const onAlarm = (f: (person: string) => void) => onTap('sos', (d) => { if (!d.practice && typeof d.person === 'string') f(d.person); });
 export const onMessage = (f: (person: string) => void) => onTap('chat', (d) => { if (typeof d.person === 'string') f(d.person); }); // who wrote
+// Someone asks this person to take a space over. While Zia is in front the notice stays quiet, and the question comes up by itself
+export function onAsked(tapped: () => void, heard: () => void) {
+  if (!canPush) return () => undefined;
+  const off = onTap('asks', tapped), sub = Notifications.addNotificationReceivedListener((n) => { if (n.request.content.data?.asks) heard(); });
+  return () => { off(); sub.remove(); };
+}
 export const onMoments = (f: (person: string) => void) => onTap('moments', (d) => { if (typeof d.person === 'string') f(d.person); }); // who added a photo
 export const onNotes = (f: (person: string) => void) => onTap('notes', (d) => { if (typeof d.person === 'string') f(d.person); }); // who put it up
 export const onPlans = (f: (person: string) => void) => onTap('plans', (d) => { if (typeof d.person === 'string') f(d.person); }); // who changed them
 export const onReminder = (f: (plan: string, space: string, day: string) => void) => onTap('plan', (d) => f(String(d.plan), String(d.space), String(d.day)));
-function onTap(what: 'sos' | 'chat' | 'moments' | 'notes' | 'plans' | 'plan', f: (data: Record<string, unknown>) => void) {
+function onTap(what: 'sos' | 'chat' | 'asks' | 'moments' | 'notes' | 'plans' | 'plan', f: (data: Record<string, unknown>) => void) {
   if (!canPush) return () => undefined;
   const heard = (r: Notifications.NotificationResponse | null) => { const p = r?.notification.request.content.data; if (p?.[what]) f(p); };
   const first = Notifications.getLastNotificationResponse();

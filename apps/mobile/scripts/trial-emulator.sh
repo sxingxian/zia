@@ -8,17 +8,25 @@
 # with ONLY=moments it looks at photos, adds one without internet, and puts it on the map;
 # with ONLY=notes it draws a note and ticks a list, also without internet, and gets Zia Plus;
 # with ONLY=sos it sends an SOS, without internet first, and answers a pretend one;
+# with ONLY=sharing it sends an invitation with its picture, starts an event and shares a trip;
+# with ONLY=over it is installed over an older app with an old map, which must become the new one;
 # with ONLY=malaysia or hongkong it finds a place there and drives to it.
 # Keeps screenshots and the log. Fails if the app crashed or the map did not open.
 set -euo pipefail
 app=studio.midnightpoetry.zia.trial
-mkdir -p emulator
+mkdir -p emulator; rm -f emulator/died
 ONLY=${ONLY:-}
 # an emulator that hangs never answers adb, and the walk would wait for it until the job's own limit
 adb() { timeout 300 adb "$@"; }
 n=0
 shot() { n=$((n + 1)); adb exec-out screencap -p > "emulator/$ONLY$n.png"; [ -s "emulator/$ONLY$n.png" ] || rm "emulator/$ONLY$n.png"; } # GitHub takes no empty file
-finish() { shot || true; adb logcat -d >> "emulator/${ONLY}log.txt" || true; }
+finish() {
+  local was=$?
+  [ "$(timeout 20 adb get-state 2> /dev/null)" = device ] || { echo died > emulator/died; exit 3; }
+  shot || true; adb logcat -d >> "emulator/${ONLY}log.txt" || true
+  # another run may write over the pictures, so a walk that failed also says here what the app said last
+  if [ "$was" != 0 ]; then adb logcat -d -b main,crash -s ReactNativeJS AndroidRuntime DEBUG libc ActivityManager:W | grep -v 'AndroidRuntime: \(>>>\|Using\|Leaving\|Calling\|Shutting\)' | tail -80 | cut -c1-300 || true; fi
+}
 trap finish EXIT
 
 # The emulator's graphics can take the emulator down. Then there is nothing to wait for
@@ -120,10 +128,58 @@ clean emulator/ridelog.txt ''
 exit
 fi
 
+# --- Installed over an older app, with an old map on the phone: ONLY=over ---
+if [ "$ONLY" = over ]; then
+page() { adb shell am start -a android.intent.action.VIEW -d "'zia://$1'" "$app" > /dev/null; }
+notes() { adb shell cat "/data/data/$app/files/maps.json"; }
+ask() { notes | python3 -c "import json,sys; s=json.load(sys.stdin); c=s['countries'].get('SG',{}); print($1)" 2> /dev/null || true; }
+newest=$(gh api "repos/$GITHUB_REPOSITORY_OWNER/zia-maps/git/matching-refs/tags/sg-" --jq '.[].ref' | sed 's/.*sg-//' | sort -V | tail -1)
+adb root; sleep 5; adb wait-for-device
+adb uninstall "$app"
+gh release download look-trial --pattern zia-map-trial.apk --dir old
+adb install old/zia-map-trial.apk
+for p in ACCESS_FINE_LOCATION ACCESS_COARSE_LOCATION ACCESS_BACKGROUND_LOCATION POST_NOTIFICATIONS; do adb shell pm grant "$app" "android.permission.$p"; done
+adb shell monkey -p "$app" -c android.intent.category.LAUNCHER 1 > /dev/null
+tap 'Choose your home country|Change home country'
+tap 'Country, state or city'
+adb shell input text Singapore; sleep 2
+adb shell input keyevent 4
+tap '.*City centre first'
+tap 'Download, '
+for _ in $(seq 60); do [ "$(ask "bool(c.get('version')) and bool(s['queue']) and all(i.get('done') for i in s['queue'])")" != True ] || break; sleep 5; done
+adb shell am force-stop "$app"
+mkdir -p phone; adb pull "/data/data/$app/files/maps.json" phone/ > /dev/null; adb pull "/data/data/$app/cache/maps" phone/ > /dev/null
+python3 apps/mobile/scripts/age-map.py phone
+owner=$(adb shell stat -c %U:%G "/data/data/$app/files/maps.json" | tr -d '\r')
+adb shell rm -r "/data/data/$app/cache/maps"
+adb push phone/maps "/data/data/$app/cache/" > /dev/null; adb push phone/maps.json "/data/data/$app/files/" > /dev/null
+adb shell "chown -R $owner /data/data/$app/cache/maps /data/data/$app/files/maps.json; restorecon -R /data/data/$app"
+echo "before: $(ask "c['version']"), and the newest is $newest"
+adb install -r apk/*.apk # as a person does it
+page map
+for _ in $(seq 40); do
+  [ "$(ask "c['version']")" != "$newest" ] || break
+  [ -z "$(where 'Keep sharing$')" ] || tap 'Keep sharing$' # the question comes before the map, once Zia has started
+  [ -z "$(where 'Show it$')" ] || { shot; tap 'Show it$'; } # it came while the map was open
+  sleep 5
+done
+echo "after: $(ask "c['version']")"; sleep 20; shot
+page maps; sleep 10; adb shell input swipe 500 1900 500 300; sleep 5; shot
+[ "$(ask "c['version']")" = "$newest" ] || { echo 'the new map did not come'; exit 1; }
+adb logcat -d > emulator/overlog.txt
+clean emulator/overlog.txt '|ReactNativeJS.*(map:|map tile)'
+exit
+fi
+
 # the SOS button is held, not tapped
 hold() { local at; for _ in $(seq 60); do at=$(where 'SOS$'); [ -z "$at" ] || break; sleep 2; done; [ -n "$at" ] || { echo 'no SOS button'; return 1; }; echo "hold at $at for $1 ms"; adb shell input swipe $at $at "$1"; }
 sees() { for _ in $(seq 30); do alive; [ -z "$(where "$1")" ] || { echo "saw: $1"; return; }; sleep 2; done; echo "never saw: $1"; return 1; }
 
+if [ "$ONLY" = directions ]; then # trains do not run at night: here it is ten in the morning, whatever the time
+  h=$(( (34 - $(date -u +%-H)) % 24 )); if [ $h -le 12 ]; then h=-$h; else h=+$((24 - h)); fi # this kind of name counts the other way
+  adb shell settings put global auto_time_zone 0; adb shell cmd alarm set-timezone "Etc/GMT$h" || adb shell service call alarm 3 s16 "Etc/GMT$h"
+  adb shell date
+fi
 adb shell monkey -p "$app" -c android.intent.category.LAUNCHER 1 > /dev/null
 abroad='' home=Singapore first='City centre first'
 case "$ONLY" in
@@ -153,6 +209,8 @@ open_map() {
   adb shell input keyevent 4
   tap 'Allow$' # the notice
   sleep 60; shot
+  # whether this phone rings for an SOS: the question covers the family. A busy screen gives no answer at first
+  for _ in $(seq 10); do if [ -n "$(where 'Not now$')" ]; then tap 'Not now$'; break; fi; done
 }
 # Ending an app that draws a map can take the emulator down, so the walks that end it do so before there is a map
 case "$ONLY" in
@@ -201,8 +259,34 @@ if [ "$ONLY" = chat ]; then
   [ -z "$(where 'Waiting to be sent')" ] || { echo 'it was not sent'; exit 1; }
   sees 'You: later.*'; shot
   at=$(where 'Lena: Dinner.*'); adb shell input swipe $at $at 1500; sees 'Who has seen it'; shot; adb shell input keyevent 4
+  # a photo: looked at closely, and one sent without internet
+  tap 'Dad: Photo.*'; sees 'Look what we saw!'; adb shell input tap 540 1000; adb shell input tap 540 1000; sleep 3; shot; tap 'Back'
+  adb push "emulator/${ONLY}1.png" /sdcard/Pictures/walk.png > /dev/null
+  adb shell content call --method scan_volume --uri content://media --arg external_primary > /dev/null; sleep 5
+  adb shell cmd connectivity airplane-mode enable; sees 'No internet.*'
+  tap 'Send a photo or a file'; tap 'Choose a photo'; sleep 8; tap '.*[Pp]hoto taken.*|.*taken on.*'; sleep 8
+  [ -n "$(where 'To The Tans')" ] || tap 'Done.*|Add.*|Select.*'
+  sees 'To The Tans'; shot; tap 'Send$'; sees 'You: Photo.*'; sees 'Waiting to be sent'; shot
+  adb shell cmd connectivity airplane-mode disable
+  for _ in $(seq 40); do [ -n "$(where 'Waiting to be sent')" ] || break; sleep 3; done
+  [ -z "$(where 'Waiting to be sent')" ] || { echo 'the photo was not sent'; exit 1; }
+  for _ in $(seq 10); do ! adb logcat -d -s ReactNativeJS | grep 'trial: photo handed on' || break; sleep 2; done
+  adb logcat -d -s ReactNativeJS | grep 'trial: photo handed on'; shot
+  # a file from Android's own file picker
+  printf '%%PDF-1.4\n%%walk\n' > emulator/walk.pdf; adb push emulator/walk.pdf /sdcard/Download/walk.pdf > /dev/null; rm emulator/walk.pdf
+  adb shell content call --method scan_volume --uri content://media --arg external_primary > /dev/null; sleep 5
+  tap 'Send a photo or a file'; tap 'Choose a file'; sleep 8; shot; tap 'walk.pdf'; sees 'Send to The Tans.'; shot; tap 'Send$'; sees 'You: File walk,.*'; shot
   tap 'Chat settings'; sees 'Quiet for 1 hour'; shot; tap 'Back'
-  tap 'Family$'; sees 'Invite someone'; shot; tap 'Home$'; sees 'Get the map'; shot
+  # photos of the chat are kept here: not asked for again after a restart
+  given() { adb logcat -d -s ReactNativeJS | grep -c 'trial: photo given big'; }
+  [ "$(given)" = 1 ] || { echo "asked for $(given) times"; exit 1; }
+  adb shell am force-stop "$app"; page chat; sees 'Dad: Photo.*'; sleep 8; shot
+  [ "$(given)" = 1 ] || { echo 'the photo was not kept'; exit 1; }
+  page account; tap 'Sign out'; sees 'Sign out[?]'; shot; tap 'Stay'
+  # and handing the space over: the pretend family says yes, and asks to give it back
+  page account; tap 'Hand over The Tans,.*'; sees 'Who takes over.'; shot; tap 'Ask Dad'; sees 'You asked Dad'; tap 'Done$'
+  sleep 45; adb shell input keyevent 3; sleep 3; page account; tap 'Take over$'; sees 'Hand over The Tans,.*'; shot
+  page family; sees 'Invite someone'; shot; tap 'Home$'; sees 'Get the map'; shot
   adb shell pidof "$app"
   adb logcat -d > emulator/log.txt
   clean emulator/log.txt '|ReactNativeJS.*(map:|map tile|push:)'
@@ -338,6 +422,33 @@ if [ "$ONLY" = sos ]; then
   clean emulator/log.txt '|ReactNativeJS.*(map:|map tile|sos:|push:)'
   exit
 fi
+if [ "$ONLY" = sharing ]; then
+  page() { adb shell am start -a android.intent.action.VIEW -d "'zia://$1'" "$app" > /dev/null; }
+  chooser() { for _ in $(seq 20); do ! adb shell dumpsys activity activities | grep -qE 'ResumedActivity.*(Chooser|Resolver)' || { echo 'the chooser is open'; sleep 6; shot; adb shell input keyevent 4; sleep 3; return; }; sleep 2; done; echo 'no chooser'; return 1; }
+  # an invitation, with its picture
+  page family; tap 'Invite someone'; tap 'Next$'; sees 'A 3D picture of a town.*'; sleep 5; shot
+  tap 'Send$'; chooser
+  tap 'Our city'; sleep 5; sees 'A 3D picture of a town.*'; shot
+  tap 'No picture'; tap 'Send$'; chooser; tap 'Done$'
+  # an event with a place
+  page events/new; tap 'Name$' last; type_in p a r t y; adb shell input keyevent 4; tap 'Choose a place'; sleep 30; shot
+  tap 'Put it here'; sees 'Start the event'; shot; tap 'Start the event'; sees 'QR code to join'; shot
+  tap 'Share the link'; chooser; tap 'Next$'; sleep 5; shot
+  tap 'Turn on location'; sees 'Keep sharing when Zia is closed'; shot; tap 'Not now$'; sleep 5
+  page map; sleep 45; shot
+  # and a trip
+  page 'map?space=trial'; tap 'Grandpa, '; sleep 40; tap 'Directions$'; sleep 5; tap 'Get them, '
+  for _ in 1 2 3 4; do
+    if tap 'Walk, [0-9]'; then break; fi
+    if [ -n "$(where 'Try again')" ]; then tap 'Try again'; fi
+  done
+  tap 'Start$'; tap 'Share my trip.*'; sleep 5; shot; tap 'Share the link'; chooser; sleep 5; shot
+  tap 'Stop.*'; sees 'Share my trip.*'; shot
+  adb shell pidof "$app"
+  adb logcat -d > emulator/log.txt
+  clean emulator/log.txt '|ReactNativeJS.*(map:|map tile|way:|invite:|trip:)'
+  exit
+fi
 tap 'Grandpa, ' # the pretend family: fly to him, with his card open. He has a photo
 sleep 60; shot
 if [ "${ONLY:-}" = directions ]; then
@@ -358,8 +469,14 @@ if [ "${ONLY:-}" = directions ]; then
   type_in l i b r a r y; sleep 10; shot # above the keyboard
   tap '.*Library.*'; tap 'Save to your places'; sleep 30; shot
   tap 'Back'; tap 'Find a place'; type_in u e %s s q; sleep 10; shot
-  tap 'UE Square.*'; tap 'Bus, [0-9].*'; sleep 30; shot # with the pretend bus times
-  tap 'Tell my family'; tap 'Start$'; sleep 60; shot
+  tap 'UE Square.*'; tap 'MRT and bus, [0-9].*'; sleep 30; shot # with the pretend bus times
+  tap 'Back'; tap 'Find a place'; type_in a n g %s m o %s k i o %s h u b; sleep 10; shot
+  tap 'Ang Mo Kio Hub.*|AMK Hub.*'; tap 'MRT and bus, [0-9].*'; sleep 30; shot
+  tap 'Steps$'; sleep 5; shot
+  tap 'Start$'; sleep 60; shot
+  for _ in 1 2 3 4 5 6 7 8; do if tap 'I.m on the train'; then break; fi; done # once the pretend walk is at the station
+  sleep 30; shot
+  tap 'I.m at .*'; sleep 30; shot # changing trains, or out in the street
   tap 'End$'
   for _ in 1 2 3 4 5 6 7 8 9; do if [ -n "$(where 'Earth$')" ]; then break; fi; tap 'Zoom out'; done # a place can be looked for from the globe too
   sleep 30; shot

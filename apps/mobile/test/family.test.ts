@@ -39,7 +39,7 @@ async function begin() { await f.start('mum'); await settle(); lines.at(-1)!.on.
 beforeEach(() => {
   t = 1_000_000; timers = []; calls = []; lines = []; onHere = null; granted = true; down = false;
   members = [member('mum'), member('kid')];
-  spaces = [{ id: 's1', name: 'Tans', role: 'owner', members: 2, home: null }];
+  spaces = [{ id: 's1', name: 'Tans', role: 'owner', members: 2, home: null, ends: null, place: null, plus: false, full: true, keep: null, offer: null }];
   f = new Family({
     api: async (path, init) => {
       if (down) throw new Error('down');
@@ -103,6 +103,21 @@ describe('sharing from this phone', () => {
     expect(places()).toHaveLength(3);
   });
 
+  it('stops for an event the moment it ends, and goes on for the family', async () => {
+    spaces = [{ ...spaces[0]!, id: 'party', ends: t + 100_000 }];
+    await begin();
+    onHere!(at(1.3)); await settle();
+    expect(places()).toHaveLength(1);
+    await pass(100_600);
+    expect(onHere).toBeNull(); // nothing is read any more
+    f.stop(); spaces = [spaces[0]!, { ...spaces[0]!, id: 's1', ends: null }];
+    await f.start('mum'); await settle();
+    expect(f.get().spaces.map((s) => s.id)).toEqual(['s1', 'party']);
+    for (const l of lines.slice(-2)) l.on.open();
+    await settle();
+    onHere!(at(1.4)); await settle(); await pass(20_000); onHere!(at(1.41)); await settle();
+    expect(lines.slice(-2).map((l) => [l.path, places(l).length > 0])).toEqual([['/spaces/s1/live', true], ['/spaces/party/live', false]]);
+  });
   it('never reads the position without a yes, during a pause, or in the background', async () => {
     members[0]!.sharing = false;
     await begin();

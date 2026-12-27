@@ -26,15 +26,19 @@ export const plan = z.object({
 });
 export type Plan = z.infer<typeof plan>;
 
-// A photo, where it was taken. The picture itself goes to our server first (PUT /spaces/:id/moments/:moment).
+// A photo, where it was taken. The picture itself goes to our server first (PUT /spaces/:id/pictures/:id).
+const side = z.number().int().min(1).max(4_000);
 export const moment = z.object({
   text: words(200).optional(),
   at: z.object({ lon: z.number().min(-180).max(180), lat: z.number().min(-90).max(90) }).nullable(), // null: no place
   taken: z.number().int().min(0).max(8.64e15),
-  w: z.number().int().min(1).max(4_000), h: z.number().int().min(1).max(4_000),
+  w: side, h: side,
 });
 export type Moment = z.infer<typeof moment>;
-export const MOMENT = { small: 320, big: 1_600, smallBytes: 40_000, bigBytes: 600_000 } as const; // the longest side, and what is taken at most
+// The longest side, and what is taken at most. `full`: a moment as large as the plan allows (`pixels`), or a photo in the
+// chat as it was taken, which only goes to the others in a space with Zia Plus
+export const MOMENT = { small: 320, big: 1_600, full: 12_000, smallBytes: 40_000, bigBytes: 600_000, fullBytes: 15_000_000 } as const;
+export const MOMENTS = { free: { pixels: 4_000_000, bytes: 3_000_000 }, plus: { pixels: 8_000_000, bytes: 6_000_000 } } as const; // of one photo
 const jpeg = (bytes: number) => z.string().max(Math.ceil(bytes / 3) * 4).regex(/^[A-Za-z0-9+/]+={0,2}$/, 'This is not a photo.');
 export const momentPicture = z.object({ small: jpeg(MOMENT.smallBytes), big: jpeg(MOMENT.bigBytes) });
 
@@ -51,8 +55,36 @@ export const note = z.object({
   .refine((n) => new Set(n.list?.map((x) => x.k)).size === (n.list?.length ?? 0));
 export type Note = z.infer<typeof note>;
 
+// What a photo of the chat must be, so that nobody can pass on another one: SHA-256
+const print = z.string().regex(/^[0-9a-f]{64}$/);
+
+// Another file in the chat, such as a PDF. Like photos it is only on the phones of the family, which hand it to each other
+// in pieces, each with its own print. alone: up to this size it comes by itself, a larger one when someone taps it.
+export const FILE = { piece: 4_000_000, alone: 5_000_000, free: 20_000_000, plus: 100_000_000 } as const;
+export const typeOf = (name: string) => /[^.]\.([a-z0-9]{1,8})$/i.exec(name)?.[1]!.toLowerCase() ?? null;
+// What can run by itself once it is opened, on a phone or a computer. Zia never passes these on
+const RUNS = new Set('apk apks apkm xapk aab ipa app dmg pkg deb rpm run sh bash command jar exe msi msix appx bat cmd com scr pif cpl msc dll sys ps1 psm1 vb vbs vbe js jse mjs wsf wsh ws hta reg lnk url scf inf iso img vhd vhdx html htm xhtml mht mhtml svg docm dotm xlsm xltm xlam xll pptm ppsm potm one'.split(' '));
+const PHOTOS = new Set('jpg jpeg jpe png gif webp heic heif avif bmp tif tiff dng raw'.split(' ')); // they say where they were taken, and that goes only when they are sent as a photo
+export const refused = (name: string) => { const t = typeOf(name); return !t || RUNS.has(t) ? 'kind' as const : PHOTOS.has(t) ? 'photo' as const : null; };
+// A name that is safe on every phone. The end stays, as it says what kind of file it is
+export function fileName(v: string) {
+  const s = clean(v.normalize('NFC')).replace(/[\u0000-\u001F\\/:*?"<>|\u200B-\u200D\u2028\u2029\u2060\uFEFF]/g, ' ').replace(/\s+/g, ' ').replace(/^[. ]+|[. ]+$/g, ''), t = typeOf(s);
+  return t && s.length > 100 ? `${s.slice(0, 99 - t.length).trim()}.${t}` : s;
+}
+const file = z.object({
+  name: z.string().max(400).refine((v) => v === fileName(v) && !refused(v), 'This kind of file cannot be sent.'),
+  bytes: z.number().int().min(1).max(FILE.plus),
+  prints: z.array(print).min(1).max(Math.ceil(FILE.plus / FILE.piece)),
+}).refine((f) => f.prints.length === Math.ceil(f.bytes / FILE.piece));
+export type Papers = z.infer<typeof file>;
+
 export const KINDS = {
-  msg: z.object({ text: words(MESSAGE_MAX), re: uuid.optional() }), // re: the message it answers
+  msg: z.object({
+    text: z.string().max(2 * MESSAGE_MAX).transform(clean).pipe(z.string().max(MESSAGE_MAX)),
+    re: uuid.optional(), // the message it answers
+    pic: z.object({ w: side, h: side, print, full: print.optional() }).optional(), // it comes with a photo, which is only on the phones of the family
+    file: file.optional(),
+  }).refine((m) => (m.pic && m.file ? false : m.text || m.pic || m.file)),
   react: z.object({ e: z.enum(HEARTS) }),
   seen: z.object({ rev: z.number().int().min(0) }), // everything up to here
   quiet: z.object({ until: z.number().int().min(0).max(1e14) }), // no notifications of messages until then. Only its owner sees it
@@ -86,16 +118,26 @@ export const thingsSaid = z.union([
   z.object({ since: z.number().int().min(0) }), // what is new since then; 0: this phone has nothing
   z.object({ older: z.number().int().min(1) }), // messages from before that one
   z.object({ put: z.array(put).min(1).max(PUTS) }),
+  z.object({ have: z.string().max(40) }), // the photo that was asked for: it comes now (PUT …/pictures/:id?ask=…)
+  z.object({ lack: z.string().max(40) }), // or it is not on this phone
+  z.object({ awake: z.literal(true) }), // a closed phone that was woken to hand photos on, and wants to hear of nothing else
 ]);
-export type ThingsSaid = { since: number } | { older: number } | { put: Put[] };
+export type ThingsSaid = { since: number } | { older: number } | { put: Put[] } | { have: string } | { lack: string } | { awake: true };
+export type Part = `p${number}`; // a piece of a file, counted from 0
+export type Want = { ask: string; id: string; size: 'big' | 'full' | Part };
+export const partOf = (size: unknown) => { const m = /^p(\d{1,2})$/.exec(String(size)); return m ? Number(m[1]) : null; };
 // slow: again in a moment. The others are final.
 export type No = { id: string; why: 'slow' | 'full' | 'no' };
 export type ThingsMessage =
   | { things: Thing[]; fresh?: true; rev?: number; end?: boolean } // fresh: forget what you had. rev: you now have everything up to here. end: whether there are no older messages
   | { older: Thing[]; end: boolean }
+  | { want: Want } // someone in the family is waiting for a photo of the chat
+  | { back: true } // another phone is there now: it may have photos that this one lacks
   | { ok: string[]; no: No[] }; // what became of each `put`, after the things themselves
 
-export const MESSAGE_KEEP_MS = 365 * 24 * 3_600_000;
-export const PLAN_KEEP_MS = MESSAGE_KEEP_MS; // after it is over
+// Messages, and on the phones their photos. Moments, notes and plans to come stay until someone deletes them
+const DAYS = 24 * 3_600_000;
+export const MESSAGE_KEEP_MS = { free: 183 * DAYS, plus: 731 * DAYS } as const;
+export const PLAN_KEEP_MS = 365 * DAYS; // after it is over
 export const ALWAYS = 1e14; // quiet until turned on again
-export const reportMessage = z.object({ message: uuid });
+export const reportMessage = z.object({ message: uuid, picture: jpeg(MOMENT.bigBytes).optional() }); // picture: from the phone, as our server does not keep those of the chat

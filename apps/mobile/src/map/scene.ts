@@ -11,6 +11,7 @@ import { clearTip, FURTHEST, Land, lean, NEAREST, pieces, reach, tipped, walk, t
 import { Cover, makeMaterials, night } from './materials.ts';
 import { makePeople, type Marker, type People, type Placed } from './people.ts';
 import { makeLine, type Point } from './line.ts';
+import { fixedOf, shown as withSigns, type Fixed } from './fixed.ts';
 import { makeShots, type ShotAt } from './shots.ts';
 import { makeSigns, type Sign, type Signs } from './signs.ts';
 import { Recorded } from './record.ts';
@@ -36,9 +37,10 @@ export type Deps = {
   onPlaced(p: Placed[] | null): void; // where people and buses stand on the screen while the map rests; null while it moves
   onSpeed?(fps: number, work: number): void; // and how many ms of each picture go to this code
   sharp?: Sharp; // close pictures of the Earth
+  clock?(at: Spot): number; // the time to light the map for; without it, now
 };
 export type Pin = Spot & { home: boolean };
-type Shown = { land: Land; lod: Lod; i: number; j: number; x: number; y: number; group: THREE.BundleGroup; high: number; shown: boolean; open: [number, number][] | null; trees: [number, number, number][]; top: (() => Uint16Array) | null; bytes: number; used: number };
+type Shown = { land: Land; lod: Lod; i: number; j: number; x: number; y: number; group: THREE.BundleGroup; high: number; shown: boolean; open: [number, number][] | null; trees: [number, number, number][]; fixed: Fixed[]; top: (() => Uint16Array) | null; bytes: number; used: number };
 
 const EVERYWHERE = new THREE.Sphere(new THREE.Vector3(), 1); // tiles are not looked at mesh by mesh, and measuring them takes long
 const KEEP = 160e6; // bytes of tiles kept ready, in and out of view, of all countries together
@@ -59,15 +61,24 @@ const AROUND = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]] as const;
 const ABOVE = 4; // metres the camera keeps over a roof
 export type Drive = { right: number; ahead: number; turn: number; zoom: number }; // held keys, each -1 to 1
 
+// The graphics chip as the map has opened it. A second scene beside it, the picture of an invitation, uses the same one: opening
+// it twice costs memory and time.
+type Chip = GPUDevice & { lost: Promise<unknown> };
+let chip: Chip | null = null;
+
 export async function startScene(screen: RNCanvasContext, deps: Deps) {
   const canvas = screen.canvas as unknown as HTMLCanvasElement;
-  const renderer = new THREE.WebGPURenderer({ canvas, context: screen, antialias: true });
+  const renderer = new THREE.WebGPURenderer({ canvas, context: screen, antialias: true, ...(chip && { device: chip }) });
   await renderer.init();
+  const own = chip ? null : (renderer.backend as unknown as { device: Chip }).device;
+  if (own) { chip = own; void own.lost.then(() => { if (chip === own) chip = null; }); }
   let dots = Math.min(PixelRatio.get(), 2); // of the screen to a point
   renderer.setPixelRatio(dots);
   // Each thing is drawn in its final colours straight onto the screen. three.js's usual way, a large picture in half floats that
   // is copied over at the end, costs a phone more than the whole town. Only the globe, which adds light on light, takes it.
   const [plain, final] = [renderer.contextNode, context({ getOutput: (out: THREE.Node<'vec4'>, b: THREE.NodeBuilder) => (b.renderer.getRenderTarget() ? out : renderOutput(out, THREE.ACESFilmicToneMapping, THREE.SRGBColorSpace)) })];
+  let paper: THREE.RenderTarget | null = null; // a picture for a file, in its final colours too; shadows are pictures as well and stay as they are
+  const onPaper = context({ getOutput: (out: THREE.Node<'vec4'>, b: THREE.NodeBuilder) => (b.renderer.getRenderTarget() === paper ? renderOutput(out, THREE.ACESFilmicToneMapping, THREE.SRGBColorSpace) : out) });
   function straight(on: boolean) {
     renderer.toneMapping = on ? THREE.NoToneMapping : THREE.ACESFilmicToneMapping;
     renderer.outputColorSpace = on ? THREE.LinearSRGBColorSpace : THREE.SRGBColorSpace;
@@ -136,6 +147,8 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
   const shots = makeShots(() => { dirty = true; });
   shots.root.renderOrder = 1.5;
   let posts: Sign[] = [];
+  let fixed: Fixed[] = []; // the signs of the map itself
+  let stopsToo = false; // the bus stops as well as the stations
   // What lies over the map. Recorded tiles are drawn after everything that is not recorded, whatever its renderOrder, so this
   // is recorded too, last of all and afresh for each picture. Inside, three.js keeps the order of the children.
   const above = new THREE.BundleGroup();
@@ -246,6 +259,7 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
         const trees = w.lod === 'street' && tile.trees ? tile.trees : [];
         put = () => all.set(k, { land: from, lod: w.lod, i: w.i, j: w.j, x: px, y: py, bytes: u.length, used: last,
           trees: trees.map(([tx, ty, size]) => [tx * from.by + from.x, ty * from.by + from.y, size * from.by]),
+          fixed: fixedOf(tile, from.by, from.x, from.y),
           top: w.lod === 'street' ? once(() => tops(meshes.filter((_, n) => /^(roof|plant)/.test(p.materials[n]!)), scale, t)) : null,
           ...build(from, w.lod, scale, meshes, p.materials, trees, x, y, px, py) });
       }
@@ -367,6 +381,7 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
     for (const t of tiles.values()) if (t) order.set(t.group, (t.lod === 'street' ? 0 : t.lod === 'area' ? 1e6 : 2e6) + Math.hypot(t.x - goal.x, t.y - goal.y));
     scene.children.sort((a, b) => (order.get(a) ?? -1) - (order.get(b) ?? -1));
     crowns();
+    post();
     if (streetsNow !== streets) { streets = streetsNow; shadowAt.x = Infinity; }
     dirty = true;
     pump();
@@ -426,6 +441,13 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
       if (t?.top && t.shown) high = Math.max(high, topAt(t.top(), l.levels.tile('street'), (px - t.x) / l.by, (t.y - py) / l.by) * l.by);
     }
     return high;
+  }
+
+  // The signs the app asks for, over those of the map itself
+  function post() {
+    fixed = withSigns([...tiles.values()].flatMap((t) => t?.fixed ?? []), goal, stopsToo);
+    signs?.set([...fixed, ...posts]);
+    dirty = true;
   }
 
   // Held keys move the map every frame
@@ -507,8 +529,8 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
   function shine() { air.intensity = power[0]! * BRIGHT; sun.intensity = power[1]! * BRIGHT; }
   function light() {
     if (!base) return;
-    const time = Date.now();
     const { lon, lat } = where(now.x, now.y);
+    const time = deps.clock?.({ lon, lat }) ?? Date.now();
     const [sunSpot, moonSpot] = [sunAt(time), moonAt(time)];
     const s = toward({ lon, lat }, sunSpot);
     const m = toward({ lon, lat }, moonSpot);
@@ -788,11 +810,12 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
     },
     hit: (x: number, y: number) => (space ? undefined : people?.hit(x, y)),
     // bus stops, and the buses on their way to one
-    signs(list: Sign[]) {
+    signs(list: Sign[], stops: boolean) {
       posts = list;
-      signs?.set(list);
-      dirty = true;
+      stopsToo = stops;
+      post();
     },
+    fixed: (id: string) => fixed.find((f) => f.id === id),
     // the family's photos, the newest first
     shots(list: ShotAt[]) { shots.set(list); dirty = true; },
     hitShot: (x: number, y: number) => (space ? undefined : shots.hit(x, y)),
@@ -800,6 +823,27 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
     route(points: Point[], done: number) { route.set(points, done); dirty = true; },
     hitStop: (x: number, y: number) => (space ? undefined : signs?.hit(x, y)),
     pins(list: Pin[]) { pins = list; space?.pins(list); dirty = true; },
+    // The map as it stands, once all of it is in (`coming`: also what is still to be fetched) or after `within` ms: side x side dots of red, green, blue and
+    // alpha, from the top. The canvas must be square. null: there is nothing to see here.
+    async print(side: number, within: number, coming: boolean): Promise<Uint8Array | null> {
+      const end = Date.now() + within;
+      const lacks = () => replan || !!ready.length || !resting || wanted.some((w) => !tiles.has(w.key) && (coming || have.has(w.archive.sha256)));
+      while (!stopped && lacks() && Date.now() < end) await new Promise((r) => setTimeout(r, 100));
+      if (stopped || space || ![...tiles.values()].some((t) => t?.shown)) return null;
+      paper = new THREE.RenderTarget(side, side, { samples: renderer.samples });
+      try {
+        straight(true);
+        renderer.contextNode = onPaper;
+        renderer.setRenderTarget(paper);
+        renderer.render(scene, camera);
+        renderer.setRenderTarget(null);
+        return new Uint8Array((await renderer.readRenderTargetPixelsAsync(paper, 0, 0, side, side)).buffer as ArrayBuffer);
+      } finally {
+        renderer.setRenderTarget(null);
+        paper.dispose();
+        paper = null;
+      }
+    },
     // another screen is in front: nothing is drawn, so that it, an SOS above all, has the phone to itself
     rest(on: boolean) { if (!stopped) void renderer.setAnimationLoop(on ? null : frame); },
     stop() {
@@ -814,6 +858,7 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
       route.dispose();
       leafy.near.geometry.dispose(); (leafy.near.material as THREE.Material).dispose(); leafy.near.dispose(); sea.geometry.dispose();
       material.dispose();
+      if (chip === own) chip = null; // it goes with the renderer that opened it
       renderer.dispose();
     },
   };
@@ -833,7 +878,7 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
     signs = p;
     p.root.renderOrder = 1;
     above.add(p.root);
-    p.set(posts);
+    post();
     dirty = true;
   }, (e) => console.warn('map: no bus signs', e));
   return api;

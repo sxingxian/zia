@@ -61,6 +61,16 @@ export async function api<T>(path: string, init: { method?: string; body?: unkno
   return json as T;
 }
 
+// A large file, as it is
+export async function upload(path: string, file: Blob | Uint8Array) {
+  if (TRIAL) return void (await trialApi(path));
+  const stop = new AbortController(), timer = setTimeout(() => stop.abort(), 300_000);
+  try {
+    const res = await streamingFetch(`${base}/api/v1${path}`, { method: 'PUT', headers: { 'x-zia-csrf': '1', 'content-type': file instanceof Uint8Array ? 'application/octet-stream' : 'image/jpeg', ...(await auth()) }, credentials: 'same-origin', signal: stop.signal, body: file as Blob | Uint8Array<ArrayBuffer> }).catch(() => { throw offline(); });
+    if (!res.ok) throw refused(res.status, await res.json().catch(() => null));
+  } finally { clearTimeout(timer); }
+}
+
 // Where this phone is, with a sharing pass instead of the session. Null: the pass has ended.
 export const sendHere = (pass: string, said: Said) =>
   api<Told>('/here', { body: said, as: { authorization: `Bearer ${pass}` } }).catch((e) => { if (e instanceof HttpError && e.status === 401) return null; throw e; });
@@ -96,7 +106,7 @@ export async function download(path: string, signal: AbortSignal, max: number, o
 
 // The live line of a space. The phone app proves who it is with its token, the web app with its cookie.
 export async function socket(path: string, on: { open(): void; message(text: string): void; close(code: number): void }) {
-  if (TRIAL) return trialSocket(on);
+  if (TRIAL) return trialSocket(path, on);
   const url = `${(native ? base : window.location.origin).replace(/^http/, 'ws')}/api/v1${path}`;
   const WithHeaders = WebSocket as unknown as new (url: string, protocols: undefined, o: { headers: Record<string, string> }) => WebSocket;
   const ws = native ? new WithHeaders(url, undefined, { headers: await auth() }) : new WebSocket(url);

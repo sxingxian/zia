@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Linking } from 'react-native';
+import { Linking, View } from 'react-native';
 import { router } from 'expo-router';
 import { avatarOf } from '../../../src/family/avatars';
 import { Face } from '../../../src/family/Face';
@@ -8,31 +8,44 @@ import { useFamily } from '../../../src/family/store';
 import { useSession } from '../../../src/session';
 import { Line, Lines, Place } from '../../../src/parts';
 import { P } from '../../../src/paths';
-import { Chevron } from '../../../src/ui';
+import { files } from '../../../src/moments/files';
+import { papers } from '../../../src/papers/disk';
+import { Over } from '../../../src/Over';
+import { Body, Button, Chevron, Title } from '../../../src/ui';
 
 export default function Account() {
   const { me, signOut } = useSession();
   const f = useFamily();
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(false), [ask, setAsk] = useState(false);
+  const out = () => { if (!busy) { setAsk(false); setBusy(true); void signOut(); } };
   if (!me) return null;
+  const own = f.spaces.filter((s) => s.role === 'owner' && !s.ends && f.people[s.id]?.some((p) => p.id !== me.id && p.role !== 'child')); // someone could take these over
   const roles = Object.values(f.people).flatMap((p) => p.filter((m) => m.id === me.id).map((m) => m.role));
   return (
     <Place title="Your account">
       <Lines>
         <Line face={<Face id={avatarOf(me)} size={48} />} title={me.displayName ?? 'Add your name'} note={me.email} label={`${me.displayName ?? 'Add your name'}, change your name and marker`} end={<Chevron />} onPress={() => router.push('/family/marker')} />
       </Lines>
+      <Lines><Line icon={P.finger} title="Signing in" note="Fingerprint, face or email" end={<Chevron />} onPress={() => router.push('/account/signing-in')} /></Lines>
       {!roles.includes('child') && <Lines>
-        <Line icon={P.plus} title="Zia Plus" note="More than one space" end={<Chevron />} onPress={() => router.push('/account/plus')} />
+        <Line icon={P.plus} title="Zia Plus" note="More spaces, sharper photos, longer chat" end={<Chevron />} onPress={() => router.push('/account/plus')} />
         {roles.length > 0 && <Line icon={P.link} title="Superior Niko" note="Who is home, if you ask" end={<Chevron />} onPress={() => router.push('/account/niko')} />}
+        {own.map((s) => <Line key={s.id} icon={P.give} title={`Hand over ${s.name}`} note={s.offer ? 'Waiting for an answer' : 'To another adult in it'} end={<Chevron />} onPress={() => router.push(`/family/handover?space=${s.id}`)} />)}
       </Lines>}
       <Lines>
         <Line icon={P.note} title="Terms" note="On our website" onPress={() => void Linking.openURL(TERMS)} />
         <Line icon={P.shield} title="Privacy policy" note="On our website" onPress={() => void Linking.openURL(PRIVACY)} />
       </Lines>
       <Lines>
-        <Line icon={P.out} title="Sign out" note={busy ? 'One moment' : undefined} onPress={() => { if (!busy) { setBusy(true); void signOut(); } }} />
+        <Line icon={P.out} title="Sign out" note={busy ? 'One moment' : undefined} onPress={() => (files.anyKept() || papers.anyKept() ? setAsk(true) : out())} />
         <Line danger icon={P.bin} title="Delete account" end={<Chevron />} onPress={() => router.push('/account/delete')} />
       </Lines>
+      {ask && (
+        <Over onClose={() => setAsk(false)}>
+          <View style={{ gap: 4 }}><Title>Sign out?</Title><Body mute>Photos and files from your chats go from this phone. They come back only from another phone that has them.</Body></View>
+          <View style={{ flexDirection: 'row', gap: 10 }}><Button ghost grow={1} title="Stay" onPress={() => setAsk(false)} /><Button danger grow={1.4} title="Sign out" onPress={out} /></View>
+        </Over>
+      )}
     </Place>
   );
 }
