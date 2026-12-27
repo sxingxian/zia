@@ -13,17 +13,22 @@ import { chooseForChat } from '../../../src/moments/store';
 import { PaperSheet, SendPaper } from '../../../src/papers/Paper';
 import { choosePaper, tap, type Chosen } from '../../../src/papers/store';
 import type { Paper, Why } from '../../../src/papers/papers';
-import { Banner, Head, Round } from '../../../src/parts';
+import { Banner, Head, Line, Lines, Round } from '../../../src/parts';
 import { P } from '../../../src/paths';
-import { Bubble, Day, type Who } from '../../../src/things/Bubble';
+import { Bubble, Day, Note, type Who } from '../../../src/things/Bubble';
 import { dayName, inShort, lines, mayChat, seenBy, type Message } from '../../../src/things/chat';
+import { GiveChat } from '../../../src/things/GiveChat';
 import { MessageMenu } from '../../../src/things/MessageMenu';
+import { PollSheet } from '../../../src/things/Poll';
 import { SafeFirst, useSafe } from '../../../src/things/SafeFirst';
-import { chat, useChat } from '../../../src/things/store';
+import { lock } from '../../../src/things/lock';
+import { chat, things, useChat } from '../../../src/things/store';
 import { LATER } from '../../../src/things/things';
 import { useBar } from '../../../src/TabBar';
 import { useTheme } from '../../../src/theme';
 import { Body } from '../../../src/ui';
+import { play, touch } from '../../../src/videos/Film';
+import { again, spaceOf, stop, take, useMaking } from '../../../src/videos/store';
 
 export default function ChatTab() {
   const { c } = useTheme();
@@ -31,6 +36,14 @@ export default function ChatTab() {
   if (!space) return <Page title="Chat"><View style={{ padding: 20, gap: 14 }}><NoLine /></View></Page>;
   const people = f.people[space.id] ?? [], me = people.find((p) => p.id === f.me);
   const may = mayChat(space.role, all, f.me);
+  if (!lock) return (
+    <Page title="Chat" note={space.name}>
+      <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32, gap: 8 }}>
+        <Text accessibilityRole="header" style={{ color: c.ink, fontSize: 20, fontFamily: 'PlusJakartaSans_700Bold', textAlign: 'center' }}>The chat is on your phone</Text>
+        <Body mute>It is locked, so that only phones of the family can open it.</Body>
+      </View>
+    </Page>
+  );
   if (!may) return (
     <Page title="Chat" note={space.name}>
       <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32, gap: 8 }}>
@@ -58,13 +71,14 @@ function Talk({ in: { id: space, name, ...of } }: { in: Space }) {
   const [re, setRe] = useState<Message | null>(null);
   const [held, setHeld] = useState<Message | null>(null);
   const [adding, setAdding] = useState(false);
-  const [sending, setSending] = useState<(Chosen & { why: Why | null }) | null>(null), [paper, setPaper] = useState<string | null>(null);
-  const look = useCallback((m: Message) => { if (!m.file) router.push(`/chat/photo?space=${space}&id=${m.id}`); else if (tap(space, m as Paper)) setPaper(m.id); }, [space]);
-  const plus = !!f.spaces.find((s) => s.id === space)?.plus, shown = all.messages.find((m) => m.id === paper && m.file) as Paper | undefined;
+  const [sending, setSending] = useState<(Chosen & { why: Why | null }) | null>(null), [paper, setPaper] = useState<string | null>(null), [votes, setVotes] = useState<string | null>(null);
+  const look = useCallback((m: Message) => { if (m.poll) setVotes(m.id); else if (m.video && !m.pic?.print) stop(m.id); else if (m.video && !touch(space, m)) return; else if (!m.file) router.push(`/chat/photo?space=${space}&id=${m.id}`); else if (tap(space, m as Paper)) setPaper(m.id); }, [space]);
+  const plus = !!f.spaces.find((s) => s.id === space)?.plus, asked = all.messages.find((m) => m.id === votes), shown = all.messages.find((m) => m.id === paper && m.file) as Paper | undefined;
   const chooseFile = () => { setAdding(false); setSending(null); void choosePaper(plus).then((c) => c && setSending(c), () => undefined); };
   const box = useRef<TextInputInstance>(null), list = useRef<FlatList>(null);
   const who = useCallback((id: string): Who => { const p = members.find((m) => m.id === id); return { id, name: p ? nameOf(p) : 'Someone who left', avatar: p?.avatar ?? null }; }, [members]);
-  const rows = useMemo(() => lines(all.messages, f.me).reverse(), [all.messages, f.me]);
+  const making = useMaking(), shownAll = useMemo(() => { const own = making.filter((m) => spaceOf(m.id) === space && !all.messages.some((x) => x.id === m.id)); return own.length ? [...all.messages, ...own] : all.messages; }, [all.messages, making, space]);
+  const rows = useMemo(() => lines(shownAll, f.me, all.moved).reverse(), [shownAll, all.moved, f.me]);
   const others = useMemo(() => members.filter((p) => p.id !== f.me && (p.role !== 'child' || all.children[p.id])).map((p) => p.id), [members, all.children, f.me]);
 
   // everything on the screen counts as seen while someone looks at it
@@ -74,6 +88,20 @@ function Talk({ in: { id: space, name, ...of } }: { in: Space }) {
   useEffect(() => { if (front && active && all.unread && newest > (all.seen[f.me ?? ''] ?? 0)) chat.seen(space, newest); }, [front, active, newest, all.unread]);
 
   const late = useLate(space), over = useOver({ id: space, name, ...of });
+  const [mine, setMine] = useState<string | null>(null), [give, setGive] = useState<{ phone: string; whose: string } | null>(null);
+  useEffect(() => { void things.myPhone().then(setMine, () => undefined); }, []);
+  const newPhone = (by: string, phone: string) => {
+    const own = by === f.me, can = !!mine && phone !== mine && !all.lacks && all.phones.includes(phone);
+    return <Note {...(can && { does: 'Send the chat to it', onPress: () => setGive({ phone, whose: own ? 'your new phone' : `${who(by).name}’s new phone` }) })}>{own ? 'You use a new phone' : `${who(by).name} uses a new phone`}</Note>;
+  };
+
+  // whatever one sends, from here or from another screen: down to it, once the chat is back in front
+  const own = shownAll.findLast((m) => m.by === f.me), down = useRef(own);
+  useEffect(() => {
+    if (!front || own?.id === down.current?.id) return;
+    if (own && own.at >= (down.current?.at ?? 0)) list.current?.scrollToOffset({ offset: 0, animated: true });
+    down.current = own;
+  }, [own, front]);
 
   const write = (v: string) => { setText(v); drafts.set(space, v); };
   function send() {
@@ -81,25 +109,30 @@ function Talk({ in: { id: space, name, ...of } }: { in: Space }) {
     if (!said) return;
     chat.write(space, said, re?.id);
     write(''); setRe(null);
-    list.current?.scrollToOffset({ offset: 0, animated: true });
   }
-  const last = all.messages.at(-1);
+  const last = all.last;
   const day = Date.now();
 
   return (
     <View style={{ flex: 1, backgroundColor: c.bg, paddingBottom: keyboard || bar }}>
       <Head title="Chat" note={`${name}, ${howMany(members.length)}`} end={<><Round path={P.sticky} label="Fridge door" size={48} onPress={() => router.push('/notes')} /><Round path={P.tune} label="Chat settings" size={48} onPress={() => router.push(`/chat/settings?space=${space}`)} /></>} />
       {late && <View style={{ paddingHorizontal: 16, paddingBottom: 6, width: '100%', maxWidth: 560, alignSelf: 'center' }}><Banner icon={P.off}>No internet. Messages go out by themselves when it is back.</Banner></View>}
-      {!all.messages.length ? (
+      {all.lacks && !of.ends && (
+        <View style={{ paddingHorizontal: 16, paddingBottom: 6, width: '100%', maxWidth: 560, alignSelf: 'center' }}>
+          <Lines><Line icon={P.get} title="Bring your earlier chats" note="From your old phone, the family or a backup" onPress={() => router.push(`/chat/bring?space=${space}`)} end={<Round path={P.close} label="Not now" onPress={() => things.enough(space)} />} /></Lines>
+        </View>
+      )}
+      {!shownAll.length ? (
         <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32, gap: 8 }}>
           {all.ready && <><Text style={{ color: c.ink, fontFamily: fonts.bold, fontSize: 20 }}>Say hello</Text><Body mute>Only {name} can read here.</Body></>}
         </View>
       ) : (
-        <FlatList ref={list} inverted data={rows} keyExtractor={(l) => ('day' in l ? l.day : l.m.id)} style={{ flex: 1 }} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive"
+        <FlatList ref={list} inverted data={rows} keyExtractor={(l) => ('day' in l ? l.day : 'note' in l ? l.note : l.m.id)} style={{ flex: 1 }} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive"
           contentContainerStyle={{ paddingHorizontal: 16, paddingVertical: 8, width: '100%', maxWidth: 560, alignSelf: 'center' }} onEndReached={() => chat.older(space)} onEndReachedThreshold={1}
           maintainVisibleContentPosition={{ minIndexForVisible: 0, autoscrollToTopThreshold: 120 }}
           renderItem={({ item }) => ('day' in item ? <Day name={dayName(item.day, day)} />
-            : <Bubble space={space} line={item} mine={item.m.by === f.me} who={who} seen={item.m === last && item.m.by === f.me && item.m.state === 'sent' ? seenBy(item.m, all, others).length : 0} of={others.length} onHold={setHeld} onAgain={() => chat.again(space, item.m.id)} onOpen={look} />)} />
+            : 'note' in item ? item.shut ? <Note>{`${item.shut === 1 ? 'A message' : `${item.shut} messages`} from before this phone was in the chat`}</Note> : newPhone(item.by!, item.phone!)
+            : <Bubble space={space} line={item} mine={item.m.by === f.me} who={who} seen={item.m === last && item.m.by === f.me && item.m.state === 'sent' ? seenBy(item.m, all, others).length : 0} of={others.length} onHold={setHeld} onAgain={() => (item.m.video && !item.m.pic?.print ? again(item.m.id) : chat.again(space, item.m.id))} onOpen={look} />)} />
       )}
       {over ? <View style={{ padding: 16, alignItems: 'center' }}><Body mute>{`The event is over. All of it is deleted on ${goneOn({ id: space, name, ...of })}.`}</Body></View> : <View style={{ paddingHorizontal: 16, paddingTop: 6, paddingBottom: 10, gap: 8, width: '100%', maxWidth: 560, alignSelf: 'center' }}>
         {re && (
@@ -112,17 +145,19 @@ function Talk({ in: { id: space, name, ...of } }: { in: Space }) {
           </View>
         )}
         <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8 }}>
-          <Round size={48} path={P.plus} label="Send a photo or a file" onPress={() => setAdding(true)} />
+          <Round size={48} path={P.plus} label="Send a photo, a file or a poll" onPress={() => setAdding(true)} />
           <TextInput ref={box} value={text} onChangeText={write} multiline maxLength={MESSAGE_MAX} placeholder="Message" placeholderTextColor={c.mute} accessibilityLabel={`Message to ${name}`}
             onKeyPress={(e) => { const k = e.nativeEvent as { key: string; shiftKey?: boolean }; if (Platform.OS === 'web' && k.key === 'Enter' && !k.shiftKey) { e.preventDefault(); send(); } }}
             {...(Platform.OS === 'web' && { rows: Math.min(5, text.split('\n').length) })}
             style={{ flex: 1, minHeight: 48, maxHeight: 132, backgroundColor: c.card, borderColor: c.line, borderWidth: 1, borderRadius: 24, paddingHorizontal: 18, paddingTop: 12, paddingBottom: 12, color: c.ink, fontFamily: fonts.medium, fontSize: 16, lineHeight: 22, outlineColor: c.accent }} />
-          <Round main size={48} path={P.up} label="Send" disabled={!text.trim()} onPress={send} />
+          {text.trim() ? <Round main size={48} path={P.up} label="Send" onPress={send} /> : <Round size={48} path={P.round} label="Record a video note" onPress={() => { play(null); router.push(`/chat/round?space=${space}${re ? `&re=${re.id}` : ''}`); setRe(null); }} />}
         </View>
       </View>}
-      {adding && <AddPhoto title={`Send to ${name}`} onFile={chooseFile} room={plus ? 'Up to 100 MB' : 'Up to 20 MB'} choose={(from) => chooseForChat(space, from)} onDone={() => { router.push(`/chat/send${re ? `?re=${re.id}` : ''}`); setRe(null); }} onClose={() => setAdding(false)} />}
-      {sending && <SendPaper key={sending.uri} space={space} name={name} c={sending} plus={plus} own={f.spaces.find((s) => s.id === space)?.role === 'owner'} re={re?.id} onOther={chooseFile} onPhoto={() => { setSending(null); setAdding(true); }} onSent={() => { setSending(null); setRe(null); list.current?.scrollToOffset({ offset: 0, animated: true }); }} onClose={() => setSending(null)} />}
+      {adding && <AddPhoto title={`Send to ${name}`} onFile={chooseFile} onPoll={() => { setAdding(false); router.push(`/chat/poll?space=${space}`); }} room={plus ? 'Up to 100 MB' : 'Up to 20 MB'} choose={(from) => chooseForChat(space, from, (uri) => take(space, uri))} onVideo={() => { router.push(`/chat/film${re ? `?re=${re.id}` : ''}`); setRe(null); }} onDone={() => { router.push(`/chat/send${re ? `?re=${re.id}` : ''}`); setRe(null); }} onClose={() => setAdding(false)} />}
+      {sending && <SendPaper key={sending.uri} space={space} name={name} c={sending} plus={plus} own={f.spaces.find((s) => s.id === space)?.role === 'owner'} re={re?.id} onOther={chooseFile} onPhoto={() => { setSending(null); setAdding(true); }} onSent={() => { setSending(null); setRe(null); }} onClose={() => setSending(null)} />}
       {shown && <PaperSheet space={space} m={shown} mine={shown.by === f.me} from={shown.by === f.me ? 'you' : who(shown.by).name} onClose={() => setPaper(null)} />}
+      {asked?.poll && <PollSheet space={space} m={asked} p={asked.poll} me={f.me} who={who} onClose={() => setVotes(null)} />}
+      {give && <GiveChat space={space} {...give} onClose={() => setGive(null)} />}
       {held && <MessageMenu space={space} m={all.messages.find((x) => x.id === held.id) ?? held} all={all} who={who} others={others} onReply={() => { setRe(held); setHeld(null); setTimeout(() => box.current?.focus(), 200); }} onClose={() => setHeld(null)} />}
     </View>
   );

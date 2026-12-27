@@ -1,7 +1,8 @@
 // The chat's files on this phone, where the system never clears: this may be the only phone that has one. Each lies in a
 // folder of its own (`space.by.id`), so that other apps see its real name. One that is still coming is called HALF.
-import { Directory, File, FileMode, Paths } from 'expo-file-system';
+import { Directory, File, Paths } from 'expo-file-system';
 import { FILE, fileName, refused } from '@zia/shared';
+import { pack, pathOf, printLocked, unpack } from '../things/pack';
 import type { From } from '../moments/files';
 import type { Kept } from '../moments/moments';
 
@@ -31,10 +32,7 @@ function make(id: string, { space, by }: From) {
   return one;
 }
 const safe = (name: string) => { if (name !== fileName(name) || refused(name)) throw new Error('name'); return name; };
-const slice = (f: File, n: number) => {
-  const h = f.open(FileMode.ReadOnly);
-  try { h.offset = n * FILE.piece; return h.readBytesSync(FILE.piece); } finally { h.close(); }
-};
+const part = (n: number) => ({ at: n * FILE.piece, most: FILE.piece });
 
 export const papers = {
   // This person's alone: another one who signs in here does not find them
@@ -48,15 +46,14 @@ export const papers = {
   got: (id: string): number | null => { const o = all().get(id); return o && !o.file ? o.got : null; }, // null: nobody asked for it yet, or it is here
   fits: (bytes: number) => Paths.availableDiskSpace > bytes + 100_000_000, // the phone needs some for itself
   begin(id: string, from: From) { if (!all().has(id)) make(id, from); },
-  async add(id: string, b: Uint8Array, name: string, last: boolean) {
+  // The n-th piece, as it came
+  async add(id: string, b: Uint8Array, key: string, n: number, bytes: number, name: string, last: boolean) {
     const o = all().get(id);
     if (!o || o.file) return;
     const f = new File(o.dir, HALF);
-    if (!f.exists) f.create();
-    const h = f.open(FileMode.ReadWrite);
-    try { h.offset = o.got; await h.writeBytes(b); } finally { h.close(); } // half a piece, from when Zia was closed, is written over
+    await unpack(b, f, key, n, n * FILE.piece, bytes);
     if (all().get(id) !== o) return; // deleted meanwhile
-    o.got += b.length;
+    o.got += bytes;
     if (last) { const there = new File(o.dir, safe(name)); f.moveSync(there); o.file = there; }
   },
   // One that was chosen on this phone: how large it is
@@ -66,12 +63,12 @@ export const papers = {
     o.file = there;
     return there.size;
   },
-  piece: (id: string, n: number): Uint8Array | null => { const f = all().get(id)?.file; return f?.exists ? slice(f, n) : null; },
+  printLocked: (id: string, n: number, key: string) => printLocked(all().get(id)!.file!, key, n, part(n)),
   // For another phone of this very space
-  handed: (space: string, id: string, n: number) => (all().get(id)?.space === space ? papers.piece(id, n) : null),
+  locked: async (space: string, id: string, n: number, key: string) => { const o = all().get(id); return o?.space === space && o.file?.exists && n * FILE.piece < o.file.size ? pack(o.file, key, n, part(n)) : null; },
+  pathOf: (id: string) => { const f = all().get(id)?.file; return f ? pathOf(f.uri) : null; },
   forget(id: string) { const o = all().get(id); all().delete(id); if (o?.dir.exists) o.dir.delete(); },
   keep(stays: (k: Kept) => boolean) { for (const o of [...all().values()]) if (!stays({ space: o.space, by: o.by, id: o.id, at: o.file?.modificationTime ?? Date.now() })) papers.forget(o.id); },
-  anyKept: () => [...all().values()].some((o) => o.file),
   clear() { if (kept.exists) kept.delete(); known = mine = null; },
   sizeOf: (uri: string) => new File(uri).size,
   open: (id: string) => all().get(id)!.file!.preview(),

@@ -1,0 +1,53 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'studio.midnightpoetry'
+version = '1.0.0'
+
+def made = layout.buildDirectory.dir('rust').get().asFile
+
+android {
+  namespace 'studio.midnightpoetry.lock'
+  ndkVersion rootProject.ext.ndkVersion
+  sourceSets { main { jniLibs.srcDir new File(made, 'jniLibs') } }
+}
+
+dependencies { implementation 'androidx.work:work-runtime:2.11.0' } // the backup each night
+
+// The lock itself is Rust: cargo builds it with the compiler of Android's NDK. rustup gets the right Rust (rust-toolchain.toml)
+def kinds = [
+  'arm64-v8a'  : ['aarch64-linux-android', 'aarch64-linux-android'],
+  'armeabi-v7a': ['armv7-linux-androideabi', 'armv7a-linux-androideabi'],
+  'x86_64'     : ['x86_64-linux-android', 'x86_64-linux-android'],
+  'x86'        : ['i686-linux-android', 'i686-linux-android'],
+]
+def os = System.getProperty('os.name').toLowerCase()
+def ndk = androidComponents.sdkComponents.ndkDirectory
+def home = new File(System.getProperty('user.home'), '.cargo/bin/cargo')
+
+(findProperty('reactNativeArchitectures') ?: kinds.keySet().join(',')).split(',').each { abi ->
+  def (rust, clang) = kinds[abi]
+  def task = tasks.register("cargo-$abi", Exec) {
+    workingDir file('../rust')
+    inputs.files(fileTree('../rust') { exclude 'target' })
+    outputs.dir new File(made, "jniLibs/$abi")
+    environment 'CARGO_TARGET_DIR', made
+    commandLine home.exists() ? home.path : 'cargo', 'build', '--lib', '--release', '--locked', '--target', rust
+    doFirst {
+      def bin = new File(ndk.get().asFile, "toolchains/llvm/prebuilt/${os.contains('mac') ? 'darwin' : os.contains('win') ? 'windows' : 'linux'}-x86_64/bin")
+      def cc = new File(bin, "${clang}24-clang").path, name = rust.replace('-', '_')
+      environment "CC_$name", cc
+      environment "AR_$name", new File(bin, 'llvm-ar').path
+      environment "CARGO_TARGET_${name.toUpperCase()}_LINKER", cc
+      environment "CARGO_TARGET_${name.toUpperCase()}_RUSTFLAGS", '-C link-arg=-Wl,-z,max-page-size=16384' // phones with large memory pages
+    }
+    doLast {
+      def to = new File(made, "jniLibs/$abi/libzia_lock.so")
+      to.parentFile.mkdirs()
+      to.bytes = new File(made, "$rust/release/libzia_lock.so").bytes
+    }
+  }
+  tasks.named('preBuild') { dependsOn task }
+}
