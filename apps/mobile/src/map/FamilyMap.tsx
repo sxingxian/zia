@@ -262,11 +262,12 @@ export default function FamilyMap() {
   const covered = sheet && sheet + below; // by the card at the bottom
   const stand = arrange(covered, t.going ? 0 : tools, f.ready && !f.spaces.length ? 0 : SOS_ROOM, size.current.height - inset.top - 76);
   const hidden = stand === 'hidden', beside = stand !== 'above';
-  const onWay = t.going && way ? point(way, t.along) : null;
+  const lane = way && (way.line ?? way); // as drawn: in the lane or on the pavement, and the person with it
+  const onWay = t.going && lane ? point(lane, t.along) : null;
   useEffect(() => { // on the way: from behind, along the next stretch; far enough ahead that a small kink does not swing the map
-    if (!scene || !manifest || !way || !onWay || Date.now() - hands.current < HANDS) return;
+    if (!scene || !manifest || !way || !lane || !onWay || Date.now() - hands.current < HANDS) return;
     const [x, y] = spot(manifest, onWay);
-    const ahead = t.along < way.metres - 5 ? { turn: (-heading(onWay, point(way, t.along + (fast ? 80 : 50))) * Math.PI) / 180 } : {};
+    const ahead = t.along < way.metres - 5 ? { turn: (-heading(onWay, point(lane, t.along + (fast ? 80 : 50))) * Math.PI) / 180 } : {};
     scene.fly({ x, y, distance: riding1?.train && fast ? 1_400 : fast ? 420 : 230, tip: 0.12, clear: true, ...ahead });
   }, [scene, manifest, way, t.going, t.along]);
   useEffect(() => { // before it: all of it
