@@ -1,12 +1,18 @@
 import { describe, expect, it } from 'vitest';
-import { arrange, SOS_ROOM } from '../src/map/arrange.ts';
+import { column, fitting } from '../src/map/arrange.ts';
+
+const all = [{ id: 'find', keep: 4 }, { id: 'bus', keep: 5 }, { id: 'in', keep: 3 }, { id: 'out', keep: 3 }, { id: 'north', keep: 2 }, { id: 'home', keep: 1 }];
+const at = (card: number, room = 659) => fitting(all, card, true, room).map((b) => b.id).join(' '); // a phone 735 points high
 
 describe('the buttons on the map', () => {
-  const at = (card: number) => arrange(card, 246, SOS_ROOM, 659); // a phone 735 points high
-  it('stand above the SOS button, then beside it, then make way', () => {
-    expect([200, 327, 328, 413, 414].map(at)).toEqual(['above', 'above', 'beside', 'beside', 'hidden']);
+  it('make way one after the other as the card grows, both zoom buttons at once', () => {
+    expect([200, 319, 320, 364, 408, 496, 540].map((card) => at(card))).toEqual(['find bus in out north home', 'find bus in out north home', 'find bus in out north', 'find bus in out', 'find bus', 'bus', '']);
   });
-  it('leave the SOS button alone on the way, where there are no others', () => {
-    expect(arrange(600, 0, SOS_ROOM, 200)).toBe('above');
+  it('never reach above the room there is', () => {
+    for (let card = 0; card < 700; card += 7) { const n = fitting(all, card, true, 659).length; if (n) expect(card + column(n, true)).toBeLessThanOrEqual(659); }
+  });
+  it('have the place of the SOS button too where there is none', () => {
+    expect(column(6, true) - column(6, false)).toBe(60);
+    expect(column(0, true)).toBe(60);
   });
 });

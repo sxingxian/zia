@@ -6,14 +6,17 @@ import Svg, { Circle } from 'react-native-svg';
 import { useFamily } from '../family/store';
 import { useTheme } from '../theme';
 import { TRIAL } from '../trial';
+import { SOS_SIZE } from '../map/arrange';
 import { Hold } from './sos';
 import { own, useOwn } from './store';
 
 const FULL = 76, BIG = 140, R = 62, ROUND = 2 * Math.PI * R;
 const Ring = Animated.createAnimatedComponent(Circle);
 
-// size: smaller in the head of a screen. Held, it grows to the same size everywhere. big: alone on its page (press.tsx), in the middle
-export function SosButton({ size: SIZE = FULL, big = false }: { size?: number; big?: boolean }) {
+// On the map it is as wide as the buttons above it; in the head of a screen, as high as the head (`head`). Held, it grows to
+// the same size everywhere. big: alone on its page (press.tsx), in the middle
+export function SosButton({ head, big = false }: { head?: number; big?: boolean }) {
+  const SIZE = big ? FULL : head ?? SOS_SIZE;
   const { c, fonts } = useTheme();
   const { mine } = useOwn();
   const f = useFamily();
@@ -62,10 +65,10 @@ export function SosButton({ size: SIZE = FULL, big = false }: { size?: number; b
     if (!big) router.push('/sos'); // press.tsx goes there by itself
   }
   const note = holding ? ['Keep holding', 'Let go now and nothing is sent.'] : short ? ['Nothing was sent', 'Hold it for one second to send an SOS.'] : null;
-  const small = SIZE < FULL, whole = on && !small;
-  const down = holding && small ? 32 : 0; // so that the ring stays on the screen
-  const round: ViewStyle = { width: SIZE, height: SIZE, borderRadius: SIZE / 2, backgroundColor: on ? c.danger : c.sos, borderWidth: small ? 2 : 3, borderColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center', transform: [{ translateX: holding && !big ? SIZE / 2 - 64 : 0 }, { translateY: holding ? down : 0 }, { scale: holding ? (1.42 * FULL) / SIZE : 1 }], boxShadow: holding ? undefined : '0 6px 18px rgba(0,0,0,0.33)' };
-  const word = <Text style={{ color: '#FFFFFF', fontFamily: fonts.heavy, fontSize: small ? 14 : whole ? 16 : 21, letterSpacing: 0.3, textAlign: 'center', lineHeight: small ? 18 : whole ? 19 : 26 }}>{whole ? 'SOS\nis on' : 'SOS'}</Text>;
+  
+  const down = holding && head ? 32 : 0; // so that the ring stays on the screen
+  const round: ViewStyle = { width: SIZE, height: SIZE, borderRadius: SIZE / 2, backgroundColor: on ? c.danger : c.sos, alignItems: 'center', justifyContent: 'center', transform: [{ translateX: holding && !big ? SIZE / 2 - 64 : 0 }, { translateY: holding ? down : 0 }, { scale: holding ? (1.42 * FULL) / SIZE : 1 }], boxShadow: holding || head ? undefined : '0 4px 12px rgba(0,0,0,0.3)' };
+  const word = <Text style={{ color: '#FFFFFF', fontFamily: fonts.heavy, fontSize: big ? 21 : on ? 13 : 15, letterSpacing: 0.3, textAlign: 'center', lineHeight: big ? 26 : on ? 15 : 19 }}>{on ? 'SOS\non' : 'SOS'}</Text>;
   return (
     <View pointerEvents="box-none" style={big ? { width: BIG, height: SIZE, alignSelf: 'center', alignItems: 'center', marginVertical: BIG, transform: [{ scale: 1.9 }] } : { height: SIZE, alignSelf: 'stretch', alignItems: 'flex-end', zIndex: 5 }}>
       {note && !big && (
