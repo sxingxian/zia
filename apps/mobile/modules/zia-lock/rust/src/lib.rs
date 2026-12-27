@@ -5,6 +5,7 @@
 //! to be awake; our server says whose phone it is and passes changes on in one order. The phone sees who came and went.
 //! `turn` is the place in that order of the last change this phone knows: the room takes a change or a message only from
 //! a phone that knows the last one. A change of ours counts once it comes back from the room, never before.
+use chacha20poly1305::{aead::AeadInOut, ChaCha20Poly1305};
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use hmac::{Hmac, KeyInit, Mac};
 use openmls::prelude::{tls_codec::{Deserialize as _, Serialize as _}, *};
@@ -15,7 +16,8 @@ use openmls_traits::{random::OpenMlsRand, OpenMlsProvider};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
-use sha2::Sha256;
+use sha2::{Digest, Sha256};
+use std::{fs::{self, File}, io::{Read, Seek, SeekFrom, Write}};
 
 const SUITE: Ciphersuite = Ciphersuite::MLS_128_DHKEMX25519_CHACHA20POLY1305_SHA256_Ed25519;
 const PADDING: usize = 128; // so that the length says less
@@ -78,8 +80,13 @@ enum Ask {
     /// What proves a message to our server when someone reports it
     Proof { space: String, id: String },
     Phones { space: String },
-    /// Messages from before that moment go; the space itself too when nothing is given
-    Drop { space: String, #[serde(default)] before: Option<i64> },
+    /// Messages from before that moment go, and all from people who are not in the family any more. Without both: everything
+    Drop { space: String, #[serde(default)] before: Option<i64>, #[serde(default)] people: Option<Vec<String>> },
+    /// Locks a photo or a piece of a file for the way to another phone. The same one always comes out the same, so that any
+    /// phone that has it can hand it on. `n`: which one of this key, never the same for two different ones
+    Pack { from: String, to: String, key: String, n: u32, #[serde(default)] at: u64, #[serde(default)] most: Option<u64> },
+    /// The way back, at the end of `to` or as a new file. It fails when it is not the very same
+    Unpack { from: String, to: String, key: String, n: u32, #[serde(default)] add: bool },
 }
 
 pub fn promise(k: &[u8], id: &str, kind: &str, by: &str, data: &str) -> Vec<u8> {
@@ -87,6 +94,8 @@ pub fn promise(k: &[u8], id: &str, kind: &str, by: &str, data: &str) -> Vec<u8> 
     for part in [id, kind, by, data] { m.update(&(part.len() as u32).to_be_bytes()); m.update(part.as_bytes()); }
     m.finalize().into_bytes().to_vec()
 }
+fn cipher(key: &str) -> Or<ChaCha20Poly1305> { Ok(ChaCha20Poly1305::new_from_slice(&B64.decode(key)?).map_err(|_| Fault("key".into()))?) }
+fn nonce(n: u32) -> [u8; 12] { let mut b = [0; 12]; b[8..].copy_from_slice(&n.to_be_bytes()); b }
 fn aad(id: &str, kind: &str) -> Vec<u8> { format!("{kind} {id}").into_bytes() }
 fn who(c: &Credential) -> Option<Phone> {
     let text = String::from_utf8(BasicCredential::try_from(c.clone()).ok()?.identity().to_vec()).ok()?;
@@ -186,7 +195,7 @@ impl Work<'_> {
             }
             Ask::Hear { space, rows } => self.hear(&space, rows),
             Ask::Said { space, before, n } => {
-                let mut msgs = self.said("select id, kind, by, at, rev, data from said where space = ?1 and kind = 'msg' and rev < ?2 order by rev desc limit ?3", params![space, before, n + 1])?;
+                let mut msgs = self.said("select id, kind, by, at, rev, data from said where space = ?1 and kind in ('msg', 'phone') and rev < ?2 order by rev desc limit ?3", params![space, before, n + 1])?;
                 let end = msgs.len() as i64 <= n;
                 msgs.truncate(n as usize);
                 msgs.reverse();
@@ -196,25 +205,50 @@ impl Work<'_> {
                     all.extend(self.said("select id, kind, by, at, rev, data from said where space = ?1 and id > ?2 and id < ?3", params![space, format!("{id}:"), format!("{id};")])?);
                 }
                 msgs.extend(all);
-                Ok(json!({ "things": msgs, "end": end }))
+                let rev: i64 = self.db.query_row("select max(coalesce((select max(rev) from said where space = ?1), 0), coalesce((select turn from groups where space = ?1), 0))", [&space], |r| r.get(0))?;
+                Ok(json!({ "things": msgs, "end": end, "rev": rev })) // rev: the room has nothing for this phone up to there
             }
             Ask::Proof { space, id } => {
-                let r = self.db.query_row("select data, k from said where space = ? and id = ?", params![space, id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).optional()?;
+                let r = self.db.query_row("select data, k from said where space = ? and id = ? and k <> ''", params![space, id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).optional()?;
                 Ok(r.map_or(Value::Null, |(data, k)| json!({ "data": data, "k": k })))
             }
             Ask::Phones { space } => Ok(match self.group(&space) {
                 Ok((g, turn)) => json!({ "phones": phones(&g), "turn": turn, "me": self.me()?.phone }),
                 _ => Value::Null,
             }),
-            Ask::Drop { space, before } => {
+            Ask::Drop { space, before, people } => {
+                let all = before.is_none() && people.is_none();
+                if let Some(people) = people {
+                    let known: Vec<String> = self.db.prepare("select distinct by from said where space = ?")?.query_map([&space], |r| r.get(0))?.collect::<Result<_, _>>()?;
+                    for by in known.iter().filter(|b| !people.contains(b)) {
+                        self.db.execute("delete from said where space = ?1 and kind <> 'msg' and substr(id, 1, 36) in (select id from said where space = ?1 and kind = 'msg' and by = ?2)", params![space, by])?;
+                        self.db.execute("delete from said where space = ? and by = ?", params![space, by])?;
+                    }
+                }
                 if let Some(at) = before {
                     self.db.execute("delete from said where space = ?1 and kind <> 'msg' and substr(id, 1, 36) in (select id from said where space = ?1 and kind = 'msg' and at < ?2)", params![space, at])?;
-                    self.db.execute("delete from said where space = ? and kind = 'msg' and at < ?", params![space, at])?;
-                } else {
+                    self.db.execute("delete from said where space = ? and kind in ('msg', 'phone') and at < ?", params![space, at])?;
+                }
+                if all {
                     self.forget_group(&space)?;
                     for t in ["said", "mine"] { self.db.execute(&format!("delete from {t} where space = ?"), [&space])?; }
                 }
                 Ok(json!({}))
+            }
+            Ask::Pack { from, to, key, n, at, most } => {
+                let mut b = Vec::new();
+                let mut f = File::open(from)?;
+                f.seek(SeekFrom::Start(at))?;
+                f.take(most.unwrap_or(u64::MAX)).read_to_end(&mut b)?;
+                cipher(&key)?.encrypt_in_place(&nonce(n).into(), b"", &mut b).map_err(|_| Fault("too long".into()))?;
+                fs::write(to, &b)?;
+                Ok(json!({ "print": Sha256::digest(&b).iter().map(|x| format!("{x:02x}")).collect::<String>() }))
+            }
+            Ask::Unpack { from, to, key, n, add } => {
+                let mut b = fs::read(from)?;
+                cipher(&key)?.decrypt_in_place(&nonce(n).into(), b"", &mut b).map_err(|_| Fault("another one".into()))?;
+                fs::OpenOptions::new().create(true).write(true).append(add).truncate(!add).open(to)?.write_all(&b)?;
+                Ok(json!({ "bytes": b.len() }))
             }
         }
     }
@@ -286,7 +320,15 @@ impl Work<'_> {
                 let before = phones(group);
                 match self.change(group, &r) {
                     Ok(()) if group.is_active() => {
-                        news(&before, &phones(group), &mut came, &mut went);
+                        let after = phones(group);
+                        // someone who was here before reads on another phone now: the others see that, as nobody but them should
+                        for p in after.iter().filter(|p| !before.contains(p) && p.user != me.user) {
+                            if before.iter().any(|b| b.user == p.user) || self.db.query_row("select 1 from said where space = ? and by = ? limit 1", params![space, p.user], |_| Ok(())).optional()?.is_some() {
+                                self.db.execute("insert or replace into said values (?, ?, 'phone', ?, ?, ?, '{}', '')", params![space, r.id, p.user, r.at, r.rev])?;
+                                things.push(json!({ "id": r.id, "kind": "phone", "by": p.user, "at": r.at, "rev": r.rev, "data": {} }));
+                            }
+                        }
+                        news(&before, &after, &mut came, &mut went);
                         self.db.execute("update groups set turn = ?2, trying = null where space = ?1", params![space, r.rev])?;
                     }
                     _ => { self.forget_group(space)?; g = None; } // taken out, or not what the others have: in again from here
@@ -308,7 +350,7 @@ impl Work<'_> {
                 (_, _, Some(group)) => self.opened(group, &r, s, c).ok(),
                 _ => None,
             };
-            let Some((data, k)) = opened else { things.push(json!({ "id": r.id, "kind": r.kind, "by": r.by, "at": r.at, "rev": r.rev, "shut": true })); continue };
+            let (data, k) = opened.unwrap_or_else(|| ("{\"shut\":true}".into(), String::new())); // sent while this phone was not in
             self.db.execute("insert or replace into said values (?, ?, ?, ?, ?, ?, ?, ?)", params![space, r.id, r.kind, r.by, r.at, r.rev, data, k])?;
             self.db.execute("delete from mine where space = ? and id = ?", params![space, r.id])?;
             things.push(json!({ "id": r.id, "kind": r.kind, "by": r.by, "at": r.at, "rev": r.rev, "data": serde_json::from_str::<Value>(&data)? }));

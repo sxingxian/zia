@@ -46,7 +46,7 @@ impl Hand {
     fn hears(&mut self, rows: Vec<Value>) -> Value { self.ask(json!({ "do": "hear", "space": S, "rows": rows })) }
 }
 fn row(r: &Room, id: &str) -> Value { r.rows.iter().find(|x| x["id"] == id).unwrap().clone() }
-fn texts(a: &Value) -> Vec<String> { a["things"].as_array().unwrap().iter().map(|t| if t["shut"] == true { "shut".into() } else { t["data"]["text"].as_str().unwrap_or("gone").into() }).collect() }
+fn texts(a: &Value) -> Vec<String> { a["things"].as_array().unwrap().iter().map(|t| if t["data"]["shut"] == true { "shut".into() } else { t["data"]["text"].as_str().unwrap_or("gone").into() }).collect() }
 
 #[test]
 fn a_family_talks() {
@@ -92,7 +92,8 @@ fn who_is_taken_out_reads_no_more() {
     assert_eq!((a["outside"].as_bool(), texts(&a)), (Some(true), vec!["shut".to_string()]));
     // and comes back in once it may
     lost.enter(&mut r);
-    mum.hear(&r);
+    let a = mum.hear(&r); // and the others are told
+    assert!(a["things"].as_array().unwrap().iter().any(|t| t["kind"] == "phone" && t["by"] == "dad"), "{a}");
     mum.say(&mut r, "b", "Welcome back");
     assert_eq!(texts(&lost.hear(&r)), ["Welcome back"]);
     dad.hear(&r);
@@ -173,6 +174,8 @@ fn history_stays_on_the_phone() {
     assert_eq!(texts(&mum.hears(vec![stripped, deleted])), ["n1", "gone"]);
     mum.ask(json!({ "do": "drop", "space": S, "before": 2 }));
     assert_eq!(texts(&mum.ask(json!({ "do": "said", "space": S, "before": 99, "n": 9 }))), ["n1", "n3", "n4"]);
+    mum.ask(json!({ "do": "drop", "space": S, "people": ["dad"] })); // she left
+    assert_eq!(texts(&mum.ask(json!({ "do": "said", "space": S, "before": 99, "n": 9 }))).len(), 0);
     // someone else signs in on this phone
     mum.ask(json!({ "do": "me", "user": "dad" }));
     assert_eq!(texts(&mum.ask(json!({ "do": "said", "space": S, "before": 99, "n": 9 }))).len(), 0);
@@ -190,4 +193,24 @@ fn a_thousand_messages_are_quick() {
     let missed: Vec<Value> = r.rows.drain(..).enumerate().filter(|(i, _)| i % 3 != 0).map(|(_, v)| v).collect(); // deleted before they came
     assert!(texts(&dad.hears(missed)).iter().all(|t| t != "shut"));
     println!("seal {sealing:?}, open {:?}", t.elapsed());
+}
+
+#[test]
+fn a_photo_travels_locked() {
+    let dir = std::env::temp_dir().join(format!("zia-lock-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let at = |n: &str| dir.join(n).to_str().unwrap().to_string();
+    let (key, mut p) = (B64.encode([9; 32]), Hand::new("mum"));
+    fs::write(at("a"), b"0123456789").unwrap();
+    let mut pack = |to: &str, n: u32, from: u64| p.ask(json!({ "do": "pack", "from": at("a"), "to": at(to), "key": key, "n": n, "at": from, "most": 6 }))["print"].clone();
+    let (one, two) = (pack("1", 2, 0), pack("2", 3, 6));
+    assert_eq!(pack("again", 2, 0), one); // from any phone the same
+    assert_ne!(one, two);
+    assert!(!fs::read(at("1")).unwrap().windows(4).any(|w| w == b"0123"));
+    p.ask(json!({ "do": "unpack", "from": at("1"), "to": at("b"), "key": key, "n": 2 }));
+    assert_eq!(p.ask(json!({ "do": "unpack", "from": at("2"), "to": at("b"), "key": key, "n": 3, "add": true }))["bytes"], 4);
+    assert_eq!(fs::read(at("b")).unwrap(), b"0123456789");
+    assert!(p.try_ask(json!({ "do": "unpack", "from": at("2"), "to": at("b"), "key": key, "n": 2 }))["fault"].is_string()); // another piece
+    assert_eq!(fs::read(at("b")).unwrap(), b"0123456789"); // and nothing is lost by it
+    fs::remove_dir_all(&dir).unwrap();
 }

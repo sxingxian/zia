@@ -2458,6 +2458,7 @@ name = "zia-lock"
 version = "1.0.0"
 dependencies = [
  "base64",
+ "chacha20poly1305",
  "hmac",
  "jni",
  "openmls",
