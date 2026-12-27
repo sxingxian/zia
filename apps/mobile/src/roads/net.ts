@@ -25,6 +25,7 @@ export const OUT = 60;
 const TO_BUS = 0.8; // km someone walks to a stop,
 const TO_TRAIN = 1.5; // to a station,
 const BETWEEN = 0.35; // and from one ride to the next
+const MOST = 5; // rides, when no way has fewer: from one end of Hong Kong to the other
 const CELL = 0.005; // degrees, some 550 m
 
 // Without the parts where no trains run. gone: those parts, once for both ways
@@ -113,7 +114,7 @@ export function search(n: Net, from: LonLat, to: LonLat, wait: (l: Line) => numb
   const soonest = new Float64Array(n.stops.length).fill(Infinity); // at a stop, by any number of rides
   let [at, how] = [new Map<number, number>(), new Map<number, Back>()]; // in this round
   for (const [i, s] of reachable(n, from)) { soonest[i] = s; at.set(i, s); how.set(i, { stop: i }); }
-  for (let ride = 1; ride <= rides && at.size; ride++) {
+  for (let ride = 1; ride <= (found.length ? rides : MOST) && at.size; ride++) {
     const first = new Map<number, number>(); // where each line can first be got on
     for (const s of at.keys()) for (const [l, i] of n.of[s]!) if (i < (first.get(l) ?? Infinity)) first.set(l, i);
     const [now, back] = [new Map<number, number>(), new Map<number, Back>()];
@@ -142,7 +143,7 @@ export function search(n: Net, from: LonLat, to: LonLat, wait: (l: Line) => numb
       for (let b: Back | undefined = end; b; b = b.before) if (b.leg) legs.unshift(b.leg);
       found.push(legs);
     }
-    if (ride < rides) for (const [s, t] of [...now]) {
+    if (ride < (found.length ? rides : MOST)) for (const [s, t] of [...now]) {
       const here = n.stops[s]!;
       for (const [o, foot] of n.beside(s)) {
         const then = t + foot + (here.doors ? OUT : 0) + 30; // to look around

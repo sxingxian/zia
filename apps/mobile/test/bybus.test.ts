@@ -143,6 +143,11 @@ describe('with changes', () => {
     const owl = { route: { no: 'N213', dir: 1, stops: [] } }; // nobody gave its hours
     expect([usual(owl, NOON), usual(owl, night)]).toEqual([null, 480]);
   });
+  it('changes four times only where no way has fewer', async () => {
+    const chain: Trains = { format: 1, stations: [0, 4, 8, 12, 16, 20].map((x) => station(`C${x}`, x, 0)), lines: [0, 1, 2, 3, 4].map((i) => ({ id: `L${i}`, no: `L${i}`, name: '', colour: '#123456', stops: [i, i + 1], secs: [0, 200] })) };
+    expect((await ideas(build([], [], chain), spot(0.3, 0), spot(20.2, 0), NOON, rest)).map((x) => x.hops.length)).toEqual([5]);
+    expect((await ideas(build([], [], chain), spot(0.3, 0), spot(12.2, 0), NOON, rest)).map((x) => x.hops.length)).toEqual([3]);
+  });
   it('waits for a train as long as is usual on its line, and not before the first', () => {
     const slow = { train: { every: [8, 14] as [number, number], from: 360 } };
     expect([usual(slow, NOON), usual(slow, new Date(2026, 11, 28, 8)), usual(slow, new Date(2026, 11, 28, 5, 45)), usual({ train: {} }, new Date(2026, 11, 28, 5, 45))]).toEqual([420, 240, null, 180]);
