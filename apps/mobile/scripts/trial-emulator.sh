@@ -328,11 +328,10 @@ if [ "$ONLY" = sos ]; then
   clean emulator/log.txt '|ReactNativeJS.*(map:|map tile|sos:|push:)'
   exit
 fi
-tap 'Grandpa, ' # the pretend family: fly to him, with his card open. He has a photo
-sleep 60; shot
 if [ "$ONLY" = sharing ]; then
   page() { adb shell am start -a android.intent.action.VIEW -d "'zia://$1'" "$app" > /dev/null; }
   chooser() { for _ in $(seq 20); do ! adb shell dumpsys activity activities | grep -qE 'ResumedActivity.*(Chooser|Resolver)' || { echo 'the chooser is open'; sleep 6; shot; adb shell input keyevent 4; sleep 3; return; }; sleep 2; done; echo 'no chooser'; return 1; }
+  tap 'Not now$' # the alarm for an SOS has a walk of its own
   # an invitation, with its picture
   page family; tap 'Invite someone'; tap 'Next$'; sees 'A 3D picture of a town.*'; sleep 5; shot
   tap 'Send$'; chooser
@@ -345,7 +344,7 @@ if [ "$ONLY" = sharing ]; then
   [ -z "$(where 'Turn on location')" ] || tap 'Turn on location'
   page map; sleep 45; shot
   # and a trip
-  page 'map?space=trial'; sleep 20; tap 'Directions$'; sleep 5; tap 'Get them, '
+  page 'map?space=trial'; tap 'Grandpa, '; sleep 40; tap 'Directions$'; sleep 5; tap 'Get them, '
   for _ in 1 2 3 4; do
     if tap 'Walk, [0-9]'; then break; fi
     if [ -n "$(where 'Try again')" ]; then tap 'Try again'; fi
@@ -357,6 +356,8 @@ if [ "$ONLY" = sharing ]; then
   clean emulator/log.txt '|ReactNativeJS.*(map:|map tile|way:|invite:|trip:)'
   exit
 fi
+tap 'Grandpa, ' # the pretend family: fly to him, with his card open. He has a photo
+sleep 60; shot
 if [ "${ONLY:-}" = directions ]; then
   tap 'Directions$'; sleep 5; shot
   tap 'Get them, '; sleep 10; shot
