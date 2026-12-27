@@ -13,8 +13,11 @@ openmls_basic_credential = "0.7"
 openmls_rust_crypto = "0.7"
 openmls_sqlite_storage = "0.4"
 openmls_traits = "0.7"
+aead-stream = { version = "0.6", features = ["alloc"] }
+argon2 = "0.6"
 base64 = "0.22"
 chacha20poly1305 = "0.11"
+flate2 = "1"
 hmac = "0.13"
 rusqlite = "0.41"
 serde = { version = "1", features = ["derive"] }

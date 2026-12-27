@@ -219,3 +219,53 @@ fn a_photo_travels_locked() {
     assert_ne!(p.ask(json!({ "do": "me", "user": "mum" }))["phone"], name);
     fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn the_chat_moves_to_another_phone() {
+    let dir = std::env::temp_dir().join(format!("zia-move-{}", std::process::id()));
+    fs::create_dir_all(dir.join("in")).unwrap();
+    let at = |n: &str| dir.join(n).to_str().unwrap().to_string();
+    let (mut r, mut mum, mut dad) = (Room::default(), Hand::new("mum"), Hand::new("dad"));
+    mum.enter(&mut r); dad.enter(&mut r); mum.hear(&r);
+    for i in 0..300 { mum.say(&mut r, &format!("m{i}"), &format!("Words {i}")); }
+    mum.hear(&r); dad.hear(&r);
+    fs::write(at("photo"), vec![7; 200_000]).unwrap();
+    // a new phone, and both show the same code
+    let mut new = Hand::new("dad");
+    new.enter(&mut r); mum.hear(&r);
+    let phone = new.name();
+    let code = mum.ask(json!({ "do": "code", "space": S, "phone": phone }))["code"].clone();
+    assert_eq!(new.ask(json!({ "do": "code", "space": S, "phone": phone }))["code"], code);
+    assert_eq!(code.as_str().unwrap().len(), 12);
+    let key = B64.encode([3; 32]);
+    let made = mum.ask(json!({ "do": "save", "to": at("z"), "space": S, "key": key, "files": [{ "name": "m1.big.jpg", "path": at("photo") }] }));
+    assert_eq!(made["messages"], 300);
+    assert!(new.try_ask(json!({ "do": "load", "from": at("z"), "key": B64.encode([4; 32]) }))["fault"].is_string());
+    let got = new.ask(json!({ "do": "load", "from": at("z"), "key": key, "into": at("in") }));
+    assert_eq!((&got["spaces"][0]["messages"], &got["files"][0]), (&json!(300), &json!("m1.big.jpg")));
+    assert_eq!(fs::read(at("in/m1.big.jpg")).unwrap(), vec![7; 200_000]);
+    // our server has one no more, another one it promises otherwise
+    let mut stamps: Vec<Value> = r.rows.iter().filter(|x| x["kind"] == "msg" && x["id"] != "m5").cloned().collect();
+    stamps[0]["c"] = json!("other");
+    assert_eq!(new.ask(json!({ "do": "merge", "space": S, "stamps": stamps }))["added"], 298);
+    assert_eq!(new.ask(json!({ "do": "merge", "space": S, "stamps": stamps }))["added"], 0); // twice does nothing
+    new.ask(json!({ "do": "loaded" }));
+    let said = new.ask(json!({ "do": "said", "space": S, "before": 9999, "n": 999 }));
+    assert_eq!((texts(&said).len(), &texts(&said)[0]), (298, &"Words 1".to_string()));
+    // and a backup, with a password
+    assert_eq!(new.try_ask(json!({ "do": "save", "to": at("b") }))["fault"], "no password");
+    new.ask(json!({ "do": "password", "password": "blue teapot 7" }));
+    new.ask(json!({ "do": "save", "to": at("b") }));
+    let mut later = Hand::new("dad");
+    assert_eq!(later.try_ask(json!({ "do": "load", "from": at("b"), "password": "blue teapot" }))["fault"], "password");
+    assert_eq!(later.ask(json!({ "do": "load", "from": at("b"), "password": "blue teapot 7" }))["spaces"][0]["messages"], 298);
+    assert!(later.ask(json!({ "do": "save", "to": at("b2") }))["bytes"].as_u64().unwrap() > 0);
+    assert_eq!(Hand::new("mum").try_ask(json!({ "do": "load", "from": at("b"), "password": "blue teapot 7" }))["fault"], "someone else");
+    // one byte changed, or the end cut off: nothing of it is taken
+    let whole = fs::read(at("b")).unwrap();
+    for bad in [whole[..whole.len() - 1].to_vec(), { let mut b = whole.clone(); let n = b.len() / 2; b[n] ^= 1; b }] {
+        fs::write(at("bad"), bad).unwrap();
+        assert!(later.try_ask(json!({ "do": "load", "from": at("bad"), "password": "blue teapot 7" }))["fault"].is_string());
+    }
+    fs::remove_dir_all(&dir).unwrap();
+}

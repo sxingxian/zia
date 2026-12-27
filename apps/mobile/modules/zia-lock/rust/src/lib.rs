@@ -56,6 +56,9 @@ struct Row { id: String, kind: String, by: String, at: i64, rev: i64, #[serde(de
 #[derive(Serialize, Deserialize)]
 struct Inside { k: String, d: String }
 
+#[derive(Deserialize)]
+struct Along { name: String, path: String }
+
 #[derive(Serialize, Deserialize, PartialEq, Clone)]
 struct Phone { user: String, phone: String }
 
@@ -82,6 +85,19 @@ enum Ask {
     Phones { space: String },
     /// Messages from before that moment go, and all from people who are not in the family any more. Without both: everything
     Drop { space: String, #[serde(default)] before: Option<i64>, #[serde(default)] people: Option<Vec<String>> },
+    /// The password of this person's backup. Only what is made from it stays here, for the next ones
+    Password { password: String },
+    /// Everything this person can read, into one file: with a key for another phone, or locked with the password of the backup.
+    /// files: photos and files that go along, by the name the app gives them
+    Save { to: String, #[serde(default)] space: Option<String>, #[serde(default)] key: Option<String>, #[serde(default)] files: Vec<Along> },
+    /// The way back, first into a place of its own. Files go into the folder `into`, or are left out
+    Load { from: String, #[serde(default)] key: Option<String>, #[serde(default)] password: Option<String>, #[serde(default)] into: Option<String> },
+    /// Of what was brought, only what our server still has for this person, word for word as it was sent: it was promised (`c`)
+    Merge { space: String, stamps: Vec<Row> },
+    /// All of it was looked at
+    Loaded {},
+    /// What both phones show, so that nobody else can be given the chat: of a phone that is in the lock
+    Code { space: String, phone: String },
     /// This person signs out: nothing of theirs stays
     Forget {},
     /// Locks a photo or a piece of a file for the way to another phone. The same one always comes out the same, so that any
@@ -118,6 +134,8 @@ impl Lock {
              create table if not exists said (space text, id text, kind text not null, by text not null, at integer not null, rev integer not null, data text not null, k text not null, primary key (space, id)) without rowid;
              create index if not exists said_rev on said (space, kind, rev);
              create table if not exists mine (space text, c text, id text not null, data text not null, k text not null, primary key (space, c)) without rowid;
+             create table if not exists brought (space text, id text, kind text not null, by text not null, data text not null, k text not null, primary key (space, id)) without rowid;
+             create table if not exists backup (one integer primary key check (one = 1), salt blob not null, key blob not null);
              create table if not exists groups (space text primary key, turn integer, began integer, trying text) without rowid;",
         )?;
         Ok(Lock { db, crypto: RustCrypto::default() })
@@ -237,6 +255,72 @@ impl Work<'_> {
                 }
                 Ok(json!({}))
             }
+            Ask::Password { password } => {
+                let salt: [u8; 16] = self.kit.rand().random_array()?;
+                self.keep_key(&salt, &archive::slow(password.as_bytes(), &salt)?)?;
+                Ok(json!({}))
+            }
+            Ask::Save { to, space, key, files } => {
+                let (salt, key): ([u8; 16], [u8; 32]) = match key {
+                    Some(k) => ([0; 16], B64.decode(k)?.try_into().map_err(|_| Fault("key".into()))?),
+                    None => match self.db.query_row("select salt, key from backup", [], |r| Ok((r.get(0)?, r.get(1)?))).optional()? { Some(b) => b, None => return fault("no password") },
+                };
+                let mut pen = archive::Pen::new(&to, &key, (salt, self.kit.rand().random_array()?))?;
+                pen.row(&json!({ "user": self.me()?.user, "v": 1 }))?;
+                let mut q = self.db.prepare("select space, id, kind, by, data, k from said where k <> '' and (?1 is null or space = ?1)")?;
+                let mut rows = q.query([&space])?;
+                let mut count = 0;
+                while let Some(r) = rows.next()? {
+                    let (space, id, kind, by, data, k): (String, String, String, String, String, String) = (r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?);
+                    if kind == "msg" { count += 1; }
+                    pen.row(&json!({ "space": space, "id": id, "kind": kind, "by": by, "data": data, "k": k }))?;
+                }
+                for f in files { pen.file(&f.name, &f.path)?; }
+                Ok(json!({ "bytes": pen.done()?, "messages": count }))
+            }
+            Ask::Load { from, key, password, into } => {
+                self.db.execute("delete from brought", [])?;
+                let (mut read, k, salt) = archive::Reader::new(&from, match (&key, &password) { (Some(k), _) => archive::Secret::Key(k), (_, Some(p)) => archive::Secret::Password(p), _ => return fault("no key") })?;
+                let Some(head) = read.row()? else { return fault("empty") };
+                if password.is_some() && head["user"] != self.me()?.user.as_str() { return fault("someone else") }
+                let mut files = vec![];
+                while let Some(v) = read.row()? {
+                    if let Some(name) = v["file"].as_str() {
+                        let ok = !name.is_empty() && name.len() < 200 && name.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c)) && !name.starts_with('.');
+                        let to = into.as_ref().filter(|_| ok).map(|d| format!("{d}/{name}"));
+                        read.file(v["bytes"].as_u64().unwrap_or(0), to.as_deref())?;
+                        if to.is_some() { files.push(name.to_string()); }
+                        continue;
+                    }
+                    let t = |n: &str| v[n].as_str().unwrap_or_default();
+                    self.db.execute("insert or replace into brought values (?, ?, ?, ?, ?, ?)", params![t("space"), t("id"), t("kind"), t("by"), t("data"), t("k")])?;
+                }
+                if password.is_some() { self.keep_key(&salt, &k)?; } // the next backup goes on with it
+                let spaces: Vec<Value> = self.db.prepare("select space, count(*) from brought where kind = 'msg' group by space")?.query_map([], |r| Ok(json!({ "space": r.get::<_, String>(0)?, "messages": r.get::<_, i64>(1)? })))?.collect::<Result<_, _>>()?;
+                Ok(json!({ "spaces": spaces, "files": files }))
+            }
+            Ask::Merge { space, stamps } => {
+                let mut added = 0;
+                for r in stamps {
+                    let Some(c) = &r.c else { continue };
+                    let Some((kind, by, data, k)) = self.db.query_row("select kind, by, data, k from brought where space = ? and id = ?", params![space, r.id], |q| Ok((q.get::<_, String>(0)?, q.get::<_, String>(1)?, q.get::<_, String>(2)?, q.get::<_, String>(3)?))).optional()? else { continue };
+                    if kind != r.kind || by != r.by || &B64.encode(promise(&B64.decode(&k)?, &r.id, &kind, &by, &data)) != c { continue } // changed since, or never said
+                    let has: Option<String> = self.db.query_row("select k from said where space = ? and id = ?", params![space, r.id], |q| q.get(0)).optional()?;
+                    if has.is_some_and(|k| !k.is_empty()) { continue }
+                    self.db.execute("insert or replace into said values (?, ?, ?, ?, ?, ?, ?, ?)", params![space, r.id, kind, by, r.at, r.rev, data, k])?;
+                    if kind == "msg" { added += 1; }
+                }
+                Ok(json!({ "added": added }))
+            }
+            Ask::Loaded {} => { self.db.execute("delete from brought", [])?; Ok(json!({})) }
+            Ask::Code { space, phone } => {
+                let (g, _) = self.group(&space)?;
+                let Some(m) = g.members().find(|m| who(&m.credential).is_some_and(|p| p.phone == phone)) else { return fault("not in") };
+                let mut b = m.signature_key.clone();
+                b.extend_from_slice(m.credential.serialized_content());
+                let n = u64::from_be_bytes(archive::slow(&b, b"zia: another phone")?[..8].try_into().map_err(|_| Fault("short".into()))?) % 1_000_000_000_000;
+                Ok(json!({ "code": format!("{n:012}") }))
+            }
             Ask::Forget {} => { self.wipe()?; Ok(json!({})) }
             Ask::Pack { from, to, key, n, at, most } => {
                 let mut b = Vec::new();
@@ -273,11 +357,12 @@ impl Work<'_> {
         }
         Ok(json!({ "phone": self.me()?.phone }))
     }
+    fn keep_key(&self, salt: &[u8; 16], key: &[u8; 32]) -> Or<()> { self.db.execute("insert or replace into backup values (1, ?, ?)", params![salt, key])?; Ok(()) }
     fn wipe(&self) -> Or<()> {
         let spaces: Vec<String> = self.db.prepare("select space from groups")?.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
         for s in spaces { self.forget_group(&s)?; }
         if let Ok(me) = self.me() { SignatureKeyPair::delete(self.kit.storage(), me.signer.public(), SUITE.signature_algorithm())?; }
-        for t in ["said", "mine", "me"] { self.db.execute(&format!("delete from {t}"), [])?; }
+        for t in ["said", "mine", "me", "brought", "backup"] { self.db.execute(&format!("delete from {t}"), [])?; }
         Ok(())
     }
     fn me(&self) -> Or<Me> {
@@ -407,6 +492,7 @@ fn news(before: &[Phone], after: &[Phone], came: &mut Vec<Phone>, went: &mut Vec
     went.extend(before.iter().filter(|p| !after.contains(p)).cloned());
 }
 
+mod archive;
 #[cfg(target_os = "android")]
 mod android;
 #[cfg(test)]
