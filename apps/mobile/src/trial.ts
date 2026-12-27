@@ -200,6 +200,7 @@ export function trialApi<T>(path: string, body?: unknown): T {
   }
   if (path.includes('/moments/')) return Network.getNetworkStateAsync().then((n) => { if (!n.isConnected) throw Object.assign(new Error('offline'), { status: 0 }); console.log('trial: photo sent'); return { ok: true }; }) as T;
   if (path === '/events') { const e = body as { name: string; ends: number; place: (LonLat & { name: string }) | null }; return gather({ name: e.name, role: 'owner', ends: e.ends, home: e.place, place: e.place?.name ?? null }) as T; }
+  if (path === '/spaces/trial/invites') return { code: 'K7M2P9QX' } as T;
   if (path === '/invites/look') return { name: 'New Year visiting', ends: Date.now() + 26 * HOUR, role: 'adult', inside: false } satisfies InviteLook as T;
   if (path === '/invites/accept') { gather({ name: 'New Year visiting', role: 'adult', ends: Date.now() + 26 * HOUR, home: { lon: 103.8545, lat: 1.2868 }, place: 'Merlion Park' }); return { spaceId: 'party' } as T; }
   if (path === '/spaces/party/code') return { code: body ? 'NEWC0DE234' : 'K7M2P9QXHV', ends: party!.space.ends! } satisfies EventCode as T;

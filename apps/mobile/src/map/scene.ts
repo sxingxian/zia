@@ -60,10 +60,17 @@ const AROUND = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]] as const;
 const ABOVE = 4; // metres the camera keeps over a roof
 export type Drive = { right: number; ahead: number; turn: number; zoom: number }; // held keys, each -1 to 1
 
+// The graphics chip as the map has opened it. A second scene beside it, the picture of an invitation, uses the same one: opening
+// it twice costs memory and time.
+type Chip = GPUDevice & { lost: Promise<unknown> };
+let chip: Chip | null = null;
+
 export async function startScene(screen: RNCanvasContext, deps: Deps) {
   const canvas = screen.canvas as unknown as HTMLCanvasElement;
-  const renderer = new THREE.WebGPURenderer({ canvas, context: screen, antialias: true });
+  const renderer = new THREE.WebGPURenderer({ canvas, context: screen, antialias: true, ...(chip && { device: chip }) });
   await renderer.init();
+  const own = chip ? null : (renderer.backend as unknown as { device: Chip }).device;
+  if (own) { chip = own; void own.lost.then(() => { if (chip === own) chip = null; }); }
   let dots = Math.min(PixelRatio.get(), 2); // of the screen to a point
   renderer.setPixelRatio(dots);
   // Each thing is drawn in its final colours straight onto the screen. three.js's usual way, a large picture in half floats that
@@ -810,7 +817,7 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
       const lacks = () => replan || !!ready.length || !resting || wanted.some((w) => !tiles.has(w.key) && (coming || have.has(w.archive.sha256)));
       while (!stopped && lacks() && Date.now() < end) await new Promise((r) => setTimeout(r, 100));
       if (stopped || space || ![...tiles.values()].some((t) => t?.shown)) return null;
-      paper = new THREE.RenderTarget(side, side, { samples: 4 });
+      paper = new THREE.RenderTarget(side, side, { samples: renderer.samples });
       try {
         straight(true);
         renderer.contextNode = onPaper;
@@ -838,6 +845,7 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
       route.dispose();
       leafy.near.geometry.dispose(); (leafy.near.material as THREE.Material).dispose(); leafy.near.dispose(); sea.geometry.dispose();
       material.dispose();
+      if (chip === own) chip = null; // it goes with the renderer that opened it
       renderer.dispose();
     },
   };
