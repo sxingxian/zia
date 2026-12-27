@@ -25,7 +25,7 @@ beforeEach(async () => {
 type Who = { email?: string } | null | undefined;
 const ctx = (who: Who) => ({ waitUntil() {}, passThroughOnException() {}, props: {}, ...(who === null ? {} : { access: { aud: 'a', getIdentity: async () => who } }) }) as never;
 const admin = { email: 'admin@example.com' };
-const rooms = { remove: async (space: string, id: string) => void did.push(`remove ${space} ${id}`), signOut: async (space: string, person: string) => void did.push(`out ${space} ${person}`), stored: async (): Promise<{ bytes: number; more: boolean; at: number } | null> => null };
+const rooms = { remove: async (space: string, id: string) => void did.push(`remove ${space} ${id}`), signOut: async (space: string, person: string) => void did.push(`out ${space} ${person}`), endTrip: async (hash: string) => void did.push(`trip ${hash}`), stored: async (): Promise<{ bytes: number; more: boolean; at: number } | null> => null };
 const get = (path: string, who: Who = admin) => app.request(SITE + path, {}, {}, ctx(who));
 const post = (key: string, o: { who?: Who; origin?: string; name?: string } = {}) => app.request(`${SITE}/admin/keys/${o.name ?? 'lta'}`, {
   method: 'POST', headers: { origin: o.origin ?? SITE, 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ key }),
@@ -107,8 +107,9 @@ describe('families', () => {
   });
   it('closes an account and opens it again', async () => {
     await report();
+    await pg.query(`insert into app.trips (hash, user_id) values (decode(repeat('ab', 32), 'hex'), $1)`, [kid]);
     await send(`/admin/reports/${M}`, { what: 'close' });
-    expect(did).toEqual([`remove ${space} ${M}`, `out ${space} ${kid}`]);
+    expect(did).toEqual([`remove ${space} ${M}`, `out ${space} ${kid}`, `trip ${'ab'.repeat(32)}`]);
     expect(await text('/admin/reports')).toContain('kid@x.co. Closed');
     await send(`/admin/closed/${kid}`);
     expect(await text('/admin/reports')).not.toContain('kid@x.co');

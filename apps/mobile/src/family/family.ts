@@ -3,6 +3,7 @@
 //
 // Places are only shared while Zia is open: `start` when the app comes to the front, `stop` when it leaves.
 import { CLOSED, type Fix, type Live, type Look, type LonLat, type Member, type Place, type Ride, type Riding, type RoomMessage, type Rule, type Sos, type Space } from '@zia/shared';
+import { inOrder, isOver } from '../events/events.ts';
 
 export type Here = LonLat & { acc: number; speed: number | null };
 export type Socket = { send(text: string): void; close(): void };
@@ -100,7 +101,7 @@ export class Family {
   async refresh() {
     const run = this.run;
     try {
-      const spaces = await this.d.api<Space[]>('/spaces');
+      const spaces = inOrder(await this.d.api<Space[]>('/spaces'), this.d.now());
       const people = Object.fromEntries(await Promise.all(spaces.map(async (s) => [s.id, await this.members(s.id)] as const)));
       if (run !== this.run) return;
       this.set({ spaces, people, ready: true, error: false });
@@ -203,22 +204,22 @@ export class Family {
   }
   // This person's own SOS is on: the family sees where they are, also during a pause (agreed rule)
   private helping(space: string) { const s = this.mine(space)?.sos; return s && s.ended === null && !s.practice; }
-  private sos = false;
-  // Know where this phone is, even before anyone may see it: for the SOS itself and for a text message without internet
-  need(on: boolean) { if (on !== this.sos) { this.sos = on; void this.look(); } }
+  private needs = new Set<string>();
+  // Know where this phone is, even before anyone may see it: for the SOS itself, for a text message without internet, and for a link to a trip
+  need(on: boolean, why = 'sos') { if (on !== this.needs.has(why)) { if (on) this.needs.add(why); else this.needs.delete(why); void this.look(); } }
   // Said over every line that is open
   say(text: string) { for (const l of this.lines.values()) if (l.open) l.socket?.send(text); }
   private sharingIn() {
-    return this.s.spaces.filter((s) => { const m = this.mine(s.id); return this.helping(s.id) || (m?.sharing && (m.pausedUntil ?? 0) <= this.d.now()); });
+    return this.s.spaces.filter((s) => { if (isOver(s, this.d.now())) return false; const m = this.mine(s.id); return this.helping(s.id) || (m?.sharing && (m.pausedUntil ?? 0) <= this.d.now()); });
   }
 
   // Follow the position only while someone may see it
   private async look() {
     this.wake?.();
     this.wake = undefined;
-    const ends = this.s.spaces.map((s) => this.mine(s.id)?.pausedUntil ?? 0).filter((t) => t > this.d.now());
+    const ends = this.s.spaces.flatMap((s) => [this.mine(s.id)?.pausedUntil ?? 0, s.ends ?? 0]).filter((t) => t > this.d.now());
     if (ends.length) this.wake = this.d.later(Math.min(...ends) - this.d.now() + 500, () => void this.look());
-    const want = this.going && (this.sos || this.sharingIn().length > 0);
+    const want = this.going && (this.needs.size > 0 || this.sharingIn().length > 0);
     if (!want) { this.unwatch?.(); this.unwatch = undefined; this.watching = false; return; }
     if (this.watching) return;
     this.watching = true;

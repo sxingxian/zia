@@ -4,6 +4,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { email as emailSchema, emailCode } from '@zia/shared';
 import { api, HttpError } from '../src/api';
 import { PRIVACY, TERMS } from '../src/links';
+import { invited } from '../src/events/store';
 import { useSession } from '../src/session';
 import { useTheme } from '../src/theme';
 import { Body, Button, ErrorText, Field, HomeMark, Screen, Title } from '../src/ui';
@@ -37,7 +38,7 @@ export default function SignIn() {
     try {
       const r = await api<{ token?: string }>('/auth/verify', { body: { email, code, device: Platform.OS } });
       await signedIn(r.token);
-      router.replace(to === 'delete' ? '/account/delete' : '/map');
+      router.replace(to === 'delete' ? '/account/delete' : invited.get() ? '/family/join' : '/map');
     } catch (e) {
       setError(e instanceof HttpError ? e.message : 'Something went wrong.');
       setBusy(false);

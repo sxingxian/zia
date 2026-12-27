@@ -39,6 +39,7 @@ function fakes(limitBytes = 1000) {
         const v = r2.get(k);
         return v === undefined ? null : file(v);
       },
+      async part() { return null; }, // single tiles: trips.test.ts
       async put(k, f) {
         r2.set(k, await new Response(f.body).text());
       },

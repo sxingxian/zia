@@ -6,18 +6,18 @@ import * as Location from 'expo-location';
 import * as SecureStore from 'expo-secure-store';
 import type { Pass } from '@zia/shared';
 import { api, sendHere } from '../api';
+import { isOver } from '../events/events';
 import { BACKGROUND } from '../background';
 import { TRIAL } from '../trial';
 import { Closed, EVERY, type Notice, type Rides, type Saved, type Sharing } from './closed';
 import type { Family } from './family';
+import { stopTask, whenFreed } from './service';
 
 export const TASK = 'zia.here'; // rough places, all the time
 export const CLOSE = 'zia.close'; // exact ones beside them, for a bus ride (bus/pocketStore.ts)
 const KEY = 'zia.here';
 // The phone is locked most of the time when this is read
 const LOCKED_TOO = { keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY };
-
-export const stopTask = async (t: string) => { if (await Location.hasStartedLocationUpdatesAsync(t)) await Location.stopLocationUpdatesAsync(t); };
 
 export const closed = new Closed({
   load: async () => { const text = await SecureStore.getItemAsync(KEY, LOCKED_TOO); return text ? (JSON.parse(text) as Saved) : null; },
@@ -40,8 +40,7 @@ export const closed = new Closed({
 });
 
 let nudge = () => {};
-// Android gives Zia one service for both, so when the SOS lets go of it this one has to ask for it again
-export const closedAgain = () => { closed.again(); nudge(); };
+whenFreed(TASK, () => { closed.again(); nudge(); });
 
 // Keeps it in line with the family's rules while Zia is open. Returns how to stop that; the sharing goes on.
 export function startClosed(me: string, family: Family, rides: { get(): Rides | null | undefined; subscribe(f: () => void): () => void }) {
@@ -51,7 +50,7 @@ export function startClosed(me: string, family: Family, rides: { get(): Rides | 
   const go = (again = false) => {
     const { ready, me: known, spaces, people } = family.get();
     if (!ready || known !== me || AppState.currentState !== 'active') return;
-    const shared = spaces.flatMap((s): Sharing[] => { const p = people[s.id]?.find((q) => q.id === me); return p?.sharing ? [{ id: s.id, name: s.name, me: p, people: people[s.id]! }] : []; });
+    const shared = spaces.filter((s) => !isOver(s, Date.now())).flatMap((s): Sharing[] => { const p = people[s.id]?.find((q) => q.id === me); return p?.sharing ? [{ id: s.id, name: s.name, me: p, people: people[s.id]! }] : []; });
     const text = JSON.stringify([rides.get(), closed.get().on, shared.map((s) => [s.id, s.name, (s.me.pausedUntil ?? 0) > Date.now() && s.me.pausedUntil, s.me.pauseLocked, s.people.map((p) => [p.displayName, p.role])])]);
     if (!again && text === was) return;
     was = text;

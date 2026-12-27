@@ -14,6 +14,7 @@ export type MapFile = { body: ReadableStream; size: number };
 
 export type MapStore = {
   get(key: string): Promise<MapFile | null>;
+  part(key: string, at: Range | { last: number }): Promise<{ bytes: Uint8Array; size: number } | null>; // some bytes of a file, or its last ones; size: of the whole file
   put(key: string, file: MapFile): Promise<void>;
   delete(keys: string[]): Promise<void>; // at most 1,000
   deletePrefix(prefix: string): Promise<void>;
@@ -59,12 +60,62 @@ export function archiveIndex(manifest: string, format = 4, name = ARCHIVE): Map<
   return out;
 }
 
+// ---------- single tiles, for the page of a shared trip (trips.ts) ----------
+// A phone takes whole archives and keeps them; a page only wants the tiles around one place, and only the lighter levels.
+export type Tiles = { files: Map<string, Archive>; origin: [number, number]; tile: { island: number; area: number }; sizes: number[] };
+export function readManifest(text: string): Tiles {
+  let m: { origin_lonlat?: [number, number]; lods?: Record<string, { tile: number }> } | null = null;
+  try { m = JSON.parse(text); } catch { /* then it holds nothing */ }
+  const files = archiveIndex(text);
+  const side = (lod: string) => Number(m?.lods?.[lod]?.tile) || 0;
+  return { files, origin: m?.origin_lonlat ?? [0, 0], tile: { island: side('island'), area: side('area') }, sizes: [...new Set([...files.keys()].map((f) => Number(/_(\d{1,3})_-?\d+_-?\d+\.zip$/.exec(f)![1])))] };
+}
+// The archive that would hold a tile, if the country has anything there
+export function archiveOf({ files, sizes }: Tiles, cc: string, lod: string, i: number, j: number) {
+  for (const s of sizes) {
+    const name = `${cc.toLowerCase()}_${lod}_${s}_${Math.floor(i / s)}_${Math.floor(j / s)}.zip`;
+    if (files.has(name)) return name;
+  }
+  return null;
+}
+// What an archive (a zip without compression) holds and where, from its last bytes
+const TAIL = 64 * 1024;
+export async function openArchive(store: MapStore, k: string): Promise<Map<string, Range> | null> {
+  let end = await store.part(k, { last: TAIL });
+  if (!end) return null;
+  const { size } = end, v = (b: Uint8Array) => new DataView(b.buffer, b.byteOffset, b.byteLength);
+  const e = end.bytes.length - 22; // the packer writes no comment, so this record is always last
+  if (e < 0 || v(end.bytes).getUint32(e, true) !== 0x06054b50) throw new Error('not a map archive');
+  const n = v(end.bytes).getUint16(e + 10, true), from = v(end.bytes).getUint32(e + 16, true);
+  if (size - from > end.bytes.length) end = (await store.part(k, { offset: from, bytes: size - from }))!;
+  const b = end.bytes, d = v(b), out = new Map<string, Range>();
+  for (let at = from - (size - b.length), c = 0; c < n; c++) {
+    if (d.getUint32(at, true) !== 0x02014b50 || d.getUint16(at + 10, true) !== 0) throw new Error('bad map archive');
+    const [name, more] = [d.getUint16(at + 28, true), d.getUint16(at + 30, true) + d.getUint16(at + 32, true)];
+    out.set(new TextDecoder().decode(b.subarray(at + 46, at + 46 + name)), { offset: d.getUint32(at + 42, true), bytes: d.getUint32(at + 24, true) });
+    at += 46 + name + more;
+  }
+  return out;
+}
+export async function readEntry(store: MapStore, k: string, { offset, bytes }: Range) {
+  const spare = 30 + 200; // the entry's own header comes first: 30 bytes and its name
+  const p = await store.part(k, { offset, bytes: bytes + spare });
+  if (!p) return null;
+  const d = new DataView(p.bytes.buffer, p.bytes.byteOffset), start = 30 + d.getUint16(26, true) + d.getUint16(28, true);
+  if (d.getUint32(0, true) !== 0x04034b50 || start > spare || start + bytes > p.bytes.length) throw new Error('bad map archive');
+  return p.bytes.subarray(start, start + bytes);
+}
+
 // R2 binding as a MapStore
 export function r2Store(b: R2Bucket): MapStore {
   return {
     async get(k) {
       const o = await b.get(k);
       return o ? { body: o.body, size: o.size } : null;
+    },
+    async part(k, at) {
+      const o = await b.get(k, { range: 'last' in at ? { suffix: at.last } : { offset: at.offset, length: at.bytes } });
+      return o ? { bytes: new Uint8Array(await o.arrayBuffer()), size: o.size } : null;
     },
     async put(k, f) {
       // R2 needs the length up front when given a stream

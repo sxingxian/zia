@@ -18,7 +18,7 @@ export default function Account() {
   const [busy, setBusy] = useState(false), [ask, setAsk] = useState(false);
   const out = () => { if (!busy) { setAsk(false); setBusy(true); void signOut(); } };
   if (!me) return null;
-  const own = f.spaces.filter((s) => s.role === 'owner' && f.people[s.id]?.some((p) => p.id !== me.id && p.role !== 'child')); // someone could take these over
+  const own = f.spaces.filter((s) => s.role === 'owner' && !s.ends && f.people[s.id]?.some((p) => p.id !== me.id && p.role !== 'child')); // someone could take these over
   const roles = Object.values(f.people).flatMap((p) => p.filter((m) => m.id === me.id).map((m) => m.role));
   return (
     <Place title="Your account">

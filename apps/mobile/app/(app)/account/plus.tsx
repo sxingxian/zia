@@ -34,7 +34,7 @@ export default function ZiaPlus() {
     const ear = AppState.addEventListener('change', (s) => { if (s === 'active') void load(); }); // back from Google Play
     return () => ear.remove();
   }, [load]);
-  const own = spaces.filter((s) => s.role === 'owner'), keep = Math.max(0, ...own.map((s) => s.keep ?? 0));
+  const own = spaces.filter((s) => s.role === 'owner' && !s.ends), keep = Math.max(0, ...own.map((s) => s.keep ?? 0));
   const at = plus && look(plus, Date.now(), keep), offers = at?.at === 'offer' || at?.at === 'ended', sells = !!plus?.ready && shop.here;
   useEffect(() => { if (offers && sells) shop.price().then(setPrice, () => setPrice(null)); }, [offers, sells]);
 

@@ -4,6 +4,7 @@ import { AppState, Linking, Platform, Share, View } from 'react-native';
 import { router } from 'expo-router';
 import { phoneNumber } from '@zia/shared';
 import { api } from '../../src/api';
+import { inFamilies } from '../../src/events/events';
 import { avatarOf } from '../../src/family/avatars';
 import { Face } from '../../src/family/Face';
 import { nameOf } from '../../src/family/say';
@@ -36,8 +37,9 @@ export default function Ready() {
   }, [look]);
   if (!me) return null;
 
-  const others = relatives(f.people, f.me);
-  const self = Object.values(f.people).flat().filter((p) => p.id === f.me);
+  const people = inFamilies(f);
+  const others = relatives(people, f.me);
+  const self = Object.values(people).flat().filter((p) => p.id === f.me);
   const practice = self.find((p) => p.sos?.practice && p.sos.ended === null)?.sos;
   const silent = others.filter((p) => ringing(p).tone === 'bad');
   const muted = self.length > 0 && self.every((p) => p.alarmsOff);
@@ -68,7 +70,7 @@ export default function Ready() {
         <Card>
           <View style={{ marginVertical: -14 }}>
             {!practice && !muted && rings?.on === false && <PersonLine first face={<Face id={avatarOf(me)} size={46} />} title="You" color={ink.bad} note="Notifications are off" end={<TextButton title="Turn on" label="Turn on the alarm on this phone" onPress={turnOn} />} />}
-            {practice ? answered(f.people, f.me, practice.id).map(({ person: p, state }, i) => (
+            {practice ? answered(people, f.me, practice.id).map(({ person: p, state }, i) => (
               <PersonLine key={p.id} first={!i} face={<Face id={avatarOf(p)} size={46} />} title={nameOf(p)} color={state === 'none' && !p.alarmsOff ? ink.bad : undefined}
                 note={state === 'seen' || state === 'coming' ? 'Got it' : state === 'sent' ? 'Sent, not tapped yet' : 'Gets no alarm'} end={state === 'seen' || state === 'coming' ? <Ic path={PATHS.ok} color={c.accentText} width={2.4} /> : undefined} />
             )) : others.map((p, i) => {

@@ -106,7 +106,7 @@ export async function download(path: string, signal: AbortSignal, max: number, o
 
 // The live line of a space. The phone app proves who it is with its token, the web app with its cookie.
 export async function socket(path: string, on: { open(): void; message(text: string): void; close(code: number): void }) {
-  if (TRIAL) return trialSocket(on);
+  if (TRIAL) return trialSocket(path, on);
   const url = `${(native ? base : window.location.origin).replace(/^http/, 'ws')}/api/v1${path}`;
   const WithHeaders = WebSocket as unknown as new (url: string, protocols: undefined, o: { headers: Record<string, string> }) => WebSocket;
   const ws = native ? new WithHeaders(url, undefined, { headers: await auth() }) : new WebSocket(url);
