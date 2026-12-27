@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import { Animated, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
-import { router, useLocalSearchParams } from 'expo-router';
+import { router, useIsFocused, useLocalSearchParams } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
@@ -25,6 +25,11 @@ import { areaToSearch, roadsFor, type Area } from '../roads/roads';
 import { canRoute, roads, spotName, trip, useRoads, useTrip } from '../roads/store';
 import type { Goal } from '../roads/trip';
 import { heading, part, point } from '../roads/way';
+import { SosSheet, SosTop } from '../sos/Alarm';
+import { SosButton } from '../sos/SosButton';
+import { arrange, SOS_ROOM } from './arrange';
+import { useAlarms } from '../sos/store';
+import { AlarmAsk, useAlarmAsk } from '../sos/AlarmAsk';
 import { TRIAL } from '../trial';
 import { Row, TextButton } from '../ui';
 import { onRoad, road } from '../bus/timetable';
@@ -89,7 +94,7 @@ export default function FamilyMap() {
   const [lineRow, setLineRow] = useState<string | null>(null); // the bus chosen at the open stop
   const [boarding, setBoarding] = useState<BusLine | null>(null); // asked whether they are on it
   const [plain, setPlain] = useState(false); // the usual card in place of the ride
-  const [foot, setFoot] = useState(0); // how high the card at the bottom is
+  const [sheet, setSheet] = useState(0); // how high the card at the bottom is, without the buttons above it
   const [tools, setTools] = useState(0); // and the buttons above it
   const busy = useRef(false);
   const middle = useRef<Spot>({ lon: 0, lat: 0 });
@@ -101,10 +106,16 @@ export default function FamilyMap() {
   // --- the family ---
   const f = useFamily();
   const now = useNow();
-  const asked = useLocalSearchParams<{ space?: string }>().space;
+  const { space: asked, sos: whose } = useLocalSearchParams<{ space?: string; sos?: string }>();
   const group = f.spaces.find((x) => x.id === asked) ?? f.spaces[0];
   const people = (group && f.people[group.id]) || [];
   const chosen = people.find((p) => p.id === picked);
+  // someone needs help: that comes before everything else here. The one that was tapped, or the newest
+  const all = useAlarms();
+  const alarm = all.find((a) => a.person.id === whose) ?? all[0];
+  const help = !!alarm && alarm.sos.ended === null;
+  useEffect(() => { if (alarm && alarm.space !== group?.id) router.setParams({ space: alarm.space }); }, [alarm?.sos.id, group?.id]);
+  const askAlarm = useAlarmAsk();
   // sharing while Zia is closed: everyone who shares is asked once for each family
   const shut = useClosed();
   const myself = BACKGROUND && shut.ready ? people.find((p) => p.id === f.me && p.sharing) : undefined;
@@ -148,6 +159,8 @@ export default function FamilyMap() {
     );
     return () => { gone = true; clearTimeout(wait); live.current?.stop(); live.current = null; };
   }, []);
+  const front = useIsFocused();
+  useEffect(() => scene?.rest(!front), [scene, front]);
 
   useEffect(() => {
     let gone = false;
@@ -187,6 +200,7 @@ export default function FamilyMap() {
   // --- directions ---
   const b = useBus();
   const t = useTrip();
+  const helping = help && t.goal?.person === alarm.person.id; // on the way to them
   const way = t.ways[t.mode] ?? null;
   const [want, setWant] = useState<{ goal?: Goal; area: Area } | null>(null); // the roads have to come first
   const [seeking, setSeeking] = useState<Area | null>(null); // looking for a place by name
@@ -204,6 +218,9 @@ export default function FamilyMap() {
     if (space) { const to = landAt(goal, s.countries, Infinity); if (to) void land(to.code, to.at); } // from the globe down to it
     setWant({ goal, area });
   }
+  // roads that would have to be downloaded first are no help now
+  const spotOf = alarm?.person.place;
+  const ways = !!spotOf && !failed && ((x) => !!x && !!roadsHeld[x.code])(areaHere(spotOf, ...(f.here && !TRIAL ? [f.here] : [])));
   useReady(want, (goal) => {
     if (goal) void trip.open(goal, TRIAL || !f.here ? null : f.here); else setSeeking(want!.area);
     setWant(null);
@@ -236,8 +253,10 @@ export default function FamilyMap() {
   const met = people.find((p) => p.id === t.goal?.person)?.place;
   useEffect(() => { if (met) trip.follow(met); }, [met?.lon, met?.lat, t.goal?.person]);
   const typing = useKeyboard();
-  const covered = foot - (t.going ? 0 : tools); // by the card at the bottom
-  const tall = foot > size.current.height - inset.top - 76; // a card that leaves no room for the buttons
+  const below = Math.max(inset.bottom, typing) + 12;
+  const covered = sheet && sheet + below; // by the card at the bottom
+  const stand = arrange(covered, t.going ? 0 : tools, f.ready && !f.spaces.length ? 0 : SOS_ROOM, size.current.height - inset.top - 76);
+  const hidden = stand === 'hidden', beside = stand !== 'above';
   const onWay = t.going && way ? point(way, t.along) : null;
   useEffect(() => { // on the way: from behind, along the next stretch; far enough ahead that a small kink does not swing the map
     if (!scene || !manifest || !way || !onWay || Date.now() - hands.current < HANDS) return;
@@ -261,11 +280,11 @@ export default function FamilyMap() {
     const at1 = p.id === f.me && t.goal ? onWay ?? t.here ?? p.place : p.place;
     if (!at1) return [];
     const [x, y] = spot(manifest, at1);
-    return [{ id: p.id, x, y, avatar: avatarOf(p), old: isOld(p, now), picked: p.id === picked }];
+    return [{ id: p.id, x, y, avatar: avatarOf(p), old: isOld(p, now), picked: p.id === picked, sos: p.sos?.ended === null && !p.sos.practice }];
   }) : [];
   useEffect(() => scene?.people(crowd), [scene, JSON.stringify(crowd)]);
 
-  useEffect(() => { if (scene && foot && (tools || t.going)) scene.cover(inset.top + (t.going ? 130 : 72), covered); }, [scene, foot, tools, t.going, inset.top]);
+  useEffect(() => { if (scene && covered) scene.cover(inset.top + (t.going ? 130 : 72), covered); }, [scene, covered, t.going, inset.top]);
 
   // --- the buses ---
   const hasBuses = BUS_COUNTRIES.includes(cc) || BUS_PLANNED.includes(cc);
@@ -371,6 +390,14 @@ export default function FamilyMap() {
     const [x, y] = spot(manifest!, to);
     scene?.fly({ x, y, distance: Math.min(view?.distance ?? 900, 900) });
   }
+  // go to whoever needs help, once: then the map is free to be moved. Again when their first place comes
+  const spotted = !!alarm?.person.place;
+  useEffect(() => {
+    if (!help || !manifest || !scene || alarm.space !== group?.id || helping) return;
+    if (t.goal) endTrip();
+    setSeeking(null); setWant(null); setBuses(false); bus.pick(null);
+    show(alarm.person.id);
+  }, [help && alarm.sos.id, spotted, group?.id, !!manifest, !!scene]);
   useEffect(() => { if (follow && at && manifest) fly(at); }, [follow, at?.lon, at?.lat]);
   const tapRef = useRef((_x: number, _y: number) => {});
   tapRef.current = (x, y) => {
@@ -508,7 +535,8 @@ export default function FamilyMap() {
       {!space && !t.goal && <Names moved={moved} naming={naming} area={() => ({ width: size.current.width, top: inset.top + 80, bottom: size.current.height - covered, tools })} />}
 
       <View pointerEvents="box-none" style={[s1.top, { paddingTop: inset.top + 12 }]}>
-        {t.going ? <NextTurn now={now} /> : <View style={[s1.bar, card]}>
+        {help && !t.going && <SosTop alarm={alarm} />}
+        {t.going ? <NextTurn now={now} /> : (!help || t.goal || want) && <View style={[s1.bar, card]}>
           <Icon label="Back" path="M15 5l-7 7 7 7" onPress={() => { if (seeking) setSeeking(null); else if (want) setWant(null); else if (t.goal) endTrip(); else router.replace('/home'); }} />
           <View style={{ flex: 1 }}>
             <Text accessibilityRole="header" numberOfLines={1} style={{ color: c.ink, fontFamily: fonts.bold, fontSize: 16 }}>{seeking ? 'Find a place' : want ? 'Directions' : t.goal ? (t.there ? t.goal.name : `To ${t.goal.name}`) : space ? 'Earth' : group?.name ?? place ?? country?.name}</Text>
@@ -528,7 +556,7 @@ export default function FamilyMap() {
             <Text style={{ color: c.ink, fontFamily: fonts.medium, fontSize: 13 }}>One finger looks around, two fingers move</Text>
           </View>
         )}
-        {!!at && !t.goal && !!centre && !inView && !space && !!placed && (
+        {!!at && !t.goal && !help && !!centre && !inView && !space && !!placed && (
           <View style={[s1.away, card]}>
             <Face id={avatarOf(chosen!)} size={32} />
             <Text style={{ color: c.ink, fontFamily: fonts.medium, fontSize: 13 }}><Text style={{ fontFamily: fonts.bold }}>{nameOf(chosen!)}</Text>, {far(centre, at)} away</Text>
@@ -539,18 +567,24 @@ export default function FamilyMap() {
         )}
       </View>
 
-      <View pointerEvents="box-none" onLayout={(e) => setFoot(e.nativeEvent.layout.height)} style={[s1.bottom, { paddingBottom: Math.max(inset.bottom, typing) + 12 }]}>
-        {!failed && manifest && !t.going && (
-          <View onLayout={(e) => setTools(e.nativeEvent.layout.height + 10)} {...(tall && { pointerEvents: 'none' as const, accessibilityElementsHidden: true, importantForAccessibility: 'no-hide-descendants' as const })} style={[s1.tools, card, tall && { opacity: 0 }]}>
-            {canRoute && !t.goal && !want && !seeking && <Icon label="Find a place" path="M11 4a7 7 0 100 14 7 7 0 000-14M16 16l4.5 4.5" onPress={seek} />}
-            {!space && <Icon label={buses ? 'Hide buses' : 'Buses'} on={buses} path={BUS_PATH} onPress={() => showBuses(!buses)} />}
-            <Icon label="Zoom in" path="M12 5v14M5 12h14" onPress={() => scene?.zoom(1.8)} />
-            <Icon label="Zoom out" path="M5 12h14" onPress={() => scene?.zoom(1 / 1.8)} />
-            <Icon label="Face north" path="M12 4l5 15-5-3.5L7 19z" onPress={() => scene?.north()} />
-            <Icon label={`Go to ${home?.name}`} path="M4 11.5L12 5l8 6.5M6.5 10v9h11v-9" onPress={() => { if (home && space) scene?.turnTo(home); else if (home) { const [x, y] = spot(manifest, home); scene?.fly({ x, y, distance: 900 }); } }} />
-          </View>
-        )}
-        {failed ? <Sheet title="No 3D map" note={failed} />
+      <View pointerEvents="box-none" style={[s1.bottom, { paddingBottom: below }]}>
+        <View pointerEvents="box-none" style={{ gap: 10, zIndex: 5 }}>
+          {!failed && manifest && !t.going && (
+            <View onLayout={(e) => setTools(e.nativeEvent.layout.height + 10)} {...(hidden && { pointerEvents: 'none' as const, accessibilityElementsHidden: true, importantForAccessibility: 'no-hide-descendants' as const })} style={[s1.tools, card, beside && { marginRight: SOS_ROOM }, hidden && { opacity: 0 }]}>
+              {canRoute && !t.goal && !want && !seeking && <Icon label="Find a place" path="M11 4a7 7 0 100 14 7 7 0 000-14M16 16l4.5 4.5" onPress={seek} />}
+              {!space && <Icon label={buses ? 'Hide buses' : 'Buses'} on={buses} path={BUS_PATH} onPress={() => showBuses(!buses)} />}
+              <Icon label="Zoom in" path="M12 5v14M5 12h14" onPress={() => scene?.zoom(1.8)} />
+              <Icon label="Zoom out" path="M5 12h14" onPress={() => scene?.zoom(1 / 1.8)} />
+              <Icon label="Face north" path="M12 4l5 15-5-3.5L7 19z" onPress={() => scene?.north()} />
+              <Icon label={`Go to ${home?.name}`} path="M4 11.5L12 5l8 6.5M6.5 10v9h11v-9" onPress={() => { if (home && space) scene?.turnTo(home); else if (home) { const [x, y] = spot(manifest, home); scene?.fly({ x, y, distance: 900 }); } }} />
+            </View>
+          )}
+          <View pointerEvents="box-none" style={beside && !t.going && { position: 'absolute', left: 0, right: 0, bottom: 0 }}><SosButton /></View>
+        </View>
+        <View pointerEvents="box-none" onLayout={(e) => setSheet(e.nativeEvent.layout.height)} style={{ gap: 10 }}>
+        {alarm && !t.goal && !want && !seeking ? <SosSheet key={alarm.sos.id} alarm={alarm} people={f.people[alarm.space] ?? []} me={f.me} from={f.here ?? people.find((p) => p.id === f.me)?.place ?? null}
+              guardian={['owner', 'guardian'].includes(f.spaces.find((x) => x.id === alarm.space)?.role ?? '')} onWay={ways ? () => goTo({ lon: alarm.person.place!.lon, lat: alarm.person.place!.lat, name: nameOf(alarm.person), person: alarm.person.id }) : null} onClose={() => show(null)} />
+          : failed ? <Sheet title="No 3D map" note={failed} />
           : !manifest ? <Opening name={country?.name} />
           : space && !seeking && !want && !t.goal ? <Below country={under} onOpen={(code) => void land(code, s.countries[code]!.places[0]!)} />
           : seeking ? <FindPlace area={seeking} from={f.here ?? people.find((p) => p.id === f.me)?.place ?? null} home={group?.home ? { ...group.home, name: 'Home', of: group.name } : undefined} people={people.filter((p) => p.id !== f.me)} now={now}
@@ -574,6 +608,7 @@ export default function FamilyMap() {
           : buses && (!hasBuses || b.nobody || b.off) ? <NoBuses off={hasBuses && !b.nobody ? b.off : null} onClose={() => showBuses(false)} />
           : riding ? <NearSheet around={around} here={byMe} room={size.current.height * 0.3} onPick={(x) => bus.pick(x.code)} onClose={() => showBuses(false)} />
           : myself && f.allowed && shut.allowed === false && shut.on.includes(group!.id) ? <OnlyWhileOpen space={group!} me={myself} />
+          : askAlarm.on ? <AlarmAsk onDone={askAlarm.done} />
           : updates(s)?.ask ? <Update />
           : arrived.length && kept !== arrived.join() ? <NewMap names={arrived.map((x) => s.countries[x]!.name)} onLater={() => setKept(arrived.join())} />
           : <>
@@ -581,6 +616,7 @@ export default function FamilyMap() {
               {!!group && <FamilyRow spaces={f.spaces} space={group} people={people} me={f.me} says={says} onPick={show} />}
             </>}
         <Text style={[s1.credit, { fontFamily: fonts.medium }]}>{space ? 'Earth pictures: NASA' : view?.parts.some((p) => p.cc === 'SG') ? '© OpenStreetMap contributors, LTA, HDB' : '© OpenStreetMap contributors'}</Text>
+        </View>
       </View>
     </View>
   );

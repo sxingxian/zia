@@ -8,7 +8,7 @@ import { asDrawn } from './drawn.ts';
 import { group, type Spot2 } from './labels.ts';
 import { drawable, picture } from './picture.ts';
 
-export type Marker = { id: string; x: number; y: number; avatar: string; old: boolean; picked: boolean }; // x, y: the pack's metres
+export type Marker = { id: string; x: number; y: number; avatar: string; old: boolean; picked: boolean; sos: boolean }; // x, y: the pack's metres
 export type Placed = { ids: string[]; x: number; y: number; half: number }; // people side by side: middle of their pictures, half their width
 
 // beacon.webp from brand/build_avatars.py, in parts of its width and height
@@ -32,6 +32,9 @@ export async function makePeople(changed: () => void) {
   const amber = new THREE.MeshBasicNodeMaterial({ color: 0xffb86b, transparent: true, depthTest: false, depthWrite: false, fog: false });
   const out = positionGeometry.xz.length();
   amber.opacityNode = smoothstep(0.62, 0.68, out).mul(smoothstep(0.78, 0.72, out)).add(smoothstep(1, 0.4, out).mul(0.35));
+  // someone who needs help: a wide red ring instead
+  const red = new THREE.MeshBasicNodeMaterial({ color: 0xff3b3f, transparent: true, depthTest: false, depthWrite: false, fog: false });
+  red.opacityNode = smoothstep(0.8, 0.84, out).mul(smoothstep(0.98, 0.94, out)).add(smoothstep(1, 0.96, out).mul(0.28));
   let all: One[] = [];
 
   function make(m: Marker): One {
@@ -93,7 +96,7 @@ export async function makePeople(changed: () => void) {
       const k = 1 - Math.exp(-dt / 220);
       let moving = false;
       for (const o of all) {
-        const to = { x: o.x, y: o.y, size: o.picked ? 1.3 : 1, aside: o.now.aside };
+        const to = { x: o.x, y: o.y, size: o.picked || o.sos ? 1.3 : 1, aside: o.now.aside };
         const far = Math.hypot(to.x - o.now.x, to.y - o.now.y) > 0.3 || Math.abs(to.size - o.now.size) > 0.004;
         moving ||= far;
         for (const p of ['x', 'y', 'size'] as const) o.now[p] = far ? o.now[p] + (to[p] - o.now[p]) * k : to[p];
@@ -123,15 +126,16 @@ export async function makePeople(changed: () => void) {
         const d = depth.get(o.id)!;
         const unit = d * onePoint;
         o.mesh.visible = d > camera.near;
-        o.ring.visible = o.mesh.visible && o.picked;
+        o.ring.visible = o.mesh.visible && (o.picked || o.sos);
+        o.ring.material = o.sos ? red : amber;
         o.mesh.quaternion.copy(camera.quaternion);
         o.mesh.scale.setScalar(HEIGHT * o.now.size * unit);
         o.mesh.position.addScaledVector(side, o.now.aside * unit);
         o.ring.position.copy(o.mesh.position);
-        o.ring.scale.setScalar(46 * unit);
+        o.ring.scale.setScalar((o.sos ? 58 : 46) * unit);
         o.at.x += o.now.aside;
         // nearer ones in front, the chosen one before all
-        o.mesh.renderOrder = 1_000 + (o.picked ? 500 : 0) + o.at.y / 10;
+        o.mesh.renderOrder = 1_000 + (o.sos ? 700 : o.picked ? 500 : 0) + o.at.y / 10;
         o.ring.renderOrder = 999;
       }
       return rows.map((row): Placed => {
@@ -153,7 +157,7 @@ export async function makePeople(changed: () => void) {
       }
       return best?.id;
     },
-    dispose() { for (const o of all) { o.material.dispose(); o.own?.dispose(); } all = []; for (const x of [plane, flat, amber, faces, glass]) x.dispose(); },
+    dispose() { for (const o of all) { o.material.dispose(); o.own?.dispose(); } all = []; for (const x of [plane, flat, amber, red, faces, glass]) x.dispose(); },
   };
 }
 export type People = Awaited<ReturnType<typeof makePeople>>;

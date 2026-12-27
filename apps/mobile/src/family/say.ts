@@ -29,6 +29,7 @@ export const isHome = (p: Person, home: LonLat | null) =>
 // A word or two. `abroad`: the country's name when they are not in the one at home.
 export function status(p: Person, home: LonLat | null, now: number, abroad?: string) {
   const until = paused(p, now);
+  if (p.sos && p.sos.ended === null && !p.sos.practice) return 'Needs help';
   if (!p.sharing) return 'Not sharing';
   if (until) return `Paused to ${clock(until)}`;
   if (p.ride && !p.ride.done) return upper(byBus(p.ride.no));
