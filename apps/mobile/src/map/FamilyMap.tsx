@@ -27,6 +27,7 @@ import type { Goal } from '../roads/trip';
 import { heading, part, point } from '../roads/way';
 import { SosSheet, SosTop } from '../sos/Alarm';
 import { SosButton } from '../sos/SosButton';
+import { arrange, SOS_ROOM } from './arrange';
 import { useAlarms } from '../sos/store';
 import { AlarmAsk, useAlarmAsk } from '../sos/AlarmAsk';
 import { TRIAL } from '../trial';
@@ -93,7 +94,7 @@ export default function FamilyMap() {
   const [lineRow, setLineRow] = useState<string | null>(null); // the bus chosen at the open stop
   const [boarding, setBoarding] = useState<BusLine | null>(null); // asked whether they are on it
   const [plain, setPlain] = useState(false); // the usual card in place of the ride
-  const [foot, setFoot] = useState(0); // how high the card at the bottom is
+  const [sheet, setSheet] = useState(0); // how high the card at the bottom is, without the buttons above it
   const [tools, setTools] = useState(0); // and the buttons above it
   const busy = useRef(false);
   const middle = useRef<Spot>({ lon: 0, lat: 0 });
@@ -252,8 +253,10 @@ export default function FamilyMap() {
   const met = people.find((p) => p.id === t.goal?.person)?.place;
   useEffect(() => { if (met) trip.follow(met); }, [met?.lon, met?.lat, t.goal?.person]);
   const typing = useKeyboard();
-  const covered = foot - (t.going ? 0 : tools); // by the card at the bottom
-  const tall = foot > size.current.height - inset.top - 76; // a card that leaves no room for the buttons
+  const below = Math.max(inset.bottom, typing) + 12;
+  const covered = sheet && sheet + below; // by the card at the bottom
+  const stand = arrange(covered, t.going ? 0 : tools, f.ready && !f.spaces.length ? 0 : SOS_ROOM, size.current.height - inset.top - 76);
+  const hidden = stand === 'hidden', beside = stand !== 'above';
   const onWay = t.going && way ? point(way, t.along) : null;
   useEffect(() => { // on the way: from behind, along the next stretch; far enough ahead that a small kink does not swing the map
     if (!scene || !manifest || !way || !onWay || Date.now() - hands.current < HANDS) return;
@@ -281,7 +284,7 @@ export default function FamilyMap() {
   }) : [];
   useEffect(() => scene?.people(crowd), [scene, JSON.stringify(crowd)]);
 
-  useEffect(() => { if (scene && foot && (tools || t.going)) scene.cover(inset.top + (t.going ? 130 : 72), covered); }, [scene, foot, tools, t.going, inset.top]);
+  useEffect(() => { if (scene && covered) scene.cover(inset.top + (t.going ? 130 : 72), covered); }, [scene, covered, t.going, inset.top]);
 
   // --- the buses ---
   const hasBuses = BUS_COUNTRIES.includes(cc) || BUS_PLANNED.includes(cc);
@@ -564,18 +567,21 @@ export default function FamilyMap() {
         )}
       </View>
 
-      <View pointerEvents="box-none" onLayout={(e) => setFoot(e.nativeEvent.layout.height)} style={[s1.bottom, { paddingBottom: Math.max(inset.bottom, typing) + 12 }]}>
-        {!failed && manifest && !t.going && (
-          <View onLayout={(e) => setTools(e.nativeEvent.layout.height + 10)} {...(tall && { pointerEvents: 'none' as const, accessibilityElementsHidden: true, importantForAccessibility: 'no-hide-descendants' as const })} style={[s1.tools, card, tall && { opacity: 0 }]}>
-            {canRoute && !t.goal && !want && !seeking && <Icon label="Find a place" path="M11 4a7 7 0 100 14 7 7 0 000-14M16 16l4.5 4.5" onPress={seek} />}
-            {!space && <Icon label={buses ? 'Hide buses' : 'Buses'} on={buses} path={BUS_PATH} onPress={() => showBuses(!buses)} />}
-            <Icon label="Zoom in" path="M12 5v14M5 12h14" onPress={() => scene?.zoom(1.8)} />
-            <Icon label="Zoom out" path="M5 12h14" onPress={() => scene?.zoom(1 / 1.8)} />
-            <Icon label="Face north" path="M12 4l5 15-5-3.5L7 19z" onPress={() => scene?.north()} />
-            <Icon label={`Go to ${home?.name}`} path="M4 11.5L12 5l8 6.5M6.5 10v9h11v-9" onPress={() => { if (home && space) scene?.turnTo(home); else if (home) { const [x, y] = spot(manifest, home); scene?.fly({ x, y, distance: 900 }); } }} />
-          </View>
-        )}
-        {!tall && <SosButton />}
+      <View pointerEvents="box-none" style={[s1.bottom, { paddingBottom: below }]}>
+        <View pointerEvents="box-none" style={{ gap: 10 }}>
+          {!failed && manifest && !t.going && (
+            <View onLayout={(e) => setTools(e.nativeEvent.layout.height + 10)} {...(hidden && { pointerEvents: 'none' as const, accessibilityElementsHidden: true, importantForAccessibility: 'no-hide-descendants' as const })} style={[s1.tools, card, beside && { marginRight: SOS_ROOM }, hidden && { opacity: 0 }]}>
+              {canRoute && !t.goal && !want && !seeking && <Icon label="Find a place" path="M11 4a7 7 0 100 14 7 7 0 000-14M16 16l4.5 4.5" onPress={seek} />}
+              {!space && <Icon label={buses ? 'Hide buses' : 'Buses'} on={buses} path={BUS_PATH} onPress={() => showBuses(!buses)} />}
+              <Icon label="Zoom in" path="M12 5v14M5 12h14" onPress={() => scene?.zoom(1.8)} />
+              <Icon label="Zoom out" path="M5 12h14" onPress={() => scene?.zoom(1 / 1.8)} />
+              <Icon label="Face north" path="M12 4l5 15-5-3.5L7 19z" onPress={() => scene?.north()} />
+              <Icon label={`Go to ${home?.name}`} path="M4 11.5L12 5l8 6.5M6.5 10v9h11v-9" onPress={() => { if (home && space) scene?.turnTo(home); else if (home) { const [x, y] = spot(manifest, home); scene?.fly({ x, y, distance: 900 }); } }} />
+            </View>
+          )}
+          <View pointerEvents="box-none" style={beside && !t.going && { position: 'absolute', left: 0, right: 0, bottom: 0 }}><SosButton /></View>
+        </View>
+        <View pointerEvents="box-none" onLayout={(e) => setSheet(e.nativeEvent.layout.height)} style={{ gap: 10 }}>
         {alarm && !t.goal && !want && !seeking ? <SosSheet key={alarm.sos.id} alarm={alarm} people={f.people[alarm.space] ?? []} me={f.me} from={f.here ?? people.find((p) => p.id === f.me)?.place ?? null}
               guardian={['owner', 'guardian'].includes(f.spaces.find((x) => x.id === alarm.space)?.role ?? '')} onWay={ways ? () => goTo({ lon: alarm.person.place!.lon, lat: alarm.person.place!.lat, name: nameOf(alarm.person), person: alarm.person.id }) : null} onClose={() => show(null)} />
           : failed ? <Sheet title="No 3D map" note={failed} />
@@ -610,6 +616,7 @@ export default function FamilyMap() {
               {!!group && <FamilyRow spaces={f.spaces} space={group} people={people} me={f.me} says={says} onPick={show} />}
             </>}
         <Text style={[s1.credit, { fontFamily: fonts.medium }]}>{space ? 'Earth pictures: NASA' : view?.parts.some((p) => p.cc === 'SG') ? '© OpenStreetMap contributors, LTA, HDB' : '© OpenStreetMap contributors'}</Text>
+        </View>
       </View>
     </View>
   );
