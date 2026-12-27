@@ -4,6 +4,7 @@
 # With ONLY=ride it rides a pretend bus with Zia closed instead.
 # With ONLY=look it stops at the globe; with ONLY=directions it walks a pretend way to someone, and stops there;
 # with ONLY=chat it writes messages, also without internet;
+# with ONLY=plans it plans something, also without internet, and waits for a reminder;
 # with ONLY=sos it sends an SOS, without internet first, and answers a pretend one;
 # with ONLY=malaysia or hongkong it finds a place there and drives to it.
 # Keeps screenshots and the log. Fails if the app crashed or the map did not open.
@@ -187,6 +188,31 @@ if [ "$ONLY" = chat ]; then
   adb shell pidof "$app"
   adb logcat -d > emulator/log.txt
   clean emulator/log.txt '|ReactNativeJS.*(map:|map tile|push:)'
+  exit
+fi
+if [ "$ONLY" = plans ]; then
+  adb shell am force-stop "$app"
+  page() { adb shell am start -a android.intent.action.VIEW -d "'zia://$1'" "$app" > /dev/null; }
+  page plans; sees 'Football,.*'; shot
+  tap 'December.*|January.*|.*Show the month'; shot; tap '.*Show the week'
+  # without internet it waits, also through a restart, and then goes by itself
+  adb shell cmd connectivity airplane-mode enable; sees 'No internet.*'
+  tap 'New plan'; tap 'What is planned.'; type_in s w i m; adb shell input keyevent 4; tap 'Aiden$'; shot
+  tap 'Time,.*'; sees 'What time.*'; shot; at=$(where '09|1[0-9]|2[0-3]|0[0-8]'); adb shell input swipe $at ${at% *} $((${at#* } - 300)) 600; sleep 3; shot; tap 'Done$'
+  tap 'Save$'; sees 'Swim,.*|swim,.*'; shot
+  adb shell am force-stop "$app"; page plans; sees 'swim,.*Waiting for internet|Swim,.*Waiting for internet'; shot
+  adb shell cmd connectivity airplane-mode disable
+  for _ in $(seq 40); do [ -n "$(where '.*Waiting for internet')" ] || break; sleep 3; done
+  [ -z "$(where '.*Waiting for internet')" ] || { echo 'it was not sent'; exit 1; }
+  # the phone's own reminder comes while Zia is closed
+  adb shell input keyevent 3
+  for _ in $(seq 60); do adb shell dumpsys notification --noredact > emulator/notices.txt; ! grep -q 'Tea with Lena' emulator/notices.txt || break; sleep 5; done
+  grep -q 'Tea with Lena' emulator/notices.txt || { echo 'no reminder'; exit 1; }
+  adb shell cmd statusbar expand-notifications; sleep 5; shot; tap 'Tea with Lena.*'; sees 'Planned by Lena'; shot
+  page plans; tap 'Football,.*'; sees 'Bring both shirts'; shot; tap 'Find Sports hall.*'; sleep 90; shot
+  adb shell pidof "$app"
+  adb logcat -d > emulator/log.txt
+  clean emulator/log.txt '|ReactNativeJS.*(map:|map tile|push:|plans:)'
   exit
 fi
 if [ "$ONLY" = sos ]; then

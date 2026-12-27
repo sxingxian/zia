@@ -4,7 +4,7 @@ import { router, useIsFocused } from 'expo-router';
 import { MESSAGE_MAX } from '@zia/shared';
 import { NoLine } from '../../../src/family/NoLine';
 import { nameOf, people as howMany } from '../../../src/family/say';
-import { useFamily, useSpace } from '../../../src/family/store';
+import { useFamily, useLate, useSpace } from '../../../src/family/store';
 import { useKeyboard } from '../../../src/map/FindPlace';
 import { Banner, Head, Round } from '../../../src/parts';
 import { P } from '../../../src/paths';
@@ -16,8 +16,6 @@ import { chat, useChat } from '../../../src/things/store';
 import { LATER } from '../../../src/things/things';
 import { useTheme } from '../../../src/theme';
 import { Body } from '../../../src/ui';
-
-const PATIENCE = 4_000; // a line that is only being opened is no trouble yet
 
 export default function ChatTab() {
   const { c } = useTheme();
@@ -62,9 +60,7 @@ function Talk({ space, name }: { space: string; name: string }) {
   const newest = all.messages.reduce((n, m) => (m.rev !== LATER && m.rev > n ? m.rev : n), 0);
   useEffect(() => { if (front && active && all.unread && newest > (all.seen[f.me ?? ''] ?? 0)) chat.seen(space, newest); }, [front, active, newest, all.unread]);
 
-  const open = !!f.open[space];
-  const [late, setLate] = useState(false);
-  useEffect(() => { setLate(false); if (open) return; const t = setTimeout(() => setLate(true), PATIENCE); return () => clearTimeout(t); }, [open]);
+  const late = useLate(space);
 
   const write = (v: string) => { setText(v); drafts.set(space, v); };
   function send() {

@@ -2,7 +2,7 @@
 // the database so that a message arrives at once and also while the database sleeps, and so that no family's words lie
 // beside another's. Every change gets the next number (rev); a phone that was away asks for what came after its last.
 // What each person may read or change is decided here, on every message. Nothing here is ever logged.
-import { idOf, isOver, KINDS, MESSAGE_KEEP_MS, PLAN_KEEP_MS, PUTS, thingsSaid, type Kind, type No, type Plan, type Put, type Thing, type ThingsMessage } from '@zia/shared';
+import { idOf, isOver, KINDS, MESSAGE_KEEP_MS, PLAN_KEEP_MS, PUTS, remindAt, thingsSaid, timesOf, type Kind, type No, type Plan, type Put, type Thing, type ThingsMessage } from '@zia/shared';
 import { push } from './push';
 
 const DAY = 24 * 3_600_000;
@@ -34,7 +34,8 @@ export class Things {
       insert or ignore into things_count values (1, 0, 0, 0, 0);
       create table if not exists things_since (person text primary key, rev int not null) without rowid;
       create table if not exists pings (person text primary key, by text not null, n int not null, last int not null, due int) without rowid;
-      create table if not exists news (person text primary key, by text not null, what text not null, due int not null) without rowid;`);
+      create table if not exists news (person text primary key, by text not null, what text not null, due int not null) without rowid;
+      create table if not exists bells (plan text, person text, due int not null, primary key (plan, person)) without rowid;`);
   }
 
   private count() { return this.sql.exec<{ rev: number; floor: number; day: number; day_rev: number }>('select * from things_count').one(); }
@@ -56,6 +57,7 @@ export class Things {
       this.sql.exec('delete from things_since where person = ?', id);
       this.sql.exec('delete from pings where person = ?1 or by = ?1', id);
       this.sql.exec('delete from news where person = ?1 or by = ?1', id);
+      this.sql.exec('delete from bells where person = ?', id);
     }
     const rev = this.count().rev;
     for (const id of here) if (!known.includes(id)) this.sql.exec('insert into things_since values (?, ?)', id, rev); // reads from here on, not what was said before
@@ -123,8 +125,7 @@ export class Things {
       if (data && !data.success) { no.push({ id: raw.id, why: 'no' }); continue; }
       if (raw.kind === 'plan' && data) { // someone in it may have left while this phone was away
         const p = data.data as Plan, who = p.who.filter((x) => !!this.who(x));
-        if (p.who.length && !who.length) { no.push({ id: raw.id, why: 'no' }); continue; }
-        p.who = who;
+        p.who = p.who.length && !who.length ? [me.user] : who; // nobody left of them: it stays, with who wrote it
       }
       const p = { ...raw, data: data && data.data } as Put, is = this.rows('id = ?', p.id)[0], text = p.data && JSON.stringify(p.data);
       if (is && is.kind !== p.kind) { no.push({ id: p.id, why: 'no' }); continue; }
@@ -138,7 +139,7 @@ export class Things {
       ok.push(p.id);
     }
     if (again.length) me.send({ things: again.map(shown) });
-    if (done.length) this.spread(done, all());
+    if (done.length) { const phones = all(); this.spread(done, phones); for (const r of done) if (r.kind === 'plan') this.bells(r, [me.user, ...phones.map((p) => p.user)], now); }
     me.send({ ok, no });
   }
   private spread(done: Row[], phones: Phone[]) {
@@ -177,6 +178,7 @@ export class Things {
   // --- to a phone ---
 
   catchUp(me: Phone, since: number) {
+    this.sql.exec('delete from bells where person = ?', me.user); // now its own reminders ring
     const { rev, floor } = this.count(), sees = this.sees(me.user), fresh = since === 0 || since < floor || since > rev;
     let list: Row[], end: boolean | undefined;
     if (fresh) {
@@ -234,8 +236,31 @@ export class Things {
     })));
     if (notes.length && !(await push(notes, this.token))) for (const d of due) this.sql.exec('insert or ignore into news values (?, ?, ?, ?)', d.person, d.by, d.what, now + PING_GAP);
   }
+  // Phones remind by themselves (apps/mobile/src/plans/rings.ts). One that has not heard of a plan yet cannot, so we ring it.
+  private bells(r: Row, heard: string[], now: number) {
+    this.sql.exec('delete from bells where plan = ?', r.id);
+    if (!r.data) return;
+    const p = JSON.parse(r.data) as Plan, due = nextBell(p, now);
+    if (due === null) return;
+    for (const w of this.sql.exec<Who>('select * from who').toArray()) {
+      if (w.phones !== '[]' && !heard.includes(w.id) && (!p.who.length || p.who.includes(w.id))) this.sql.exec('insert into bells values (?, ?, ?)', r.id, w.id, due);
+    }
+  }
+  private async ringBells(now: number) {
+    const notes = this.sql.exec<{ plan: string; person: string }>('delete from bells where due <= ? returning plan, person', now).toArray().flatMap(({ plan, person }) => {
+      const r = this.rows('id = ? and data is not null', plan)[0];
+      if (!r) return [];
+      const next = nextBell(JSON.parse(r.data!) as Plan, now);
+      if (next !== null) this.sql.exec('insert into bells values (?, ?, ?)', plan, person, next);
+      return (JSON.parse(this.who(person)?.phones ?? '[]') as string[]).map((to) => ({
+        to, title: 'Zia', body: 'A plan is coming up', data: { plans: true, person: r.by }, channelId: 'reminders', sound: 'default', tag: 'reminder', collapseId: 'reminder', ttl: 1_800,
+      }));
+    });
+    if (notes.length) await push(notes, this.token); // too late is of no use, so it is not tried again
+  }
   async ring() {
     await this.ringNews(Date.now());
+    await this.ringBells(Date.now());
     const now = Date.now(), due = this.sql.exec<{ person: string; by: string; n: number }>('update pings set due = null, last = ?1 where due <= ?1 returning person, by, n', now).toArray();
     const notes = due.flatMap(({ person, by, n }) => (JSON.parse(this.who(person)?.phones ?? '[]') as string[]).map((to) => ({
       to, title: this.who(by)?.name ?? 'Your family', body: n === 1 ? 'New message' : `${n} new messages`, data: { chat: true, person: by },
@@ -248,10 +273,11 @@ export class Things {
 
   due() {
     const now = Date.now();
-    const ping = Math.min(...['pings', 'news'].map((t) => this.sql.exec<{ due: number | null }>(`select min(due) as due from ${t}`).one().due ?? Infinity));
+    const ping = Math.min(...['pings', 'news', 'bells'].map((t) => this.sql.exec<{ due: number | null }>(`select min(due) as due from ${t}`).one().due ?? Infinity));
     const first = this.rows(`kind = 'msg' and data is not null order by rev limit 1`)[0]?.at ?? Infinity;
     const gone = this.sql.exec<{ gone: number | null }>('select min(gone) as gone from things where gone is not null').one().gone ?? Infinity;
-    return Math.min(ping, Math.max(Math.min(first + MESSAGE_KEEP_MS, gone + GONE_MS), now + DAY / 4)); // the old ones not one by one
+    const plans = this.rows(`kind = 'plan' limit 1`).length ? now + 30 * DAY : Infinity; // to look whether some are over for long
+    return Math.min(ping, plans, Math.max(Math.min(first + MESSAGE_KEEP_MS, gone + GONE_MS), now + DAY / 4)); // the old ones not one by one
   }
   tidy(now: number) {
     for (const { id } of this.rows(`kind = 'msg' and at <= ?`, now - MESSAGE_KEEP_MS)) this.sql.exec('delete from things where id >= ? and id < ?', id, `${id};`);
@@ -261,4 +287,10 @@ export class Things {
   }
 }
 
+// When the next reminder of a plan is due
+function nextBell(p: Plan, now: number) {
+  if (p.remind === null) return null;
+  for (const t of timesOf([['', p]], now, now + 400 * DAY, p.zone)) { const at = remindAt(p, t, p.zone); if (at !== null && at > now) return at; }
+  return null;
+}
 const shown = (r: Row) => ({ id: r.id, kind: r.kind, by: r.by, at: r.at, rev: r.rev, data: r.data === null ? null : JSON.parse(r.data) }) as Thing;

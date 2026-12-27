@@ -19,7 +19,7 @@
     "android": {
       "package": "studio.midnightpoetry.zia",
       "edgeToEdgeEnabled": true,
-      "permissions": ["android.permission.VIBRATE"],
+      "permissions": ["android.permission.VIBRATE", "android.permission.SCHEDULE_EXACT_ALARM"],
       "blockedPermissions": ["android.permission.READ_EXTERNAL_STORAGE", "android.permission.WRITE_EXTERNAL_STORAGE"],
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-foreground.png",

@@ -10,7 +10,7 @@ import { Ic } from '../../../src/sos/parts';
 import { useUnread } from '../../../src/things/store';
 import { useTheme } from '../../../src/theme';
 
-const TABS = [['map', 'Home', P.home], ['family', 'Family', P.family], ['chat', 'Chat', P.chat]] as const;
+const TABS = [['map', 'Home', P.home], ['family', 'Family', P.family], ['chat', 'Chat', P.chat], ['plans', 'Plans', P.day]] as const;
 
 export default function TabsLayout() {
   const f = useFamily();

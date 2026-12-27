@@ -9,14 +9,14 @@ import { useTheme } from './theme';
 export const HEAD = 48; // the round buttons in the head of a screen
 
 // The head of a tab: its name, what is said below it, and SOS at the right. `end` stands before SOS.
-export function Head({ title, note, onTitle, dot, end, label }: { title: string; note?: string; onTitle?: () => void; dot?: boolean; end?: ReactNode; label?: string }) {
+export function Head({ title, note, onTitle, up, dot, end, label, onBack }: { title: string; note?: string; onTitle?: () => void; up?: boolean; dot?: boolean; end?: ReactNode; label?: string; onBack?: () => void }) {
   const { c, fonts } = useTheme();
   const top = useSafeAreaInsets().top;
   const words = (
     <>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
         <Text accessibilityRole="header" numberOfLines={1} style={{ color: c.ink, fontFamily: fonts.heavy, fontSize: 24, lineHeight: 30, letterSpacing: -0.5, flexShrink: 1 }}>{title}</Text>
-        {onTitle && <Ic path="M6 9l6 6 6-6" color={c.mute} size={20} width={2.4} />}
+        {onTitle && <Ic path={up ? 'M6 15l6-6 6 6' : 'M6 9l6 6 6-6'} color={c.mute} size={20} width={2.4} />}
         {dot && <View style={{ width: 9, height: 9, borderRadius: 5, backgroundColor: c.accent }} />}
       </View>
       {!!note && <Text numberOfLines={1} style={{ color: c.mute, fontFamily: fonts.medium, fontSize: 13, lineHeight: 18 }}>{note}</Text>}
@@ -26,6 +26,7 @@ export function Head({ title, note, onTitle, dot, end, label }: { title: string;
     <View style={{ paddingTop: top + 12, paddingHorizontal: 20, paddingBottom: 10, zIndex: 5, width: '100%', maxWidth: 560, alignSelf: 'center' }}>
       <View style={{ minHeight: HEAD, justifyContent: 'center' }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingRight: HEAD + 10 }}>
+          {onBack && <Pressable accessibilityRole="button" accessibilityLabel="Back" onPress={onBack} hitSlop={8} style={({ pressed }) => ({ width: 36, height: HEAD, marginLeft: -8, marginRight: -4, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.6 : 1 })}><Ic path="M15 5l-7 7 7 7" color={c.ink} size={24} /></Pressable>}
           {onTitle ? <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onTitle} style={({ pressed }) => ({ flex: 1, opacity: pressed ? 0.6 : 1 })}>{words}</Pressable> : <View style={{ flex: 1 }}>{words}</View>}
           {end}
         </View>
@@ -54,7 +55,7 @@ export function Lines({ children }: { children: ReactNode }) {
     </View>
   );
 }
-export function Line({ face, icon, title, tag, note, end, onPress, danger, label, checked }: { face?: ReactNode; icon?: string; title: string; tag?: string; note?: string; end?: ReactNode; onPress?: () => void; danger?: boolean; label?: string; checked?: boolean }) {
+export function Line({ face, icon, title, tag, note, end, onPress, danger, label, checked, value }: { value?: string; face?: ReactNode; icon?: string; title: string; tag?: string; note?: string; end?: ReactNode; onPress?: () => void; danger?: boolean; label?: string; checked?: boolean }) {
   const { c, fonts } = useTheme();
   const inside = (
     <>
@@ -67,12 +68,13 @@ export function Line({ face, icon, title, tag, note, end, onPress, danger, label
         </View>
         {!!note && <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 14, lineHeight: 19 }}>{note}</Text>}
       </View>
+      {!!value && <Text numberOfLines={1} style={{ color: c.accentText, fontFamily: fonts.bold, fontSize: 15, lineHeight: 20, maxWidth: '58%' }}>{value}</Text>}
       {end}
     </>
   );
   const row = { flexDirection: 'row', alignItems: 'center', gap: 13, paddingVertical: 11, minHeight: 60 } as const;
   return onPress ? (
-    <Pressable accessibilityRole={checked === undefined ? 'button' : 'radio'} accessibilityState={checked === undefined ? undefined : { checked }} accessibilityLabel={label ?? [title, tag, note].filter(Boolean).join(', ')} onPress={onPress} style={({ pressed }) => [row, { opacity: pressed ? 0.6 : 1 }]}>{inside}</Pressable>
+    <Pressable accessibilityRole={checked === undefined ? 'button' : 'radio'} accessibilityState={checked === undefined ? undefined : { checked }} accessibilityLabel={label ?? [title, tag, note, value].filter(Boolean).join(', ')} onPress={onPress} style={({ pressed }) => [row, { opacity: pressed ? 0.6 : 1 }]}>{inside}</Pressable>
   ) : <View style={row}>{inside}</View>;
 }
 

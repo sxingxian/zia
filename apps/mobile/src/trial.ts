@@ -1,6 +1,6 @@
 // Trial builds (EXPO_PUBLIC_MAP_TRIAL=1) work before our own server exists: nobody signs in, the family is made up, and the
 // maps come straight from the public releases of zia-maps. Every other build never runs this and only talks to our server.
-import { PASS_MS, type BusLine, type BusRoute, type BusStop, type BusTimes, type Live, type LonLat, type Me, type Member, type Pass, type Place, type Put, type Ride, type Riding, type RoomMessage, type Sos, type SosAct, type Space, type Thing, type ThingsMessage, type Told } from '@zia/shared';
+import { dayAt, timeAt, PASS_MS, type BusLine, type BusRoute, type BusStop, type BusTimes, type Live, type LonLat, type Me, type Member, type Pass, type Place, type Plan, type Put, type Ride, type Riding, type RoomMessage, type Sos, type SosAct, type Space, type Thing, type ThingsMessage, type Told } from '@zia/shared';
 import * as Network from 'expo-network';
 import { onRoad, road } from './bus/timetable';
 import { newer } from './maps/pack';
@@ -202,12 +202,22 @@ keep({ id: `${line(4)}:lena`, kind: 'react', by: 'lena', at: 0, data: { e: '❤�
 keep({ id: 'chat:aiden', kind: 'chat', by: 'dad', at: 0, data: { on: true } });
 keep({ id: 'seen:trial', kind: 'seen', by: 'trial', at: 0, data: { rev } });
 wrote(5, 'lena', 22, 'Dinner at 7? Bring an umbrella, it looks like rain.');
+// and pretend plans
+const DAYS = 86_400_000, zone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+const plan = (n: number, by: string, days: number, data: Partial<Plan> & { title: string }) => keep({ id: line(50 + n), kind: 'plan', by, at: 0, data: { day: dayAt(Date.now() + days * DAYS, zone), from: null, to: null, zone, who: [], every: null, until: null, remind: null, ...data } });
+plan(1, 'lena', 1, { title: 'Dentist', from: '09:00', to: '09:45', who: ['trial'], remind: 60 });
+plan(2, 'dad', 1, { title: 'Football', from: '17:00', to: '18:30', who: ['aiden', 'dad'], every: 'week', remind: 60, place: 'Sports hall', note: 'Bring both shirts' });
+plan(3, 'lena', 2, { title: 'Library books due', who: ['lena'], remind: 1_440 });
+plan(4, 'grandpa', 4, { title: 'Dinner at Grandpa’s', from: '19:30', note: 'Bring the cake' });
+plan(5, 'dad', 9, { title: 'Camping', days: 3, who: ['trial', 'aiden', 'dad'], place: 'East Coast Park', remind: 1_440 });
+const tea = Date.now() + 13 * 60_000; // so that a reminder can be seen: it rings two minutes after Zia opened
+plan(6, 'lena', 0, { title: 'Tea with Lena', day: dayAt(tea, zone), from: timeAt(tea, zone), who: ['trial', 'lena'], remind: 10 });
 let talks = 100;
 function chat(said: { since: number } | { older: number } | { put: Put[] }, answer: (m: ThingsMessage) => void) {
   const all = [...kept.values()];
   if ('since' in said) return answer({ things: said.since > rev ? all : all.filter((t) => t.rev > said.since), ...(said.since > rev || !said.since ? { fresh: true as const } : {}), rev, end: true });
   if ('older' in said) return answer({ older: [], end: true });
-  const now = said.put.map((p) => keep({ ...p, by: 'trial', at: kept.get(p.id)?.at ?? Date.now() } as Omit<Thing, 'rev'>));
+  const now = said.put.map((p) => keep({ ...p, by: p.kind === 'plan' ? kept.get(p.id)?.by ?? 'trial' : 'trial', at: kept.get(p.id)?.at ?? Date.now() } as Omit<Thing, 'rev'>));
   for (const f of heard) f({ things: now, rev });
   answer({ ok: said.put.map((p) => p.id), no: [] });
   if (!now.some((t) => t.kind === 'msg' && t.data)) return;

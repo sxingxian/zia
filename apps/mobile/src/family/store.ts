@@ -52,6 +52,14 @@ export function useNow(every = 30_000) {
   return now;
 }
 
+// The line to this family is down for so long that people should know. One that is only being opened is no trouble yet
+export function useLate(space: string | undefined) {
+  const open = !!useFamily().open[space ?? ''];
+  const [late, set] = useState(false);
+  useEffect(() => { set(false); if (open || !space) return; const t = setTimeout(() => set(true), 4_000); return () => clearTimeout(t); }, [open, space]);
+  return late;
+}
+
 // The family that every tab shows. Remembered on this phone; the first one until another is chosen
 let chosen: string | null = null;
 const told = new Set<() => void>();

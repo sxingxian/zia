@@ -1,4 +1,5 @@
-// The card at the bottom of the Home screen: the newest message, and everyone one tap away
+// The card at the bottom of the Home screen: what is new or comes next, and everyone one tap away
+import { useMemo } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import type { Space } from '@zia/shared';
@@ -8,6 +9,11 @@ import type { Person } from '../family/family';
 import { byBus, clock, isHome, nameOf, paused } from '../family/say';
 import { guards } from '../family/store';
 import { mayChat } from '../things/chat';
+import { Faces } from '../plans/PlanRow';
+import { nextOf, soon } from '../plans/plans';
+import { here, usePlans } from '../plans/store';
+import { Ic } from '../sos/parts';
+import { P } from '../paths';
 import { useChat } from '../things/store';
 import { useTheme } from '../theme';
 import { TextButton } from '../ui';
@@ -19,6 +25,9 @@ export function HomeCard({ space, people, me, now, says, onPick }: { space: Spac
   const all = useChat(space.id);
   const others = people.filter((p) => p.id !== me);
   const last = mayChat(space.role, all, me) && all.last && now - all.last.at < DAY ? all.last : null;
+  // a message that nobody read yet, else what comes next, else the last message
+  const plans = usePlans(space.id), zone = here(), next = useMemo(() => nextOf(plans, now, DAY, zone), [plans, now, zone]);
+  const plan = last && all.unread ? null : next;
   const by = last && people.find((p) => p.id === last.by);
   const home = space.home ? people.filter((p) => !paused(p, now) && isHome(p, space.home)).length : null;
   const rider = others.find((p) => p.ride && !p.ride.done), quiet = others.find((p) => paused(p, now));
@@ -27,7 +36,18 @@ export function HomeCard({ space, people, me, now, says, onPick }: { space: Spac
   const small = { color: c.mute, fontFamily: fonts.regular, fontSize: 14, lineHeight: 19 } as const;
   return (
     <View style={{ backgroundColor: c.card, borderColor: c.line, borderWidth: 1, borderRadius: radius.md, paddingHorizontal: 14, maxWidth: 480, width: '100%', alignSelf: 'center' }}>
-      {last && (
+      {plan && (
+        <Pressable accessibilityRole="button" onPress={() => router.push(`/plans/${plan.plan}?space=${space.id}&day=${plan.day}`)} accessibilityHint="Opens this plan"
+          style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 60, paddingVertical: 8, borderBottomWidth: 1, borderColor: c.line, opacity: pressed ? 0.6 : 1 })}>
+          <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: `${c.accent}26`, alignItems: 'center', justifyContent: 'center' }}><Ic path={P.day} color={c.accentText} size={20} /></View>
+          <View style={{ flex: 1 }}>
+            <Text numberOfLines={1} style={strong}>{plan.p.title}{plan.p.from ? `, ${clock(plan.start)}` : ''}</Text>
+            <Text numberOfLines={1} style={small}>{!plan.p.from ? 'Today' : soon(plan.start - now)}{plan.p.place ? `, ${plan.p.place}` : ''}</Text>
+          </View>
+          <Faces who={plan.p.who} people={people} />
+        </Pressable>
+      )}
+      {last && !plan && (
         <Pressable accessibilityRole="button" accessibilityLabel={`${last.by === me ? 'You' : by ? nameOf(by) : 'Message'}, ${clock(last.at)}: ${last.text}. Open the chat`} onPress={() => router.navigate('/chat')}
           style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 60, paddingVertical: 8, borderBottomWidth: 1, borderColor: c.line, opacity: pressed ? 0.6 : 1 })}>
           <Face id={avatarOf(by ?? { id: last.by, avatar: null })} size={40} />

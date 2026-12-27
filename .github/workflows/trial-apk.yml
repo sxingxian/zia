@@ -10,7 +10,7 @@ on:
       only:
         description: Try only this on the emulator
         type: choice
-        options: ['', look, directions, malaysia, hongkong, sos, chat]
+        options: ['', look, directions, malaysia, hongkong, sos, chat, plans]
   pull_request:
     types: [labeled]
 permissions:

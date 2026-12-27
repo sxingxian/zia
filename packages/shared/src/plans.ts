@@ -18,15 +18,20 @@ function wall(t: number, zone: string) {
   let f = readers.get(zone);
   if (!f) readers.set(zone, (f = new Intl.DateTimeFormat('en-CA', { timeZone: zone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })));
   const p = Object.fromEntries(f.formatToParts(t).map((x) => [x.type, x.value]));
-  return { day: `${p.year}-${p.month}-${p.day}`, time: `${p.hour}:${p.minute}` };
+  return { day: `${p.year}-${p.month}-${p.day}`, time: `${p.hour === '24' ? '00' : p.hour}:${p.minute}` }; // some phones say 24:00
 }
 // The day on the calendar there, and the time on the clock
 export const dayAt = (t: number, zone: string) => wall(t, zone).day;
 export const timeAt = (t: number, zone: string) => wall(t, zone).time;
+const moments = new Map<string, number>(); // asking for a clock elsewhere is slow on a phone, and the same ones are asked again and again
 export function momentOf(d: string, time: string, zone: string) {
+  const key = `${d}${time}${zone}`, known = moments.get(key);
+  if (known !== undefined) return known;
   const want = Date.parse(`${d}T${time}Z`);
   let t = want;
   for (let i = 0; i < 2; i++) { const w = wall(t, zone); t += want - Date.parse(`${w.day}T${w.time}Z`); }
+  if (moments.size > 5_000) moments.clear();
+  moments.set(key, t);
   return t; // a time that the clocks skip becomes the one an hour later or earlier
 }
 

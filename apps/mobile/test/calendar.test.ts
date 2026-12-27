@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { dayAt, daysOf, isOver, momentOf, plan as schema, remindAt, timeAt, timesOf, type Plan } from '@zia/shared';
+import { dayAt, daysOf, isOver, momentOf, plan as schema, remindAt, timeAt, timesOf, type Plan, type Thing } from '@zia/shared';
+import { byDay, changed, monthOf, monthsOn, nextOf, plansOf, RING_MOST, rings, weekOf } from '../src/plans/plans.ts';
+import type { Shelf } from '../src/things/things.ts';
 
 const plan = (p: Partial<Plan>): Plan => ({ title: 'Football', day: '2026-12-28', from: '17:00', to: '18:30', zone: 'Asia/Singapore', who: [], every: null, until: null, remind: null, ...p });
 const at = (s: string) => Date.parse(s);
@@ -41,5 +43,39 @@ describe('when a plan is', () => {
   it('is written properly', () => {
     expect(schema.safeParse(plan({})).success).toBe(true);
     for (const bad of [{ day: '2026-13-01' }, { from: '7:00' }, { zone: 'x' }, { title: '' }]) expect(schema.safeParse(plan(bad)).success).toBe(false);
+  });
+});
+
+describe('the family’s calendar', () => {
+  const shelf = (...all: Plan[]): Shelf => ({ things: new Map(all.map((data, i) => [`p${i}`, { id: `p${i}`, kind: 'plan', by: 'mum', at: 0, rev: i, data } as Thing])), waiting: [], ready: true, end: true, loading: false });
+  const SG = 'Asia/Singapore', now = at('2026-12-28T08:00Z'); // 16:00 there
+  it('puts plans on their days, whole days first, longer ones on each day', () => {
+    const plans = plansOf(shelf(plan({}), plan({ title: 'Trip', from: null, to: null, days: 3, day: '2026-12-27' }), plan({ title: 'Party', from: '22:00', to: '02:00', day: '2026-12-29' })));
+    expect([...byDay(plans, '2026-12-28', '2026-12-30', SG)].map(([d, l]) => [d, l.map((e) => e.p.title)])).toEqual([['2026-12-28', ['Trip', 'Football']], ['2026-12-29', ['Trip', 'Party']]]);
+    expect(nextOf(plans, now, 86_400_000, SG)?.p.title).toBe('Football');
+    expect(nextOf(plansOf(shelf(plan({ from: '15:00' }))), now, 86_400_000, SG)).toBeNull(); // it is on already
+  });
+  it('draws whole weeks from Monday', () => {
+    expect(weekOf('2027-01-03')[0]).toBe('2026-12-28');
+    const m = monthOf('2027-02-10');
+    expect([m.length, m[0], m.at(-1)]).toEqual([28, '2027-02-01', '2027-02-28']);
+    expect(monthOf('2026-12-10')).toHaveLength(35);
+    expect([monthsOn('2027-01-31', 1), monthsOn('2027-01-15', -1)]).toEqual(['2027-02-28', '2026-12-15']);
+  });
+  it('changes one day of a plan that repeats, or that day and all after, and leaves the past alone', () => {
+    const old = plan({ every: 'week' }), next = { ...old, title: 'Tennis', day: '2027-01-05' };
+    expect(changed('a', old, '2027-01-04', true, next, 'b')).toEqual([{ id: 'a', plan: { ...old, skip: ['2027-01-04'] } }, { id: 'b', plan: { ...next, every: null } }]);
+    expect(changed('a', old, '2027-01-04', false, next, 'b')).toEqual([{ id: 'a', plan: { ...old, until: '2027-01-03' } }, { id: 'b', plan: next }]);
+    expect(changed('a', old, '2026-12-28', false, null, 'b')).toEqual([{ id: 'a', plan: null }]);
+    expect(changed('a', old, '2027-01-04', false, null, 'b')).toEqual([{ id: 'a', plan: { ...old, until: '2027-01-03' } }]);
+  });
+  it('rings only for those who take part, and never for what is over', () => {
+    const plans = plansOf(shelf(plan({ remind: 60, every: 'week', who: ['aiden'], place: 'sports hall' }), plan({ title: 'Other', remind: 60, day: '2026-12-29', who: ['dad'] }), plan({ title: 'Quiet', day: '2026-12-29' })));
+    const all = rings([{ id: 's', plans }], 'aiden', now, SG);
+    expect(new Set(all.map((r) => r.title))).toEqual(new Set(['Football']));
+    expect(says(all[0]!.at)).toBe('2027-01-04T08:00'); // today's one was due just now
+    expect(all[0]!.body).toMatch(/^At .*, sports hall$/);
+    expect(all).toHaveLength(8);
+    expect(rings([{ id: 's', plans: plansOf(shelf(plan({ remind: 10, every: 'day' }))) }], 'x', now, SG)).toHaveLength(RING_MOST);
   });
 });

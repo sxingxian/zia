@@ -26,7 +26,7 @@ export function SpacesSheet({ onClose }: { onClose: () => void }) {
   const go = (to: string) => { onClose(); router.push(to); };
   return (
     <Over onClose={onClose}>
-      <View style={{ gap: 2 }}><Title>Your spaces</Title><Body mute>Each has its own map and chat.</Body></View>
+      <View style={{ gap: 2 }}><Title>Your spaces</Title><Body mute>Each has its own map, chat and plans.</Body></View>
       <Lines>
         {spaces.map((s) => {
           const n = unread[s.id] ?? 0;

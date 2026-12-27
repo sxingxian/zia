@@ -110,7 +110,7 @@ export default function FamilyMap() {
   // --- the family ---
   const f = useFamily();
   const now = useNow();
-  const { space: asked, sos: whose, who: wanted, n: again } = useLocalSearchParams<{ space?: string; sos?: string; who?: string; n?: string }>();
+  const { space: asked, sos: whose, who: wanted, find: sought, n: again } = useLocalSearchParams<{ find?: string; space?: string; sos?: string; who?: string; n?: string }>();
   useEffect(() => { if (asked) pickSpace(asked); }, [asked, whose]);
   const group = useSpace();
   const [switching, setSwitching] = useState(false);
@@ -400,6 +400,8 @@ export default function FamilyMap() {
   }
   // chosen on another screen
   useEffect(() => { if (wanted && manifest && scene && people.length) show(wanted); }, [wanted, again, !!manifest, !!scene, !people.length]);
+  const looked = useRef<string>(undefined);
+  useEffect(() => { if (sought && manifest && canRoute && looked.current !== again) { looked.current = again; seek(); } }, [sought, again, !!manifest, canRoute]); // the place of a plan
   useEffect(() => { setPicked(null); setFollow(false); }, [group?.id]);
   // go to whoever needs help, once: then the map is free to be moved. Again when their first place comes
   const spotted = !!alarm?.person.place;
@@ -622,7 +624,7 @@ export default function FamilyMap() {
           : failed ? <Sheet title="No 3D map" note={failed} />
           : !manifest ? <Opening name={country?.name} />
           : space && !seeking && !want && !t.goal ? <Below country={under} onOpen={(code) => void land(code, s.countries[code]!.places[0]!)} />
-          : seeking ? <FindPlace area={seeking} from={f.here ?? people.find((p) => p.id === f.me)?.place ?? null} home={group?.home ? { ...group.home, name: 'Home', of: group.name } : undefined} people={people.filter((p) => p.id !== f.me)} now={now}
+          : seeking ? <FindPlace key={again} start={sought} area={seeking} from={f.here ?? people.find((p) => p.id === f.me)?.place ?? null} home={group?.home ? { ...group.home, name: 'Home', of: group.name } : undefined} people={people.filter((p) => p.id !== f.me)} now={now}
               room={size.current.height - inset.top - inset.bottom - typing - 290} onGo={goTo} onClose={() => setSeeking(null)} />
           : want ? <GetRoads area={want.area} onClose={() => { void roads.stop(); setWant(null); }} />
           : t.there ? <There person={chosen} home={!!group?.home && t.goal?.name !== 'Home'} onHome={() => goTo({ ...group!.home!, name: 'Home' })} onClose={endTrip} />

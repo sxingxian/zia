@@ -26,8 +26,8 @@ beforeAll(async () => {
     },
     bundle: true, write: false, format: 'esm', external: ['cloudflare:workers'],
     plugins: [{ name: 'faster', setup: (b) => b.onLoad({ filter: /api\/src\/things\.ts$/ }, async ({ path }) => {
-      const code = (await readFile(path, 'utf8')).replace('PING_GAP = 60_000', 'PING_GAP = 600').replace('FIRST = 100', 'FIRST = 5').replace('PAGE = 100', 'PAGE = 4').replace('BURST = 60', 'BURST = 30').replace('REFILL = 4', 'REFILL = 50');
-      if (!['PING_GAP = 600;', 'FIRST = 5;', 'PAGE = 4;', 'BURST = 30, REFILL = 50;'].every((x) => code.includes(x))) throw new Error('things.ts has other numbers now');
+      const code = (await readFile(path, 'utf8')).replace('PING_GAP = 60_000', 'PING_GAP = 600').replace('FIRST = 100', 'FIRST = 5').replace('PAGE = 100', 'PAGE = 4').replace('BURST = 60', 'BURST = 30').replace('REFILL = 4', 'REFILL = 50').replace('at > now) return at;', 'at > now) return now + 400;'); // a reminder comes at once
+      if (!['PING_GAP = 600;', 'FIRST = 5;', 'PAGE = 4;', 'BURST = 30, REFILL = 50;', 'return now + 400;'].every((x) => code.includes(x))) throw new Error('things.ts has other numbers now');
       return { contents: code, loader: 'ts' };
     }) }],
   });
@@ -321,12 +321,15 @@ describe('plans', () => {
   });
   it('have to make sense', async () => {
     const r = await family(mum, kid), a = await phone(r, 'mum');
-    const bad = [{ day: '2027-02-30' }, { from: '25:00' }, { zone: 'Mars/Olympus' }, { title: ' ' }, { who: ['stranger'] }, { remind: -1 }, { every: 'hour' }];
+    const bad = [{ day: '2027-02-30' }, { from: '25:00' }, { zone: 'Mars/Olympus' }, { title: ' ' }, { remind: -1 }, { every: 'hour' }];
     for (const b of bad) plan(a, { ...football, ...b });
     await until(() => a.no.length === bad.length);
     const id = plan(a, { ...football, who: ['kid', 'stranger'] });
     await until(() => a.things.has(id));
     expect((a.things.get(id)!.data as { who: string[] }).who).toEqual(['kid']);
+    const gone = plan(a, { ...football, who: ['stranger'] });
+    await until(() => a.things.has(gone));
+    expect((a.things.get(gone)!.data as { who: string[] }).who).toEqual(['mum']); // nothing someone wrote is lost
   });
   it('tell those who take part who did it, never what', async () => {
     pushed = [];
@@ -349,5 +352,22 @@ describe('plans', () => {
     expect(a.things.has(own)).toBe(false);
     expect(a.things.get(both)).toMatchObject({ by: 'dad', data: { who: ['dad'] } });
     expect(a.things.get(all)).toMatchObject({ by: 'mum', data: { who: [] } });
+  });
+  it('ring a phone that has not heard of a plan yet, without saying what', async () => {
+    pushed = [];
+    const at = (id: string) => ({ phones: [`ExponentPushToken[late-${id}]`] });
+    const r = await family(mum, { ...dad, ...at('dad') }, { ...kid, ...at('kid') }), a = await phone(r, 'mum');
+    await phone(r, 'kid'); // has it on the phone, which reminds by itself
+    plan(a, { ...football, who: [] });
+    const rung = () => pushed.filter((p) => p.to.includes('late-') && p.body === 'A plan is coming up');
+    await until(() => rung().length);
+    expect([...new Set(rung().map((p) => `${p.to} ${p.title}`))]).toEqual(['ExponentPushToken[late-dad] Zia']);
+    expect(JSON.stringify(pushed)).not.toContain('Football');
+    const d = await phone(r, 'dad'); // now it knows, and we are quiet
+    await until(() => d.things.size);
+    await wait(100);
+    const n = rung().length;
+    await wait(900);
+    expect(rung()).toHaveLength(n);
   });
 });
