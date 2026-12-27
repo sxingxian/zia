@@ -1,5 +1,5 @@
-// The way of a bus on the 3D map: a band from stop to stop, always as wide on the screen, over the
-// buildings and under the signs. Stops are joined by straight lines, as the bus service gives no roads.
+// A way on the 3D map: a band always as wide on the screen, with round bends and ends, under the signs. Where a building
+// or a tree stands before it, it shows through faintly. The stops of a bus are joined by straight lines, as the bus service gives no roads.
 import * as THREE from 'three/webgpu';
 import { attribute } from 'three/tsl';
 import { asDrawn } from './drawn.ts';
@@ -11,13 +11,39 @@ const FADE = [6, 11]; // times the height of the camera: further off, over a map
 const DRIVEN = new THREE.Color(0x0e8f79);
 const AHEAD = new THREE.Color(0x9db3ae);
 const EDGE = new THREE.Color(0xffffff);
+const BEND = 5; // metres before and after a corner where the band starts to turn
+const HIDDEN = 0.38;
+const CAP = [[1, 0], [0.92, 0.39], [0.71, 0.71], [0.38, 0.92], [0, 1]] as const; // a quarter of a circle: how far beyond the end, how wide
+
+// Corners rounded, and what lies so close together that it would show as a kink left out
+export function rounded(points: Point[]): Point[] {
+  const p = points.filter((q, i) => { const a = points[i - 1]; return !a || i === points.length - 1 || Math.hypot(q.x - a.x, q.y - a.y) > 0.5; });
+  return p.flatMap((b, i) => {
+    const [a, c] = [p[i - 1], p[i + 1]];
+    if (!a || !c || c.tint !== b.tint) return [b]; // where the colour changes the point stays
+    const [ax, ay, cx, cy] = [a.x - b.x, a.y - b.y, c.x - b.x, c.y - b.y];
+    const [la, lc] = [Math.hypot(ax, ay), Math.hypot(cx, cy)];
+    const turn = Math.PI - Math.acos(Math.max(-1, Math.min(1, (ax * cx + ay * cy) / (la * lc || 1))));
+    if (turn < 0.12) return [b];
+    const [ka, kc] = [Math.min(BEND, la * 0.45) / la, Math.min(BEND, lc * 0.45) / lc];
+    const n = Math.max(2, Math.ceil(turn / 0.3));
+    return Array.from({ length: n + 1 }, (_, k) => {
+      const [u, v] = [(1 - k / n) ** 2 * ka, (k / n) ** 2 * kc];
+      return { ...b, x: b.x + ax * u + cx * v, y: b.y + ay * u + cy * v };
+    });
+  });
+}
 
 export function makeLine() {
   const root = new THREE.Group();
-  const material = new THREE.MeshBasicNodeMaterial({ transparent: true, depthTest: false, depthWrite: false, fog: false, side: THREE.DoubleSide });
-  material.colorNode = asDrawn(attribute<'vec3'>('tint', 'vec3'));
-  material.opacityNode = attribute<'float'>('seen', 'float');
-  let path: (Point & { dx: number; dy: number; wide: number; ink: THREE.Color })[] = []; // dx, dy: which way it goes here
+  const make = (behind: boolean) => {
+    const m = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, fog: false, side: THREE.DoubleSide, depthFunc: behind ? THREE.GreaterDepth : THREE.LessEqualDepth });
+    m.colorNode = asDrawn(attribute<'vec3'>('tint', 'vec3'));
+    m.opacityNode = attribute<'float'>('seen', 'float').mul(behind ? HIDDEN : 1);
+    return m;
+  };
+  const [open, behind] = [make(false), make(true)];
+  let path: (Point & { dx: number; dy: number; wide: number; on: number; ink: THREE.Color })[] = []; // dx, dy: which way it goes here; on: how far beyond the point, in half widths
   let bands: THREE.Mesh[] = [];
 
   function clear() { for (const b of bands) { root.remove(b); b.geometry.dispose(); } bands = []; }
@@ -25,8 +51,10 @@ export function makeLine() {
   return {
     root,
     // `done`: up to which point it has been driven
-    set(points: Point[], done: number) {
+    set(given: Point[], done: number) {
       clear();
+      const points = done >= given.length - 1 ? rounded(given) : given; // a way over real roads, not from stop to stop
+      if (points !== given) done = points.length;
       const cut: (Point & { ink: THREE.Color })[] = [];
       points.forEach((p, i) => {
         const a = points[i - 1];
@@ -51,20 +79,25 @@ export function makeLine() {
         const [dx, dy] = [(u[0] + v[0]) / 2, (u[1] + v[1]) / 2];
         const long = Math.hypot(dx, dy);
         // at a bend the edge lies further out, but never far out
-        return long < 0.01 ? { ...p, dx: u[0], dy: u[1], wide: 1 } : { ...p, dx: dx / long, dy: dy / long, wide: 1 / Math.max(0.4, long) };
+        return long < 0.01 ? { ...p, dx: u[0], dy: u[1], wide: 1, on: 0 } : { ...p, dx: dx / long, dy: dy / long, on: 0, wide: 1 / Math.max(0.4, long) };
       });
+      const [a, z] = [path[0]!, path.at(-1)!];
+      path = [...CAP.slice(0, -1).map(([on, wide]) => ({ ...a, on: -on, wide })), ...path, ...CAP.slice(0, -1).reverse().map(([on, wide]) => ({ ...z, on, wide }))];
       const index = path.slice(1).flatMap((_, i) => [2 * i, 2 * i + 1, 2 * i + 2, 2 * i + 1, 2 * i + 3, 2 * i + 2]);
-      bands = WIDE.map((_, n) => {
+      bands = WIDE.flatMap((_, n) => {
         const g = new THREE.BufferGeometry();
         g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(path.length * 6), 3).setUsage(THREE.DynamicDrawUsage));
         g.setAttribute('tint', new THREE.BufferAttribute(new Float32Array(path.flatMap((p) => { const c = n ? p.ink : EDGE; return [c.r, c.g, c.b, c.r, c.g, c.b]; })), 3));
         g.setAttribute('seen', new THREE.BufferAttribute(new Float32Array(path.length * 2).fill(1), 1).setUsage(THREE.DynamicDrawUsage));
         g.setIndex(index);
-        const mesh = new THREE.Mesh(g, material);
-        mesh.frustumCulled = false;
-        mesh.renderOrder = 890 + n; // under the signs (900 and up)
-        root.add(mesh);
-        return mesh;
+        return (n ? [behind, open] : [open]).map((material) => { // what is hidden shows its colour alone
+          const mesh = new THREE.Mesh(g, material);
+          mesh.frustumCulled = false;
+          mesh.renderOrder = 890 + n; // under the signs (900 and up)
+          mesh.userData.wide = WIDE[n];
+          root.add(mesh);
+          return mesh;
+        });
       });
     },
     place(camera: THREE.PerspectiveCamera, origin: Point, height: number) {
@@ -73,7 +106,9 @@ export function makeLine() {
       camera.updateMatrixWorld();
       const e = camera.matrixWorldInverse.elements;
       const [along, eye] = [new THREE.Vector3(), new THREE.Vector3()];
-      bands.forEach((b, n) => {
+      bands.forEach((b) => {
+        if (b.material === behind) return; // has the same points
+        const half = b.userData.wide / 2;
         const at = b.geometry.getAttribute('position') as THREE.BufferAttribute;
         const seen = b.geometry.getAttribute('seen') as THREE.BufferAttribute;
         path.forEach((p, i) => {
@@ -81,15 +116,17 @@ export function makeLine() {
           const d = Math.max(camera.near, -(e[2]! * x + e[10]! * z + e[14]!));
           // to the side as the camera sees it, so that it is as wide across the view as along it
           eye.copy(camera.position).sub(along.set(x, 1, z));
-          const side = along.set(p.dx, 0, -p.dy).cross(eye).setLength((WIDE[n]! / 2) * d * onePoint * p.wide);
-          at.setXYZ(2 * i, x + side.x, 1 + side.y, z + side.z);
-          at.setXYZ(2 * i + 1, x - side.x, 1 - side.y, z - side.z);
+          const side = along.set(p.dx, 0, -p.dy).cross(eye).setLength(half * d * onePoint * p.wide);
+          const past = half * d * onePoint * p.on;
+          const [ox, oz] = [x + p.dx * past, z - p.dy * past];
+          at.setXYZ(2 * i, ox + side.x, 1 + side.y, oz + side.z);
+          at.setXYZ(2 * i + 1, ox - side.x, 1 - side.y, oz - side.z);
           const s = 1 - THREE.MathUtils.smoothstep(d / camera.position.y, FADE[0]!, FADE[1]!);
           seen.setX(2 * i, s); seen.setX(2 * i + 1, s);
         });
         at.needsUpdate = seen.needsUpdate = true;
       });
     },
-    dispose() { clear(); material.dispose(); },
+    dispose() { clear(); open.dispose(); behind.dispose(); },
   };
 }
