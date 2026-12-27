@@ -207,6 +207,7 @@ fi
 if [ "$ONLY" = plans ]; then
   adb shell am force-stop "$app"
   page() { adb shell am start -a android.intent.action.VIEW -d "'zia://$1'" "$app" > /dev/null; }
+  adb shell appops set "$app" SCHEDULE_EXACT_ALARM allow # else Android may let it ring some minutes late
   page plans; sees 'Football,.*'; shot
   tap 'December.*|January.*|.*Show the month'; sees '.*Show the week'; shot; tap '.*Show the week'
   # without internet it waits, also through a restart, and then goes by itself
@@ -219,8 +220,9 @@ if [ "$ONLY" = plans ]; then
   for _ in $(seq 40); do [ -n "$(where '.*Waiting for internet')" ] || break; sleep 3; done
   [ -z "$(where '.*Waiting for internet')" ] || { echo 'it was not sent'; exit 1; }
   # the phone's own reminder comes while Zia is closed, ten minutes after it first opened
+  adb shell dumpsys alarm | grep -A4 "$app" | grep -E 'RTC|origWhen|window' | head -6 || true
   adb shell input keyevent 3
-  for _ in $(seq 120); do adb shell dumpsys notification --noredact > emulator/notices.txt; ! grep -q 'Tea with Lena' emulator/notices.txt || break; sleep 5; done
+  for _ in $(seq 150); do adb shell dumpsys notification --noredact > emulator/notices.txt; ! grep -q 'Tea with Lena' emulator/notices.txt || break; sleep 5; done
   grep -q 'Tea with Lena' emulator/notices.txt || { echo 'no reminder'; exit 1; }
   adb shell cmd statusbar expand-notifications; sleep 5; shot; tap 'Tea with Lena.*'; sees 'Planned by Lena'; shot
   page plans; tap 'Football,.*'; sees 'Bring both shirts'; shot
