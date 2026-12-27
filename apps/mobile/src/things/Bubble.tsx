@@ -9,6 +9,9 @@ import { kindOf, mb, titleOf } from '../papers/papers';
 import { P } from '../paths';
 import { Ic } from '../sos/parts';
 import { useTheme } from '../theme';
+import { length } from '../videos/cut';
+import { useDone } from '../videos/store';
+import { FilmIn } from '../videos/Film';
 import type { Line, Message } from './chat';
 import { PollIn } from './Poll';
 
@@ -40,6 +43,7 @@ export function Words({ text, color, link }: { text: string; color: string; link
 export function Said({ m, mine: own, who, space, of = 0, onHold }: { m: Message; mine: boolean; who: (id: string) => Who; space: string; of?: number; onHold?: () => void }) {
   const { c, fonts } = useTheme(), mine = own && !m.poll;
   const ink = mine ? c.accentInk : c.ink;
+  if (m.video?.round && !m.re) return <FilmIn m={m} v={m.video} from={own ? null : who(m.by).name} />; // it has no bubble around it
   return (
     <View style={{ backgroundColor: mine ? c.accent : c.card, borderWidth: 1, borderColor: mine ? c.accent : c.line, borderRadius: 18, borderBottomRightRadius: own ? 6 : 18, borderBottomLeftRadius: own ? 18 : 6, paddingHorizontal: m.pic ? 4 : m.file ? 12 : 14, paddingVertical: m.pic ? 4 : m.file ? 12 : 9, gap: 6, opacity: m.state === 'waiting' ? 0.65 : 1 }}>
       {m.re && (
@@ -48,13 +52,15 @@ export function Said({ m, mine: own, who, space, of = 0, onHold }: { m: Message;
             : <Text style={{ color: ink, fontFamily: fonts.regular, fontSize: 13 }}>An earlier message</Text>}
         </View>
       )}
-      {m.pic && <Photo m={m} ink={ink} from={mine ? null : who(m.by).name} />}
+      {m.video ? <FilmIn m={m} v={m.video} from={mine ? null : who(m.by).name} /> : m.pic && <Photo m={m} ink={ink} from={mine ? null : who(m.by).name} />}
       {m.file && <PaperIn m={m} f={m.file} mine={mine} from={who(m.by).name} />}
       {m.poll && <PollIn space={space} m={m} p={m.poll} of={of} who={who} onHold={onHold} />}
       {!!m.text && !m.poll && <View style={m.pic && { paddingHorizontal: 10, paddingBottom: 5 }}><Words text={m.text} color={ink} link={mine ? c.accentInk : c.accentText} /></View>}
     </View>
   );
 }
+
+function Made({ id }: { id: string }) { return `Sending, ${Math.round((useDone(id) ?? 0) * 100)}%`; }
 
 // As wide as a bubble may be, and not taller than half a screen
 const WIDE = 244;
@@ -77,8 +83,8 @@ export const Bubble = memo(function Bubble({ space, line, mine, who, seen, of, o
       {!mine && <View style={{ width: FACE, alignSelf: 'flex-end', marginBottom: line.foot ? 20 : 0 }}>{line.face && <Face id={avatarOf(by)} size={FACE} />}</View>}
       <View style={{ maxWidth: '80%', alignItems: mine ? 'flex-end' : 'flex-start' }}>
         {line.name && <Text numberOfLines={1} style={{ ...small, fontFamily: fonts.semibold, fontSize: 13, paddingLeft: 4, paddingBottom: 3 }}>{by.name}</Text>}
-        <Pressable accessible={!m.poll} accessibilityRole="button" accessibilityLabel={`${mine ? 'You' : by.name}: ${m.pic ? `Photo. ${m.text}` : m.poll ? `Poll: ${m.text}` : m.file ? `File ${titleOf(m.file.name)}, ${kindOf(m.file.name)}, ${mb(m.file.bytes)}` : m.text}. ${foot}${marks.length ? `. Reactions: ${marks.join(', ')}` : ''}`} accessibilityHint="Hold for choices" delayLongPress={280} onLongPress={() => onHold(m)}
-          accessibilityActions={[{ name: 'longpress', label: 'Choices' }]} onAccessibilityAction={() => onHold(m)} onPress={failed ? onAgain : m.pic ? () => { if (isHere(m.id)) onOpen(m); } : m.file || m.poll ? () => onOpen(m) : undefined}
+        <Pressable accessible={!m.poll} accessibilityRole="button" accessibilityLabel={`${mine ? 'You' : by.name}: ${m.video ? `${m.video.round ? 'Video note' : 'Video'}, ${length(m.video.ms)}. ${m.text}` : m.pic ? `Photo. ${m.text}` : m.poll ? `Poll: ${m.text}` : m.file ? `File ${titleOf(m.file.name)}, ${kindOf(m.file.name)}, ${mb(m.file.bytes)}` : m.text}. ${foot}${marks.length ? `. Reactions: ${marks.join(', ')}` : ''}`} accessibilityHint="Hold for choices" delayLongPress={280} onLongPress={() => onHold(m)}
+          accessibilityActions={[{ name: 'longpress', label: 'Choices' }]} onAccessibilityAction={() => onHold(m)} onPress={failed ? onAgain : m.video ? () => onOpen(m) : m.pic ? () => { if (isHere(m.id)) onOpen(m); } : m.file || m.poll ? () => onOpen(m) : undefined}
           style={({ pressed }) => ({ opacity: pressed ? 0.8 : 1 })}>
           <Said space={space} m={m} mine={mine} who={who} of={of + 1} onHold={() => onHold(m)} />
         </Pressable>
@@ -90,7 +96,7 @@ export const Bubble = memo(function Bubble({ space, line, mine, who, seen, of, o
         {line.foot && (m.state === 'sent' ? <Text style={{ ...small, paddingHorizontal: 4, paddingTop: 4 }}>{foot}</Text>
           : <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 4, paddingTop: 4 }}>
               <Ic path={failed ? P.flag : P.clock} color={failed ? c.dangerText : c.mute} size={13} />
-              <Text style={{ ...small, color: failed ? c.dangerText : c.mute }}>{m.state === 'full' ? 'Not sent: no room for more photos' : failed ? 'Not sent. Tap to try again' : 'Waiting to be sent'}</Text>
+              <Text style={{ ...small, color: failed ? c.dangerText : c.mute }}>{m.state === 'full' ? 'Not sent: no room for more photos' : failed ? 'Not sent. Tap to try again' : m.state === 'making' ? <Made id={m.id} /> : 'Waiting to be sent'}</Text>
             </View>)}
       </View>
     </View>

@@ -128,7 +128,7 @@ export class Things {
     const guardian = (id: string) => ['owner', 'guardian'].includes(this.who(id)?.role ?? '');
     const other = p.id.slice(p.id.lastIndexOf(':') + 1);
     switch (p.kind) {
-      case 'msg': return this.mayChat(user) && /^[0-9a-f-]{36}$/.test(p.id) && (p.data ? !is && !!p.data.s && (p.data.p?.parts?.length ?? 0) <= piecesOf(FILE[this.plan().plus ? 'plus' : 'free']) : !is || is.by === user || guardian(user));
+      case 'msg': return this.mayChat(user) && /^[0-9a-f-]{36}$/.test(p.id) && (p.data ? !is && !!p.data.s && (p.data.p?.parts?.length ?? 0) <= piecesOf(FILE[p.data.p?.big || this.plan().plus ? 'plus' : 'free']) : !is || is.by === user || guardian(user));
       // the chat so far, for a phone that is in the lock. Whoever it is for takes it away again
       case 'hand': return this.mayChat(user) && /^[0-9a-f-]{36}$/.test(p.id) && (p.data ? !is && !!p.data.s && !!p.data.p?.parts && !!p.data.to && !!this.door.whose(p.data.to) : !is || this.sees(user)(is));
       case 'plan': return /^[0-9a-f-]{36}$/.test(p.id) && !is?.gone && (!is || is.by === user || this.who(user)?.role !== 'child');
@@ -284,7 +284,7 @@ export class Things {
     if (r.kind === 'msg') {
       if (!proof || (await promiseOf(proof.k, id, r.kind, r.by, proof.data)) !== (JSON.parse(r.data) as Sealed).c) return 'unproven';
       const d = KINDS.msg.safeParse(jsonOf(proof.data)).data;
-      return { ...said, text: d ? [d.text, d.file && `File: ${d.file.name}`, ...(d.poll?.of.map((x) => `○ ${x.t}`) ?? [])].filter(Boolean).join('\n') : proof.data, print: d?.pic?.print ?? null };
+      return { ...said, text: d ? [d.text, d.file && `File: ${d.file.name}`, d.video && 'A video. This is its first picture', ...(d.poll?.of.map((x) => `○ ${x.t}`) ?? [])].filter(Boolean).join('\n') : proof.data, print: d?.pic?.print ?? null };
     }
     const d = JSON.parse(r.data) as Partial<Note & Moment>;
     return { ...said, text: [d.text, ...(d.list ?? []).map((x) => `- ${x.t}`)].filter(Boolean).join('\n'), picture: r.kind === 'moment' ? await this.bin.get(`${id}/big`) : null, drawing: d.ink ? JSON.stringify(d.ink) : null };

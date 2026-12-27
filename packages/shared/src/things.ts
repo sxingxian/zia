@@ -81,6 +81,13 @@ const file = z.object({
 export const piecesOf = (bytes: number) => Math.ceil(bytes / FILE.piece);
 export type Papers = z.infer<typeof file>;
 
+// A video in the chat, or a round note. Its first picture is the photo of its message (`pic`), the film itself goes in pieces
+// like a file. Made smaller on the phone: short is the shorter side of what a space without Zia Plus sends
+export const VIDEO = { most: FILE.plus, short: 720, rate: 2_000_000, sound: 128_000, note: { side: 400, ms: 60_000, rate: 540_000 } } as const; // a note stays under FILE.alone, so it always comes by itself
+export const FILM = 'video.mp4';
+const video = z.object({ ms: z.number().int().min(1).max(4 * 3_600_000), bytes: z.number().int().min(1).max(VIDEO.most), key, round: z.literal(true).optional() });
+export type Video = z.infer<typeof video>;
+
 export const phoneName = z.string().regex(/^[0-9a-f]{32}$/); // made by the lock of each phone
 // Messages and their reactions are locked on the phone (apps/mobile/modules/zia-lock): our server sees who and when, never
 // what. What it is given instead of the words:
@@ -88,7 +95,7 @@ export const sealed = z.object({
   s: base64(1, 24_000).optional(), // the locked words. Taken out of the room after LOCK_KEEP_MS, as every phone has them by then
   c: base64(44), // a promise about them: with it a report can be proven, and without a report it says nothing
   to: phoneName.optional(), // `hand`: only for the person with this phone
-  p: z.object({ big: print.optional(), full: print.optional(), parts: z.array(print).min(1).max(Math.ceil(FILE.plus / FILE.piece)).optional() }).refine((p) => (p.parts ? !p.big && !p.full : !!p.big)).optional(), // the prints of its photo or its file, locked as they travel
+  p: z.object({ big: print.optional(), full: print.optional(), parts: z.array(print).min(1).max(Math.ceil(FILE.plus / FILE.piece)).optional() }).refine((p) => (p.parts ? !p.full : !!p.big)).optional(), // the prints of its photo or its file, locked as they travel. Both: of a video
 });
 export type Sealed = z.infer<typeof sealed>;
 export const LOCKED = ['msg', 'react', 'vote', 'hand'] as const;
@@ -108,8 +115,9 @@ export const KINDS = {
     re: uuid.optional(), // the message it answers
     pic: z.object({ w: side, h: side, print, full: print.optional(), key }).optional(), // it comes with a photo, which is only on the phones of the family
     file: file.optional(),
+    video: video.optional(),
     poll: poll.optional(),
-  }).refine((m) => (m.poll ? !!m.text && !m.pic && !m.file : m.pic && m.file ? false : m.text || m.pic || m.file)),
+  }).refine((m) => (m.video ? !!m.pic && !m.file && !m.poll : m.poll ? !!m.text && !m.pic && !m.file : m.pic && m.file ? false : m.text || m.pic || m.file)),
   react: z.object({ e: z.enum(HEARTS) }), // to a message
   vote: z.object({ of: z.array(choice).max(POLL.most), over: z.literal(true).optional() }), // over: whoever asked has closed it. From anyone else it says nothing
   hand: z.object({ to: phoneName, key, inner: key, bytes: z.number().int().min(1).max(FILE.plus) }), // the chat so far, for a new phone: a file that goes from phone to phone (key: of its pieces, inner: of itself)

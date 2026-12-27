@@ -584,7 +584,7 @@ describe('photos in the chat', () => {
     const r = await family(mum, gran), a = await phone(r, 'mum'), g = await phone(r, 'gran'), id = randomUUID();
     const parts = (n: number) => ({ parts: Array.from({ length: n }, (_, i) => print(`piece ${i}`)) }), form = { text: '', file: { name: 'Trip form.pdf', bytes: 5_000_000, key: K } };
     const refused = async (p: object) => { const x = randomUUID(); a.put('msg', x, form, p as Prints); await until(() => a.no.some((n) => n.id === x)); };
-    await refused(parts(6)); await refused(parts(0)); await refused({ ...parts(2), big: print('x') }); // 20 MB is five pieces
+    await refused(parts(6)); await refused(parts(0)); await refused({ ...parts(2), full: print('x') }); // 20 MB is five pieces
     a.put('msg', id, form, parts(2));
     await until(() => g.things.has(id));
     expect(await ask(r, 'picture', 'gran', id, 'big')).toBeNull();
@@ -596,6 +596,21 @@ describe('photos in the chat', () => {
     expect(await give(r, 'mum', id, asked(a), 'piece 1')).toBe(true);
     expect(await two).toEqual({ size: 7 });
     expect(await ask(r, 'message', 'gran', id, proofOf(form))).toMatchObject({ text: 'File: Trip form.pdf', picture: null, print: null });
+    expect([...cloud.keys()].some((k) => k.includes(id))).toBe(false);
+  });
+  it('a video brings its first picture along, and may be 100 MB for everyone', async () => {
+    const r = await family(mum, gran), a = await phone(r, 'mum'), g = await phone(r, 'gran'), id = randomUUID();
+    const film = { text: '', pic: pic('first'), video: { ms: 6_000, bytes: 90_000_000, key: K } }, p = (n: number) => ({ big: print('first'), parts: Array.from({ length: n }, (_, i) => print(`piece ${i}`)) });
+    a.put('msg', id, film, p(22));
+    await until(() => g.things.has(id));
+    const large = randomUUID(); a.put('msg', large, film, p(27)); await until(() => a.no.some((n) => n.id === large));
+    const one = ask(r, 'picture', 'gran', id, 'p21');
+    await until(() => a.wants.length);
+    expect(asked(a)).toMatchObject({ id, size: 'p21' });
+    a.say({ have: asked(a).ask });
+    expect(await give(r, 'mum', id, asked(a), 'piece 21')).toBe(true);
+    expect(await one).toEqual({ size: 8 });
+    expect(await ask(r, 'message', 'gran', id, proofOf(film))).toMatchObject({ text: 'A video. This is its first picture', print: film.pic.print });
     expect([...cloud.keys()].some((k) => k.includes(id))).toBe(false);
   });
   it('and the words with them stay for 6 months, or 2 years with Zia Plus', async () => {

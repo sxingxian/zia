@@ -12,7 +12,8 @@ import { papers } from './disk';
 import { alone, whyNot, type Paper, type Why } from './papers';
 
 const watching = new Set<() => void>(), tell = () => { for (const f of watching) f(); };
-let now: { id: string; bytes: number; halt: AbortController } | null = null, making: string | null = null;
+let now: { id: string; bytes: number; halt: AbortController } | null = null;
+export const making = new Set<string>(); // they are not in a message yet
 const tight = new Set<string>(); // this phone had no room for these
 export const calls = { again: (_id: string) => {} }; // set by startMoments, which decides what comes first
 
@@ -24,7 +25,7 @@ export function usePaper(id: string, f: Papers): { is: Is; bytes: number } {
   return { is: is as Is, bytes: Number(bytes ?? 0) };
 }
 // True: it is here, so it can be opened. Otherwise a tap asks for a large one, or stops it
-export function tap(space: string, m: Paper): boolean {
+export function tap(space: string, m: Pick<Paper, 'id' | 'by' | 'file'>): boolean {
   const is = look(m.id, m.file).split(' ')[0];
   if (is === 'here') return true;
   if (is === 'ask' || is === 'tight') { tight.delete(m.id); papers.begin(m.id, { space, by: m.by }); calls.again(m.id); }
@@ -55,7 +56,7 @@ export async function bring(space: string, id: string, by: string, f: Papers, st
   } catch { return halt.signal.aborted; } finally { now = null; if (!paused) tell(); }
 }
 // Files that belong to a message, and the one that is being sent
-export const keep = (stays: Parameters<typeof papers.keep>[0]) => papers.keep((k) => k.id === making || stays(k));
+export const keep = (stays: Parameters<typeof papers.keep>[0]) => papers.keep((k) => making.has(k.id) || stays(k));
 
 export type Chosen = { uri: string; name: string; bytes: number };
 // Null: nothing was chosen. Nothing is read or copied before it is sent
@@ -68,7 +69,7 @@ export async function choosePaper(plus: boolean): Promise<(Chosen & { why: Why |
 // Why not, or null when it is on its way. It stays on this phone, and the others ask for it when they see the message
 export async function sendPaper(space: string, c: Chosen, plus: boolean, re?: string): Promise<Why | null> {
   const me = family.get().me!, id = Crypto.randomUUID();
-  making = id;
+  making.add(id);
   try {
     if (!papers.fits(c.bytes)) throw new Error('Zia needs more free space on this phone to send this.');
     const bytes = await papers.take(id, { space, by: me }, c.uri, c.name), why = whyNot(c.name, bytes, plus); // as large as it said?
@@ -77,6 +78,6 @@ export async function sendPaper(space: string, c: Chosen, plus: boolean, re?: st
     for (let n = 0; n < piecesOf(bytes); n++) parts.push(await papers.printLocked(id, n, key));
     things.put(space, 'msg', id, { text: '', file: { name: c.name, bytes, key }, ...(re && { re }) }, false, { p: { parts } });
     return null;
-  } catch (e) { papers.forget(id); throw e; } finally { making = null; }
+  } catch (e) { papers.forget(id); throw e; } finally { making.delete(id); }
 }
 export const share = async (id: string) => { const uri = papers.find(id); if (uri) await (await import('expo-sharing')).shareAsync(uri).catch(() => undefined); };

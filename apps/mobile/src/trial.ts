@@ -2,8 +2,8 @@
 // maps come straight from the public releases of zia-maps. Every other build never runs this and only talks to our server.
 import { HttpError } from './api';
 import { trialPlus } from './plus/trialShop';
-import { SHOTS } from './trialShots';
-import { dayAt, hasPlus, timeAt, PASS_MS, type BusLine, type BusRoute, type BusStop, type BusTimes, type Live, type LonLat, type Me, type Member, type Pass, type Passkey, type Place, type Note, type Plan, type Put, type Ride, type Riding, type RoomMessage, type Sos, type SosAct, type Space, type Thing, type ThingsMessage, type Told, isLocked, type Passed } from '@zia/shared';
+import { FILM, SHOTS } from './trialShots';
+import { dayAt, hasPlus, timeAt, PASS_MS, type BusLine, type BusRoute, type BusStop, type BusTimes, type Live, type LonLat, type Me, type Member, type Pass, type Passkey, type Place, type Note, type Plan, type Put, type Ride, type Riding, type RoomMessage, type Sos, type SosAct, type Space, type Thing, type ThingsMessage, type Told, isLocked, type Passed, type Video } from '@zia/shared';
 import * as Network from 'expo-network';
 import { onRoad, road } from './bus/timetable';
 import { newer } from './maps/pack';
@@ -237,8 +237,12 @@ keep({ id: line(87), kind: 'msg', by: 'lena', at: Date.now() - 26 * 60_000, data
 keep({ id: `${line(4)}:lena`, kind: 'react', by: 'lena', at: 0, data: { e: '❤️' } }); keep({ id: `${line(4)}:aiden`, kind: 'react', by: 'aiden', at: 0, data: { e: '❤️' } });
 keep({ id: 'chat:aiden', kind: 'chat', by: 'dad', at: 0, data: { on: true } });
 keep({ id: 'seen:trial', kind: 'seen', by: 'trial', at: 0, data: { rev } });
-keep({ id: line(88), kind: 'msg', by: 'grandpa', at: Date.now() - 24 * 60_000, data: { text: 'What’s for dinner on Friday?', poll: { of: [{ k: 'rice', t: 'Chicken rice' }, { k: 'pizza', t: 'Pizza' }, { k: 'prata', t: 'Prata' }], many: false } } });
-for (const [who, of] of [['lena', 'rice'], ['aiden', 'pizza'], ['grandpa', 'rice']] as const) keep({ id: `${line(88)}:${who}:vote`, kind: 'vote', by: who, at: 0, data: { of: [of] } });
+// a video that comes by itself, a round note, and a large one that waits for a tap
+const PRINT = 'c7cb123faaeb8f9436a56df5859a0bee4f55c87489e598ad570907ebbac845e2', filmed = (n: number, by: string, minutes: number, text: string, video: Partial<Video>) => keep({ id: line(n), kind: 'msg', by, at: Date.now() - minutes * 60_000, data: { text, pic: { w: 640, h: 360, print: PRINT, key: KEY }, video: { ms: 6_000, bytes: 25_097, key: KEY, ...video } } });
+filmed(92, 'grandpa', 1_400, '', { ms: 130_000, bytes: 38_000_000 });
+filmed(90, 'aiden', 25, 'Watch the last goal!', {}); filmed(91, 'lena', 24.5, '', { round: true });
+keep({ id: line(89), kind: 'msg', by: 'grandpa', at: Date.now() - 24 * 60_000, data: { text: 'What’s for dinner on Friday?', poll: { of: [{ k: 'rice', t: 'Chicken rice' }, { k: 'pizza', t: 'Pizza' }, { k: 'prata', t: 'Prata' }], many: false } } });
+for (const [who, of] of [['lena', 'rice'], ['aiden', 'pizza'], ['grandpa', 'rice']] as const) keep({ id: `${line(89)}:${who}:vote`, kind: 'vote', by: who, at: 0, data: { of: [of] } });
 wrote(5, 'lena', 22, 'Dinner at 7? Bring an umbrella, it looks like rain.');
 // and pretend plans
 const DAYS = 86_400_000, zone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
@@ -336,6 +340,8 @@ let index: { of: string; packs: Map<string, { pack: string; offset: number; byte
 export async function trialUrl(path: string, signal: AbortSignal): Promise<{ url: string; headers?: Record<string, string> } | { json: unknown } | { bytes: Uint8Array }> {
   if (path.startsWith('/photos/')) return { bytes: Uint8Array.from(atob(BEACH), (x) => x.charCodeAt(0)) };
   if (path.includes(line(86))) throw new HttpError(409, 'not_yet', '');
+  if (path.includes('size=p') && path.includes(line(92))) throw new HttpError(409, 'not_yet', '');
+  if ([90, 91, 92].some((n) => path.includes(line(n)))) return { bytes: Uint8Array.from(atob(FILM[path.includes('size=p') ? 'mp4' : 'jpg']), (x) => x.charCodeAt(0)) };
   if (path.includes(line(88))) throw new HttpError(409, 'not_yet', '');
   if (path.includes(line(87))) return { bytes: Uint8Array.from(atob(FORM), (x) => x.charCodeAt(0)) };
   if (path.includes(line(85))) console.log(`trial: photo given ${path.split('=')[1]}`);

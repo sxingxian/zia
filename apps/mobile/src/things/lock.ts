@@ -13,7 +13,7 @@ export async function ask<T>(q: object): Promise<T> {
   return a;
 }
 // What a photo or file of a message is locked with. It works while Zia is closed, too
-export async function keyOf(space: string, id: string): Promise<string | null> {
-  const p = lock && ((await lock({ do: 'proof', space, id })) as { data?: string } | null), d = p?.data && (JSON.parse(p.data) as { pic?: { key: string }; file?: { key: string }; key?: string });
-  return d ? d.pic?.key ?? d.file?.key ?? d.key ?? null : null;
+export async function keyOf(space: string, id: string, part: boolean): Promise<string | null> {
+  const p = lock && ((await lock({ do: 'proof', space, id })) as { data?: string } | null), d = p?.data && (JSON.parse(p.data) as { pic?: { key: string }; file?: { key: string }; video?: { key: string }; key?: string });
+  return (d && (part ? d.video?.key ?? d.file?.key ?? d.key : d.pic?.key)) || null;
 }

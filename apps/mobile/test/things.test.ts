@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { idOf, isLocked, type LockState, type Passed, type Put, type Thing, type ThingsMessage } from '@zia/shared';
+import { idOf, isLocked, KINDS, type LockState, type Passed, type Put, type Thing, type ThingsMessage } from '@zia/shared';
 import { choose, chatOf, inShort, lines, mayChat, seenBy } from '../src/things/chat.ts';
 import { Things } from '../src/things/things.ts';
 
@@ -255,6 +255,13 @@ describe('the chat', () => {
     const h = chatOf(shelf(...all, { id: idOf.hide('mum', 'dad'), kind: 'hide', by: 'mum', at: 0, rev: 8, data: {} }), 'mum');
     expect(h.messages.map((m) => m.by)).toEqual(['gran', 'gran']);
     expect(h.messages[0]!.re).toEqual({ id: ID(1), by: null, text: '' });
+  });
+  it('takes a video only with its first picture', () => {
+    const pic = { w: 640, h: 360, print: 'a'.repeat(64), key: btoa('b'.repeat(32)) }, video = { ms: 6_000, bytes: 25_000, key: pic.key, round: true };
+    const of = (data: object) => KINDS.msg.safeParse({ text: '', ...data }).success;
+    expect([of({ pic, video }), of({ video }), of({ pic, video: { ...video, bytes: 200_000_000 } }), of({ pic, video, file: { name: 'a.pdf', bytes: 1, key: pic.key } })]).toEqual([true, false, false, false]);
+    const m = chatOf(shelf(msg(1, 'dad', '', { pic, video }), msg(2, 'mum', 'Nice', { re: ID(1) })), 'mum').messages;
+    expect([m[0]!.video, inShort(m[0]!)]).toEqual([video, 'Video note']);
   });
   it('counts votes: one each unless more are allowed, only answers that are there, and closed only by who asked', () => {
     const vote = (by: string, of: string[], rev: number, over?: true): Thing => ({ id: idOf.vote(ID(1), by), kind: 'vote', by, at: 0, rev, data: { of, ...(over && { over }) } });

@@ -45,7 +45,7 @@ export default function MomentsTab() {
         ListEmptyComponent={all.ready ? <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 14, padding: 32 }}><Body mute>Photos of your family, where they happened</Body><Button small title="  Add the first  " onPress={() => setAdding(true)} /></View> : <></>}
         renderItem={({ item }) => ('day' in item ? <View style={{ paddingTop: 16, paddingBottom: 12 }}><Above>{dayNamed(item.day, today)}</Above></View>
           : <View style={{ flexDirection: 'row', gap: GAP, marginBottom: GAP }}>{item.shots.map((s) => <Tile key={s.id} space={space.id} s={s} side={side} avatar={avatarOf(who(s.by) ?? { id: s.by, avatar: null })} name={s.by === f.me ? 'You' : who(s.by) ? nameOf(who(s.by)!) : 'Someone'} />)}</View>)} />
-      {adding && <AddPhoto title="Add a moment" choose={(from) => choose(space.id, from, f.here ?? who(f.me ?? '')?.place ?? null)} onDone={() => router.push('/moments/new')} onClose={() => setAdding(false)} />}
+      {adding && <AddPhoto title="Add a moment" choose={(from) => choose(space.id, from === 'camera' ? from : 'photos', f.here ?? who(f.me ?? '')?.place ?? null)} onDone={() => router.push('/moments/new')} onClose={() => setAdding(false)} />}
     </View>
   );
 }

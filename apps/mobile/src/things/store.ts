@@ -28,7 +28,7 @@ family.rider = {
 
 // Runs while someone is signed in
 export function startThings(me: string) {
-  if (TRIAL) void import('./lockTest').then((t) => t.tryLock());
+  if (TRIAL) void import('./lockTest').then((t) => t.tryLock()).then(() => import('../videos/filmTest')).then((t) => t.tryFilm());
   things.start(me);
   const go = () => { const f = family.get(); if (f.ready && f.me === me) things.spaces(f.spaces.map((s) => s.id)); };
   go();

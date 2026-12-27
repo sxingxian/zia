@@ -1,5 +1,5 @@
 // The chat, from everything a family keeps. Pure, tested in Node.
-import { idOf, POLL, type Papers, type Poll, type Space, type Thing } from '@zia/shared';
+import { idOf, POLL, type Papers, type Poll, type Space, type Thing, type Video } from '@zia/shared';
 import { LATER, type Shelf } from './things.ts';
 
 type Vote = Extract<Thing, { kind: 'vote' }>;
@@ -9,9 +9,10 @@ export type Message = {
   pic: { w: number; h: number; print: string; full?: string; key: string } | null;
   file: Papers | null;
   poll?: Asked;
+  video?: Video;
   re: { id: string; by: string | null; text: string } | null; // by null: it is not here any more
   reactions: { e: string; by: string[] }[];
-  state: 'sent' | 'waiting' | 'failed' | 'full'; // full: there is no room for its photo
+  state: 'sent' | 'making' | 'waiting' | 'failed' | 'full'; // full: there is no room for its photo
 };
 // A question to the family, with who chose what. mine: what this person chose
 export type Asked = { of: { k: string; t: string; by: string[] }[]; many: boolean; over: boolean; mine: string[]; voted: number };
@@ -21,7 +22,7 @@ function asked(p: Poll, by: string, votes: Vote[], me: string | null): Asked {
   return { many: p.many, over: votes.some((v) => v.by === by && v.data!.over), mine: said.find((v) => v.by === me)?.of ?? [], voted: said.filter((v) => v.of.length).length, of: p.of.map((x) => ({ ...x, by: said.filter((v) => v.of.includes(x.k)).map((v) => v.by) })) };
 }
 // Where a message is told in one line
-export const inShort = (m: { text: string; pic?: unknown; file?: Papers | null }) => m.text || (m.pic ? 'Photo' : m.file?.name ?? '');
+export const inShort = (m: { text: string; video?: { round?: boolean } | null; pic?: unknown; file?: Papers | null }) => m.text || (m.video ? (m.video.round ? 'Video note' : 'Video') : m.pic ? 'Photo' : m.file?.name ?? '');
 export type Chat = {
   ready: boolean; end: boolean; loading: boolean;
   messages: Message[]; // oldest first
@@ -62,6 +63,7 @@ export function chatOf(shelf: Shelf, me: string | null): Chat {
     const known = to?.kind === 'msg' && to.data && !hidden.includes(to.by) ? to : undefined;
     messages.push({
       id: t.id, by: t.by, at: t.at, rev: t.rev, text: t.data.text, pic: t.data.pic ?? null, file: t.data.file ?? null, reactions: on.get(t.id) ?? [], state: waits.get(t.id) ?? 'sent',
+      ...(t.data.video && { video: t.data.video }),
       ...(t.data.poll && { poll: asked(t.data.poll, t.by, (votes.get(t.id) ?? []).filter((v) => !hidden.includes(v.by)).sort((a, b) => a.rev - b.rev), me) }),
       re: t.data.re ? { id: t.data.re, by: known?.by ?? null, text: known?.data ? inShort(known.data) : '' } : null,
     });
