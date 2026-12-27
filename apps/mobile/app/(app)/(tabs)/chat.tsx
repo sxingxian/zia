@@ -24,6 +24,7 @@ import { SafeFirst, useSafe } from '../../../src/things/SafeFirst';
 import { lock } from '../../../src/things/lock';
 import { chat, things, useChat } from '../../../src/things/store';
 import { LATER } from '../../../src/things/things';
+import { useBar } from '../../../src/TabBar';
 import { useTheme } from '../../../src/theme';
 import { Body } from '../../../src/ui';
 import { play, touch } from '../../../src/videos/Film';
@@ -63,7 +64,7 @@ function Page({ title, note, end, children }: { title: string; note?: string; en
 const drafts = new Map<string, string>(); // what was being written, while Zia is open
 
 function Talk({ in: { id: space, name, ...of } }: { in: Space }) {
-  const { c, fonts } = useTheme();
+  const { c, fonts } = useTheme(), bar = useBar();
   const f = useFamily(), all = useChat(space), keyboard = useKeyboard(), front = useIsFocused();
   const members = f.people[space] ?? [];
   const [text, setText] = useState(() => drafts.get(space) ?? '');
@@ -106,7 +107,7 @@ function Talk({ in: { id: space, name, ...of } }: { in: Space }) {
   const day = Date.now();
 
   return (
-    <View style={{ flex: 1, backgroundColor: c.bg, paddingBottom: keyboard }}>
+    <View style={{ flex: 1, backgroundColor: c.bg, paddingBottom: keyboard || bar }}>
       <Head title="Chat" note={`${name}, ${howMany(members.length)}`} end={<><Round path={P.sticky} label="Fridge door" size={48} onPress={() => router.push('/notes')} /><Round path={P.tune} label="Chat settings" size={48} onPress={() => router.push(`/chat/settings?space=${space}`)} /></>} />
       {late && <View style={{ paddingHorizontal: 16, paddingBottom: 6, width: '100%', maxWidth: 560, alignSelf: 'center' }}><Banner icon={P.off}>No internet. Messages go out by themselves when it is back.</Banner></View>}
       {all.lacks && (
@@ -138,7 +139,7 @@ function Talk({ in: { id: space, name, ...of } }: { in: Space }) {
         )}
         <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8 }}>
           <Round size={48} path={P.plus} label="Send a photo, a file or a poll" onPress={() => setAdding(true)} />
-          <TextInput ref={box} value={text} onChangeText={write} multiline maxLength={MESSAGE_MAX} placeholder={`Message ${name}`} placeholderTextColor={c.mute} accessibilityLabel={`Message to ${name}`}
+          <TextInput ref={box} value={text} onChangeText={write} multiline maxLength={MESSAGE_MAX} placeholder="Message" placeholderTextColor={c.mute} accessibilityLabel={`Message to ${name}`}
             onKeyPress={(e) => { const k = e.nativeEvent as { key: string; shiftKey?: boolean }; if (Platform.OS === 'web' && k.key === 'Enter' && !k.shiftKey) { e.preventDefault(); send(); } }}
             {...(Platform.OS === 'web' && { rows: Math.min(5, text.split('\n').length) })}
             style={{ flex: 1, minHeight: 48, maxHeight: 132, backgroundColor: c.card, borderColor: c.line, borderWidth: 1, borderRadius: 24, paddingHorizontal: 18, paddingTop: 12, paddingBottom: 12, color: c.ink, fontFamily: fonts.medium, fontSize: 16, lineHeight: 22, outlineColor: c.accent }} />

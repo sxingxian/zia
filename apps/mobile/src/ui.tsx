@@ -27,9 +27,9 @@ export function Title({ children }: { children: ReactNode }) {
   return <Text accessibilityRole="header" style={{ color: c.ink, fontFamily: fonts.heavy, fontSize: 32, lineHeight: 38, letterSpacing: -0.8 }}>{children}</Text>;
 }
 
-export function Body({ children, mute }: { children: ReactNode; mute?: boolean }) {
+export function Body({ children, mute, mid }: { children: ReactNode; mute?: boolean; mid?: boolean }) {
   const { c, fonts } = useTheme();
-  return <Text style={{ color: mute ? c.mute : c.ink, fontFamily: fonts.regular, fontSize: 16, lineHeight: 24 }}>{children}</Text>;
+  return <Text style={{ color: mute ? c.mute : c.ink, fontFamily: fonts.regular, fontSize: 16, lineHeight: 24, ...(mid && { textAlign: 'center' as const }) }}>{children}</Text>;
 }
 
 export function Label({ children }: { children: ReactNode }) {

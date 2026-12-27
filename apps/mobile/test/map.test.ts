@@ -112,3 +112,21 @@ it('keeps the colours of the buildings', async () => {
   const { meshes } = readUnpacked(unpackWith(await startDraco(make, wasm.buffer), new Uint8Array(Buffer.from(WALL, 'base64')), [0, 214, 0, 1, 2], 1000, 3000));
   expect([...meshes[0]!.colors.subarray(0, 4)]).toEqual([122, 130, 138, 255]);
 });
+
+describe('the line of a way', () => {
+  it('turns its corners round and keeps its ends', async () => {
+    const { rounded } = await import('../src/map/line.ts');
+    const way = [{ x: 0, y: 0 }, { x: 40, y: 0 }, { x: 40.2, y: 0.1 }, { x: 40, y: 30 }, { x: 38, y: 0 }]; // a corner, a kink, and straight back
+    const out = rounded(way);
+    expect([out[0], out.at(-1)]).toEqual([way[0], way.at(-1)]);
+    const turns = out.slice(1, -1).map((b, i) => {
+      const [a, c] = [out[i]!, out[i + 2]!];
+      const d = Math.abs(Math.atan2(c.y - b.y, c.x - b.x) - Math.atan2(b.y - a.y, b.x - a.x));
+      return Math.min(d, 2 * Math.PI - d);
+    });
+    expect(turns.length).toBeGreaterThan(8);
+    expect(turns.filter((t) => t > 0.8).length).toBeLessThanOrEqual(2); // only the tip of the way back
+    expect(rounded([{ x: 0, y: 0 }, { x: 9, y: 0, tint: '#1' }, { x: 9, y: 9, tint: '#2' }])).toHaveLength(3); // another line starts there
+    expect(rounded([])).toEqual([]);
+  });
+});

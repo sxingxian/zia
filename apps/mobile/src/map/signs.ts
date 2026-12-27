@@ -5,19 +5,20 @@ import { asDrawn } from './drawn.ts';
 import type { Placed } from './people.ts';
 import { picture } from './picture.ts';
 
-export type Sign = { id: string; x: number; y: number; kind: 'stop' | 'open' | 'bus' | 'place' }; // x, y: the pack's metres
+export type Sign = { id: string; x: number; y: number; kind: 'halt' | 'station' | 'stop' | 'open' | 'bus' | 'place' }; // x, y: the pack's metres; halt: a bus stop while the buses are not looked at
 
-const KINDS = ['stop', 'open', 'bus', 'place'] as const; // signs.webp from brand/build_bus_signs.py, left to right
-const SIZE = { stop: 28, open: 40, bus: 38, place: 42 }; // points
+const KINDS = ['halt', 'station', 'stop', 'open', 'bus', 'place'] as const; // the later, the higher they lie
+const SHEET = ['stop', 'open', 'bus', 'place', 'station']; // signs.webp from brand/build_bus_signs.py, left to right
+const SIZE = { halt: 22, station: 30, stop: 28, open: 40, bus: 38, place: 42 }; // points
 type One = Sign & { mesh: THREE.Mesh; now: { x: number; y: number }; at: { x: number; y: number } };
 
 export async function makeSigns() {
   const sheet = await picture(require('../../assets/map/signs.webp') as number, THREE.SRGBColorSpace);
   const root = new THREE.Group();
   const plane = new THREE.PlaneGeometry(1, 1);
-  const materials = KINDS.map((_, i) => {
+  const materials = SHEET.map((_, i) => {
     const m = new THREE.MeshBasicNodeMaterial({ transparent: true, depthTest: false, depthWrite: false, fog: false });
-    const t = texture(sheet, vec2(uv().x.clamp(0.01, 0.99).add(uniform(i)).div(KINDS.length), float(1).sub(uv().y)));
+    const t = texture(sheet, vec2(uv().x.clamp(0.01, 0.99).add(uniform(i)).div(SHEET.length), float(1).sub(uv().y)));
     m.colorNode = asDrawn(t.rgb);
     m.opacityNode = t.a;
     return m;
@@ -39,7 +40,7 @@ export async function makeSigns() {
         }
         Object.assign(o, s);
         if (Math.hypot(o.now.x - s.x, o.now.y - s.y) > 2_000) Object.assign(o.now, { x: s.x, y: s.y });
-        o.mesh.material = materials[KINDS.indexOf(s.kind)]!;
+        o.mesh.material = materials[SHEET.indexOf(s.kind === 'halt' ? 'stop' : s.kind)]!;
         return o;
       });
       for (const o of old.values()) root.remove(o.mesh);
@@ -56,7 +57,7 @@ export async function makeSigns() {
       }
       return moving;
     },
-    // Returns where the buses are on the screen, for their numbers
+    // Returns where the buses and stations are on the screen, for their numbers and names
     place(camera: THREE.PerspectiveCamera, origin: { x: number; y: number }, height: number): Placed[] {
       const v = new THREE.Vector3();
       const onePoint = (2 * Math.tan((camera.fov / 2) * THREE.MathUtils.DEG2RAD)) / height; // at distance 1
@@ -71,10 +72,10 @@ export async function makeSigns() {
         v.project(camera);
         o.at = { x: (v.x * 0.5 + 0.5) * height * camera.aspect, y: (0.5 - v.y * 0.5) * height };
         o.mesh.renderOrder = 900 + KINDS.indexOf(o.kind); // below the family's
-        return o.kind === 'bus' && o.mesh.visible ? [{ ids: [o.id], ...o.at, half: SIZE.bus / 2 }] : [];
+        return (o.kind === 'bus' || o.kind === 'station') && o.mesh.visible ? [{ ids: [o.id], ...o.at, half: SIZE[o.kind] / 2 }] : [];
       });
     },
-    // the stop under a finger
+    // the stop or station under a finger
     hit(x: number, y: number) {
       let best: { id: string; d: number } | undefined;
       for (const o of all) {
