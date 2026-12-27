@@ -232,6 +232,7 @@ export function createApp(getDeps: (env: unknown) => Deps) {
     if (!s.BUS_COUNTRIES.includes(c.req.param('country'))) throw new ApiError(404, 'no_buses', 'The stops of this country come in a file.');
     return c.json(await bus<unknown[]>(c, async (b) => (await b[what as 'stops' | 'routes']?.(Number(page))) ?? []));
   });
+  app.get('/bus/:country/trains', async (c) => c.json({ alert: await bus(c, async (b) => (await b.trains?.()) ?? null) }));
   app.get('/bus/:country/times/:stops', async (c) => {
     const { stops, country } = c.req.param();
     const codes = [...new Set(stops.split(','))];

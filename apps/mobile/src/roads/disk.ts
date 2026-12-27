@@ -11,7 +11,7 @@ export const files = {
   async write(name: string, b: Uint8Array) {
     const f = new File(root(), name);
     f.create({ intermediates: true, overwrite: true });
-    f.write(b);
+    await f.write(b);
   },
   async remove(name: string) {
     for (const x of [new File(root(), name), new Directory(root(), name)]) if (x.exists) x.delete();

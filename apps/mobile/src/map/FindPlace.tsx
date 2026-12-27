@@ -1,6 +1,7 @@
 // Looking for a place by name, and the places someone goes to often. What is typed stays on this phone and is not kept.
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { Keyboard, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { Keyboard, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { LonLat } from '@zia/shared';
 import { avatarOf } from '../family/avatars';
 import type { Person } from '../family/family';
@@ -17,14 +18,14 @@ import { ErrorText } from '../ui';
 import { Dot, Icon, Small } from './DirectionSheets';
 import { Face, Panel } from './FamilySheets';
 
-// How much of the screen the keyboard takes
+// How much of the screen the keyboard takes. Android leaves out its own bar below the keyboard, which is part of our screen
 export function useKeyboard() {
-  const [high, setHigh] = useState(0);
+  const [high, setHigh] = useState(0), bar = useSafeAreaInsets().bottom;
   useEffect(() => {
     const all = [Keyboard.addListener('keyboardDidShow', (e) => setHigh(e.endCoordinates.height)), Keyboard.addListener('keyboardDidHide', () => setHigh(0))];
     return () => { for (const l of all) l.remove(); };
   }, []);
-  return high;
+  return high && Platform.OS === 'android' ? high + bar : high;
 }
 
 export function FindPlace({ start = '', area, from, home, people, now, room, onGo, onClose }: {

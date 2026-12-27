@@ -110,6 +110,15 @@ export class Plans {
 
   get asks() { return [...this.have.values()].some((h) => h.area.times); }
 
+  // The next one of a line as planned, from a moment on; undefined where a service tells the times instead
+  leaves(code: string, no: string, to: string, from: number): number | null | undefined {
+    const [area, id] = this.where.get(code) ?? [];
+    const has = area && this.have.get(area);
+    if (!has || has.area.times) return undefined;
+    const its = board(has.t, id!, from).find((l) => l.no === no && codeOf(area, l.to) === to);
+    return its?.times.find((t) => t.at >= from)?.at ?? null;
+  }
+
   // With a timetable it always answers: without the positions of the buses, with the times as planned
   async times(codes: string[]): Promise<BusTimes> {
     const all = codes.flatMap((code) => { const w = this.where.get(code); return w ? [{ code, area: w[0], id: w[1] }] : []; });

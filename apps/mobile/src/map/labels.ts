@@ -38,3 +38,6 @@ export function labels(wants: Want[], area: { width: number; top: number; bottom
   });
   return out;
 }
+
+// What can be read on a line's colour, #rrggbb
+export const inkOn = (hex: string) => { const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)) as [number, number, number]; return 0.3 * r + 0.59 * g + 0.11 * b > 150 ? '#15161D' : '#FFFFFF'; };
