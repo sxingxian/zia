@@ -169,6 +169,8 @@ if [ -n "$abroad" ]; then
 fi
 if [ "$ONLY" = sos ]; then
   # on the home screen: a map that is loading stops this machine for a minute at a time, and `input` then holds the finger down for seconds
+  # and ending the app while it draws a map froze the emulator twice: the map rests first, behind the home screen
+  adb shell am start -a android.intent.action.VIEW -d 'zia://home' "$app" > /dev/null; sleep 20
   adb shell am force-stop "$app"
   adb shell am start -a android.intent.action.VIEW -d 'zia://home' "$app" > /dev/null; sleep 20
   hold 300; shot; sleep 5
