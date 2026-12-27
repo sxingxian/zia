@@ -161,7 +161,8 @@ export function createApp(getDeps: (env: unknown) => Deps) {
   const marked = async (c: Context<Env>, what: 'look' | 'tell', id: string) => id + base64url((await hmac(c.get('deps').pepper, `trip ${what}:${id}`)).subarray(0, 16));
   const tripOf = async (c: Context<Env>, what: 'look' | 'tell', given = '') => {
     const id = /^[\w-]{44}$/.test(given) ? given.slice(0, 22) : '';
-    if (!id || given !== (await marked(c, what, id))) throw new ApiError(404, 'trip_over', 'This trip has ended.');
+    if (!id || hex(await sha256(given)) !== hex(await sha256(await marked(c, what, id)))) // hashed, so that the time it takes tells nothing
+      throw new ApiError(404, 'trip_over', 'This trip has ended.');
     return hex(await sha256(id));
   };
   const trips = (c: Context<Env>) => {

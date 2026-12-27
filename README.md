@@ -27,7 +27,7 @@ For the API locally, copy `apps/api/.dev.vars.example` to `apps/api/.dev.vars`, 
 ## Security model
 
 - Sign-in by 6-digit email code (passkeys come later). Codes are stored as HMAC-SHA256 with a secret pepper, expire in 10 minutes, lock after 5 wrong tries and are rate limited per email and per IP.
-- A shared trip (Home Safe link) is a page anyone with the link can open (`apps/trip`, served by `apps/api`). The 256-bit secret stands after `#`, so it is in no log and no chat preview; the server knows only its hash. It holds one latest place, which ends by itself, and the phone hides the area around home. Children cannot make one.
+- A shared trip (Home Safe link) is a page anyone with the link can open (`apps/trip`, served by `apps/api`). The secret, a random 128-bit id with the server's own mark on it, stands after `#`, so it is in no log and no chat preview; the server keeps only its hash. It holds one latest place, which ends by itself, and the phone hides the area around home. Children cannot make one.
 - An event is a space that closes by itself. Its code is made anew from a secret, never stored; whoever joins sees nothing of anyone's families; an SOS is not sent to it.
 - Sessions: random 256-bit token, stored as SHA-256. Web uses a `__Host-` cookie (HttpOnly, Secure, SameSite=Strict) plus a required `x-zia-csrf` header on writes. Phones keep a bearer token in the Keychain / Keystore.
 - The API connects as `zia_api`, a member of `app_user`: Postgres row-level security keeps families apart even if a query is wrong. Sign-in tables are not readable by it at all.
