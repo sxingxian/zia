@@ -265,6 +265,10 @@ if [ "$ONLY" = chat ]; then
   [ -z "$(where 'Waiting to be sent')" ] || { echo 'the photo was not sent'; exit 1; }
   for _ in $(seq 10); do ! adb logcat -d -s ReactNativeJS | grep 'trial: photo handed on' || break; sleep 2; done
   adb logcat -d -s ReactNativeJS | grep 'trial: photo handed on'; shot
+  # a file from Android's own file picker
+  printf '%%PDF-1.4\n%%walk\n' > emulator/walk.pdf; adb push emulator/walk.pdf /sdcard/Download/walk.pdf > /dev/null; rm emulator/walk.pdf
+  adb shell content call --method scan_volume --uri content://media --arg external_primary > /dev/null; sleep 5
+  tap 'Send a photo or a file'; tap 'Choose a file'; sleep 8; shot; tap 'walk.pdf'; sees 'Send to The Tans.'; shot; tap 'Send$'; sees 'You: File walk,.*'; shot
   tap 'Chat settings'; sees 'Quiet for 1 hour'; shot; tap 'Back'
   # photos of the chat are kept here: not asked for again after a restart
   given() { adb logcat -d -s ReactNativeJS | grep -c 'trial: photo given big'; }
