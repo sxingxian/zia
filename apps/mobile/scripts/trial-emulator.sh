@@ -111,16 +111,9 @@ exit
 fi
 
 # the SOS button is held, not tapped
-hold() { for _ in $(seq 20); do at=$(where 'SOS$'); [ -z "$at" ] || break; sleep 2; done; echo "hold at $at for $1 ms"; adb shell input swipe $at $at "$1"; }
+hold() { local at; for _ in $(seq 60); do at=$(where 'SOS$'); [ -z "$at" ] || break; sleep 2; done; [ -n "$at" ] || { echo 'no SOS button'; return 1; }; echo "hold at $at for $1 ms"; adb shell input swipe $at $at "$1"; }
 sees() { for _ in $(seq 30); do [ -z "$(where "$1")" ] || { echo "saw: $1"; return; }; sleep 2; done; echo "never saw: $1"; return 1; }
 
-if [ "$ONLY" = sos ]; then # a short touch, before the map: while it loads, `input` holds the finger down for seconds
-  adb shell am start -a android.intent.action.VIEW -d 'zia://home' "$app" > /dev/null; sleep 10
-  hold 300; shot; sleep 5
-  adb logcat -d -s ReactNativeJS | grep 'trial: button let go'
-  if adb logcat -d -s ReactNativeJS | grep -q "'trial: sos', 'start'"; then echo 'a short touch sent it'; exit 1; fi
-  adb shell am force-stop "$app"
-fi
 adb shell monkey -p "$app" -c android.intent.category.LAUNCHER 1 > /dev/null
 tap 'Choose your home country|Change home country'
 tap 'Country, state or city' # the hint in the search box
@@ -173,6 +166,14 @@ if [ -n "$abroad" ]; then
   exit
 fi
 if [ "$ONLY" = sos ]; then
+  # a short touch, on the home screen: beside a map that is loading, `input` holds the finger down for seconds
+  adb shell am force-stop "$app"
+  adb shell am start -a android.intent.action.VIEW -d 'zia://home' "$app" > /dev/null; sleep 20
+  hold 300; shot; sleep 5
+  adb logcat -d -s ReactNativeJS | grep 'trial: button let go'
+  if adb logcat -d -s ReactNativeJS | grep -q "'trial: sos', 'start'"; then echo 'a short touch sent it'; exit 1; fi
+  adb shell am force-stop "$app"
+  adb shell monkey -p "$app" -c android.intent.category.LAUNCHER 1 > /dev/null; sleep 60
   adb shell cmd connectivity airplane-mode enable; sleep 5
   hold 1800; sees 'Not sent yet.*'; shot
   adb shell cmd connectivity airplane-mode disable
@@ -183,7 +184,7 @@ if [ "$ONLY" = sos ]; then
   for i in $(seq 9); do adb emu geo fix 103.85 "1.29$i" > /dev/null; sleep 5; done
   adb shell dumpsys notification --noredact > emulator/notices.txt
   grep -q 'Your SOS is on' emulator/notices.txt || { echo 'the notice is not there'; exit 1; }
-  n1=$(adb logcat -d -s ReactNativeJS | grep -c 'trial: sent while closed' || true); echo "places from behind: $n1"
+  n1=$(adb logcat -d -s ReactNativeJS | grep -c 'trial: sent while closed' || true); echo "places from behind: $n1, SOS service: $(adb logcat -d | grep -c "Finished task 'zia.sos'" || true)"
   if [ "$n1" -lt 2 ]; then exit 1; fi
   adb shell cmd statusbar expand-notifications; sleep 5; shot; adb shell cmd statusbar collapse
   adb shell monkey -p "$app" -c android.intent.category.LAUNCHER 1 > /dev/null
