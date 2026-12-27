@@ -10,6 +10,8 @@ set -euo pipefail
 app=studio.midnightpoetry.zia.trial
 mkdir -p emulator
 ONLY=${ONLY:-}
+# an emulator that hangs never answers adb, and the walk would wait for it until the job's own limit
+adb() { timeout 300 adb "$@"; }
 n=0
 shot() { n=$((n + 1)); adb exec-out screencap -p > "emulator/$ONLY$n.png"; [ -s "emulator/$ONLY$n.png" ] || rm "emulator/$ONLY$n.png"; } # GitHub takes no empty file
 finish() { shot || true; adb logcat -d >> "emulator/${ONLY}log.txt" || true; }
