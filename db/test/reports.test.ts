@@ -1,0 +1,36 @@
+import { beforeEach, describe, expect, it } from 'vitest';
+import type { PGlite } from '@electric-sql/pglite';
+import { asUser, freshDb, h, signIn } from './helpers';
+
+let db: PGlite, mum: string, gran: string, other: string, space: string;
+const M = '6f0d6d0e-3e2b-4d53-9e0a-0e9b6f6d2a11';
+const report = (who: string, about: string, message: string | null = M) => asUser(db, who, 'select app.report_message($1, coalesce($2, gen_random_uuid()), $3, $4, 5000)', [space, message, about, 'hello']);
+
+beforeEach(async () => {
+  db = await freshDb();
+  [mum, gran, other] = await Promise.all(['mum', 'gran', 'other'].map(async (n) => (await signIn(db, `${n}@x.co`)).id)) as [string, string, string];
+  space = (await asUser(db, mum, `select app.create_space('The Tans') id`))[0].id;
+  await asUser(db, mum, 'select app.create_invite($1, $2, $3, 1)', [space, h('i'), 'adult']);
+  await asUser(db, gran, 'select app.accept_invite($1)', [h('i')]);
+});
+
+describe('reports', () => {
+  it('are taken once, about someone in the same family', async () => {
+    await report(gran, mum); await report(gran, mum);
+    expect((await db.query('select 1 from app.reports')).rows).toHaveLength(1);
+    await expect(report(gran, gran)).rejects.toThrow(/forbidden/);
+    await expect(report(gran, other)).rejects.toThrow(/forbidden/);
+    await expect(report(other, mum)).rejects.toThrow(/forbidden/);
+  });
+  it('are not for families to read, and not without end', async () => {
+    await expect(asUser(db, gran, 'select * from app.reports')).rejects.toThrow(/permission denied/);
+    for (let i = 0; i < 20; i++) await report(gran, mum, null);
+    await expect(report(gran, mum, null)).rejects.toThrow(/rate_limited/);
+  });
+  it('go after 90 days', async () => {
+    await report(gran, mum);
+    await db.query(`update app.reports set at = now() - interval '91 days'`);
+    await report(mum, gran, null);
+    expect((await db.query<any>('select by_user b from app.reports')).rows).toEqual([{ b: mum }]);
+  });
+});
