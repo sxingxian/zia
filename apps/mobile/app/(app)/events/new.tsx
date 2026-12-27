@@ -47,7 +47,7 @@ export default function NewEvent() {
       {!!map.home && !map.broken && <View style={{ gap: 10 }}>
         <Label>Where, if you like</Label>
         <Lines>
-          <Line icon={P.pin} title={m.place?.name ?? 'Choose a place'} note={m.place ? undefined : 'Then all see who has arrived'} onPress={() => { making.change({ placing: true }); router.dismissTo('/map'); }}
+          <Line icon={P.pin} title={m.place?.name ?? 'Choose a place'} note={m.place ? undefined : 'Then all see who has arrived'} onPress={m.place ? undefined : () => { making.change({ placing: true }); router.dismissTo('/map'); }}
             end={m.place ? <Round path={P.close} label="No place" onPress={() => making.change({ place: null })} /> : <Chevron />} />
         </Lines>
       </View>}

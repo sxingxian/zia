@@ -595,8 +595,8 @@ export default function FamilyMap() {
 
       {placing && !space && !!covered && (
         <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, top: middleY() - 88, alignItems: 'center' }}>
+          <View style={{ position: 'absolute', top: 71, width: 14, height: 14, backgroundColor: '#FFFFFF', transform: [{ rotate: '45deg' }] }} />
           <View style={{ width: 80, height: 80, borderRadius: 20, backgroundColor: '#FFFFFF', padding: 4, boxShadow: '0 6px 18px rgba(10,14,28,0.35)' }}>{forEvent ? <Mark space={{ id: '', name: '', ends: 1 }} size={72} /> : <Image source={{ uri: files.find(making!.id, 'small') ?? undefined }} style={{ width: 72, height: 72, borderRadius: 16 }} />}</View>
-          <View style={{ width: 14, height: 14, marginTop: -9, backgroundColor: '#FFFFFF', transform: [{ rotate: '45deg' }] }} />
         </View>
       )}
 

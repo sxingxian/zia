@@ -43,7 +43,7 @@ const fresh = async (eta: number | null = Date.now() + 1_200_000) => { const t =
 async function watch(t: string) {
   const res = await mf.dispatchFetch(`http://x${t}`, { headers: { upgrade: 'websocket', 'sec-websocket-protocol': 'zia' } });
   const s = { status: res.status, got: [] as TripMessage[], closed: false, view: () => { const m = s.got.at(-1); return m && 'trip' in m ? m.trip : null; }, ws: res.webSocket };
-  s.ws?.addEventListener('message', (e) => { s.got.push(JSON.parse(String(e.data)) as TripMessage); });
+  s.ws?.addEventListener('message', (e) => { if (e.data !== 'pong') s.got.push(JSON.parse(String(e.data)) as TripMessage); });
   s.ws?.addEventListener('close', () => { s.closed = true; });
   s.ws?.accept();
   return s;
