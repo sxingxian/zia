@@ -110,7 +110,7 @@ function Talk({ in: { id: space, name, ...of } }: { in: Space }) {
     <View style={{ flex: 1, backgroundColor: c.bg, paddingBottom: keyboard || bar }}>
       <Head title="Chat" note={`${name}, ${howMany(members.length)}`} end={<><Round path={P.sticky} label="Fridge door" size={48} onPress={() => router.push('/notes')} /><Round path={P.tune} label="Chat settings" size={48} onPress={() => router.push(`/chat/settings?space=${space}`)} /></>} />
       {late && <View style={{ paddingHorizontal: 16, paddingBottom: 6, width: '100%', maxWidth: 560, alignSelf: 'center' }}><Banner icon={P.off}>No internet. Messages go out by themselves when it is back.</Banner></View>}
-      {all.lacks && (
+      {all.lacks && !of.ends && (
         <View style={{ paddingHorizontal: 16, paddingBottom: 6, width: '100%', maxWidth: 560, alignSelf: 'center' }}>
           <Lines><Line icon={P.get} title="Bring your earlier chats" note="From your old phone, the family or a backup" onPress={() => router.push(`/chat/bring?space=${space}`)} end={<Round path={P.close} label="Not now" onPress={() => things.enough(space)} />} /></Lines>
         </View>
