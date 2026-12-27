@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Animated, Platform, Pressable, Text, Vibration, View, type GestureResponderEvent, type ViewStyle } from 'react-native';
 import { router } from 'expo-router';
 import Svg, { Circle } from 'react-native-svg';
+import { families } from '../events/events';
 import { useFamily } from '../family/store';
 import { useTheme } from '../theme';
 import { TRIAL } from '../trial';
@@ -26,8 +27,8 @@ export function SosButton({ size: SIZE = FULL }: { size?: number }) {
   // a browser fetches each screen when it is first opened, which would be too late without internet
   useEffect(() => { if (Platform.OS === 'web') void Promise.all([import('../../app/(app)/sos'), import('../../app/(app)/numbers')]).catch(() => undefined); }, []);
   useEffect(() => () => { if (now.current) cancelAnimationFrame(now.current.frame); now.current = null; }, []);
-  // nobody to tell: known only once the list of families has come
-  if (!on && f.ready && !f.spaces.length) return null;
+  // nobody to tell (people at an event hear no SOS): known only once the list of families has come
+  if (!on && f.ready && !families(f.spaces).length) return null;
 
   function press(e: GestureResponderEvent) {
     if (on || now.current) return;

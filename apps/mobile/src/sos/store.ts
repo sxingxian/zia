@@ -10,6 +10,7 @@ import { api, sendHere } from '../api';
 import { load, save } from '../bus/disk';
 import type { Here, Person } from '../family/family';
 import { letGo, whenFreed } from '../family/service';
+import { families } from '../events/events';
 import { family, useFamily } from '../family/store';
 import { countryAt } from '../maps/countries';
 import { useMaps } from '../maps/maps';
@@ -53,7 +54,7 @@ export const own = new Own({
   newId: () => Crypto.randomUUID(),
   place: async () => { const h = await lastPlace(); return h && fixOf(h); },
   post, say,
-  spaces: async () => { const known = family.get().spaces; return (known.length ? known : await api<Space[]>('/spaces')).map((s) => s.id); },
+  spaces: async () => { const known = family.get().spaces; return families(known.length ? known : await api<Space[]>('/spaces')).map((s) => s.id); },
   newPass: (space) => api<Pass>(`/spaces/${space}/pass`, { body: {} }),
   send: sendHere,
   // Begun while Zia is in front, this goes on behind other apps and with the screen off, and needs no "all the time"

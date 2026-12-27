@@ -4,6 +4,8 @@ import { router } from 'expo-router';
 import { dayAt } from '@zia/shared';
 import { avatarOf } from '../../../src/family/avatars';
 import { Face } from '../../../src/family/Face';
+import { goneOn } from '../../../src/events/events';
+import { useOver } from '../../../src/events/store';
 import { NoLine } from '../../../src/family/NoLine';
 import { nameOf } from '../../../src/family/say';
 import { useFamily, useLate, useNow, useSpace } from '../../../src/family/store';
@@ -26,7 +28,7 @@ type Row = { day: string } | { shots: Shot[]; key: string };
 
 export default function MomentsTab() {
   const { c } = useTheme();
-  const f = useFamily(), space = useSpace(), all = useMoments(space?.id), chat = useChat(space?.id), safe = useSafe(f.me), late = useLate(space?.id), today = dayAt(useNow(), here());
+  const f = useFamily(), space = useSpace(), all = useMoments(space?.id), chat = useChat(space?.id), safe = useSafe(f.me), late = useLate(space?.id), over = useOver(space), today = dayAt(useNow(), here());
   const { width } = useWindowDimensions();
   const [adding, setAdding] = useState(false);
   const inner = Math.min(width, 640) - 2 * SIDE, columns = inner > 460 ? 4 : 3, side = Math.floor((inner - GAP * (columns - 1)) / columns);
@@ -34,15 +36,15 @@ export default function MomentsTab() {
   if (!space) return <View style={{ flex: 1, backgroundColor: c.bg }}><Head title="Moments" /><View style={{ padding: 20, gap: 14 }}><NoLine /></View></View>;
   const people = f.people[space.id] ?? [], who = (id: string) => people.find((p) => p.id === id);
   if (!mayChat(space.role, chat, f.me)) return (
-    <View style={{ flex: 1, backgroundColor: c.bg }}><Head title="Moments" note={space.name} /><View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32, gap: 8 }}><Title>{chat.ready ? 'Moments are off for you' : 'One moment'}</Title>{chat.ready && <Body mute>A guardian can turn them on.</Body>}</View></View>
+    <View style={{ flex: 1, backgroundColor: c.bg }}><Head title="Moments" note={space.name} /><View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32, gap: 8 }}><Title>{chat.ready ? 'Moments are off for you' : 'One moment'}</Title>{chat.ready && <Body mute>{space.ends ? 'At an event, children only see the map.' : 'A guardian can turn them on.'}</Body>}</View></View>
   );
   if (space.role === 'child' && safe.read === false) return <SafeFirst me={who(f.me ?? '')} onDone={safe.done} />;
   return (
     <View style={{ flex: 1, backgroundColor: c.bg }}>
-      <Head title="Moments" note={space.name} end={<Round main size={HEAD} path={P.plus} label="Add a moment" onPress={() => setAdding(true)} />} />
+      <Head title="Moments" note={over ? `Until ${goneOn(space)}, then deleted` : space.name} end={!over && <Round main size={HEAD} path={P.plus} label="Add a moment" onPress={() => setAdding(true)} />} />
       <FlatList data={rows} keyExtractor={(r) => ('day' in r ? r.day : r.key)} contentContainerStyle={{ paddingHorizontal: SIDE, paddingBottom: 24, width: '100%', maxWidth: 640, alignSelf: 'center', flexGrow: 1 }}
         ListHeaderComponent={late ? <View style={{ paddingTop: 4 }}><Banner icon={P.off}>No internet. New moments go out by themselves when it is back.</Banner></View> : <></>}
-        ListEmptyComponent={all.ready ? <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 14, padding: 32 }}><Body mute>Photos of your family, where they happened</Body><Button small title="  Add the first  " onPress={() => setAdding(true)} /></View> : <></>}
+        ListEmptyComponent={all.ready ? <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 14, padding: 32 }}><Body mute>{over ? 'No photos' : space.ends ? 'Photos of the day, where they happened' : 'Photos of your family, where they happened'}</Body>{!over && <Button small title="  Add the first  " onPress={() => setAdding(true)} />}</View> : <></>}
         renderItem={({ item }) => ('day' in item ? <View style={{ paddingTop: 16, paddingBottom: 12 }}><Above>{dayNamed(item.day, today)}</Above></View>
           : <View style={{ flexDirection: 'row', gap: GAP, marginBottom: GAP }}>{item.shots.map((s) => <Tile key={s.id} space={space.id} s={s} side={side} avatar={avatarOf(who(s.by) ?? { id: s.by, avatar: null })} name={s.by === f.me ? 'You' : who(s.by) ? nameOf(who(s.by)!) : 'Someone'} />)}</View>)} />
       {adding && <Add here={f.here ?? who(f.me ?? '')?.place ?? null} onClose={() => setAdding(false)} />}

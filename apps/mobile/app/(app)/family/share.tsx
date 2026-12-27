@@ -35,12 +35,12 @@ export default function Share() {
   return (
     <Screen footer={<><Button ghost grow={1} title="Not now" onPress={leave} /><Button grow={1.6} busy={busy} title="Turn on location" onPress={() => void yes()} /></>}>
       <Label>{space.name}</Label>
-      <Title>{`Share where you are with ${space.name}`}</Title>
+      <Title>{space.ends ? `Show where you are at ${space.name}` : `Share where you are with ${space.name}`}</Title>
       <Beacon id={avatarOf(me)} size={128} />
       <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 16, lineHeight: 25 }}>
-        Zia shares your <Text style={{ color: c.ink, fontFamily: fonts.bold }}>location while Zia is open</Text>, to show you on your family’s map.
+        Zia shares your <Text style={{ color: c.ink, fontFamily: fonts.bold }}>location while Zia is open</Text>, to show you on {space.ends ? 'the event’s' : 'your family’s'} map.
       </Text>
-      <Points me={me} people={f.people[id]!} />
+      <Points me={me} people={f.people[id]!} ends={space.ends} />
       <ErrorText>{error}</ErrorText>
       {refused && Platform.OS !== 'web' && <Button ghost title="Open settings" onPress={() => void Linking.openSettings()} />}
     </Screen>

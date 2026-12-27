@@ -65,7 +65,7 @@ export async function makeLink() {
   const plan = {
     avatar: avatarOf({ id: me, avatar: mine.avatar && isPhoto(mine.avatar) ? null : mine.avatar }), // a face does not go to people outside
     home: to?.name === 'Home', goal: to && { lon: to.lon, lat: to.lat }, routed: !!to,
-    hide: spaces.flatMap((s) => (s.home ? [around(s.home, s.id)] : [])),
+    hide: spaces.flatMap((s) => (s.home && !s.ends ? [around(s.home, s.id)] : [])),
   };
   const url = await share.start(me, plan, way ? Math.round(way.eta) : null);
   const at = trip.get().here ?? family.get().here;

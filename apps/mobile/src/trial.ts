@@ -2,7 +2,7 @@
 // maps come straight from the public releases of zia-maps. Every other build never runs this and only talks to our server.
 import { trialPlus } from './plus/trialShop';
 import { SHOTS } from './trialShots';
-import { dayAt, timeAt, PASS_MS, type BusLine, type BusRoute, type BusStop, type BusTimes, type Live, type LonLat, type Me, type Member, type Pass, type Place, type Note, type Plan, type Put, type Ride, type Riding, type RoomMessage, type Sos, type SosAct, type Space, type Thing, type ThingsMessage, type Told, type TripLink, type TripSaid, type TripTold } from '@zia/shared';
+import { dayAt, timeAt, PASS_MS, type BusLine, type BusRoute, type BusStop, type BusTimes, type EventCode, type InviteLook, type Live, type LonLat, type Me, type Member, type Pass, type Place, type Note, type Plan, type Put, type Ride, type Riding, type RoomMessage, type Sos, type SosAct, type Space, type Thing, type ThingsMessage, type Told, type TripLink, type TripSaid, type TripTold } from '@zia/shared';
 import * as Network from 'expo-network';
 import { onRoad, road } from './bus/timetable';
 import { newer } from './maps/pack';
@@ -112,7 +112,7 @@ const family = [
   person('grandpa', 'Grandpa', `photo:${'0'.repeat(32)}`, 'adult'), person('dad', 'Dad', 'pal:bear', 'guardian'),
 ];
 const me: Me = { id: 'trial', email: '', displayName: 'You', avatar: 'pal:bunny' };
-const space: Space = { id: 'trial', name: 'The Tans', role: 'owner', members: family.length, home: { lon: 103.8478, lat: 1.2874 } };
+const space: Space = { id: 'trial', name: 'The Tans', role: 'owner', members: family.length, home: { lon: 103.8478, lat: 1.2874 }, ends: null, place: null };
 const place = (lon: number, lat: number, minutes: number, moving = false): Place => ({ lon, lat, acc: 12, moving, battery: 62, at: Date.now() - minutes * 60_000 });
 let step = 0;
 const places: Record<string, () => Place> = {
@@ -121,6 +121,22 @@ const places: Record<string, () => Place> = {
   lena: () => lena().place,
   grandpa: () => place(103.8541, 1.2932, 40),
   dad: () => place(103.7618, 1.4655, 4),
+};
+// A pretend event: started on this phone, or joined with any code. Its guests are around its place
+type Party = { space: Space; people: Member[]; desk: Desk };
+let party: Party | null = null;
+function gather(s: Pick<Space, 'name' | 'role' | 'home' | 'place'> & { ends: number }) {
+  const guests = [person('mei', 'Mei', 'pal:panda', 'adult'), person('raj', 'Raj', 'pal:owl', 'adult'), person('sofia', 'Sofia', 'pal:bunny', 'adult')];
+  if (s.role !== 'owner') guests[0]!.role = 'owner';
+  const people = [{ ...family[0]!, role: s.role, sharing: false, pausedUntil: null }, ...guests, { ...family[2]! }];
+  party = { space: { ...s, id: 'party', members: people.length }, people, desk: { rev: 0, kept: new Map(), heard: new Set() } };
+  keep({ id: line(300), kind: 'msg', by: 'mei', at: Date.now() - 60_000, data: { text: 'I’m near the entrance 👋' } }, party.desk);
+  return party.space;
+}
+const partySeen = (m: Member): Live => {
+  const at = party!.space.home ?? { lon: 103.8515, lat: 1.2895 }, off = ({ mei: [0.0002, 0.0002], raj: [-0.0003, 0.0003], sofia: [0.003, -0.002] } as Record<string, [number, number]>)[m.id];
+  const over = party!.space.ends! <= Date.now(), pausedUntil = (m.pausedUntil ?? 0) > Date.now() ? m.pausedUntil : null;
+  return { id: m.id, sharing: m.sharing, pausedUntil, place: over || pausedUntil || !m.sharing ? null : off ? place(at.lon + off[0], at.lat + off[1], 1) : places[m.id]!() };
 };
 const seen = (m: Member): Live => {
   const pausedUntil = (m.pausedUntil ?? 0) > Date.now() ? m.pausedUntil : null;
@@ -183,8 +199,15 @@ export function trialApi<T>(path: string, body?: unknown): T {
     return { pausedUntil: seen(family[0]!).pausedUntil, ...(alarmsOn.trial?.ended === null && { sos: true as const }) } satisfies Told as T;
   }
   if (path.includes('/moments/')) return Network.getNetworkStateAsync().then((n) => { if (!n.isConnected) throw Object.assign(new Error('offline'), { status: 0 }); console.log('trial: photo sent'); return { ok: true }; }) as T;
-  const [, , , , id, what] = path.split('/');
-  const m = family.find((p) => p.id === id);
+  if (path === '/events') { const e = body as { name: string; ends: number; place: (LonLat & { name: string }) | null }; return gather({ name: e.name, role: 'owner', ends: e.ends, home: e.place, place: e.place?.name ?? null }) as T; }
+  if (path === '/invites/look') return { name: 'New Year visiting', ends: Date.now() + 26 * HOUR, role: 'adult', inside: false } satisfies InviteLook as T;
+  if (path === '/invites/accept') { gather({ name: 'New Year visiting', role: 'adult', ends: Date.now() + 26 * HOUR, home: { lon: 103.8545, lat: 1.2868 }, place: 'Merlion Park' }); return { spaceId: 'party' } as T; }
+  if (path === '/spaces/party/code') return { code: body ? 'NEWC0DE234' : 'K7M2P9QXHV', ends: party!.space.ends! } satisfies EventCode as T;
+  if (path === '/spaces/party/end') { party!.space.ends = (body as { ends: number | null }).ends ?? Date.now(); allTold(); return { ends: party!.space.ends } as T; }
+  if (path === '/spaces/party/sharing') { party!.people[0]!.sharing = true; allTold(); return { ok: true } as T; }
+  const [, , of, , id, what] = path.split('/');
+  if (of === 'party' && id && !what && !body && party) { party.people = party.people.filter((p) => p.id !== id); if (id === 'trial') party = null; allTold(); return { ok: true } as T; }
+  const m = (of === 'party' ? party?.people ?? [] : family).find((p) => p.id === id);
   if (m && what === 'pause') { const { hours } = body as { hours: number }; m.pausedUntil = hours ? Date.now() + hours * HOUR : null; }
   if (m && what === 'lock') { m.pauseLocked = (body as { locked: boolean }).locked; if (m.pauseLocked) m.pausedUntil = null; }
   if (m && what === 'rides') m.shareRides = (body as { on: boolean }).on;
@@ -193,7 +216,7 @@ export function trialApi<T>(path: string, body?: unknown): T {
   if (path.endsWith('/home')) space.home = body as LonLat;
   if (body) for (const f of told) f();
   const answers: Record<string, unknown> = {
-    '/me': { ...me }, '/spaces': [space], '/spaces/trial/members': family.map((p) => ({ ...p })),
+    '/me': { ...me }, '/spaces': [space, ...(party ? [{ ...party.space, members: party.people.length }] : [])], '/spaces/party/members': party?.people.map((p) => ({ ...p })), '/spaces/party/looks': [], '/spaces/trial/members': family.map((p) => ({ ...p })),
     '/me/niko': body ? { code: 'M4HT9WKC' } : { linkedAt: null, may: true },
     '/spaces/trial/looks': [{ viewerId: 'lena', at: Date.now() - 10 * 60_000 }],
   };
@@ -201,17 +224,16 @@ export function trialApi<T>(path: string, body?: unknown): T {
 }
 
 // A pretend chat: Dad answers what you write. Its line breaks in flight mode, so that waiting messages can be tried
-let rev = 0;
-const kept = new Map<string, Thing>();
-const heard = new Set<(m: ThingsMessage) => void>();
-const keep = (t: Omit<Thing, 'rev'>) => { const x = { ...t, rev: ++rev } as Thing; kept.set(x.id, x); return x; };
+type Desk = { rev: number; kept: Map<string, Thing>; heard: Set<(m: ThingsMessage) => void> };
+const desk: Desk = { rev: 0, kept: new Map(), heard: new Set() };
+const keep = (t: Omit<Thing, 'rev'>, d = desk) => { const x = { ...t, rev: ++d.rev } as Thing; d.kept.set(x.id, x); return x; };
 const line = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const wrote = (n: number, by: string, minutes: number, text: string, re?: number) => keep({ id: line(n), kind: 'msg', by, at: Date.now() - minutes * 60_000, data: { text, ...(re && { re: line(re) }) } });
 wrote(1, 'aiden', 1_500, 'Can we have pancakes tomorrow?'); wrote(2, 'lena', 1_496, 'Only if you help me cook 😄');
 wrote(3, 'aiden', 34, 'I’m on the bus now'); wrote(4, 'dad', 30, 'See you soon! Coach says well done today.');
 keep({ id: `${line(4)}:lena`, kind: 'react', by: 'lena', at: 0, data: { e: '❤️' } }); keep({ id: `${line(4)}:aiden`, kind: 'react', by: 'aiden', at: 0, data: { e: '❤️' } });
 keep({ id: 'chat:aiden', kind: 'chat', by: 'dad', at: 0, data: { on: true } });
-keep({ id: 'seen:trial', kind: 'seen', by: 'trial', at: 0, data: { rev } });
+keep({ id: 'seen:trial', kind: 'seen', by: 'trial', at: 0, data: { rev: desk.rev } });
 wrote(5, 'lena', 22, 'Dinner at 7? Bring an umbrella, it looks like rain.');
 // and pretend plans
 const DAYS = 86_400_000, zone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
@@ -238,30 +260,32 @@ noted(3, 'lena', 400, { paper: 'pink', text: 'Love you all ♥' });
 noted(4, 'lena', 60, { paper: 'yellow', text: 'Shopping', list: [{ k: 'milk', t: 'milk' }, { k: 'bread', t: 'bread' }, { k: 'kaya', t: 'kaya!!' }] });
 keep({ id: `${line(74)}:bread`, kind: 'tick', by: 'dad', at: 0, data: { on: true } });
 let talks = 100;
-function chat(said: { since: number } | { older: number } | { put: Put[] }, answer: (m: ThingsMessage) => void) {
-  const all = [...kept.values()];
-  if ('since' in said) return answer({ things: said.since > rev ? all : all.filter((t) => t.rev > said.since), ...(said.since > rev || !said.since ? { fresh: true as const } : {}), rev, end: true });
+function chat(said: { since: number } | { older: number } | { put: Put[] }, answer: (m: ThingsMessage) => void, d: Desk) {
+  const { kept, heard } = d, all = [...kept.values()];
+  if ('since' in said) return answer({ things: said.since > d.rev ? all : all.filter((t) => t.rev > said.since), ...(said.since > d.rev || !said.since ? { fresh: true as const } : {}), rev: d.rev, end: true });
   if ('older' in said) return answer({ older: [], end: true });
-  const now = said.put.map((p) => keep({ ...p, by: p.kind === 'plan' || p.kind === 'note' ? kept.get(p.id)?.by ?? 'trial' : 'trial', at: kept.get(p.id)?.at ?? Date.now() } as Omit<Thing, 'rev'>));
-  for (const f of heard) f({ things: now, rev });
+  const now = said.put.map((p) => keep({ ...p, by: p.kind === 'plan' || p.kind === 'note' ? kept.get(p.id)?.by ?? 'trial' : 'trial', at: kept.get(p.id)?.at ?? Date.now() } as Omit<Thing, 'rev'>, d));
+  for (const f of heard) f({ things: now, rev: d.rev });
   answer({ ok: said.put.map((p) => p.id), no: [] });
   if (!now.some((t) => t.kind === 'msg' && t.data)) return;
-  const tell = (x: Thing) => { for (const f of heard) f({ things: [x], rev }); };
-  setTimeout(() => tell(keep({ id: 'seen:dad', kind: 'seen', by: 'dad', at: 0, data: { rev } })), 2_500);
-  setTimeout(() => tell(keep({ id: line(++talks), kind: 'msg', by: 'dad', at: Date.now(), data: { text: ['Got it 👍', 'On my way', 'Sounds good!'][talks % 3]! } })), 6_000);
+  const who = d === desk ? 'dad' : 'mei';
+  const tell = (x: Thing) => { for (const f of heard) f({ things: [x], rev: d.rev }); };
+  setTimeout(() => tell(keep({ id: `seen:${who}`, kind: 'seen', by: who, at: 0, data: { rev: d.rev } }, d)), 2_500);
+  setTimeout(() => tell(keep({ id: line(++talks), kind: 'msg', by: who, at: Date.now(), data: { text: ['Got it 👍', 'On my way', 'Sounds good!'][talks % 3]! } }, d)), 6_000);
 }
 
-export async function trialSocket(on: { open(): void; message(text: string): void; close(code: number): void }) {
+export async function trialSocket(path: string, on: { open(): void; message(text: string): void; close(code: number): void }) {
   if (!(await Network.getNetworkStateAsync()).isConnected) throw new Error('offline');
-  const all = () => on.message(JSON.stringify({ all: family.map(seen) } satisfies RoomMessage));
+  const at = path.includes('/party/') ? party : null, { heard } = at?.desk ?? desk;
+  const all = () => { if (at && party !== at) { close(); return on.close(1006); } on.message(JSON.stringify({ all: at ? at.people.map(partySeen) : family.map(seen) } satisfies RoomMessage)); };
   const hears = (m: ThingsMessage) => on.message(JSON.stringify(m));
-  const walk = setInterval(() => { step++; on.message(JSON.stringify({ one: seen(family[2]!) } satisfies RoomMessage)); }, 5_000);
+  const walk = setInterval(() => { if (at) return; step++; on.message(JSON.stringify({ one: seen(family[2]!) } satisfies RoomMessage)); }, 5_000);
   const close = () => { told.delete(all); heard.delete(hears); clearInterval(walk); net.remove(); };
   const net = Network.addNetworkStateListener((n) => { if (!n.isConnected) { close(); on.close(1006); } });
   told.add(all); heard.add(hears);
   setTimeout(() => { on.open(); all(); }, 100);
   const send = (text: string) => {
-    if (/^\{"(since|older|put)"/.test(text)) return chat(JSON.parse(text), hears);
+    if (/^\{"(since|older|put)"/.test(text)) return chat(JSON.parse(text), hears, at?.desk ?? desk);
     if (!text.startsWith('{"ride"')) return;
     const { ride } = JSON.parse(text) as { ride: Ride | null };
     mine = ride ? { ...ride, at: Date.now() } : undefined;

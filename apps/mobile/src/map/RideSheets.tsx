@@ -27,7 +27,7 @@ export function BoardSheet({ line, stop, found, spaces, people, me, room, onClos
   const closed = useClosed();
   const whenClosed = !!closed.on.length && !!closed.allowed && !!ridesClosed(); // then the ride goes on without the app
   const w = found ? found.way : s.routes ? way(s.routes, s.stops, line, stop.code) : null;
-  const home = spaces.find((x) => x.home)?.home ?? null;
+  const home = spaces.find((x) => x.home && !x.ends)?.home ?? null;
   const [chosen, setChosen] = useState<string | null | undefined>(undefined); // undefined: not touched yet
   const [choosing, setChoosing] = useState(false);
   const [always, setAlways] = useState(false);
@@ -123,7 +123,7 @@ export function RideCard({ person: p, ride, space, me, now, follow, onFollow, on
   const fresh = me || heardLately(ride, now);
   const name = nameOf(p);
   const stop = s.stops.find((x) => x.code === ride.off);
-  const home = !!w && !!ride.off && nearHome(w, space.home) === ride.off;
+  const home = !!w && !!ride.off && !space.ends && nearHome(w, space.home) === ride.off;
   const title = me && ride.done ? 'You have arrived' : me ? `You’re on ${byBus(ride.no)}` : ride.done ? `${name} got off ${byBus(ride.no)}` : `${name} is on ${byBus(ride.no)}`;
   return (
     <Panel onClose={onClose}>

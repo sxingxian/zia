@@ -67,7 +67,7 @@ export default function KeepSharing() {
       <Title>Keep sharing when Zia is closed</Title>
       <Beacon id={avatarOf(me)} size={128} />
       {say(<>Zia collects your <Text style={{ color: c.ink, fontFamily: fonts.bold }}>location even when the app is closed</Text>, so your family can see you on their map.</>)}
-      <Points me={me} people={f.people[id]!} />
+      <Points me={me} people={f.people[id]!} ends={space.ends} />
       <TextButton title="Privacy policy" onPress={() => void Linking.openURL(PRIVACY)} />
       <ErrorText>{error}</ErrorText>
     </Screen>

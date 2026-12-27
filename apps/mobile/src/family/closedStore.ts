@@ -6,6 +6,7 @@ import * as Location from 'expo-location';
 import * as SecureStore from 'expo-secure-store';
 import type { Pass } from '@zia/shared';
 import { api, sendHere } from '../api';
+import { isOver } from '../events/events';
 import { BACKGROUND } from '../background';
 import { TRIAL } from '../trial';
 import { Closed, EVERY, type Notice, type Rides, type Saved, type Sharing } from './closed';
@@ -49,7 +50,7 @@ export function startClosed(me: string, family: Family, rides: { get(): Rides | 
   const go = (again = false) => {
     const { ready, me: known, spaces, people } = family.get();
     if (!ready || known !== me || AppState.currentState !== 'active') return;
-    const shared = spaces.flatMap((s): Sharing[] => { const p = people[s.id]?.find((q) => q.id === me); return p?.sharing ? [{ id: s.id, name: s.name, me: p, people: people[s.id]! }] : []; });
+    const shared = spaces.filter((s) => !isOver(s, Date.now())).flatMap((s): Sharing[] => { const p = people[s.id]?.find((q) => q.id === me); return p?.sharing ? [{ id: s.id, name: s.name, me: p, people: people[s.id]! }] : []; });
     const text = JSON.stringify([rides.get(), closed.get().on, shared.map((s) => [s.id, s.name, (s.me.pausedUntil ?? 0) > Date.now() && s.me.pausedUntil, s.me.pauseLocked, s.people.map((p) => [p.displayName, p.role])])]);
     if (!again && text === was) return;
     was = text;

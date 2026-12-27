@@ -4,6 +4,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { avatarOf } from '../../../src/family/avatars';
 import { Face } from '../../../src/family/Face';
 import { nameOf } from '../../../src/family/say';
+import { useOver } from '../../../src/events/store';
 import { useFamily, useLate, useSpace } from '../../../src/family/store';
 import { columns, inWords, tilt, type Put1 } from '../../../src/notes/notes';
 import { Drawing, Paper, Written } from '../../../src/notes/Paper';
@@ -21,7 +22,7 @@ const GAP = 14, LINES = 6;
 
 export default function FridgeDoor() {
   const { c } = useTheme();
-  const f = useFamily(), space = useSpace(), all = useNotes(space?.id), chat = useChat(space?.id), safe = useSafe(f.me), late = useLate(space?.id), bottom = useSafeAreaInsets().bottom;
+  const f = useFamily(), space = useSpace(), all = useNotes(space?.id), chat = useChat(space?.id), safe = useSafe(f.me), late = useLate(space?.id), over = useOver(space), bottom = useSafeAreaInsets().bottom;
   const inner = Math.min(useWindowDimensions().width, 760) - 40, n = inner > 560 ? 3 : 2, side = Math.floor((inner - GAP * (n - 1)) / n);
   if (!f.ready) return null;
   if (!space || !mayChat(space.role, chat, f.me) || (space.role === 'child' && safe.read === false)) return <Redirect href="/chat" />; // it says why
@@ -40,10 +41,10 @@ export default function FridgeDoor() {
   };
   return (
     <View style={{ flex: 1, backgroundColor: c.bg }}>
-      <Head title="Fridge door" note={space.name} onBack={() => (router.canGoBack() ? router.back() : router.dismissTo('/family'))} end={<Round main size={HEAD} path={P.plus} label="New note" onPress={add} />} />
+      <Head title="Fridge door" note={space.name} onBack={() => (router.canGoBack() ? router.back() : router.dismissTo('/family'))} end={!over && <Round main size={HEAD} path={P.plus} label="New note" onPress={add} />} />
       <ScrollView contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 8, paddingBottom: bottom + 24, gap: 18, width: '100%', maxWidth: 760, alignSelf: 'center', flexGrow: 1 }}>
         {late && <Banner icon={P.off}>No internet. New notes go out by themselves when it is back.</Banner>}
-        {all.ready && !all.all.length ? <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 14, padding: 32 }}><Body mute>Leave something for your family</Body><Button small title="  Write the first note  " onPress={add} /></View>
+        {all.ready && !all.all.length ? <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 14, padding: 32 }}><Body mute>{over ? 'No notes' : space.ends ? 'Leave something for everyone here' : 'Leave something for your family'}</Body>{!over && <Button small title="  Write the first note  " onPress={add} />}</View>
           : <View style={{ flexDirection: 'row', gap: GAP }}>{columns(all.all, (x) => Math.max(side, 60 + 27 * ((x.note.text ? 1 : 0) + Math.min(LINES, x.note.list?.length ?? 0))), n).map((some, i) => <View key={i} style={{ width: side, gap: GAP + 4 }}>{some.map(tile)}</View>)}</View>}
       </ScrollView>
     </View>
