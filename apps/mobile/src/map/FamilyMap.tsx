@@ -74,6 +74,7 @@ export default function FamilyMap() {
   const canvas = useRef<CanvasRef>(null);
   const area = useRef<ComponentRef<typeof View>>(null);
   const size = useRef({ width: 1, height: 1 });
+  const [laid, setLaid] = useState(false);
   const live = useRef<Scene | null>(null);
   const [scene, setScene] = useState<Scene | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
@@ -139,6 +140,7 @@ export default function FamilyMap() {
   useEffect(() => {
     let gone = false;
     let wait: ReturnType<typeof setTimeout>;
+    if (!laid) return; // a tab has no size at first
     const context = canvas.current?.getContext('webgpu');
     if (!context) return setFailed('This phone can’t draw the 3D map. Everything else in Zia works.');
     const began = startScene(context, {
@@ -163,7 +165,7 @@ export default function FamilyMap() {
       (e) => { console.warn('map:', e); if (!gone) setFailed('The 3D map couldn’t start on this phone. Everything else in Zia works.'); },
     );
     return () => { gone = true; clearTimeout(wait); live.current?.stop(); live.current = null; };
-  }, []);
+  }, [laid]);
   const front = useIsFocused();
   const news = Object.entries(useUnread()).some(([id, n]) => n && id !== group?.id); // in another family
   useEffect(() => scene?.rest(!front), [scene, front]);
@@ -541,7 +543,7 @@ export default function FamilyMap() {
   const elsewhere = chosen && place2 && place2.code !== cc && !s.countries[place2.code]?.version ? place2 : null;
 
   return (
-    <View style={{ flex: 1, backgroundColor: c.bg }} onLayout={(e) => { if (!e.nativeEvent.layout.width) return; /* behind another tab */ size.current = e.nativeEvent.layout; requestAnimationFrame(() => live.current?.resize()); }}>
+    <View style={{ flex: 1, backgroundColor: c.bg }} onLayout={(e) => { if (!e.nativeEvent.layout.width) return; /* behind another tab */ size.current = e.nativeEvent.layout; setLaid(true); requestAnimationFrame(() => live.current?.resize()); }}>
       <StatusBar style={failed || !manifest ? 'auto' : space || dark ? 'light' : 'dark'} />
       <Canvas ref={canvas} style={StyleSheet.absoluteFill} />
       <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: veil, backgroundColor: '#0B1220' }]} />
