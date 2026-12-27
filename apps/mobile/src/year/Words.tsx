@@ -1,4 +1,4 @@
-// The words of the film as pictures. They stand on the screen where nobody sees them, only to be asked for
+// The words of the film as pictures. They stand on the screen under a cover (Make.tsx), only to be asked for: Android draws nothing that is see-through, and has no picture then
 import { useEffect, useRef } from 'react';
 import { View } from 'react-native';
 import Svg, { Image, Rect, Text } from 'react-native-svg';
@@ -29,8 +29,8 @@ export function Words({ said, onMade }: { said: Said; onMade: (png: { title: str
   }
   useEffect(go);
   return (
-    <View pointerEvents="none" aria-hidden importantForAccessibility="no-hide-descendants" style={{ position: 'absolute', left: 0, top: 0, opacity: 0 }}>
-      {all.map((a, i) => <Svg key={i} ref={(r) => { refs.current[i] = r; }} width={108} height={a.high / 10} viewBox={`0 0 ${W} ${a.high}`}>{a.body}</Svg>)}
+    <View pointerEvents="none" aria-hidden importantForAccessibility="no-hide-descendants" style={{ position: 'absolute', left: 0, top: 0 }}>
+      {all.map((a, i) => <Svg key={i} style={{ position: 'absolute', left: 0, top: 0 }} ref={(r) => { refs.current[i] = r; }} width={108} height={a.high / 10} viewBox={`0 0 ${W} ${a.high}`}>{a.body}</Svg>)}
     </View>
   );
 }

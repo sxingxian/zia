@@ -12,6 +12,7 @@ import { maps, net } from '../maps/maps';
 import { project } from '../maps/pack';
 import { picture } from '../moments/store';
 import type { Shot } from '../moments/moments';
+import { TRIAL } from '../trial';
 import { blur, camera, clock, FILM, layers, reachable, script } from './film';
 import { film as native, filmUri, png } from './files';
 import { makeTop } from './top';
@@ -28,6 +29,10 @@ export function Make({ space, home, cc, year, count, shots, fps = FILM.fps, hold
   const [said] = useState<Said>(() => ({ family: space.name, year, count, stops: shots.map((s) => ({ month: month(s.taken), text: s.text })) }));
   const [words, setWords] = useState<Parameters<Parameters<typeof Words>[0]['onMade']>[0] | null>(null), keep = useCallback(setWords, []);
   const [laid, setLaid] = useState(false);
+  useEffect(() => { // a phone that can't draw them says so too
+    const late = words ? undefined : setTimeout(() => { console.warn('year: no words'); now.current.onDone(null); }, PATIENCE);
+    return () => clearTimeout(late);
+  }, [words]);
   useEffect(() => {
     if (!words || !laid || !native) return;
     let gone = false, scene: Scene | undefined, top: Awaited<ReturnType<typeof makeTop>> | undefined, off = () => {};
@@ -58,7 +63,7 @@ export function Make({ space, home, cc, year, count, shots, fps = FILM.fps, hold
       top = await makeTop({ title: png('title', words.title), end: png('end', words.end), stops: shots.map((s, i) => ({ photo: photos[i]!, w: s.w, h: s.h, words: png(`words${i}`, words.words[i]!) })) });
       const run = scene.film(FILM.wide, FILM.high, top.scene), total = Math.round(plan.ends * fps), end = Date.now() + PATIENCE;
       if (!mobile) for (let i = 0; i < total; i += Math.ceil(fps / 3)) while (run.lacks(camera(plan, i / fps)) && Date.now() < end) { await rest(300); await waited(); }
-      const uri = filmUri(year);
+      const uri = filmUri(year), began = Date.now();
       await native!.start(uri, FILM.wide, FILM.high, fps);
       for (let i = 0; i < total; i++) {
         await waited();
@@ -68,6 +73,7 @@ export function Make({ space, home, cc, year, count, shots, fps = FILM.fps, hold
         if (i % 6 === 0 && !gone) now.current.onPart(i / total);
       }
       await native!.finish();
+      if (TRIAL) console.log('year:', total, 'pictures in', Math.round((Date.now() - began) / 1000), 's');
       run.end(); stop();
       if (!gone) now.current.onDone(uri);
     }).catch(async (e) => { console.warn('year:', (e as Error).message); await native!.drop().catch(() => undefined); stop(); if (!gone) now.current.onDone(null); }).finally(() => void deactivateKeepAwake(AWAKE).catch(() => undefined));
@@ -75,8 +81,9 @@ export function Make({ space, home, cc, year, count, shots, fps = FILM.fps, hold
   }, [words, laid]);
   return (
     <View style={StyleSheet.absoluteFill} onLayout={() => setLaid(true)}>
-      <Canvas ref={canvas} style={StyleSheet.absoluteFill} />
       {!words && <Words said={said} onMade={keep} />}
+      <View style={[StyleSheet.absoluteFill, { backgroundColor: '#0B1522' }]} />
+      <Canvas ref={canvas} style={StyleSheet.absoluteFill} />
     </View>
   );
 }

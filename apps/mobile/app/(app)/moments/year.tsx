@@ -1,6 +1,6 @@
 // "Your year in 30 seconds": choose the photos, wait while the phone makes the film, look at it, send it
 import { useCallback, useState } from 'react';
-import { Image, Platform, Pressable, Text, View } from 'react-native';
+import { Image, Platform, Pressable, Text, useWindowDimensions, View } from 'react-native';
 import { Redirect, router, useLocalSearchParams } from 'expo-router';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { useFamily } from '../../../src/family/store';
@@ -17,7 +17,7 @@ import { useYear } from '../../../src/year/store';
 import { month } from '../../../src/year/words';
 
 export default function Year() {
-  const { c, fonts, radius } = useTheme();
+  const { c, fonts, radius } = useTheme(), { height } = useWindowDimensions();
   const { space: id, fps } = useLocalSearchParams<{ space: string; fps?: string }>(), space = useFamily().spaces.find((s) => s.id === id), all = useMoments(id), { year, shots, cc, home } = useYear(space, all.all);
   const [chosen, setChosen] = useState<Set<string> | null>(null), [making, setMaking] = useState<Shot[] | null>(null), [part, setPart] = useState(0), [uri, setUri] = useState<string | null>(null), [error, setError] = useState<string | null>(null);
   const alarms = useAlarms().filter((a) => a.sos.ended === null).length > 0, sos = !!useOwn().mine || alarms;
@@ -25,7 +25,7 @@ export default function Year() {
   const leave = () => (router.canGoBack() ? router.back() : router.dismissTo('/moments'));
   if (!all.ready) return null;
   if (!space || !year || (shots.length < LEAST && !making && !uri)) return <Redirect href="/moments" />;
-  const on = chosen ?? new Set(pick(shots)), box = { width: '100%', maxWidth: 270, aspectRatio: FILM.wide / FILM.high, alignSelf: 'center', borderRadius: radius.lg, overflow: 'hidden', backgroundColor: '#0B1522' } as const;
+  const on = chosen ?? new Set(pick(shots)), tall = Math.round(Math.max(240, Math.min(480, height - 440))), box = { width: Math.round((tall * FILM.wide) / FILM.high), height: tall, alignSelf: 'center', borderRadius: radius.lg, overflow: 'hidden', backgroundColor: '#0B1522' } as const;
 
   if (uri) return <Ready family={space.name} year={year} uri={uri} box={box} onLeave={leave} />;
   if (making) return (
