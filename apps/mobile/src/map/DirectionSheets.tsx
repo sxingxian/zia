@@ -17,6 +17,7 @@ import type { Goal } from '../roads/trip';
 import { metres, minutes, nextStep, type Mode, type Ride, type Step, type Turn, type Way } from '../roads/way';
 import { useTheme } from '../theme';
 import { Button, ErrorText, TextButton } from '../ui';
+import { inkOn } from './labels';
 import { BUS_PATH, Number as BusNumber } from './BusSheets';
 import { Panel } from './FamilySheets';
 
@@ -147,7 +148,6 @@ function Save({ place }: { place: Goal }) {
 const MODES: { mode: Mode; name: string }[] = [{ mode: 'walk', name: 'Walk' }, { mode: 'drive', name: 'Drive' }, { mode: 'bus', name: 'Bus' }];
 
 // A bus or a train by what stands on its front; a train in the colour of its line
-const inkOn = (hex: string) => { const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)) as [number, number, number]; return 0.3 * r + 0.59 * g + 0.11 * b > 150 ? '#15161D' : '#FFFFFF'; };
 function Badge({ ride, large }: { ride: Ride; large?: boolean }) {
   const { fonts } = useTheme();
   if (!ride.train) return <BusNumber no={ride.no} live small />;

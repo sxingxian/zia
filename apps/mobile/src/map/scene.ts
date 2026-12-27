@@ -11,6 +11,7 @@ import { clearTip, FURTHEST, Land, lean, NEAREST, pieces, reach, tipped, walk, t
 import { Cover, makeMaterials, night } from './materials.ts';
 import { makePeople, type Marker, type People, type Placed } from './people.ts';
 import { makeLine, type Point } from './line.ts';
+import { fixedOf, shown as withSigns, type Fixed } from './fixed.ts';
 import { makeSigns, type Sign, type Signs } from './signs.ts';
 import { Recorded } from './record.ts';
 import { litPart, moonAt, sunAt, toward, type Spot } from './sky.ts';
@@ -37,7 +38,7 @@ export type Deps = {
   sharp?: Sharp; // close pictures of the Earth
 };
 export type Pin = Spot & { home: boolean };
-type Shown = { land: Land; lod: Lod; i: number; j: number; x: number; y: number; group: THREE.BundleGroup; high: number; shown: boolean; open: [number, number][] | null; trees: [number, number, number][]; top: (() => Uint16Array) | null; bytes: number; used: number };
+type Shown = { land: Land; lod: Lod; i: number; j: number; x: number; y: number; group: THREE.BundleGroup; high: number; shown: boolean; open: [number, number][] | null; trees: [number, number, number][]; fixed: Fixed[]; top: (() => Uint16Array) | null; bytes: number; used: number };
 
 const EVERYWHERE = new THREE.Sphere(new THREE.Vector3(), 1); // tiles are not looked at mesh by mesh, and measuring them takes long
 const KEEP = 160e6; // bytes of tiles kept ready, in and out of view, of all countries together
@@ -133,6 +134,8 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
   let crowd: Marker[] = [];
   let signs: Signs | null = null;
   let posts: Sign[] = [];
+  let fixed: Fixed[] = []; // the signs of the map itself
+  let stopsToo = false; // the bus stops as well as the stations
   // What lies over the map. Recorded tiles are drawn after everything that is not recorded, whatever its renderOrder, so this
   // is recorded too, last of all and afresh for each picture. Inside, three.js keeps the order of the children.
   const above = new THREE.BundleGroup();
@@ -243,6 +246,7 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
         const trees = w.lod === 'street' && tile.trees ? tile.trees : [];
         put = () => all.set(k, { land: from, lod: w.lod, i: w.i, j: w.j, x: px, y: py, bytes: u.length, used: last,
           trees: trees.map(([tx, ty, size]) => [tx * from.by + from.x, ty * from.by + from.y, size * from.by]),
+          fixed: fixedOf(tile, from.by, from.x, from.y),
           top: w.lod === 'street' ? once(() => tops(meshes.filter((_, n) => /^(roof|plant)/.test(p.materials[n]!)), scale, t)) : null,
           ...build(from, w.lod, scale, meshes, p.materials, trees, x, y, px, py) });
       }
@@ -364,6 +368,7 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
     for (const t of tiles.values()) if (t) order.set(t.group, (t.lod === 'street' ? 0 : t.lod === 'area' ? 1e6 : 2e6) + Math.hypot(t.x - goal.x, t.y - goal.y));
     scene.children.sort((a, b) => (order.get(a) ?? -1) - (order.get(b) ?? -1));
     crowns();
+    post();
     if (streetsNow !== streets) { streets = streetsNow; shadowAt.x = Infinity; }
     dirty = true;
     pump();
@@ -423,6 +428,13 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
       if (t?.top && t.shown) high = Math.max(high, topAt(t.top(), l.levels.tile('street'), (px - t.x) / l.by, (t.y - py) / l.by) * l.by);
     }
     return high;
+  }
+
+  // The signs the app asks for, over those of the map itself
+  function post() {
+    fixed = withSigns([...tiles.values()].flatMap((t) => t?.fixed ?? []), goal, stopsToo);
+    signs?.set([...fixed, ...posts]);
+    dirty = true;
   }
 
   // Held keys move the map every frame
@@ -784,11 +796,12 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
     },
     hit: (x: number, y: number) => (space ? undefined : people?.hit(x, y)),
     // bus stops, and the buses on their way to one
-    signs(list: Sign[]) {
+    signs(list: Sign[], stops: boolean) {
       posts = list;
-      signs?.set(list);
-      dirty = true;
+      stopsToo = stops;
+      post();
     },
+    fixed: (id: string) => fixed.find((f) => f.id === id),
     // the way of a bus: driven up to `done`, still ahead after it
     route(points: Point[], done: number) { route.set(points, done); dirty = true; },
     hitStop: (x: number, y: number) => (space ? undefined : signs?.hit(x, y)),
@@ -823,7 +836,7 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
     signs = p;
     p.root.renderOrder = 1;
     above.add(p.root);
-    p.set(posts);
+    post();
     dirty = true;
   }, (e) => console.warn('map: no bus signs', e));
   return api;

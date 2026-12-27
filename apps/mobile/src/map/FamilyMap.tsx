@@ -38,6 +38,7 @@ import { Face, FamilyRow, FarAway, OnlyWhileOpen, otherApp, PauseSheet, PersonCa
 import { BoardSheet, RideCard } from './RideSheets';
 import { gestures } from './gestures';
 import { space as earthPictures } from '../maps/space';
+import { NAMED } from './fixed';
 import { Names, type Moved } from './Names';
 import type { Placed } from './people';
 import { startScene, type Scene, type Seen } from './scene';
@@ -350,7 +351,15 @@ export default function FamilyMap() {
     const onTheWay = stop ? (b.times[stop.code]?.lines ?? []).flatMap((l) => { const next = coming(l, Date.now())[0]; return next?.place ? [post(`bus:${rowOf(l)}`, next.place, 'bus')] : []; }) : [];
     return [...shown.map((x) => post(x.code, x, 'stop')), ...(stop ? [post(stop.code, stop, 'open')] : []), ...onTheWay];
   }, [riding, manifest, cc, b, stop, view, track, space, end1?.lon, end1?.lat, rides]);
-  useEffect(() => scene?.signs(signs), [scene, signs]);
+  useEffect(() => scene?.signs(signs, !riding && !track && !t.goal), [scene, signs, !riding && !track && !t.goal]);
+  // a stop of the map itself was tapped: its times, once the stops with times are here
+  const [halt, setHalt] = useState<Goal | null>(null);
+  useEffect(() => {
+    if (!halt || (riding && cc === b.cc && !b.stops.length && !b.stopsFailed && !b.nobody && !b.off)) return;
+    setHalt(null);
+    const same = nearest(b.stops, halt, 1, 0.06)[0];
+    if (same) bus.pick(same.stop.code); else if (areaHere(halt)) goTo(halt);
+  }, [halt, riding, cc, b]);
   // tapped here, or chosen in the search that lies over the map
   useEffect(() => { if (stop && manifest) fly(stop); }, [stop?.code]);
   function showBuses(on: boolean) {
@@ -390,8 +399,15 @@ export default function FamilyMap() {
       return;
     }
     const id = scene?.hit(x, y);
-    const code = !id && riding ? scene?.hitStop(x, y) : undefined;
-    if (id) show(id); else if (code) { setPicked(null); bus.pick(code); } else if (picked) show(null); else if (stop) bus.pick(null);
+    const code = id ? undefined : scene?.hitStop(x, y);
+    const own1 = code && scene?.fixed(code); // a station or stop of the map itself
+    if (own1) {
+      const [lon1, lat1] = unproject(manifest!.origin, own1.x, own1.y);
+      const at1 = { lon: lon1, lat: lat1, name: own1.kind === 'halt' ? own1.name || 'Bus stop' : /station/i.test(own1.name) ? own1.name : `${own1.name} station` };
+      if (own1.kind === 'halt' && hasBuses) { show(null); setBuses(true); setHalt(at1); fly(at1); } else if (areaHere(at1)) goTo(at1);
+      return;
+    }
+    if (id) show(id); else if (code && riding) { setPicked(null); bus.pick(code); } else if (picked) show(null); else if (stop) bus.pick(null);
   };
 
   // Rested somewhere new: fetch what is missing there, and note what was looked at
@@ -491,6 +507,7 @@ export default function FamilyMap() {
   // what is written beside a beacon, or a bus
   const naming = (ids: string[]) => {
     const [kind, no] = ids[0]!.split(':');
+    if (kind === 'station') { const s2 = view && view.distance < NAMED && scene?.fixed(ids[0]!); return s2 ? { title: s2.name, note: '', codes: s2.codes } : null; }
     if (kind === 'bus') return { title: no!, note: '' };
     const who = ids.flatMap((id) => people.filter((p) => p.id === id));
     if (!who.length || ids.includes(picked ?? '')) return null;
