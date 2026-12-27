@@ -2,7 +2,7 @@
 // folder of its own (`space.by.id`), so that other apps see its real name. One that is still coming is called HALF.
 import { Directory, File, Paths } from 'expo-file-system';
 import { FILE, fileName, refused } from '@zia/shared';
-import { pack, printLocked, unpack } from '../things/pack';
+import { pack, pathOf, printLocked, unpack } from '../things/pack';
 import type { From } from '../moments/files';
 import type { Kept } from '../moments/moments';
 
@@ -66,6 +66,7 @@ export const papers = {
   printLocked: (id: string, n: number, key: string) => printLocked(all().get(id)!.file!, key, n, part(n)),
   // For another phone of this very space
   locked: async (space: string, id: string, n: number, key: string) => { const o = all().get(id); return o?.space === space && o.file?.exists && n * FILE.piece < o.file.size ? pack(o.file, key, n, part(n)) : null; },
+  pathOf: (id: string) => { const f = all().get(id)?.file; return f ? pathOf(f.uri) : null; },
   forget(id: string) { const o = all().get(id); all().delete(id); if (o?.dir.exists) o.dir.delete(); },
   keep(stays: (k: Kept) => boolean) { for (const o of [...all().values()]) if (!stays({ space: o.space, by: o.by, id: o.id, at: o.file?.modificationTime ?? Date.now() })) papers.forget(o.id); },
   clear() { if (kept.exists) kept.delete(); known = mine = null; },

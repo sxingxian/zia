@@ -3,7 +3,7 @@
 // beside another's. Every change gets the next number (rev); a phone that was away asks for what came after its last.
 // What each person may read or change is decided here, on every message. Nothing here is ever logged.
 // Messages and their reactions come locked: only the phones of the family can read them (door.ts).
-import { FILE, idOf, isLocked, isOver, KINDS, LOCK_KEEP_MS, MESSAGE_KEEP_MS, MOMENTS, NOTE, PLAN_KEEP_MS, PUTS, partOf, piecesOf, remindAt, sealed, thingsSaid, timesOf, type Kind, type Locked, type Moment, type No, type Note, type Passed, type Plan, type Put as Open, type Rules, type Sealed, type ThingsMessage, type Want } from '@zia/shared';
+import { FILE, HAND_KEEP_MS, idOf, isLocked, isOver, KINDS, LOCK_KEEP_MS, MESSAGE_KEEP_MS, MOMENTS, NOTE, PLAN_KEEP_MS, PUTS, partOf, piecesOf, remindAt, sealed, STAMPS, thingsSaid, timesOf, type Kind, type Locked, type Moment, type No, type Note, type Passed, type Plan, type Put as Open, type Rules, type Sealed, type Stamped, type ThingsMessage, type Want } from '@zia/shared';
 import { promiseOf } from './crypto';
 import { Door } from './door';
 import { push } from './push';
@@ -16,9 +16,9 @@ const PER_DAY = 10_000; // changes of one family. The free plan has 100,000 writ
 const BYTES = 400e6; // of one family. The free plan ends at 1 GB, and then nothing can be written, not even an SOS
 const PING_GAP = 60_000; // between two notifications for one person
 const WAKE_GAP = 15 * 60_000;
-const CHAT: readonly Row['kind'][] = ['msg', 'react', 'lock', 'seen', 'moment', 'like', 'note', 'tick']; // for a child only once a guardian allows it
+const CHAT: readonly Row['kind'][] = ['msg', 'react', 'hand', 'lock', 'seen', 'moment', 'like', 'note', 'tick']; // for a child only once a guardian allows it
 const SAID: readonly Row['kind'][] = ['msg', 'moment']; // someone who joins later does not get what was there before
-const ONCE: readonly Row['kind'][] = ['msg', 'plan', 'moment', 'note']; // each has an id of its own, and stays deleted
+const ONCE: readonly Row['kind'][] = ['msg', 'hand', 'plan', 'moment', 'note']; // each has an id of its own, and stays deleted
 const OWN: readonly Row['kind'][] = ['quiet', 'hide']; // seen by nobody else
 
 type Row = { id: string; kind: Kind | 'lock'; by: string; at: number; rev: number; data: string | null; gone: number | null };
@@ -122,13 +122,15 @@ export class Things {
   // For one person: which rows they may have
   private sees(user: string) {
     const chat = this.mayChat(user), since = this.sql.exec<{ rev: number }>('select rev from things_since where person = ?', user).toArray()[0]?.rev ?? Infinity;
-    return (r: Row) => (OWN.includes(r.kind) ? r.by === user : !CHAT.includes(r.kind) || (chat && (!SAID.includes(r.kind) || r.rev > since)));
+    return (r: Row) => (OWN.includes(r.kind) ? r.by === user : !CHAT.includes(r.kind) || (chat && (!SAID.includes(r.kind) || r.rev > since) && (r.kind !== 'hand' || !r.data || r.by === user || this.door.whose((JSON.parse(r.data) as Sealed).to!) === user)));
   }
   private may(user: string, p: Put, is: Row | undefined) {
     const guardian = (id: string) => ['owner', 'guardian'].includes(this.who(id)?.role ?? '');
     const other = p.id.slice(p.id.lastIndexOf(':') + 1);
     switch (p.kind) {
       case 'msg': return this.mayChat(user) && /^[0-9a-f-]{36}$/.test(p.id) && (p.data ? !is && !!p.data.s && (p.data.p?.parts?.length ?? 0) <= piecesOf(FILE[this.plan().plus ? 'plus' : 'free']) : !is || is.by === user || guardian(user));
+      // the chat so far, for a phone that is in the lock. Whoever it is for takes it away again
+      case 'hand': return this.mayChat(user) && /^[0-9a-f-]{36}$/.test(p.id) && (p.data ? !is && !!p.data.s && !!p.data.p?.parts && !!p.data.to && !!this.door.whose(p.data.to) : !is || this.sees(user)(is));
       case 'plan': return /^[0-9a-f-]{36}$/.test(p.id) && !is?.gone && (!is || is.by === user || this.who(user)?.role !== 'child');
       case 'moment': return this.mayChat(user) && /^[0-9a-f-]{36}$/.test(p.id) && !is?.gone && (p.data ? (is ? is.by === user : !!this.picture(p.id, user)?.ready) : !is || is.by === user || guardian(user));
       case 'note': return this.mayChat(user) && /^[0-9a-f-]{36}$/.test(p.id) && !is?.gone && (p.data ? !is || is.by === user : !is || is.by === user || guardian(user));
@@ -157,6 +159,7 @@ export class Things {
       if (me.phone && this.mayChat(me.user)) this.door.seen(me.user, me.phone, me.session);
       this.catchUp(me, said.data.since, said.data.afresh);
     } else if ('put' in said.data) this.take(said.data.put as Put[], said.data.turn, me, all);
+    else if ('stamps' in said.data) { if (this.mayChat(me.user) && !this.limit(me.user, Date.now(), true)) this.stamps(me, said.data.stamps); }
     else if ('door' in said.data) { if (this.mayChat(me.user)) me.send({ door: this.door.forIn() }); }
     else if ('lock' in said.data) this.lock(said.data.lock, me, all);
     else return false; // about a photo of the chat (post.ts)
@@ -171,6 +174,11 @@ export class Things {
     this.sql.exec('insert into things values (?, ?, ?, ?, ?, ?, ?)', row.id, row.kind, row.by, row.at, row.rev, row.data, row.gone);
     this.spread([row], all());
     this.tellDoor(all());
+  }
+  // What a phone brings from another one or from a backup counts only when it is still here, and word for word as it was sent (`c`)
+  private stamps(me: Phone, before: number) {
+    const all = this.rows(`kind in ('msg', 'react') and data is not null and rev < ? order by rev desc limit ?`, before, STAMPS), sees = this.sees(me.user);
+    me.send({ stamps: all.filter(sees).map((r) => ({ id: r.id, kind: r.kind, by: r.by, at: r.at, rev: r.rev, c: (JSON.parse(r.data!) as Sealed).c }) as Stamped), end: all.length < STAMPS });
   }
   tellDoor(phones: Phone[], always = false) {
     if (!this.door.changed && !always) return;
@@ -190,7 +198,7 @@ export class Things {
       }
       const p = { ...raw, data: data && data.data } as Put, is = this.rows('id = ?', p.id)[0], text = p.data && JSON.stringify(p.data);
       if (is && is.kind !== p.kind) { no.push({ id: p.id, why: 'no' }); continue; }
-      if (is && is.by === me.user && (is.data === text || (p.kind === 'msg' && text && is.data) || (is.gone && ONCE.includes(p.kind)))) { again.push(is); ok.push(p.id); continue; } // it came before
+      if (is && is.by === me.user && (is.data === text || ((p.kind === 'msg' || p.kind === 'hand') && text && is.data) || (is.gone && ONCE.includes(p.kind)))) { again.push(is); ok.push(p.id); continue; } // it came before
       if (!is && !text) { again.push({ id: p.id, kind: p.kind, by: me.user, at: now, rev: 0, data: null, gone: now }); ok.push(p.id); continue; } // nothing there to delete
       if (p.kind === 'seen' && is?.data && p.data && (JSON.parse(is.data) as { rev: number }).rev >= p.data.rev) { again.push(is); ok.push(p.id); continue; }
       if (!this.may(me.user, p, is)) { no.push({ id: p.id, why: 'no' }); continue; }
@@ -255,7 +263,7 @@ export class Things {
     this.sql.exec('delete from bells where person = ?', me.user); // now its own reminders ring
     const { rev, floor } = this.count(), fresh = afresh || since === 0 || since < floor || since > rev;
     const list = (fresh
-      ? this.rows(`((kind not in ('msg', 'react', 'lock') and data is not null) or (kind in ('msg', 'react', 'lock') and rev > ?)) order by rev`, since || rev)
+      ? this.rows(`((kind not in ('msg', 'react', 'hand', 'lock') and data is not null) or (kind in ('msg', 'react', 'hand', 'lock') and rev > ?)) order by rev`, since || rev)
       : this.rows('rev > ? order by rev', since)).filter(this.sees(me.user));
     for (let i = 0; i === 0 || i < list.length; i += PAGE) me.send({ things: list.slice(i, i + PAGE).map(shown), ...(fresh && i === 0 && { fresh: true as const }), ...(i + PAGE >= list.length && { rev }) });
     this.tellDoor([me], true);
@@ -285,7 +293,7 @@ export class Things {
   // --- photos. Those of the chat, and its files, are only on the phones of the family: here is what each must be, and who may have it ---
 
   chatPhoto(user: string, id: string, size: Want['size']): { by: string; print: string; readers: string[] } | null {
-    const r = this.rows(`id = ? and kind = 'msg' and data is not null`, id)[0];
+    const r = this.rows(`id = ? and kind in ('msg', 'hand') and data is not null`, id)[0];
     if (!r || !this.sees(user)(r)) return null;
     const { p } = JSON.parse(r.data!) as Sealed, part = partOf(size), print = part !== null ? p?.parts?.[part] : size === 'full' ? this.plan().full && p?.full : p?.big;
     return print ? { by: r.by, print, readers: this.sql.exec<Who>('select * from who').toArray().map((w) => w.id).filter((w) => this.sees(w)(r)) } : null;
@@ -435,15 +443,16 @@ export class Things {
     const first = this.rows(`kind = 'msg' order by rev limit 1`)[0]?.at ?? Infinity;
     const gone = this.sql.exec<{ gone: number | null }>("select min(gone) as gone from things where gone is not null and kind not in ('msg', 'react')").one().gone ?? Infinity;
     const plans = this.rows(`kind = 'plan' limit 1`).length ? now + 30 * DAY : Infinity; // to look whether some are over for long
-    const words = this.rows(`kind in ('msg', 'react') and data like '{"s"%' order by rev limit 1`)[0]?.at ?? Infinity, lock = this.rows(`kind = 'lock' order by rev limit 1`)[0]?.at ?? Infinity;
+    const words = this.rows(`kind in ('msg', 'react') and data like '{"s"%' order by rev limit 1`)[0]?.at ?? Infinity, lock = this.rows(`kind = 'lock' order by rev limit 1`)[0]?.at ?? Infinity, hand = this.rows(`kind = 'hand' order by rev limit 1`)[0]?.at ?? Infinity;
     const loose = this.sql.exec(`select 1 from pics where id not in (select id from things) limit 1`).toArray().length ? now + 2 * DAY : Infinity;
     const drops = this.sql.exec('select 1 from drops limit 1').toArray().length ? Math.max(now, this.swept + SWEEP_GAP) : Infinity;
-    return Math.min(ping, plans, loose, drops, Math.max(Math.min(first + keep, gone + GONE_MS, words + LOCK_KEEP_MS, lock + LOCK_KEEP_MS + DAY, this.door.due()), now + DAY / 4)); // the old ones not one by one
+    return Math.min(ping, plans, loose, drops, Math.max(Math.min(first + keep, gone + GONE_MS, words + LOCK_KEEP_MS, lock + LOCK_KEEP_MS + DAY, hand + HAND_KEEP_MS, this.door.due()), now + DAY / 4)); // the old ones not one by one
   }
   tidy(now: number) {
     const { keep } = this.plan(now);
     for (const { id } of this.rows(`kind = 'msg' and at <= ?`, now - keep)) { this.sql.exec('delete from things where id >= ? and id < ?', id, `${id};`); }
     for (const r of this.rows(`kind = 'plan' and at <= ? and data is not null`, now - PLAN_KEEP_MS)) if (isOver(JSON.parse(r.data!) as Plan, now - PLAN_KEEP_MS)) this.sql.exec('delete from things where id = ?', r.id);
+    this.sql.exec(`delete from things where kind = 'hand' and at <= ?`, now - HAND_KEEP_MS);
     this.forget('at <= ? and id not in (select id from things)', now - DAY); // what it belongs to never came
     // every phone has these by now, or has to come in anew. Of a message its promise stays: it proves a report
     this.sql.exec(`update things set data = json_remove(data, '$.s') where kind in ('msg', 'react') and at <= ? and data like '{"s"%'`, now - LOCK_KEEP_MS);

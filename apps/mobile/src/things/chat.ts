@@ -16,7 +16,7 @@ export const inShort = (m: { text: string; pic?: unknown; file?: Papers | null }
 export type Chat = {
   ready: boolean; end: boolean; loading: boolean;
   messages: Message[]; // oldest first
-  moved: { id: string; by: string; at: number; rev: number }[]; // someone reads on another phone since then
+  moved: { id: string; by: string; at: number; rev: number; phone: string }[]; // someone reads on another phone since then
   unread: number; last: Message | null;
   seen: Record<string, number>; // by person: everything up to this rev
   quiet: number; // until then
@@ -43,7 +43,7 @@ export function chatOf(shelf: Shelf, me: string | null): Chat {
     if (same) same.by.push(r.by); else list.push({ e: r.data!.e, by: [r.by] });
   }
   for (const t of shelf.things.values()) {
-    if (t.kind === 'phone' && t.by !== me && !hidden.includes(t.by)) moved.push({ id: t.id, by: t.by, at: t.at, rev: t.rev });
+    if (t.kind === 'phone' && !hidden.includes(t.by)) moved.push({ id: t.id, by: t.by, at: t.at, rev: t.rev, phone: t.data.phone });
     if (t.kind === 'shut' && !hidden.includes(t.by)) messages.push({ id: t.id, by: t.by, at: t.at, rev: t.rev, text: '', pic: null, file: null, re: null, reactions: [], state: 'sent', shut: true });
     if (t.kind !== 'msg' || !t.data || hidden.includes(t.by)) continue;
     const to = t.data.re ? shelf.things.get(t.data.re) : undefined;
@@ -67,7 +67,7 @@ export const seenBy = (m: Message, chat: Chat, people: string[]) => people.filte
 export const myReaction = (m: Message, me: string | null) => m.reactions.find((r) => !!me && r.by.includes(me))?.e ?? null;
 export { idOf };
 
-export type Line = { day: string } | { note: string; shut?: number; by?: string } | { m: Message; name: boolean; face: boolean; foot: boolean };
+export type Line = { day: string } | { note: string; shut?: number; by?: string; phone?: string } | { m: Message; name: boolean; face: boolean; foot: boolean };
 const GAP = 5 * 60_000;
 // Messages of one person close together stand together: the name above the first, the face and the time by the last
 // Between them, in one line: messages that this phone cannot open, and who reads on another phone now
@@ -77,14 +77,14 @@ export function lines(messages: Message[], me: string | null, moved: Chat['moved
   messages.forEach((m, i) => {
     const before = messages[i - 1], after = messages[i + 1];
     const starts = !before || dayOf(before.at) !== dayOf(m.at);
-    while (left[0] && left[0].rev < m.rev) out.push({ note: left[0].id, by: left.shift()!.by });
+    while (left[0] && left[0].rev < m.rev) { const { id, by, phone } = left.shift()!; out.push({ note: id, by, phone }); }
     if (starts) out.push({ day: dayOf(m.at) });
     if (m.shut) { const l = out.at(-1); if (l && 'shut' in l && l.shut) l.shut++; else out.push({ note: m.id, shut: 1 }); return; }
     const joined = (a: Message | undefined, b: Message | undefined) => !!a && !!b && !a.shut && !b.shut && a.by === b.by && dayOf(a.at) === dayOf(b.at) && Math.abs(b.at - a.at) < GAP;
     const last = !joined(m, after);
     out.push({ m, name: m.by !== me && !joined(before, m), face: m.by !== me && last, foot: last || m.state !== 'sent' });
   });
-  for (const p of left) out.push({ note: p.id, by: p.by });
+  for (const p of left) out.push({ note: p.id, by: p.by, phone: p.phone });
   return out;
 }
 export function dayName(day: string, now: number) {

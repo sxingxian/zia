@@ -21,6 +21,7 @@ async function lock(question: object): Promise<any> {
     case 'seal': return turn === null ? { fault: 'outside' } : { s: q.data, c: 'c', turn };
     case 'drop': for (const t of list()) if ((q.before && t.at < q.before) || (q.people && !q.people.includes(t.by)) || (!q.before && !q.people)) kept.delete(t.id); return {};
     case 'said': { const all = list().filter((t) => t.kind === 'msg' && t.rev < q.before).sort((a, b) => a.rev - b.rev), some = all.slice(-q.n); return { things: [...some, ...list().filter((t) => t.kind === 'react')], end: some.length === all.length, rev: Math.max(0, ...list().map((t) => t.rev)) }; }
+    case 'merge': return { added: 1 };
     case 'hear': {
       const things = [];
       for (const w of q.rows) {
@@ -237,7 +238,7 @@ describe('the copy on this phone', () => {
 });
 
 describe('the chat', () => {
-  const shelf = (...things: Thing[]) => ({ things: new Map(things.map((q) => [q.id, q])), waiting: [], ready: true, end: true, loading: false });
+  const shelf = (...things: Thing[]) => ({ things: new Map(things.map((q) => [q.id, q])), waiting: [], ready: true, end: true, loading: false, phones: [], lacks: false });
   it('counts what is new, and says who has seen what', () => {
     const c = chatOf(shelf(msg(1, 'dad', 'a'), msg(2, 'mum', 'b'), msg(3, 'dad', 'c'), { id: 'seen:mum', kind: 'seen', by: 'mum', at: 0, rev: 4, data: { rev: 2 } }, { id: 'seen:dad', kind: 'seen', by: 'dad', at: 0, rev: 5, data: { rev: 2 } }), 'mum');
     expect(c.unread).toBe(1);
@@ -297,7 +298,7 @@ describe('the lock', () => {
     expect(puts()).toHaveLength(1);
     x.heard(S, { things: [{ id: 'lock:4', kind: 'lock', by: 'mum', at: 1, rev: 4, data: { s: 's1', phone: PHONE } }], rev: 4 });
     await hear({ lock: room({ turn: 4 }) });
-    expect(sent.at(-1)).toMatchObject({ put: [{ id: ID(1) }], turn: 4 });
+    expect(sent.find((m) => m.put && m.turn)).toMatchObject({ put: [{ id: ID(1) }], turn: 4 });
   });
   it('tries again when someone was faster, and begins the lock when nobody is in', async () => {
     turn = null;
@@ -333,8 +334,22 @@ describe('the lock', () => {
   });
   it('says what this phone cannot open in one line, and does not count it', () => {
     const shut = (n: number) => ({ id: ID(n), kind: 'shut' as const, by: 'dad', at: 86_400_000, rev: n, data: {} });
-    const c = chatOf({ things: new Map([shut(1), shut(2), { ...msg(3, 'dad', 'c'), at: 86_400_000 }, { id: 'lock:4', kind: 'phone' as const, by: 'dad', at: 0, rev: 4, data: {} }].map((q) => [q.id, q])), waiting: [], ready: true, end: true, loading: false }, 'mum');
+    const c = chatOf({ things: new Map([shut(1), shut(2), { ...msg(3, 'dad', 'c'), at: 86_400_000 }, { id: 'lock:4', kind: 'phone' as const, by: 'dad', at: 0, rev: 4, data: { phone: PHONE } }].map((q) => [q.id, q])), waiting: [], ready: true, end: true, loading: false, phones: [], lacks: false }, 'mum');
     expect(c.unread).toBe(1);
     expect(lines(c.messages, 'mum', c.moved).slice(1)).toMatchObject([{ shut: 2 }, { m: { text: 'c' } }, { note: 'lock:4', by: 'dad' }]);
+  });
+  it('notices what a new phone lacks, and takes it in page by page', async () => {
+    const stamp = (n: number) => ({ id: ID(n), kind: 'msg' as const, by: 'dad', at: n, rev: n, c: 'c' });
+    await begin(); // it has nothing
+    expect(sent.at(-1)).toEqual({ stamps: Number.MAX_SAFE_INTEGER });
+    await hear({ things: [msg(9, 'dad', 'new')], rev: 9 });
+    await hear({ stamps: [stamp(9), stamp(8)], end: false });
+    expect(x.get(S).lacks).toBe(true);
+    const done = x.merge(S); await settle();
+    await hear({ stamps: [stamp(9), stamp(8)], end: false });
+    expect(sent.at(-1)).toEqual({ stamps: 8 });
+    kept.set(ID(7), msg(7, 'dad', 'old'));
+    await hear({ stamps: [stamp(7)], end: true });
+    expect([await done, texts(), x.get(S).lacks]).toEqual([2, ['old', 'new'], false]);
   });
 });

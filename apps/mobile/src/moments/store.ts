@@ -9,6 +9,7 @@ import { useFamily, family } from '../family/store';
 import { papers } from '../papers/disk';
 import { bring as bringPaper, calls, keep as keepPapers } from '../papers/store';
 import { newKey, printOf } from '../print';
+import { takeChat } from '../things/bring';
 import { keyOf } from '../things/lock';
 import type { OnWay } from '../things/pack';
 import { post, things, useShelf } from '../things/store';
@@ -117,7 +118,7 @@ export function startMoments(me: string) {
       }
       const all = spaces.map((s) => things.get(s.id));
       if (ready && all.every((x) => x.ready)) {
-        const rooms = new Map<string, Room>(spaces.map((s, i) => [s.id, { ids: new Set([...all[i]!.things.values()].filter((t) => t.kind === 'moment' || (t.kind === 'msg' && (t.data?.pic || t.data?.file))).map((t) => t.id)), all: all[i]!.end, people: people[s.id]?.map((p) => p.id) ?? null, old: Date.now() - MESSAGE_KEEP_MS[s.plus || (s.keep ?? 0) > Date.now() ? 'plus' : 'free'] }]));
+        const rooms = new Map<string, Room>(spaces.map((s, i) => [s.id, { ids: new Set([...all[i]!.things.values()].filter((t) => t.kind === 'moment' || t.kind === 'hand' || (t.kind === 'msg' && (t.data?.pic || t.data?.file))).map((t) => t.id)), all: all[i]!.end, people: people[s.id]?.map((p) => p.id) ?? null, old: Date.now() - MESSAGE_KEEP_MS[s.plus || (s.keep ?? 0) > Date.now() ? 'plus' : 'free'] }]));
         const ids = new Set([...rooms.values()].flatMap((r) => [...r.ids])), now = JSON.stringify([...rooms].map(([id, r]) => [id, r.all, r.people, [...r.ids].sort()]));
         if (now !== swept) { swept = now; for (const d of [draft.now, letter.now]) if (d) ids.add(d.id); keepPapers((k) => stays(k, rooms)); /* at once: one that is sent meanwhile is not in these rooms */ await files.keep(ids, (k) => stays(k, rooms)); }
       }
@@ -134,6 +135,7 @@ export function startMoments(me: string) {
     do {
       more = false;
       const { spaces, open } = family.get();
+      for (const s of spaces) if (open[s.id] && !asked.has(`hand ${s.id}`) && !(await takeChat(s.id, () => over || more))) { asked.add(`hand ${s.id}`); tries++; } // what was said before this phone came
       for (const s of spaces) {
         const all = [...things.get(s.id).things.values()].flatMap((t) => (t.kind === 'msg' && t.data?.pic ? [{ id: t.id, at: t.at, by: t.by, ...t.data.pic }] : [])).sort((a, b) => b.at - a.at);
         for (const m of all) for (const size of ['big', ...(m.full && s.plus && s.full ? ['full' as const] : [])] as const) {
@@ -239,7 +241,7 @@ export async function chooseForChat(space: string, from: 'camera' | 'photos'): P
 // The photo stays here, and the others ask for it when they see the message
 export function sendLetter(l: Letter, text: string, re?: string) {
   void files.sent(l.id, ['big', 'full'], { space: l.space, by: family.get().me! });
-  things.put(l.space, 'msg', l.id, { text: text.trim(), pic: { w: l.w, h: l.h, print: l.print, key: l.key, ...(l.full && { full: l.full }) }, ...(re && { re }) }, false, l.p);
+  things.put(l.space, 'msg', l.id, { text: text.trim(), pic: { w: l.w, h: l.h, print: l.print, key: l.key, ...(l.full && { full: l.full }) }, ...(re && { re }) }, false, { p: l.p });
   letter.now = null;
 }
 export function share(space: string, d: Draft) {

@@ -75,7 +75,7 @@ export async function sendPaper(space: string, c: Chosen, plus: boolean, re?: st
     if (why) { papers.forget(id); return why; }
     const key = newKey(), parts: string[] = []; // our server passes on only the very pieces that were sent
     for (let n = 0; n < piecesOf(bytes); n++) parts.push(await papers.printLocked(id, n, key));
-    things.put(space, 'msg', id, { text: '', file: { name: c.name, bytes, key }, ...(re && { re }) }, false, { parts });
+    things.put(space, 'msg', id, { text: '', file: { name: c.name, bytes, key }, ...(re && { re }) }, false, { p: { parts } });
     return null;
   } catch (e) { papers.forget(id); throw e; } finally { making = null; }
 }

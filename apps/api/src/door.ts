@@ -16,6 +16,7 @@ export class Door {
   }
 
   private get now() { return this.sql.exec<Mine>('select turn, v, must, info from door').one(); }
+  whose(phone: string) { return this.in(phone); }
   private in(phone: string) { return this.sql.exec<{ person: string }>('select person from doors where phone = ?', phone).toArray()[0]?.person; }
 
   state(): LockState {

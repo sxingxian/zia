@@ -131,6 +131,28 @@ describe('the locked chat', () => {
     expect(dad.texts).toEqual(['from the old one', 'welcome']);
   }, 30_000);
 
+  it('brings the chat to a new phone, but not what was deleted, or from before someone was in the family', async () => {
+    const space = '/move'; await family(space, 'mum', 'dad');
+    const mum = await new Phone('mum', space).on(), dad = await new Phone('dad', space, 'lost').on(); await inside(mum); await inside(dad);
+    const first = mum.say('one'); await dad.reads('one'); const two = dad.say('two'); await mum.reads('one', 'two'); mum.things.put(space, 'react', idOf.react(two, 'mum'), { e: '👍' });
+    dad.off(); await family(space, 'mum', 'dad', 'gran');
+    const gran = await new Phone('gran', space).on(), next = await new Phone('dad', space).on(); await inside(gran); await inside(next);
+    await until('it knows that something is missing', () => next.things.get(space).lacks); expect(gran.things.get(space).lacks).toBe(false);
+    const phone = (await next.things.myPhone())!, code = (p: Phone) => p.lock({ do: 'code', space, phone });
+    await until('the others are told', () => mum.chat.moved.some((m) => m.phone === phone));
+    expect(await code(mum)).toEqual(await code(next));
+    const file = join(dir, 'chat'), key = Buffer.alloc(32, 1).toString('base64'), inner = Buffer.alloc(32, 2).toString('base64'), id = randomUUID();
+    const { bytes } = await mum.lock({ do: 'save', to: file, space, key: inner });
+    mum.things.put(space, 'hand', id, { to: phone, key, inner, bytes }, false, { to: phone, p: { parts: ['0'.repeat(64)] } });
+    await until('it is there', () => next.things.get(space).things.get(id)?.kind === 'hand');
+    expect(gran.got.some((g) => g.includes(id))).toBe(false); // for nobody else
+    mum.things.put(space, 'msg', first, null);
+    await until('deleted', () => !mum.texts.includes('one'));
+    for (const p of [next, gran]) { await p.lock({ do: 'load', from: file, key: inner }); expect(await p.things.merge(space)).toBe(p === next ? 1 : 0); }
+    expect([next.texts, next.chat.messages[0]!.reactions, gran.texts]).toEqual([['two'], [{ e: '👍', by: ['mum'] }], []]);
+    next.things.put(space, 'hand', id, null); await until('taken away', () => !mum.things.get(space).things.has(id));
+  }, 30_000);
+
   it('proves a report, and only with the words that were sent', async () => {
     const space = '/five'; await family(space, 'mum', 'dad');
     const mum = await new Phone('mum', space).on(), dad = await new Phone('dad', space).on(); await inside(mum); await inside(dad);

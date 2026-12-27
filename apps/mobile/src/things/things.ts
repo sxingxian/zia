@@ -3,9 +3,10 @@
 // Messages and their reactions are locked on the way (modules/zia-lock): the lock opens them once and keeps them, so the
 // history is there and nowhere else. All that comes in is worked through in its order, one after the other (`next`).
 // Everything it touches comes in through Deps, so it is tested without a phone (test/things.test.ts).
-import { idOf, isLocked, KINDS, MESSAGE_KEEP_MS, PUTS, PUT_LETTERS, type Card, type DataOf, type Kind, type LockState, type No, type Passed, type Put, type Sealed, type Thing, type ThingsMessage } from '@zia/shared';
+import { idOf, isLocked, KINDS, MESSAGE_KEEP_MS, PUTS, PUT_LETTERS, type Card, type DataOf, type Kind, type LockState, type No, type Passed, type Put, type Sealed, type Stamped, type Thing, type ThingsMessage } from '@zia/shared';
 
-export type Waiting = Put & { at: number; p?: Sealed['p']; failed?: true | 'full'; held?: true }; // failed: our server does not take it, or has no room for its photo. held: its photo has to go first
+export type Waiting = Put & { at: number; way?: Way; failed?: true | 'full'; held?: true }; // failed: our server does not take it, or has no room for its photo. held: its photo has to go first
+type Way = Pick<Sealed, 'p' | 'to'>; // what our server has to know of something locked
 export type Deps = {
   load(name: string): Promise<string | null>;
   save(name: string, text: string | null): Promise<void>;
@@ -17,7 +18,7 @@ export type Deps = {
   lock: ((question: object) => Promise<unknown>) | null; // null: this is no phone, so it has no messages
 };
 // What only this phone says: a message that it cannot open, and that someone reads on another phone now
-type Told = { id: string; kind: 'shut' | 'phone'; by: string; at: number; rev: number; data: object };
+type Told = { id: string; by: string; at: number; rev: number } & ({ kind: 'shut'; data: object } | { kind: 'phone'; data: { phone: string } });
 export type Here = Thing | Told;
 export type Shelf = {
   things: ReadonlyMap<string, Here>; // with what waits already in place
@@ -25,21 +26,23 @@ export type Shelf = {
   ready: boolean; // the copy on this phone was read, or our server answered
   end: boolean; // these are all messages there are
   loading: boolean; // older ones are on their way
+  phones: readonly Card[]; // that can read, this one too
+  lacks: boolean; // there are messages from before that this phone does not have
 };
 type Opened = { id: string; kind: string; by: string; at: number; rev: number; data: unknown };
 type Change = { s: string; info: string; turn: number; v: number; tidy: boolean };
 type State = {
   held: Map<string, Here>; rev: number; bare: boolean; end: boolean; out: Waiting[]; flying: Set<Waiting>; caught: boolean; ready: boolean; loading: boolean; shown: Shelf | null;
   room: LockState | null; turn: number | null; phones: Card[]; trying: Change | null; hurt: boolean; // the lock: as the room says it is, as this phone knows it (turn null: it is not in), and a change of ours on its way
-  renewed: number; people: string; work: Promise<void>; saving?: () => void; again?: () => void; stuck?: () => void;
+  renewed: number; people: string; lacks?: boolean; page: ((m: { stamps: Stamped[]; end: boolean }) => void) | null; work: Promise<void>; saving?: () => void; again?: () => void; stuck?: () => void;
 };
-type Saved = { me: string; rev: number; things: Thing[]; renewed?: number };
+type Saved = { me: string; rev: number; things: Thing[]; renewed?: number; lacks?: boolean };
 
 export const LATER = Number.MAX_SAFE_INTEGER; // the rev of what waits: after everything else
 const FIRST = 100, MORE = 60; // messages that are read from this phone at once
 const SOON = 400, LATE = 200, SLOW = 3_000, FULL = 10 * 60_000, WEEK = 7 * 86_400_000;
-const FRESH = { room: null, turn: null, phones: [] as Card[], trying: null, hurt: false, renewed: 0, people: '', bare: true };
-const EMPTY: Shelf = { things: new Map(), waiting: [], ready: false, end: false, loading: false };
+const FRESH = { room: null, turn: null, phones: [] as Card[], trying: null, hurt: false, renewed: 0, people: '', bare: true, page: null };
+const EMPTY: Shelf = { things: new Map(), waiting: [], ready: false, end: false, loading: false, phones: [], lacks: false };
 
 export class Things {
   private me: string | null = null;
@@ -58,7 +61,7 @@ export class Things {
       for (const w of s.out) {
         if (w.data) things.set(w.id, { id: w.id, kind: w.kind, by: this.me, at: w.at, rev: LATER, data: w.data } as Thing); else things.delete(w.id);
       }
-      s.shown = { things, waiting: s.out, ready: s.ready, end: s.end, loading: s.loading };
+      s.shown = { things, waiting: s.out, ready: s.ready, end: s.end, loading: s.loading, phones: s.phones, lacks: !!s.lacks };
     }
     return s.shown;
   }
@@ -71,6 +74,7 @@ export class Things {
     this.all.clear(); this.me = me;
     this.phone = this.ask<{ phone: string }>({ do: 'me', user: me }).then((r) => r.phone, () => null);
   }
+  myPhone() { return this.phone; }
   private async ask<T>(q: object) {
     if (!this.d.lock) throw new Error('no lock');
     const a = (await this.d.lock(q)) as (T & { fault?: string }) | null;
@@ -98,7 +102,7 @@ export class Things {
       const [copy, out] = await Promise.all([this.d.load(space), this.d.load(`${space}.out`)].map((p) => p.then((t) => (t ? JSON.parse(t) : null)).catch(() => null))) as [Saved | null, { me: string; out: Waiting[] } | null];
       if (this.all.get(space) !== s) return;
       if (out?.me === this.me) s.out = [...out!.out, ...s.out];
-      if (copy?.me === this.me) { for (const t of copy!.things) if (!isLocked(t.kind)) s.held.set(t.id, t); s.rev = copy!.rev; s.renewed = copy!.renewed ?? 0; s.bare = false; }
+      if (copy?.me === this.me) { for (const t of copy!.things) if (!isLocked(t.kind)) s.held.set(t.id, t); s.rev = copy!.rev; s.renewed = copy!.renewed ?? 0; s.lacks = copy!.lacks; s.bare = false; }
       if (await this.phone) {
         await this.ask({ do: 'drop', space, before: this.d.now() - this.keeps(space) });
         const r = await this.read(space, s, LATER, FIRST), g = await this.ask<{ phones: Card[]; turn: number } | null>({ do: 'phones', space });
@@ -132,8 +136,9 @@ export class Things {
 
   // False: this was about something else
   heard(space: string, m: ThingsMessage | object) {
-    if (!('things' in m || 'no' in m || 'lock' in m || 'door' in m)) return false;
+    if (!('things' in m || 'no' in m || 'lock' in m || 'door' in m || 'stamps' in m)) return false;
     const s = this.all.get(space);
+    if ('stamps' in m) { s?.page?.(m); return true; }
     if (s) void this.next(space, s, async () => {
       if ('things' in m) await this.came(space, s, m);
       else if ('lock' in m) { s.room = m.lock; await this.mend(space, s); }
@@ -148,7 +153,7 @@ export class Things {
     for (const t of m.things) {
       if (t.kind === 'lock' || isLocked(t.kind)) locked.push({ id: t.id, kind: t.kind, by: t.by, at: t.at, rev: t.rev, ...(t.data as object) }); else rest.push(t as Thing);
     }
-    if (m.fresh) for (const t of [...s.held.values()]) if (!said(t) && t.kind !== 'react') s.held.delete(t.id);
+    if (m.fresh) for (const t of [...s.held.values()]) if (!said(t) && !isLocked(t.kind)) s.held.delete(t.id);
     this.keep(s, rest);
     if (locked.length && !s.hurt && (await this.phone)) {
       s.hurt = true; // when this fails, the same is asked for again next time
@@ -167,13 +172,13 @@ export class Things {
   private keep(s: State, things: Here[]) {
     for (const t of things) {
       if (t.data) { if ((s.held.get(t.id)?.rev ?? -1) <= t.rev) s.held.set(t.id, t); }
-      else if (t.rev === 0 || (s.held.get(t.id)?.rev ?? 0) <= t.rev) { this.without(s, (x) => x.id === t.id); s.held.delete(t.id); if (t.kind === 'msg') this.d.gone?.(t.id); }
+      else if (t.rev === 0 || (s.held.get(t.id)?.rev ?? 0) <= t.rev) { this.without(s, (x) => x.id === t.id); s.held.delete(t.id); if (t.kind === 'msg' || t.kind === 'hand') this.d.gone?.(t.id); }
     }
   }
   // Messages, with what hangs on them
   private without(s: State, away: (t: Here) => boolean) {
     const ids = new Set<string>();
-    for (const t of [...s.held.values()]) if ((said(t) || t.kind === 'react') && away(t)) { s.held.delete(t.id); ids.add(t.id); }
+    for (const t of [...s.held.values()]) if ((said(t) || isLocked(t.kind)) && away(t)) { s.held.delete(t.id); ids.add(t.id); }
     for (const t of [...s.held.values()]) if (t.kind === 'react' && ids.has(t.id.slice(0, 36))) s.held.delete(t.id);
   }
   // Older ones, from this phone
@@ -208,6 +213,7 @@ export class Things {
       return;
     }
     await this.fly(space, s);
+    if (s.lacks === undefined && s.end) void this.look(space, s);
   }
   private async enter(space: string, s: State, { info, turn }: { info: string | null; turn: number }) {
     if (s.trying || !(await this.phone)) return;
@@ -222,6 +228,41 @@ export class Things {
     this.d.send(space, JSON.stringify({ lock: s.trying }));
     this.patient(space, s);
   }
+  // --- what was said before this phone was in: brought from another phone or from a backup (things/bring.ts) ---
+
+  // A page of what there is. Null: no answer
+  private stamps(space: string, s: State, before: number) {
+    return new Promise<{ stamps: Stamped[]; end: boolean } | null>((done) => {
+      const off = this.d.later(SLOW, () => { s.page = null; done(null); });
+      s.page = (m) => { off(); s.page = null; done(m); };
+      if (!this.d.send(space, JSON.stringify({ stamps: before }))) { off(); s.page = null; done(null); }
+    });
+  }
+  private async look(space: string, s: State) {
+    s.lacks = false;
+    const p = await this.stamps(space, s, LATER);
+    s.lacks = p ? p.stamps.some((x) => x.kind === 'msg' && x.rev <= s.rev && s.held.get(x.id)?.kind !== 'msg') : undefined;
+    this.tell(s); this.saveSoon(space, s);
+  }
+  // What the lock has loaded, as far as our server still has it, word for word. How many messages came
+  async merge(space: string): Promise<number> {
+    const s = this.open(space);
+    let before = LATER, added = 0, tries = 0;
+    for (;;) {
+      if (this.all.get(space) !== s) throw new Error('gone');
+      const p = await this.stamps(space, s, before);
+      if (!p) { if (++tries > 5) throw new Error('Can’t reach Zia. Check your connection.'); continue; }
+      tries = 0;
+      added += (await this.ask<{ added: number }>({ do: 'merge', space, stamps: p.stamps })).added;
+      if (p.end || !p.stamps.length) break;
+      before = p.stamps.at(-1)!.rev;
+    }
+    await this.next(space, s, async () => { s.lacks = false; await this.read(space, s, LATER, FIRST); });
+    this.tell(s); this.saveSoon(space, s);
+    return added;
+  }
+  enough(space: string) { const s = this.all.get(space); if (s) { s.lacks = false; this.tell(s); this.saveSoon(space, s); } }
+
   // Our server was busy: once more
   private patient(space: string, s: State) {
     s.stuck?.();
@@ -258,7 +299,7 @@ export class Things {
       let data: unknown = w.data;
       if (isLocked(w.kind) && w.data) {
         const x = await this.ask<{ s: string; c: string; turn: number }>({ do: 'seal', space, id: w.id, kind: w.kind, data: JSON.stringify(w.data) });
-        turn = x.turn; data = { s: x.s, c: x.c, ...(w.p && { p: w.p }) };
+        turn = x.turn; data = { s: x.s, c: x.c, ...w.way };
       }
       const one = { id: w.id, kind: w.kind, data };
       if ((letters += JSON.stringify(one).length) > PUT_LETTERS && batch.length) break; // drawings are long
@@ -272,12 +313,12 @@ export class Things {
 
   // --- what people do ---
 
-  put<K extends Kind>(space: string, kind: K, id: string, data: DataOf<K> | null, held = false, p?: Sealed['p']) {
+  put<K extends Kind>(space: string, kind: K, id: string, data: DataOf<K> | null, held = false, way?: Way) {
     const s = this.open(space);
     // changed again before it was sent: only the last one counts
     const before = s.out.find((w) => w.id === id && !s.flying.has(w));
     const never = !!before && !s.held.has(id) && !s.out.some((w) => w.id === id && s.flying.has(w)); // our server has not heard of it at all
-    const w = { id, kind, data, at: before?.at ?? this.d.now(), ...(data && (held || before?.held) && { held: true }), ...(p && { p }) } as Waiting;
+    const w = { id, kind, data, at: before?.at ?? this.d.now(), ...(data && (held || before?.held) && { held: true }), ...(way && { way }) } as Waiting;
     if (before && data === null && never) s.out = s.out.filter((x) => x !== before);
     else s.out = before ? s.out.map((x) => (x === before ? w : x)) : [...s.out, w];
     this.saveOut(space, s);
@@ -313,8 +354,8 @@ export class Things {
   private saveSoon(space: string, s: State) {
     s.saving ??= this.d.later(SOON, () => {
       s.saving = undefined;
-      const things = [...s.held.values()].filter((t): t is Thing => !said(t) && t.kind !== 'react'); // the lock keeps those
-      const copy: Saved = { me: this.me!, rev: s.rev, things, ...(s.renewed && { renewed: s.renewed }) };
+      const things = [...s.held.values()].filter((t): t is Thing => !said(t) && !isLocked(t.kind)); // the lock keeps those
+      const copy: Saved = { me: this.me!, rev: s.rev, things, ...(s.renewed && { renewed: s.renewed }), ...(s.lacks !== undefined && { lacks: s.lacks }) };
       void this.d.save(space, JSON.stringify(copy)).catch(() => undefined);
     });
   }
@@ -324,9 +365,9 @@ const said = (t: Here) => t.kind === 'msg' || t.kind === 'shut' || t.kind === 'p
 // What the lock has opened comes from another phone, so it is looked at as closely as our server looks at the rest
 function here(t: Opened): Here[] {
   const { id, by, at, rev } = t, kind = t.kind as Kind | 'phone';
-  if (kind === 'phone') return [{ id, kind, by, at, rev, data: {} }];
+  if (kind === 'phone') return [{ id, kind, by, at, rev, data: t.data as { phone: string } }];
   if (t.data === null) return [{ id, kind, by, at, rev, data: null } as Thing];
-  const d = (kind === 'msg' || kind === 'react') && KINDS[kind].safeParse(t.data);
-  if (d && d.success && (kind === 'msg' || id === idOf.react(id.slice(0, 36), by))) return [{ id, kind, by, at, rev, data: d.data } as Thing];
+  const d = (kind === 'msg' || kind === 'react' || kind === 'hand') && KINDS[kind].safeParse(t.data);
+  if (d && d.success && (kind !== 'react' || id === idOf.react(id.slice(0, 36), by))) return [{ id, kind, by, at, rev, data: d.data } as Thing];
   return kind === 'msg' ? [{ id, kind: 'shut', by, at, rev, data: {} }] : [];
 }

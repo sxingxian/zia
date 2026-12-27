@@ -215,7 +215,7 @@ impl Work<'_> {
             }
             Ask::Hear { space, rows } => self.hear(&space, rows),
             Ask::Said { space, before, n } => {
-                let mut msgs = self.said("select id, kind, by, at, rev, data from said where space = ?1 and kind in ('msg', 'phone') and rev < ?2 order by rev desc limit ?3", params![space, before, n + 1])?;
+                let mut msgs = self.said("select id, kind, by, at, rev, data from said where space = ?1 and kind in ('msg', 'phone', 'hand') and rev < ?2 order by rev desc limit ?3", params![space, before, n + 1])?;
                 let end = msgs.len() as i64 <= n;
                 msgs.truncate(n as usize);
                 msgs.reverse();
@@ -247,7 +247,7 @@ impl Work<'_> {
                 }
                 if let Some(at) = before {
                     self.db.execute("delete from said where space = ?1 and kind <> 'msg' and substr(id, 1, 36) in (select id from said where space = ?1 and kind = 'msg' and at < ?2)", params![space, at])?;
-                    self.db.execute("delete from said where space = ? and kind in ('msg', 'phone') and at < ?", params![space, at])?;
+                    self.db.execute("delete from said where space = ? and kind in ('msg', 'phone', 'hand') and at < ?", params![space, at])?;
                 }
                 if all {
                     self.forget_group(&space)?;
@@ -267,7 +267,7 @@ impl Work<'_> {
                 };
                 let mut pen = archive::Pen::new(&to, &key, (salt, self.kit.rand().random_array()?))?;
                 pen.row(&json!({ "user": self.me()?.user, "v": 1 }))?;
-                let mut q = self.db.prepare("select space, id, kind, by, data, k from said where k <> '' and (?1 is null or space = ?1)")?;
+                let mut q = self.db.prepare("select space, id, kind, by, data, k from said where k <> '' and kind in ('msg', 'react') and (?1 is null or space = ?1)")?;
                 let mut rows = q.query([&space])?;
                 let mut count = 0;
                 while let Some(r) = rows.next()? {
@@ -417,11 +417,11 @@ impl Work<'_> {
                 match self.change(group, &r) {
                     Ok(()) if group.is_active() => {
                         let after = phones(group);
-                        // someone who was here before reads on another phone now: the others see that, as nobody but them should
-                        for p in after.iter().filter(|p| !before.contains(p) && p.user != me.user) {
+                        // someone who was here before reads on another phone now: everyone sees that, themselves too, as it could be somebody else
+                        for p in after.iter().filter(|p| !before.contains(p) && p.phone != me.phone) {
                             if before.iter().any(|b| b.user == p.user) || self.db.query_row("select 1 from said where space = ? and by = ? limit 1", params![space, p.user], |_| Ok(())).optional()?.is_some() {
-                                self.db.execute("insert or replace into said values (?, ?, 'phone', ?, ?, ?, '{}', '')", params![space, r.id, p.user, r.at, r.rev])?;
-                                things.push(json!({ "id": r.id, "kind": "phone", "by": p.user, "at": r.at, "rev": r.rev, "data": {} }));
+                                self.db.execute("insert or replace into said values (?, ?, 'phone', ?, ?, ?, ?, '')", params![space, r.id, p.user, r.at, r.rev, json!({ "phone": p.phone }).to_string()])?;
+                                things.push(json!({ "id": r.id, "kind": "phone", "by": p.user, "at": r.at, "rev": r.rev, "data": { "phone": p.phone } }));
                             }
                         }
                         news(&before, &after, &mut came, &mut went);

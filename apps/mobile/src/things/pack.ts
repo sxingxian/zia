@@ -6,8 +6,9 @@ import { printOf } from '../print';
 import { TRIAL } from '../trial';
 import { ask } from './lock';
 
+export const pathOf = (uri: string) => decodeURIComponent(uri.replace(/^file:\/\//, ''));
 const way = new Directory(Paths.cache, 'way'), TAG = TRIAL ? 0 : 16; // what the lock adds
-const path = (f: File) => decodeURIComponent(f.uri.replace(/^file:\/\//, ''));
+const path = (f: File) => pathOf(f.uri);
 export const spare = () => { if (!way.exists) way.create({ intermediates: true }); return new File(way, Crypto.randomUUID()); };
 export const clearWay = () => { if (way.exists) way.delete(); };
 type Part = { at: number; most: number };
@@ -28,3 +29,5 @@ export async function unpack(b: Uint8Array, to: File, key: string, n: number, at
   const from = spare();
   try { await from.write(b); await ask({ do: 'unpack', from: path(from), to: path(to), key, n, at }); } finally { if (from.exists) from.delete(); }
 }
+// A file that is made on the way to somewhere else
+export function out() { const f = spare(); return { uri: f.uri, path: path(f), done: () => { if (f.exists) f.delete(); } }; }
