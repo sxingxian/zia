@@ -3,13 +3,14 @@ import { useEffect, useState } from 'react';
 import { BackHandler, Linking, Platform, Pressable, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
+import { inFamilies } from '../../src/events/events';
 import { avatarOf } from '../../src/family/avatars';
 import { Face } from '../../src/family/Face';
 import { clock, far, nameOf } from '../../src/family/say';
 import { family, useFamily } from '../../src/family/store';
-import { Big, Calls, Ic, PATHS, PersonLine, st } from '../../src/sos/parts';
-import { answered, message, type State } from '../../src/sos/sos';
-import { own, useLate, useOwn, useWhere } from '../../src/sos/store';
+import { Big, CallButton, Calls, Ic, PATHS, PersonLine, st } from '../../src/sos/parts';
+import { answered, message, texting, type State } from '../../src/sos/sos';
+import { familyNumbers, own, useLate, useOwn, useWhere } from '../../src/sos/store';
 import { useTheme } from '../../src/theme';
 import { Body, Button, Card, Screen, Title } from '../../src/ui';
 
@@ -55,11 +56,11 @@ export default function SosScreen() {
   }
 
   const here = f.here ?? Object.values(f.people).flat().find((p) => p.id === f.me)?.place ?? null;
-  const people = answered(f.people, f.me, mine.id);
+  const people = answered(inFamilies(f), f.me, mine.id);
   const alone = trouble === 'alone' || (mine.sent && f.ready && !people.length);
 
   if (!mine.sent && (trouble || late)) {
-    const text = message(here, clock(mine.at));
+    const text = message(here, clock(mine.at)), to = familyNumbers();
     return (
       <Screen footer={<View style={{ flex: 1, gap: 10 }}><Calls at={at} /><Button ghost title="Stop the SOS" onPress={() => void own.end()} /></View>}>
         <View style={{ width: 64, height: 64, borderRadius: 32, backgroundColor: `${c.sos}24`, alignItems: 'center', justifyContent: 'center' }}><Ic path={PATHS.off} color={c.dangerText} size={30} /></View>
@@ -69,8 +70,8 @@ export default function SosScreen() {
         </View>
         {Platform.OS !== 'web' && (
           <View style={{ gap: 12 }}>
-            <View style={st.two}><Big look="red" icon={PATHS.text} title="Text my family" onPress={() => void Linking.openURL(`sms:${Platform.OS === 'ios' ? '&' : '?'}body=${encodeURIComponent(text)}`).catch(() => undefined)} /></View>
-            <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 14, lineHeight: 20 }}>Your messages open with this filled in. You choose who gets it and press send.</Text>
+            <View style={st.two}><Big look="red" icon={PATHS.text} title="Text my family" onPress={() => void Linking.openURL(texting(Platform.OS === 'ios', to, text)).catch(() => undefined)} /></View>
+            <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 14, lineHeight: 20 }}>{to.length ? 'Your messages open with this and your family’s numbers filled in. You press send.' : 'Your messages open with this filled in. You choose who gets it and press send.'}</Text>
           </View>
         )}
         <Card><Text selectable style={{ color: c.ink, fontFamily: fonts.regular, fontSize: 15, lineHeight: 22 }}>{text}</Text></Card>
@@ -102,8 +103,8 @@ export default function SosScreen() {
         <Card>
           <View style={{ marginVertical: -14 }}>
             {people.map(({ person: p, state }, i) => {
-              const s = mine.sent ? says[state] : { note: 'Sending' } as typeof says[State];
-              return <PersonLine key={p.id} first={!i} face={<Face id={avatarOf(p)} size={46} />} title={nameOf(p)} color={s.color} end={s.icon && <Ic path={s.icon} color={c.accentText} width={2.4} />}
+              const s = mine.sent ? (state === 'none' && p.alarmsOff ? { note: 'Gets no alarm' } as typeof says[State] : says[state]) : { note: 'Sending' } as typeof says[State];
+              return <PersonLine key={p.id} first={!i} face={<Face id={avatarOf(p)} size={46} />} title={nameOf(p)} color={s.color} end={s.icon ? <Ic path={s.icon} color={c.accentText} width={2.4} /> : p.number && <CallButton name={nameOf(p)} number={p.number} />}
                 note={state === 'coming' && here && p.place ? `On the way, ${far(here, p.place)} from you` : s.note} />;
             })}
           </View>

@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Space } from '@zia/shared';
-import { choices, codeIn, date, endsSays, goneOn, inOrder, isOver, said, spotOf, when } from '../src/events/events';
+import { choices, codeIn, date, endsSays, goneOn, inFamilies, inOrder, isOver, said, spotOf, when } from '../src/events/events';
 import { isHome, longStatus } from '../src/family/say';
 import type { Person } from '../src/family/family';
 
@@ -25,6 +25,9 @@ describe('an event', () => {
     expect(endsSays(space(), now)).toMatch(/^Ends tomorrow at /);
     expect(endsSays(space({ ends: now }), now)).toBe('Over');
     expect(goneOn(space())).toBe('4 January'); expect(date(now)).toBe('27 December');
+  });
+  it('lends its guests to nothing that is about the family', () => {
+    expect(inFamilies({ spaces: [space(), space({ id: 'home', ends: null }), space({ id: 'new', ends: null })], people: { e: ['guest'], home: ['gran'] } })).toEqual({ home: ['gran'], new: [] });
   });
   it('comes after the families, and one that is over last', () => {
     const all = [space({ id: 'over', ends: now - 1 }), space({ id: 'later', ends: now + 9e6 }), space({ id: 'home', ends: null }), space({ id: 'soon', ends: now + 1e6 }), space({ id: 'gran', ends: null })];

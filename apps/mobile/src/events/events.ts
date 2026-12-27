@@ -4,6 +4,8 @@ import { EVENT_KEEP_MS, type LonLat, type Space } from '@zia/shared';
 export const isEvent = (s: Space | undefined) => !!s?.ends;
 export const isOver = (s: Space | undefined, now: number) => !!s?.ends && s.ends <= now;
 export const families = (all: Space[]) => all.filter((s) => !s.ends);
+// Their people only: an SOS never goes to an event
+export const inFamilies = <P>(f: { spaces: Space[]; people: Record<string, P[]> }) => Object.fromEntries(families(f.spaces).map((s) => [s.id, f.people[s.id] ?? []]));
 // Families first, then what is on now, then what is over
 export const inOrder = (all: Space[], now: number) => {
   const at = (s: Space) => (!s.ends ? 0 : s.ends > now ? s.ends : Number.MAX_SAFE_INTEGER - s.ends);

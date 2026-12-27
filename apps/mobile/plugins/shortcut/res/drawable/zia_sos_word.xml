@@ -1,0 +1,3 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+  <path android:pathData="M43,46.500 C41.500,44 34,43.500 33,48 C32,54 43.500,52.500 43,59 C42.500,64 34,63.500 32,60.500 M54,44.500 C46.500,44.500 46.500,63.500 54,63.500 C61.500,63.500 61.500,44.500 54,44.500 M76,46.500 C74.500,44 67,43.500 66,48 C65,54 76.500,52.500 76,59 C75.500,64 67,63.500 65,60.500" android:strokeColor="#FFFFFF" android:strokeWidth="4.2" android:strokeLineCap="round" android:strokeLineJoin="round" />
+</vector>

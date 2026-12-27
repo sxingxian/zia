@@ -32,6 +32,16 @@ export function Big({ title, end, onPress, icon, look = 'main', grow = 1, disabl
 // Opens the phone's own dialler with the number in it: the last tap is always the person's
 export const dial = (n: string) => void Linking.openURL(`tel:${n}`).catch(() => undefined);
 
+export function CallButton({ name, number }: { name: string; number: string }) {
+  const { c } = useTheme();
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={`Call ${name}`} onPress={() => dial(number)}
+      style={({ pressed }) => ({ width: 48, height: 48, borderRadius: 24, borderWidth: 1.5, borderColor: c.line, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.6 : 1 })}>
+      <Ic path={PATHS.call} color={c.ink} size={21} />
+    </Pressable>
+  );
+}
+
 export function Calls({ at }: { at: Where | null }) {
   const { c, fonts } = useTheme();
   const lines = at ? quick(at.code) : [];

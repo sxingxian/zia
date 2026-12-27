@@ -19,14 +19,16 @@ export class SosDesk {
   tables() {
     // ring: how many alarms went out. ring_at: when the next notification is due, an alarm or the news that it is over
     this.sql.exec(`create table if not exists who (id text primary key, name text, role text not null, phones text not null);
+      create table if not exists sos_quiet (id text primary key);
       create table if not exists sos (id text primary key, person text not null, practice int not null, at int not null, ended int, ended_by text, ring int not null, ring_at int);
       create table if not exists sos_answers (sos text not null, person text not null, state text not null, at int not null, primary key (sos, person));`);
   }
 
   // The people as the database has them. Whoever is gone leaves nothing behind.
   know(people: Rules['people']) {
-    this.sql.exec('delete from who');
+    this.sql.exec('delete from who; delete from sos_quiet;');
     for (const p of people) this.sql.exec('insert into who values (?, ?, ?, ?)', p.id, p.name, p.role, JSON.stringify(p.phones));
+    for (const p of people) if (p.quiet) this.sql.exec('insert into sos_quiet values (?)', p.id);
     this.sql.exec(`delete from sos where person not in (select id from who);
       delete from sos_answers where person not in (select id from who) or sos not in (select id from sos);
       update sos set ended_by = null where ended_by not in (select id from who);`);
@@ -38,7 +40,8 @@ export class SosDesk {
     return this.rows('person = ? and practice = ? and ended is null', person, practice)[0];
   }
   private rows(where: string, ...args: (string | number)[]) { return this.sql.exec<Row>(`select * from sos where ${where} order by at desc`, ...args).toArray(); }
-  private who() { return this.sql.exec<Who>('select * from who').toArray(); }
+  // no phones for a child whose guardian lets no SOS ring; their chat still reaches them
+  private who() { return this.sql.exec<Who>(`select id, name, role, case when id in (select id from sos_quiet) then '[]' else phones end as phones from who`).toArray(); }
 
   // Whose SOS it was about; null: it does not count
   act(user: string, act: SosAct): string | null {
@@ -121,7 +124,7 @@ export class SosDesk {
       .flatMap((w) => (JSON.parse(w.phones) as string[]).map((address) => ({ person: w.id, address })));
     const over = s.ended !== null, text = words(s, name(s.person), name(s.ended_by));
     const tickets = await push(to.map(({ address }) => ({
-      to: address, ...text, data: { sos: s.id, person: s.person },
+      to: address, ...text, data: { sos: s.id, person: s.person, ...(s.practice && { practice: true }) },
       priority: 'high', channelId: over ? 'sos-over' : 'sos', sound: 'default', interruptionLevel: over ? 'active' : 'time-sensitive',
       tag: s.id, collapseId: s.id, ttl: SOS_MS / 1000, // each one takes the place of the one before
     })), this.token);

@@ -343,6 +343,16 @@ describe('the live room', () => {
       expect(JSON.stringify(eye.seen)).not.toContain('PushToken'); // addresses stay here
     });
 
+    it('rings for no child whose guardian turned it off, until it is on again', async () => {
+      const { r, act, eye } = await family(mum, dad, { ...lena, quiet: true }), id = randomUUID();
+      await act('dad', start(id));
+      await until(() => to('mum').length && eye.seen.dad?.sos);
+      expect(to('lena')).toEqual([]);
+      expect(eye.seen.dad!.sos!.answers.lena!.state).toBe('none');
+      await sync(r, 2, [mum, dad, lena]);
+      await until(() => to('lena').length === 1);
+    });
+
     it('rings again until someone comes, but not those who have seen it', async () => {
       const { act, eye } = await family(mum, dad, lena), id = randomUUID();
       await act('lena', start(id));

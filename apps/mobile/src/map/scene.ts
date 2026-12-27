@@ -636,7 +636,7 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
     straight(true);
     renderer.render(scene, camera);
     screen.present?.();
-    work += performance.now() - began;
+    if (moving) work += performance.now() - began; // someone walking on a map that rests is not part of the 30
     if (moving && speed.push(dt) === 30) {
       const fps = 30_000 / speed.reduce((a, b) => a + b);
       speed = [];
