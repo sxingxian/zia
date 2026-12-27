@@ -9,7 +9,7 @@ import { Face } from '../family/Face';
 import type { Person } from '../family/family';
 import { byBus, clock, isHome, nameOf, paused } from '../family/say';
 import { guards } from '../family/store';
-import { mayChat } from '../things/chat';
+import { inShort, mayChat } from '../things/chat';
 import { Faces } from '../plans/PlanRow';
 import { nextOf, soon } from '../plans/plans';
 import { here, usePlans } from '../plans/store';
@@ -49,12 +49,12 @@ export function HomeCard({ space, people, me, now, says, onPick }: { space: Spac
         </Pressable>
       )}
       {last && !plan && (
-        <Pressable accessibilityRole="button" accessibilityLabel={`${last.by === me ? 'You' : by ? nameOf(by) : 'Message'}, ${clock(last.at)}: ${last.text}. Open the chat`} onPress={() => router.navigate('/chat')}
+        <Pressable accessibilityRole="button" accessibilityLabel={`${last.by === me ? 'You' : by ? nameOf(by) : 'Message'}, ${clock(last.at)}: ${inShort(last)}. Open the chat`} onPress={() => router.navigate('/chat')}
           style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 60, paddingVertical: 8, borderBottomWidth: 1, borderColor: c.line, opacity: pressed ? 0.6 : 1 })}>
           <Face id={avatarOf(by ?? { id: last.by, avatar: null })} size={40} />
           <View style={{ flex: 1 }}>
             <Text numberOfLines={1} style={strong}>{last.by === me ? 'You' : by ? nameOf(by) : 'Someone'}, {clock(last.at)}</Text>
-            <Text numberOfLines={1} style={small}>{last.text}</Text>
+            <Text numberOfLines={1} style={small}>{inShort(last)}</Text>
           </View>
           {last.by !== me && <Text style={{ color: c.accentText, fontFamily: fonts.bold, fontSize: 15 }}>Reply</Text>}
         </Pressable>

@@ -1,8 +1,9 @@
 // Trial builds (EXPO_PUBLIC_MAP_TRIAL=1) work before our own server exists: nobody signs in, the family is made up, and the
 // maps come straight from the public releases of zia-maps. Every other build never runs this and only talks to our server.
+import { HttpError } from './api';
 import { trialPlus } from './plus/trialShop';
 import { SHOTS } from './trialShots';
-import { dayAt, timeAt, PASS_MS, type BusLine, type BusRoute, type BusStop, type BusTimes, type EventCode, type InviteLook, type Live, type LonLat, type Me, type Member, type Pass, type Place, type Note, type Plan, type Put, type Ride, type Riding, type RoomMessage, type Sos, type SosAct, type Space, type Thing, type ThingsMessage, type Told, type TripLink, type TripSaid, type TripTold } from '@zia/shared';
+import { dayAt, hasPlus, timeAt, PASS_MS, type BusLine, type BusRoute, type BusStop, type BusTimes, type EventCode, type InviteLook, type Live, type LonLat, type Me, type Member, type Pass, type Passkey, type Place, type Note, type Plan, type Put, type Ride, type Riding, type RoomMessage, type Sos, type SosAct, type Space, type Thing, type ThingsMessage, type Told, type TripLink, type TripSaid, type TripTold } from '@zia/shared';
 import * as Network from 'expo-network';
 import { onRoad, road } from './bus/timetable';
 import { newer } from './maps/pack';
@@ -115,7 +116,7 @@ Object.assign(family[2]!, { number: '+12025550143' }); // from the numbers that 
 Object.assign(family[3]!, { alarm: 'sound' });
 Object.assign(family[4]!, { alarm: 'off', number: '+12025550168' });
 const me: Me = { id: 'trial', email: '', displayName: 'You', avatar: 'pal:bunny', number: null };
-const space: Space = { id: 'trial', name: 'The Tans', role: 'owner', members: family.length, home: { lon: 103.8478, lat: 1.2874 }, ends: null, place: null };
+const space: Space = { id: 'trial', name: 'The Tans', role: 'owner', members: family.length, home: { lon: 103.8478, lat: 1.2874 }, ends: null, place: null, plus: false, full: true, keep: null, offer: null };
 const place = (lon: number, lat: number, minutes: number, moving = false): Place => ({ lon, lat, acc: 12, moving, battery: 62, at: Date.now() - minutes * 60_000 });
 let step = 0;
 const places: Record<string, () => Place> = {
@@ -132,7 +133,7 @@ function gather(s: Pick<Space, 'name' | 'role' | 'home' | 'place'> & { ends: num
   const guests = [person('mei', 'Mei', 'pal:panda', 'adult'), person('raj', 'Raj', 'pal:owl', 'adult'), person('sofia', 'Sofia', 'pal:bunny', 'adult')];
   if (s.role !== 'owner') guests[0]!.role = 'owner';
   const people = [{ ...family[0]!, role: s.role, sharing: false, pausedUntil: null }, ...guests, { ...family[2]! }];
-  party = { space: { ...s, id: 'party', members: people.length }, people, desk: { rev: 0, kept: new Map(), heard: new Set() } };
+  party = { space: { ...s, plus: false, full: true, keep: null, offer: null, id: 'party', members: people.length }, people, desk: { rev: 0, kept: new Map(), heard: new Set() } };
   keep({ id: line(300), kind: 'msg', by: 'mei', at: Date.now() - 60_000, data: { text: 'I’m near the entrance 👋' } }, party.desk);
   return party.space;
 }
@@ -183,10 +184,19 @@ function trialSos(act: SosAct) {
   allTold();
 }
 
+// A pretend answer: whoever is asked says yes, and gives the space back a little later, so that both sides can be tried
+function asked({ person, yes }: { person?: string | null; yes?: boolean }) {
+  const own = (id: string) => { for (const p of family) if (p.id === id) p.role = 'owner'; else if (p.role === 'owner') p.role = 'guardian'; space.role = family[0]!.role as Space['role']; space.plus = false; };
+  space.offer = person ?? null;
+  if (yes) own('trial');
+  if (person) setTimeout(() => { if (space.offer !== person) return; own(person); space.offer = null; setTimeout(() => { space.offer = 'trial'; }, 20_000); }, 20_000);
+}
+
+const keys: Passkey[] = [{ id: 'tab', name: 'Galaxy Tab', usedAt: Date.now() - 15 * 86_400_000, here: false }]; // may sign in with a fingerprint
 export function trialApi<T>(path: string, body?: unknown): T {
+  if (path === '/me/plus') { const p = trialPlus(!!body); space.plus = hasPlus(p, Date.now()); return p as T; }
   if (path === '/bus/SG/plan') return { version: '0', areas: [{ name: 'trains', file: 'trains.json' }] } as T; // the roads are in the routes already; the trains are the real ones
   if (path === '/bus/SG/trains') return { alert: null } as T;
-  if (path === '/me/plus') return trialPlus(!!body) as T;
   if (path === '/bus/MY/plan') return planned as T;
   if (path.startsWith('/bus/')) return buses(path) as T;
   if (path === '/spaces/trial/pass') return { pass: 'trial', until: Date.now() + PASS_MS } satisfies Pass as T;
@@ -207,7 +217,7 @@ export function trialApi<T>(path: string, body?: unknown): T {
     console.log('trial: sent while closed', JSON.stringify(body));
     return { pausedUntil: seen(family[0]!).pausedUntil, ...(alarmsOn.trial?.ended === null && !alarmsOn.trial.practice && { sos: true as const }) } satisfies Told as T;
   }
-  if (path.includes('/moments/')) return Network.getNetworkStateAsync().then((n) => { if (!n.isConnected) throw Object.assign(new Error('offline'), { status: 0 }); console.log('trial: photo sent'); return { ok: true }; }) as T;
+  if (path.includes('/pictures/')) return Network.getNetworkStateAsync().then((n) => { if (!n.isConnected) throw Object.assign(new Error('offline'), { status: 0 }); console.log(path.includes('?ask=') ? 'trial: photo handed on' : 'trial: photo sent'); return { ok: true }; }) as T;
   if (path === '/events') { const e = body as { name: string; ends: number; place: (LonLat & { name: string }) | null }; return gather({ name: e.name, role: 'owner', ends: e.ends, home: e.place, place: e.place?.name ?? null }) as T; }
   if (path === '/spaces/trial/invites') return { code: 'K7M2P9QX' } as T;
   if (path === '/invites/look') return { name: 'New Year visiting', ends: Date.now() + 26 * HOUR, role: 'adult', inside: false } satisfies InviteLook as T;
@@ -225,8 +235,14 @@ export function trialApi<T>(path: string, body?: unknown): T {
   if (path === '/me' && body) { Object.assign(me, body); Object.assign(family[0]!, body); }
   if (path === '/me/photo') { me.avatar = family[0]!.avatar = `photo:f${(++step).toString(16).padStart(31, '0')}`; return { avatar: me.avatar } as T; }
   if (path.endsWith('/home')) space.home = body as LonLat;
+  if (path === '/spaces/trial' && body) space.full = (body as { full: boolean }).full;
+  if (path === '/spaces/trial/offer') asked((body as { person?: string | null; yes?: boolean }));
   if (body) for (const f of told) f();
+  if (path === '/me/passkeys' && body) keys.push({ id: 'mine', name: 'This phone', usedAt: Date.now(), here: true });
+  if (path.startsWith('/me/passkeys/') && path !== '/me/passkeys/start') { keys.splice(keys.findIndex((k) => path.endsWith(k.id)), 1); return [...keys] as T; }
   const answers: Record<string, unknown> = {
+    '/me/passkeys': [...keys], '/auth/passkey/start': { challenge: 'AAAA', rpId: 'localhost' },
+    '/me/passkeys/start': { challenge: 'AAAA', rp: { id: 'localhost', name: 'Zia' }, user: { id: 'dHJpYWw', name: 'you@family.com', displayName: 'You' }, pubKeyCredParams: [{ type: 'public-key', alg: -7 }], authenticatorSelection: { residentKey: 'required', userVerification: 'required' } },
     '/me': { ...me }, '/spaces': [space, ...(party ? [{ ...party.space, members: party.people.length }] : [])], '/spaces/party/members': party?.people.map((p) => ({ ...p })), '/spaces/party/looks': [], '/spaces/trial/members': family.map((p) => ({ ...p })),
     '/me/niko': body ? { code: 'M4HT9WKC' } : { linkedAt: null, may: true },
     '/spaces/trial/looks': [{ viewerId: 'lena', at: Date.now() - 10 * 60_000 }],
@@ -240,8 +256,14 @@ const desk: Desk = { rev: 0, kept: new Map(), heard: new Set() };
 const keep = (t: Omit<Thing, 'rev'>, d = desk) => { const x = { ...t, rev: ++d.rev } as Thing; d.kept.set(x.id, x); return x; };
 const line = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const wrote = (n: number, by: string, minutes: number, text: string, re?: number) => keep({ id: line(n), kind: 'msg', by, at: Date.now() - minutes * 60_000, data: { text, ...(re && { re: line(re) }) } });
+keep({ id: line(88), kind: 'msg', by: 'dad', at: Date.now() - 9 * 24 * 60 * 60_000, data: { text: '', file: { name: 'Insurance papers.pdf', bytes: 12_400_000, prints: ['0', '1', '2', '3'].map((x) => x.repeat(64)) } } });
 wrote(1, 'aiden', 1_500, 'Can we have pancakes tomorrow?'); wrote(2, 'lena', 1_496, 'Only if you help me cook 😄');
+keep({ id: line(86), kind: 'msg', by: 'lena', at: Date.now() - 1_490 * 60_000, data: { text: '', pic: { w: 480, h: 600, print: '0'.repeat(64) } } }); // Lena’s phone is off
 wrote(3, 'aiden', 34, 'I’m on the bus now'); wrote(4, 'dad', 30, 'See you soon! Coach says well done today.');
+keep({ id: line(85), kind: 'msg', by: 'dad', at: Date.now() - 28 * 60_000, data: { text: 'Look what we saw!', pic: { w: 480, h: 600, print: '0b30f8b4ed19b425dc8c0acb0fa19af735e0d23819a978fff08cf32c16a3fc6d' } } });
+// and files: a form that comes by itself, papers that wait for a tap, and then for Dad’s phone
+const FORM = 'JVBERi0xLjQKMSAwIG9iajw8L1R5cGUvQ2F0YWxvZy9QYWdlcyAyIDAgUj4+IGVuZG9iagoyIDAgb2JqPDwvVHlwZS9QYWdlcy9LaWRzWzMgMCBSXS9Db3VudCAxPj4gZW5kb2JqCjMgMCBvYmo8PC9UeXBlL1BhZ2UvUGFyZW50IDIgMCBSL01lZGlhQm94WzAgMCA0MjAgNTk1XS9Db250ZW50cyA0IDAgUi9SZXNvdXJjZXM8PC9Gb250PDwvRiA1IDAgUj4+Pj4+PiBlbmRvYmoKNCAwIG9iajw8L0xlbmd0aCAxMTc+PnN0cmVhbQpCVCAvRiAyNiBUZiA0MCA1MjAgVGQgKFNjaG9vbCB0cmlwIGZvcm0pIFRqIC9GIDE0IFRmIDAgLTQwIFRkIChab28sIDE1IEphbnVhcnkuIFBsZWFzZSBzaWduIGFuZCBicmluZyBpdCBiYWNrLikgVGogRVQKZW5kc3RyZWFtIGVuZG9iago1IDAgb2JqPDwvVHlwZS9Gb250L1N1YnR5cGUvVHlwZTEvQmFzZUZvbnQvSGVsdmV0aWNhPj4gZW5kb2JqCnhyZWYKMCA2CjAwMDAwMDAwMDAgNjU1MzUgZiAKMDAwMDAwMDAwOSAwMDAwMCBuIAowMDAwMDAwMDUzIDAwMDAwIG4gCjAwMDAwMDAxMDMgMDAwMDAgbiAKMDAwMDAwMDIxMyAwMDAwMCBuIAowMDAwMDAwMzc3IDAwMDAwIG4gCnRyYWlsZXI8PC9TaXplIDYvUm9vdCAxIDAgUj4+CnN0YXJ0eHJlZgo0MzkKJSVFT0YK';
+keep({ id: line(87), kind: 'msg', by: 'lena', at: Date.now() - 26 * 60_000, data: { text: '', file: { name: 'School trip form.pdf', bytes: 618, prints: ['dbb416b70bf19c0271c9a46a60249771b4bbaffb6df0ab40d86994acf1097e0d'] } } });
 keep({ id: `${line(4)}:lena`, kind: 'react', by: 'lena', at: 0, data: { e: '❤️' } }); keep({ id: `${line(4)}:aiden`, kind: 'react', by: 'aiden', at: 0, data: { e: '❤️' } });
 keep({ id: 'chat:aiden', kind: 'chat', by: 'dad', at: 0, data: { on: true } });
 keep({ id: 'seen:trial', kind: 'seen', by: 'trial', at: 0, data: { rev: desk.rev } });
@@ -257,12 +279,12 @@ plan(5, 'dad', 9, { title: 'Camping', days: 3, who: ['trial', 'aiden', 'dad'], p
 const tea = Date.now() + 20 * 60_000; // so that a reminder can be seen: it rings ten minutes after Zia first opened
 plan(6, 'lena', 0, { title: 'Tea with Lena', day: dayAt(tea, zone), from: timeAt(tea, zone), who: ['trial', 'lena'], remind: 10 });
 // and pretend photos
-const shotOf = ['goal', 'kopi', 'night', 'sea', 'cake', 'beach', 'night', 'kopi'];
+const shotOf = ['goal', 'kopi', 'night', 'sea', 'cake', 'sea', '', '', '', 'beach', 'night', 'kopi'];
 const shot = (n: number, by: string, minutes: number, lon: number, lat: number, text?: string) => keep({ id: line(80 + n), kind: 'moment', by, at: 0, data: { ...(text && { text }), at: { lon, lat }, taken: Date.now() - minutes * 60_000, w: 480, h: 600 } });
 shot(0, 'aiden', 190, 103.8541, 1.2905, 'We won 3 to 1!'); shot(1, 'grandpa', 260, 103.8462, 1.2851, 'Kopi with Uncle Lim'); shot(2, 'lena', 1_300, 103.8463, 1.2852);
 shot(3, 'dad', 1_460, 103.8558, 1.2868, 'Look at that sky'); shot(4, 'lena', 4_400, 103.8478, 1.2874, 'Happy birthday, Dad!');
 // and earlier ones, for the film of the year
-shot(5, 'dad', 45 * DAYS / 60_000, 103.912, 1.3015, 'East Coast, at last'); shot(6, 'lena', 130 * DAYS / 60_000, 103.8605, 1.2835, 'City lights'); shot(7, 'grandpa', 230 * DAYS / 60_000, 103.874, 1.3035);
+shot(9, 'dad', 45 * DAYS / 60_000, 103.912, 1.3015, 'East Coast, at last'); shot(10, 'lena', 130 * DAYS / 60_000, 103.8605, 1.2835, 'City lights'); shot(11, 'grandpa', 230 * DAYS / 60_000, 103.874, 1.3035);
 for (const who of ['lena', 'dad', 'grandpa']) keep({ id: `${line(80)}:${who}`, kind: 'react', by: who, at: 0, data: { e: '❤️' } });
 // and a pretend fridge door
 const noted = (n: number, by: string, minutes: number, data: Note) => keep({ id: line(70 + n), kind: 'note', by, at: Date.now() - minutes * 60_000, data });
@@ -283,6 +305,8 @@ function chat(said: { since: number } | { older: number } | { put: Put[] }, answ
   if (!now.some((t) => t.kind === 'msg' && t.data)) return;
   const who = d === desk ? 'dad' : 'mei';
   const tell = (x: Thing) => { for (const f of heard) f({ things: [x], rev: d.rev }); };
+  const pic = now.find((t) => t.kind === 'msg' && (t.data?.pic || t.data?.file));
+  if (pic) setTimeout(() => { for (const f of heard) f({ want: { ask: 'dad', id: pic.id, size: pic.kind === 'msg' && pic.data?.file ? 'p0' : 'big' } }); }, 500); // Dad’s phone asks for it
   setTimeout(() => tell(keep({ id: `seen:${who}`, kind: 'seen', by: who, at: 0, data: { rev: d.rev } }, d)), 2_500);
   setTimeout(() => tell(keep({ id: line(++talks), kind: 'msg', by: who, at: Date.now(), data: { text: ['Got it 👍', 'On my way', 'Sounds good!'][talks % 3]! } }, d)), 6_000);
 }
@@ -325,7 +349,11 @@ async function newest(name: string, signal: AbortSignal) {
 export async function trialUrl(path: string, signal: AbortSignal): Promise<{ url: string; headers?: Record<string, string> } | { json: unknown } | { bytes: Uint8Array }> {
   if (path.startsWith('/photos/')) return { bytes: Uint8Array.from(atob(BEACH), (x) => x.charCodeAt(0)) };
   if (path === '/bus/SG/plan/0/trains.json') return { url: `https://github.com/${REPO}/releases/download/bus-sg-${await newest('bus-sg', signal)}/trains.json` };
-  if (path.includes('/moments/')) return { bytes: Uint8Array.from(atob(SHOTS[shotOf[Number(path.split('/')[4]!.slice(24, 36)) - 80]!] ?? BEACH), (x) => x.charCodeAt(0)) };
+  if (path.includes(line(86))) throw new HttpError(409, 'not_yet', '');
+  if (path.includes(line(88))) throw new HttpError(409, 'not_yet', '');
+  if (path.includes(line(87))) return { bytes: Uint8Array.from(atob(FORM), (x) => x.charCodeAt(0)) };
+  if (path.includes(line(85))) console.log(`trial: photo given ${path.split('=')[1]}`);
+  if (path.includes('/pictures/')) return { bytes: Uint8Array.from(atob(SHOTS[shotOf[Number(path.split('/')[4]!.slice(24, 36)) - 80]!] ?? BEACH), (x) => x.charCodeAt(0)) };
   if (path.startsWith('/bus/')) return { json: planned.file() };
   const [, what, cc = '', version, file = ''] = path.split('/');
   const name = `${what === 'roads' ? 'roads-' : ''}${cc.toLowerCase()}`;

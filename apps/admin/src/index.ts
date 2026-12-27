@@ -15,7 +15,7 @@ const app = createAdmin((env) => {
   const { DATABASE_URL, KEYS_SECRET, ROOMS, TRIPS } = env as Bindings;
   if (!DATABASE_URL || !KEYS_SECRET) throw new Error('Worker secrets missing');
   const room = (space: string) => ROOMS.get(ROOMS.idFromName(space)); // they run in the Worker zia-app
-  return { db: neonDb(DATABASE_URL), rooms: { remove: async (space, id) => { await room(space).removeThing(id); }, signOut: async (space, person, rules) => { await room(space).sync(rules as Rules); await room(space).signOut(person); }, endTrip: async (hash) => { await TRIPS.get(TRIPS.idFromName(hash)).end(); } }, secret: KEYS_SECRET, tryKey };
+  return { db: neonDb(DATABASE_URL), rooms: { remove: async (space, id) => { await room(space).removeThing(id); }, signOut: async (space, person, rules) => { await room(space).sync(rules as Rules); await room(space).signOut(person); }, endTrip: async (hash) => { await TRIPS.get(TRIPS.idFromName(hash)).end(); }, stored: () => room('storage').stored() }, secret: KEYS_SECRET, tryKey };
 }, { '400.woff2': w400, '600.woff2': w600, '700.woff2': w700, 'mark.webp': mark });
 
 export default {

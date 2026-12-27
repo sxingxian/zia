@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { Thing } from '@zia/shared';
 import { prints } from '../src/map/prints.ts';
-import { byDay, fit, momentsOf, said } from '../src/moments/moments.ts';
+import { held, spread } from '../src/moments/zoom.ts';
+import { byDay, fit, momentsOf, said, stays, within, type Room } from '../src/moments/moments.ts';
 
 const ID = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const noon = (d: number) => new Date(2026, 11, d, 12).getTime();
@@ -34,6 +35,33 @@ describe('a photo', () => {
   });
 });
 
+describe('a larger photo', () => {
+  it('has no more pixels than it may', () => {
+    for (const [w, h] of [[4032, 3024], [3024, 4032], [12_000, 9_000], [16_000, 1_200]] as const) for (const most of [4e6, 8e6]) {
+      const a = within(w, h, 12_000, most);
+      expect(a.width * a.height).toBeLessThanOrEqual(most);
+      expect(a.width / a.height).toBeCloseTo(w / h, 1);
+    }
+    expect(within(2_000, 1_000, 12_000, 4e6)).toEqual({ width: 2_000, height: 1_000 });
+  });
+});
+
+describe('a photo of the chat on this phone', () => {
+  const room = (r: Partial<Room>) => new Map([['s', { ids: new Set([ID(1)]), all: false, people: ['mum', 'dad'], old: 100, ...r }]]);
+  const k = (n: number, more = {}) => ({ space: 's', by: 'dad', id: ID(n), at: 500, ...more });
+  it('stays while its message is there, or only not known to be gone', () => {
+    expect(stays(k(1, { at: 1, by: 'x' }), room({ all: true }))).toBe(true);
+    expect(stays(k(2), room({}))).toBe(true); // older messages are not on this phone
+    expect(stays(k(2), room({ people: null }))).toBe(true);
+  });
+  it('goes when that is certain', () => {
+    expect(stays(k(2), room({ all: true }))).toBe(false); // it was deleted
+    expect(stays(k(2, { at: 99 }), room({}))).toBe(false); // too old
+    expect(stays(k(2, { by: 'gone' }), room({}))).toBe(false); // who sent it left
+    expect(stays(k(1, { space: 'left' }), room({}))).toBe(false);
+  });
+});
+
 describe('photos on the map', () => {
   const at = (id: string, x: number, y: number) => ({ id, x, y, d: 100 });
   it('become one where they would cover each other, the newest on top', () => {
@@ -43,5 +71,19 @@ describe('photos on the map', () => {
     const [g] = prints([at('a', 100, 145)], [{ x: 100, y: 100, half: 31 }], 54);
     expect(g!.x).toBeLessThan(100 - 31 - 26);
     expect(g!.aside).toBe(g!.x - 100);
+  });
+});
+
+describe('looking closely', () => {
+  const at = { box: { w: 400, h: 300 }, width: 400, height: 800 };
+  it('never leaves the photo, nor makes it smaller than the screen', () => {
+    expect(held({ s: 0.4, x: 50, y: 50 }, at)).toEqual({ s: 1, x: 0, y: 0 });
+    expect(held({ s: 2, x: 999, y: 999 }, at)).toEqual({ s: 2, x: 200, y: 0 }); // twice as large it is still lower than the screen
+    expect(held({ s: 99, x: -9_999, y: -9_999 }, at)).toEqual({ s: 5, x: -800, y: -350 });
+  });
+  it('knows one finger from two', () => {
+    expect(spread([])).toBeNull();
+    expect(spread([{ x: 3, y: 4 }])).toEqual({ d: 0, cx: 3, cy: 4 });
+    expect(spread([{ x: 0, y: 0 }, { x: 6, y: 8 }])).toEqual({ d: 10, cx: 3, cy: 4 });
   });
 });

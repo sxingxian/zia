@@ -19,6 +19,7 @@
     "android": {
       "package": "studio.midnightpoetry.zia",
       "edgeToEdgeEnabled": true,
+      "allowBackup": false,
       "intentFilters": [
         {
           "action": "VIEW",

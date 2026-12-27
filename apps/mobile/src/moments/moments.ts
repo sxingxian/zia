@@ -2,11 +2,11 @@
 import type { Moment, Thing } from '@zia/shared';
 import type { Shelf } from '../things/things.ts';
 
-export type Shot = Moment & { id: string; by: string; state: 'sent' | 'waiting' | 'failed'; hearts: string[] };
+export type Shot = Moment & { id: string; by: string; state: 'sent' | 'waiting' | 'failed' | 'full'; hearts: string[] };
 export type Moments = { ready: boolean; all: Shot[] }; // the newest first
 
 export function momentsOf(shelf: Shelf, me: string | null): Moments {
-  const waits = new Map(shelf.waiting.map((w) => [w.id, w.failed ? 'failed' : 'waiting'] as const)), hidden = new Set<string>(), hearts = new Map<string, string[]>(), all: Shot[] = [];
+  const waits = new Map(shelf.waiting.map((w) => [w.id, w.failed === 'full' ? 'full' : w.failed ? 'failed' : 'waiting'] as const)), hidden = new Set<string>(), hearts = new Map<string, string[]>(), all: Shot[] = [];
   const things: Thing[] = [...shelf.things.values()];
   for (const t of things) if (t.kind === 'hide' && t.data) hidden.add(t.id.slice(t.id.lastIndexOf(':') + 1));
   for (const t of things) if (t.kind === 'react' && t.data && !hidden.has(t.by)) hearts.set(t.id.slice(0, 36), [...(hearts.get(t.id.slice(0, 36)) ?? []), t.by]);
@@ -30,3 +30,14 @@ export function said(exif: Record<string, unknown> | null | undefined, now: numb
 }
 // The size it is kept in
 export function fit(w: number, h: number, side: number) { const k = Math.min(1, side / Math.max(w, h)); return { width: Math.max(1, Math.round(w * k)), height: Math.max(1, Math.round(h * k)) }; }
+// No more than so many pixels
+export function within(w: number, h: number, side: number, pixels: number) { const k = Math.min(1, side / Math.max(w, h), Math.sqrt(pixels / (w * h))); return { width: Math.max(1, Math.floor(w * k)), height: Math.max(1, Math.floor(h * k)) }; }
+
+// Whether a photo of the chat stays on this phone, where it may be the only one. A phone knows only the latest messages by
+// itself, so one that it does not know is not yet a deleted one.
+export type Kept = { space: string; by: string; id: string; at: number };
+export type Room = { ids: ReadonlySet<string>; all: boolean; people: string[] | null; old: number }; // all: these are all messages there are. old: from before then nothing is kept
+export function stays(k: Kept, rooms: ReadonlyMap<string, Room>) {
+  const r = rooms.get(k.space);
+  return !!r && (r.ids.has(k.id) || (!r.all && k.at >= r.old && (!r.people || r.people.includes(k.by))));
+}

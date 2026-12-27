@@ -8,7 +8,7 @@ const zone = process.env.TZ;
 beforeAll(() => { process.env.TZ = 'Asia/Singapore'; });
 afterAll(() => { process.env.TZ = zone; });
 const at = (t: string) => Date.parse(`${t}+08:00`), now = at('2026-12-27T10:05:00');
-const space = (more: Partial<Space> = {}): Space => ({ id: 'e', name: 'Visiting', role: 'owner', members: 2, home: null, ends: at('2026-12-28T23:59:00'), place: null, ...more });
+const space = (more: Partial<Space> = {}): Space => ({ id: 'e', name: 'Visiting', role: 'owner', members: 2, home: null, ends: at('2026-12-28T23:59:00'), place: null, plus: false, full: true, keep: null, offer: null, ...more });
 
 describe('an event', () => {
   it('ends on a night that one chooses, never too soon and never after 8 days', () => {

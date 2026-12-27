@@ -1,9 +1,10 @@
 // Keys for outside services. An admin adds them in the portal (apps/admin), which tests, encrypts and saves them;
 // the API reads them here. The secret that opens them (KEYS_SECRET) is only in the two Workers, never in the database.
 import { hex, type Db } from './db';
+import { wayTo } from './bucket';
 import { askPlay, playKey, playSignIn } from './plus';
 
-export const KEY_NAMES = ['lta', 'tfl', 'resend', 'play', 'github'] as const;
+export const KEY_NAMES = ['lta', 'tfl', 'resend', 'play', 'photos', 'passkeys', 'github'] as const;
 export type KeyName = (typeof KEY_NAMES)[number];
 export class KeyMissing extends Error {}
 export class KeyRefused extends Error {} // the service does not take the key
@@ -82,6 +83,10 @@ export function keyring(db: Db, secret: string, local: Partial<Record<KeyName, s
 // Transport for London says "too many" (429) to a wrong key as well, so only the words tell
 export const tflRefuses = async (res: Response) => res.status === 401 || (res.status === 429 && /invalid app_?key/i.test(await res.text()));
 
+// The SHA-256 fingerprints of the certificates that sign Zia for Android (passkeys.ts); null if it is anything else
+const PRINT = /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/;
+export const printsIn = (text: string) => { const all = text.toUpperCase().split(/[\s,;]+/).filter(Boolean); return all.length && all.length <= 5 && all.every((p) => PRINT.test(p)) ? all : null; };
+
 // Tries a key before it is saved, with a question that changes nothing
 export async function tryKey(name: KeyName, key: string, f: typeof fetch = fetch): Promise<'works' | 'refused' | 'down'> {
   const ask = {
@@ -90,6 +95,8 @@ export async function tryKey(name: KeyName, key: string, f: typeof fetch = fetch
     resend: () => f('https://api.resend.com/domains', { headers: { authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(8_000) }),
     // nobody's purchase: the answer only tells whether this account may ask
     play: async () => { const k = playKey(key); return k ? askPlay(await playSignIn(k, f), 'subscriptionsv2/tokens/none', {}, f) : new Response(null, { status: 401 }); },
+    photos: async () => { await wayTo(key, f); return new Response(null); },
+    passkeys: async () => new Response(null, { status: printsIn(key) ? 200 : 401 }), // no key but fingerprints: only their form can be wrong
     github: () => f('https://api.github.com/rate_limit', { headers: { authorization: `Bearer ${key}`, 'user-agent': 'zia-admin' }, signal: AbortSignal.timeout(8_000) }),
   }[name];
   try {

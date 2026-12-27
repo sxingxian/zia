@@ -13,7 +13,7 @@ import { familyPages } from './family';
 import { css } from './style';
 
 // The live rooms of the families (apps/api/src/room.ts), as far as an admin may reach into them
-type AdminRooms = { remove(space: string, id: string): Promise<void>; signOut(space: string, person: string, rules: unknown): Promise<void>; endTrip(hash: string): Promise<void> };
+type AdminRooms = { remove(space: string, id: string): Promise<void>; signOut(space: string, person: string, rules: unknown): Promise<void>; endTrip(hash: string): Promise<void>; stored(): Promise<{ bytes: number; more: boolean } | null> };
 export type Deps = { db: Db; rooms: AdminRooms; secret: string; tryKey: (name: KeyName, key: string) => ReturnType<typeof tryKey> };
 export type Env = { Variables: { deps: Deps; email: string } };
 type Saved = { name: string; ends: string; added_at: string | Date; refused_at: string | Date | null };
@@ -28,6 +28,8 @@ const SERVICES: Record<KeyName, { title: string; from: string; why: string; hint
   tfl: { title: 'London bus times', from: 'Transport for London', why: 'Bus times in London stay off without it.', hint: 'Register for free, subscribe to the product with 500 requests a minute, and copy its key.', url: 'https://api-portal.tfl.gov.uk' },
   resend: { title: 'Sign-in emails', from: 'Resend', why: 'Nobody can sign in to the app without it.', hint: 'Make a key with “Sending access” only. It is all Zia needs.', url: 'https://resend.com/api-keys' },
   play: { title: 'Zia Plus', from: 'Google Play', why: 'Nobody can buy Zia Plus without it.', hint: 'Make a service account in Google Cloud, let it see orders and manage subscriptions in Play Console, and paste its whole key file (JSON).', url: 'https://play.google.com/console/users-and-permissions' },
+  photos: { title: 'Photos', from: 'Backblaze B2', why: 'Nobody can share a moment without it.', hint: 'Make a private bucket, then an application key that may read and write in that bucket only. Paste its keyID, a colon and its applicationKey.', url: 'https://secure.backblaze.com/app_keys.htm' },
+  passkeys: { title: 'Fingerprint sign-in', from: 'Google Play', why: 'The app signs in by email only without it.', hint: 'In Play Console, open App integrity, then App signing, and paste the SHA-256 certificate fingerprint. It is not a secret.', url: 'https://play.google.com/console' },
   github: { title: 'Map update checks', from: 'GitHub', why: 'Only raises the hourly limit.', hint: 'Make a fine-grained token for public repositories, with no other permissions.', url: 'https://github.com/settings/personal-access-tokens', optional: true },
 };
 const DONE: Record<string, string> = { key_added: 'key added', key_replaced: 'key replaced', key_works: 'key works again', key_refused: 'key stopped working', bus_on: 'bus times turned on', bus_off: 'bus times turned off', report_kept: 'nothing was wrong', report_removed: 'removed from the family', account_closed: 'removed, and the account closed', account_opened: 'opened again' };
