@@ -17,6 +17,7 @@ export const files = {
   unsent: () => [...waits],
   bytes: async (id: string, size: Size) => held.get(`${id}.${size}`)?.data ?? null,
   body: (id: string, size: Size): Blob | null => { const h = held.get(`${id}.${size}`); return h ? new Blob([h.data as Uint8Array<ArrayBuffer>]) : null; },
+  handed: (_space: string, id: string, size: Size): Blob | null => files.body(id, size),
   async drop(id: string, size: Size) { waits.delete(id); drop(`${id}.${size}`); },
   async base64(id: string, size: Size) { const h = held.get(`${id}.${size}`); return h ? btoa(Array.from(h.data, (x) => String.fromCharCode(x)).join('')) : null; },
   async sent(id: string, sizes: readonly Size[], _from?: From) { if (sizes.includes('full')) waits.delete(id); },

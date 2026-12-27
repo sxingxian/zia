@@ -99,8 +99,9 @@ export const thingsSaid = z.union([
   z.object({ put: z.array(put).min(1).max(PUTS) }),
   z.object({ have: z.string().max(40) }), // the photo that was asked for: it comes now (PUT …/pictures/:id?ask=…)
   z.object({ lack: z.string().max(40) }), // or it is not on this phone
+  z.object({ awake: z.literal(true) }), // a closed phone that was woken to hand photos on, and wants to hear of nothing else
 ]);
-export type ThingsSaid = { since: number } | { older: number } | { put: Put[] } | { have: string } | { lack: string };
+export type ThingsSaid = { since: number } | { older: number } | { put: Put[] } | { have: string } | { lack: string } | { awake: true };
 export type Want = { ask: string; id: string; size: 'big' | 'full' };
 // slow: again in a moment. The others are final.
 export type No = { id: string; why: 'slow' | 'full' | 'no' };

@@ -18,7 +18,7 @@ const RIDE_GAP_MS = 250;
 const USER = 'x-zia-user'; // set by the Worker below, never by a phone
 
 type Row = { id: string; sharing: number; paused_until: number | null; place: string | null; ride: string | null; ride_until: number | null };
-type Tag = { user: string; until: number; n: number; things?: true }; // n: counts up with each connection of this person. things: it asked for them
+type Tag = { user: string; until: number; n: number; things?: true; awake?: true }; // n: counts up with each connection of this person. things: it asked for them. awake: only here to hand photos on
 
 export const durableRooms = (ns: DurableObjectNamespace<FamilyRoom>): Rooms => ({
   sync: async (space, rules) => { await ns.get(ns.idFromName(space)).sync(rules); },
@@ -37,7 +37,7 @@ export const durableRooms = (ns: DurableObjectNamespace<FamilyRoom>): Rooms => (
   mayFull: async (space, user, id) => ns.get(ns.idFromName(space)).mayFull(user, id),
   keptFull: async (space, user, id, bytes) => { await ns.get(ns.idFromName(space)).keptFull(user, id, bytes); },
   asked: async (space, by, whom) => { await ns.get(ns.idFromName(space)).asked(by, whom); },
-  picture: async (space, user, id, size) => ns.get(ns.idFromName(space)).picture(user, id, size),
+  picture: async (space, user, id, size) => ns.get(ns.idFromName(space)).picture(user, id, size, space),
   end: async (space, session) => { await ns.get(ns.idFromName(space)).end(session); },
 });
 
@@ -132,7 +132,7 @@ export class FamilyRoom extends DurableObject {
   // --- messages and more (things.ts) ---
 
   private phone(ws: WebSocket): Phone { return { user: (ws.deserializeAttachment() as Tag).user, send: (m) => { try { ws.send(JSON.stringify(m)); } catch { /* closing */ } } }; }
-  private phones() { return this.ctx.getWebSockets().filter((ws) => { const t = ws.deserializeAttachment() as Tag; return t.things && Date.now() <= t.until; }).map((ws) => this.phone(ws)); }
+  private phones(as: 'things' | 'awake' = 'things') { return this.ctx.getWebSockets().filter((ws) => { const t = ws.deserializeAttachment() as Tag; return t[as] && Date.now() <= t.until; }).map((ws) => this.phone(ws)); }
   private async hearThings(ws: WebSocket, user: string, json: unknown) {
     if (!this.rows().some((r) => r.id === user)) return false;
     // an older app never asks, and would not know what to do with them
@@ -142,8 +142,12 @@ export class FamilyRoom extends DurableObject {
       if (said.success && ('have' in said.data || 'lack' in said.data)) this.post.says(user, said.data);
       return true;
     }
-    if (!this.things.hear(json, this.phone(ws), () => this.phones())) return false;
-    if (typeof json === 'object' && json && 'since' in json) for (const other of this.ctx.getWebSockets()) if (other !== ws && (other.deserializeAttachment() as Tag).things) this.phone(other).send({ back: true });
+    const awake = typeof json === 'object' && json && 'awake' in json;
+    if (awake) ws.serializeAttachment({ ...(ws.deserializeAttachment() as Tag), awake: true } satisfies Tag);
+    else if (!this.things.hear(json, this.phone(ws), () => this.phones())) return false;
+    // it may have photos that others wait for
+    if (awake || (typeof json === 'object' && json && 'since' in json)) for (const other of this.ctx.getWebSockets()) if (other !== ws && (other.deserializeAttachment() as Tag).things) this.phone(other).send({ back: true });
+    if (awake) return true;
     await this.wakeBy(this.things.due());
     return true;
   }
@@ -154,12 +158,14 @@ export class FamilyRoom extends DurableObject {
     return answer;
   }
   // 'later': it is a photo of the chat, and no phone that is there now has it
-  async picture(user: string, id: string, size: 'small' | 'big' | 'full') {
+  async picture(user: string, id: string, size: 'small' | 'big' | 'full', space: string) {
     if (!this.rows().some((r) => r.id === user)) return null;
     const chat = size !== 'small' && this.things.chatPhoto(user, id, size);
     if (!chat) return this.things.pictureFor(user, id, size);
-    const phones = this.phones().filter((p) => chat.readers.includes(p.user));
-    return (await this.post.get(id, size, chat.print, [...phones.filter((p) => p.user === chat.by), ...phones.filter((p) => p.user !== chat.by)])) ?? 'later' as const;
+    const phones = [...this.phones(), ...this.phones('awake')].filter((p) => chat.readers.includes(p.user));
+    const photo = await this.post.get(id, size, chat.print, [...phones.filter((p) => p.user === chat.by), ...phones.filter((p) => p.user !== chat.by)]);
+    if (!photo && user !== chat.by && !phones.some((p) => p.user === chat.by)) this.ctx.waitUntil(this.things.wake(chat.by, space));
+    return photo ?? 'later' as const;
   }
   give(user: string, id: string, ask: string, photo: Uint8Array) { return this.rows().some((r) => r.id === user) && this.post.give(user, id, ask, photo); }
   mayFull(user: string, id: string) { return this.rows().some((r) => r.id === user) ? this.things.mayFull(user, id) : 'no' as const; }

@@ -1,5 +1,6 @@
 // What the phone starts Zia for while it is closed. index.js loads this file first, because then there is no screen,
-// only a new position or a tapped button. Off unless the build has it (background.ts), but for an SOS, which every build has.
+// only a new position or a tapped button. Off unless the build has it (background.ts), but for an SOS and for handing on
+// a photo of the chat, which every build has.
 import { AppState, Platform } from 'react-native';
 import * as Location from 'expo-location';
 import * as Notifications from 'expo-notifications';
@@ -8,6 +9,8 @@ import { BACKGROUND } from './background';
 import { PLACE } from './bus/pocket';
 import { ANSWERS, answered, pocket } from './bus/pocketStore';
 import { CLOSE, closed, TASK } from './family/closedStore';
+import { handOnClosed } from './moments/store';
+import { PHOTOS } from './sos/push';
 import { fixOf, own, SOS_TASK } from './sos/store';
 import { TRIAL, trialHere } from './trial';
 
@@ -17,6 +20,12 @@ if (Platform.OS !== 'web') {
     if (error || !at || AppState.currentState === 'active') return; // in front the live line says where this phone is
     const { longitude: lon, latitude: lat, accuracy, speed } = at.coords;
     await own.moved(await fixOf({ lon, lat, acc: accuracy ?? 1_000, speed })).catch((e) => console.warn('sos:', (e as Error).message));
+  });
+  // Someone waits for a photo of the chat that is on this phone. While Zia is open its live line hears that
+  TaskManager.defineTask<Notifications.NotificationTaskPayload>(PHOTOS, async ({ data, error }) => {
+    if (error || !data || 'actionIdentifier' in data || AppState.currentState === 'active') return;
+    const said = JSON.parse(data.data?.dataString ?? '{}') as { photos?: unknown };
+    if (typeof said.photos === 'string') await handOnClosed(said.photos).catch((e) => console.warn('photos:', (e as Error).message));
   });
 }
 if (BACKGROUND) {

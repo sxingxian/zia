@@ -6,6 +6,7 @@ import { api } from '../api';
 import { TRIAL, trialRing } from '../trial';
 
 const android = Platform.OS === 'android';
+export const PHOTOS = 'zia.photos'; // the task that hears, without a notice, that someone waits for a photo
 export const canPush = Platform.OS !== 'web';
 
 // Android asks the channel how loud something is, not the message: a channel that is not there keeps the alarm silent.
@@ -48,6 +49,8 @@ async function register() {
   if (address === said) return;
   await api('/me/phone', { method: 'PUT', body: { address } });
   said = address;
+  // shortcut: Android only. An iPhone wakes for this once its build has the background mode for it
+  if (address && android) await Notifications.registerTaskAsync(PHOTOS);
 }
 
 export function startPush() {

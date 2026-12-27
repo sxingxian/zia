@@ -13,6 +13,7 @@ const BURST = 60, REFILL = 4; // changes of one person: at once, and then in a s
 const PER_DAY = 10_000; // changes of one family. The free plan has 100,000 written rows a day for everyone
 const BYTES = 400e6; // of one family. The free plan ends at 1 GB, and then nothing can be written, not even an SOS
 const PING_GAP = 60_000; // between two notifications for one person
+const WAKE_GAP = 15 * 60_000;
 const CHAT: readonly Kind[] = ['msg', 'react', 'seen', 'moment', 'note', 'tick']; // for a child only once a guardian allows it
 const SAID: readonly Kind[] = ['msg', 'moment']; // someone who joins later does not get what was there before
 const ONCE: readonly Kind[] = ['msg', 'plan', 'moment', 'note']; // each has an id of its own, and stays deleted
@@ -34,6 +35,7 @@ type Size = 'small' | 'big' | 'full';
 type Pic = { id: string; by: string; bytes: number; ready: number; full: number };
 
 export class Things {
+  private woken = new Map<string, number>(); // when a phone was last asked to hand photos on
   private spent = new Map<string, { left: number; at: number }>();
   private swept = 0;
 
@@ -382,6 +384,14 @@ export class Things {
   async asked(by: string, whom: string) {
     const to = JSON.parse(this.who(whom)?.phones ?? '[]') as string[];
     if (to.length) await push(to.map((to) => ({ to, title: this.who(by)?.name ?? 'Your family', body: 'Asks you something', data: { asks: true, person: by }, channelId: 'chat', sound: 'default', tag: 'asks', collapseId: 'asks', ttl: DAY / 1000 })), this.token);
+  }
+  // Someone waits for a photo that this person's closed phone may have: it wakes for a moment to hand it on (post.ts), and
+  // shows nothing. Not urgent: phones trust an app less that wakes them for nothing to see, and an SOS needs that trust.
+  async wake(person: string, space: string) {
+    const now = Date.now(), to = JSON.parse(this.who(person)?.phones ?? '[]') as string[];
+    if (!to.length || now - (this.woken.get(person) ?? 0) < WAKE_GAP) return;
+    this.woken.set(person, now);
+    await push(to.map((to) => ({ to, data: { photos: space }, contentAvailable: true, priority: 'normal', ttl: WAKE_GAP / 1000 })), this.token);
   }
   async ring() {
     await this.ringNews(Date.now());

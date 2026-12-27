@@ -469,7 +469,7 @@ describe('photos in the chat', () => {
     expect(await two).toEqual({ size: 9 });
     expect(a.wants).toHaveLength(1);
     expect(g.wants).toHaveLength(0);
-    expect(cloud.size && [...cloud.keys()].some((k) => k.includes(id))).toBe(false);
+    expect([...cloud.keys()].some((k) => k.includes(id))).toBe(false);
     expect(await give(r, 'mum', id, asked(a), 'the photo')).toBe(false); // nobody waits any more
   });
   it('come from anyone who has them, and only the very same ones', async () => {
@@ -508,6 +508,31 @@ describe('photos in the chat', () => {
     const m = await phone(r, 'mum'); m.put('msg', id, null);
     await until(() => !g.things.has(id));
     expect(await ask(r, 'picture', 'gran', id, 'big')).toBeNull();
+  });
+  it('wake the closed phone of whoever sent it, which hands it on and hears of nothing else', async () => {
+    const mine = () => pushed.filter((p) => p.to === 'ExponentPushToken[sleepy]'); // rooms of other tests ring too
+    const r = await family({ ...mum, phones: ['ExponentPushToken[sleepy]'] } as P, gran, dad), a = await phone(r, 'mum'), id = randomUUID();
+    a.put('msg', id, { text: 'Beach', pic: pic('the photo') });
+    await until(() => a.things.has(id));
+    const g = await phone(r, 'gran');
+    a.say({ lack: 'nothing' });
+    expect(mine()).toHaveLength(0);
+    a.close(); await wait(100);
+    expect(await ask(r, 'picture', 'gran', id, 'big')).toBe('later');
+    await until(() => mine().length);
+    expect(mine()[0]).toEqual({ to: 'ExponentPushToken[sleepy]', data: { photos: r }, contentAvailable: true, priority: 'normal', ttl: 900 });
+    expect(await ask(r, 'picture', 'dad', id, 'big')).toBe('later');
+    await wait(100); expect(mine()).toHaveLength(1); // not again so soon
+    g.back = false;
+    const w = await phone(r, 'mum', null); w.say({ awake: true });
+    await until(() => g.back);
+    const got = ask(r, 'picture', 'gran', id, 'big');
+    await until(() => w.wants.length);
+    w.say({ have: asked(w).ask });
+    expect(await give(r, 'mum', id, asked(w), 'the photo')).toBe(true);
+    expect(await got).toEqual({ size: 9 });
+    g.write('Lovely'); await until(() => g.texts().includes('Lovely'));
+    expect(w.got).toBe(0);
   });
   it('are in full size only while the owner has Zia Plus and allows it', async () => {
     const r = await family(mum, gran), a = await phone(r, 'mum'), id = randomUUID(), now = Date.now();

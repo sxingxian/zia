@@ -28,6 +28,7 @@ export const files = {
   // Those of the chat are this person's alone: another one who signs in here does not find them
   start(me: string) {
     if (!WHO.test(me)) throw new Error('name');
+    if (mine?.name === me) return;
     mine = new Directory(kept, me); known = null;
     if (kept.exists) for (const d of kept.list()) if (d.name !== me) d.delete();
     for (const f of all(mine)) if (!f.name.endsWith('.jpg')) f.delete(); // half a photo, from when Zia was closed in the middle
@@ -44,6 +45,8 @@ export const files = {
   // Larger ones that our server does not have yet
   unsent: () => all(waits).filter((f) => f.name.endsWith('.full.jpg')).map((f) => f.name.slice(0, 36)),
   body: (id: string, size: Size): Blob | null => found(id, size) as unknown as Blob | null,
+  // One of the chat of this very space, for another phone there
+  handed: (space: string, id: string, size: Size): Blob | null => { const f = chat().get(`${id}.${size}`); return f?.exists && f.name.startsWith(`${space}.`) ? (f as unknown as Blob) : null; },
   bytes: async (id: string, size: Size) => found(id, size)?.bytes() ?? null,
   async drop(id: string, size: Size) { const f = file(waits, id, size); if (f.exists) f.delete(); },
   async base64(id: string, size: Size) { return found(id, size)?.base64() ?? null; },
@@ -56,5 +59,5 @@ export const files = {
   },
   async forget(id: string) { for (const size of ['big', 'full'] as const) { const f = chat().get(`${id}.${size}`); if (f?.exists) f.delete(); chat().delete(`${id}.${size}`); } },
   anyKept: () => chat().size > 0,
-  async clear(chatToo: boolean) { for (const d of chatToo ? [waits, copies, kept] : [waits, copies]) if (d.exists) d.delete(); if (chatToo) known = null; },
+  async clear(chatToo: boolean) { for (const d of chatToo ? [waits, copies, kept] : [waits, copies]) if (d.exists) d.delete(); if (chatToo) known = mine = null; },
 };

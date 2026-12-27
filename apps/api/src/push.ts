@@ -1,6 +1,6 @@
 // Notifications for phones, through Expo. They pass through Expo and then Google or Apple, so nothing private goes in.
 const PUSH = 'https://exp.host/--/api/v2/push/send'; // up to 100 at once
-export type Note = { to: string; title: string; body: string } & Record<string, unknown>;
+export type Note = { to: string; title?: string; body?: string } & Record<string, unknown>;
 export type Ticket = { status: 'ok' | 'error'; details?: { error?: string } };
 
 // One ticket for each, or null when Expo did not take them.

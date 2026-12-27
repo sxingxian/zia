@@ -3,12 +3,14 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import * as Crypto from 'expo-crypto';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import * as ImagePicker from 'expo-image-picker';
-import { MESSAGE_KEEP_MS, MOMENT, MOMENTS, type LonLat } from '@zia/shared';
-import { api, download, HttpError, upload } from '../api';
+import { MESSAGE_KEEP_MS, MOMENT, MOMENTS, type LonLat, type Me, type Want } from '@zia/shared';
+import { api, download, HttpError, socket, tokenStore, upload } from '../api';
 import { useFamily, family } from '../family/store';
 import { post, things, useShelf } from '../things/store';
+import { shelf } from '../things/disk';
 import { files, type Size } from './files';
 import { fit, momentsOf, said, stays, within, type Room } from './moments';
+import { handOn } from './woken';
 
 export function useMoments(space: string | undefined) {
   const all = useShelf(space), { me } = useFamily();
@@ -59,6 +61,14 @@ export function useChatPicture(id: string) {
   return is === 'coming' || is === 'waits' ? { uri: null, waits: is === 'waits' } : { uri: is, waits: false };
 }
 export const isHere = (id: string) => !!files.find(id, 'big');
+const give = (space: string, w: Want, body: Blob) => upload(`/spaces/${space}/pictures/${w.id}?ask=${encodeURIComponent(w.ask)}`, body);
+// The same while Zia is closed (tasks.ts)
+export const handOnClosed = (space: string) => handOn(space, {
+  me: async () => { const [text, token] = await Promise.all([shelf.load('me'), tokenStore.get()]); return text && token ? (JSON.parse(text) as Me).id : null; },
+  open: files.start, body: files.handed, give,
+  line: (s, on) => socket(`/spaces/${s}/live`, on),
+  wait: (ms, f) => { const t = setTimeout(f, ms); return () => clearTimeout(t); },
+});
 const spaceOf = (id: string) => family.get().spaces.find((x) => x.id === id);
 
 // --- sending: the photo first, then the moment itself, which waits with everything else (things/things.ts) ---
@@ -132,9 +142,9 @@ export function startMoments(me: string) {
   }
   // And this phone hands on what it has
   post.want = (space, { ask, id, size }) => {
-    const body = things.get(space).things.has(id) ? files.body(id, size) : null;
+    const body = things.get(space).things.has(id) ? files.handed(space, id, size) : null;
     if (!post.say(space, body ? { have: ask } : { lack: ask }) || !body) return;
-    void upload(`/spaces/${space}/pictures/${id}?ask=${encodeURIComponent(ask)}`, body).catch(() => undefined); // whoever waits asks again
+    void give(space, { ask, id, size }, body).catch(() => undefined); // whoever waits asks again
   };
   post.back = () => { missed.clear(); asked.clear(); clearTimeout(bring); bring = undefined; pause = AGAIN; soon(); };
   const soon = () => { clearTimeout(wait); wait = setTimeout(() => { void go(); void fetchAll(); }, 300); };
