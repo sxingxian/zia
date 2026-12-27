@@ -14,7 +14,7 @@ export const span = (ms: number) => {
 export function say(t: TripView, now: number): Said {
   const none = { warn: false, old: false, eta: null, minutes: null };
   if (t.state === 'there') return { ...none, title: t.home ? `${t.name} is home safe` : `${t.name} is there`, note: 'The trip is over.' };
-  if (t.state === 'near') return { ...none, title: `${t.name} is almost home`, note: 'The last part is not shown.' };
+  if (t.state === 'near') return { ...none, title: t.home ? `${t.name} is almost home` : `${t.name} is almost there`, note: 'The last part is not shown.' };
   const title = t.home ? `${t.name} is on the way home` : `${t.name} is on the way`;
   if (!t.place) return { ...none, title, note: 'Waiting for the first position' };
   const age = now - t.place.at;

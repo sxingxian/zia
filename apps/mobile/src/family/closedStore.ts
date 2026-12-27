@@ -10,14 +10,13 @@ import { BACKGROUND } from '../background';
 import { TRIAL } from '../trial';
 import { Closed, EVERY, type Notice, type Rides, type Saved, type Sharing } from './closed';
 import type { Family } from './family';
+import { stopTask, whenFreed } from './service';
 
 export const TASK = 'zia.here'; // rough places, all the time
 export const CLOSE = 'zia.close'; // exact ones beside them, for a bus ride (bus/pocketStore.ts)
 const KEY = 'zia.here';
 // The phone is locked most of the time when this is read
 const LOCKED_TOO = { keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY };
-
-export const stopTask = async (t: string) => { if (await Location.hasStartedLocationUpdatesAsync(t)) await Location.stopLocationUpdatesAsync(t); };
 
 export const closed = new Closed({
   load: async () => { const text = await SecureStore.getItemAsync(KEY, LOCKED_TOO); return text ? (JSON.parse(text) as Saved) : null; },
@@ -40,8 +39,7 @@ export const closed = new Closed({
 });
 
 let nudge = () => {};
-// Android gives Zia one service for both, so when the SOS lets go of it this one has to ask for it again
-export const closedAgain = () => { closed.again(); nudge(); };
+whenFreed(TASK, () => { closed.again(); nudge(); });
 
 // Keeps it in line with the family's rules while Zia is open. Returns how to stop that; the sharing goes on.
 export function startClosed(me: string, family: Family, rides: { get(): Rides | null | undefined; subscribe(f: () => void): () => void }) {

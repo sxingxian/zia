@@ -44,6 +44,7 @@ import { FindPlace, useKeyboard } from './FindPlace';
 import { Arriving, Below, Edge, NewMap, Opening, PlaceSheet, Sheet, Update } from './Sheets';
 import { updates } from '../maps/engine';
 import { HomeCard } from './HomeCard';
+import { ShareLine } from '../trips/Sharing';
 import { Face, FarAway, OnlyWhileOpen, otherApp, PauseSheet, PersonCard } from './FamilySheets';
 import { BoardSheet, RideCard } from './RideSheets';
 import { gestures } from './gestures';
@@ -693,6 +694,7 @@ export default function FamilyMap() {
           : arrived.length && kept !== arrived.join() ? <NewMap names={arrived.map((x) => s.countries[x]!.name)} onLater={() => setKept(arrived.join())} />
           : <>
               <Arriving place={place ?? country?.name ?? ''} onStop={() => { if (view) setStopped({ x: view.x, y: view.y }); void maps.stopLooking(); }} />
+              <ShareLine card />
               {!!group && <HomeCard space={group} people={people} me={f.me} now={now} says={says} onPick={show} />}
             </>}
         <Text style={[s1.credit, { fontFamily: fonts.medium }]}>{space ? 'Earth pictures: NASA' : view?.parts.some((p) => p.cc === 'SG') ? '© OpenStreetMap contributors, LTA, HDB' : '© OpenStreetMap contributors'}</Text>

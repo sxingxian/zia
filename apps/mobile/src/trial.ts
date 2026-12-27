@@ -2,7 +2,7 @@
 // maps come straight from the public releases of zia-maps. Every other build never runs this and only talks to our server.
 import { trialPlus } from './plus/trialShop';
 import { SHOTS } from './trialShots';
-import { dayAt, timeAt, PASS_MS, type BusLine, type BusRoute, type BusStop, type BusTimes, type Live, type LonLat, type Me, type Member, type Pass, type Place, type Note, type Plan, type Put, type Ride, type Riding, type RoomMessage, type Sos, type SosAct, type Space, type Thing, type ThingsMessage, type Told } from '@zia/shared';
+import { dayAt, timeAt, PASS_MS, type BusLine, type BusRoute, type BusStop, type BusTimes, type Live, type LonLat, type Me, type Member, type Pass, type Place, type Note, type Plan, type Put, type Ride, type Riding, type RoomMessage, type Sos, type SosAct, type Space, type Thing, type ThingsMessage, type Told, type TripLink, type TripSaid, type TripTold } from '@zia/shared';
 import * as Network from 'expo-network';
 import { onRoad, road } from './bus/timetable';
 import { newer } from './maps/pack';
@@ -170,6 +170,13 @@ export function trialApi<T>(path: string, body?: unknown): T {
     console.log('trial: sos', (body as SosAct).do, 'place' in (body as SosAct) && !!(body as { place: unknown }).place);
     trialSos(body as SosAct);
     return { sent: 1, missed: 0 };
+  }) as T;
+  if (path === '/trips') return { token: `Trial${'0'.repeat(39)}`, key: 'trial', until: Date.now() + 2 * HOUR } satisfies TripLink as T;
+  if (path === '/trips/at') return Network.getNetworkStateAsync().then((n) => {
+    if (!n.isConnected) throw Object.assign(new Error('offline'), { status: 0 });
+    const { state, place, line } = body as TripSaid;
+    console.log('trial: trip', state, !!place, line.length > 0);
+    return { watching: 2, until: Date.now() + 2 * HOUR } satisfies TripTold;
   }) as T;
   if (path === '/here') { // the emulator test looks for this line (scripts/trial-emulator.sh)
     console.log('trial: sent while closed', JSON.stringify(body));

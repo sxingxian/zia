@@ -19,6 +19,7 @@ describe('the card of a trip', () => {
   });
   it('tells that they are home, never where', () => {
     expect(say(trip({ state: 'near' }), NOW)).toMatchObject({ title: 'Lena is almost home', note: 'The last part is not shown.', eta: null });
+    expect(say(trip({ state: 'near', home: false }), NOW).title).toBe('Lena is almost there');
     expect(say(trip({ state: 'there' }), NOW).title).toBe('Lena is home safe');
     expect(say(trip({ state: 'there', home: false }), NOW).title).toBe('Lena is there');
   });

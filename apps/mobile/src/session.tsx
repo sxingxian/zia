@@ -6,6 +6,7 @@ import { maps } from './maps/maps';
 import { forgetRoads } from './roads/store';
 import { forgetSos } from './sos/store';
 import { shelf } from './things/disk';
+import { share } from './trips/store';
 import { forgetMoments } from './moments/store';
 import { cancelRings } from './plans/rings';
 import { forgetThings } from './things/store';
@@ -34,9 +35,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         await tokenStore.clear();
         await forgetClosed();
         await forgetSos();
+        await share.forget();
         await cancelRings();
         await forgetMoments();
-    await forgetThings();
+        await forgetThings();
         setMe(null);
       } else setMe((m) => (m === undefined ? null : m));
     }
@@ -57,6 +59,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const forget = useCallback(async () => {
     await forgetClosed();
     await forgetSos();
+    await share.forget();
     await tokenStore.clear();
     await cancelRings();
     await forgetMoments();
@@ -69,6 +72,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   const signOut = useCallback(async () => {
     await forgetSos();
+    await share.forget();
     await forgetClosed(); // first, so that no place is sent while the server hears of it
     await api('/auth/sign-out', { body: {} }).catch(() => undefined);
     await forget();

@@ -14,6 +14,8 @@ import { firstTown, groupOf, type Listed } from '../maps/countries';
 import { maps, useMaps } from '../maps/maps';
 import { mb } from '../maps/pack';
 import { useTheme } from '../theme';
+import { ShareSheet, useMayShare } from '../trips/Sharing';
+import { useShare } from '../trips/store';
 import { Button, ErrorText, TextButton } from '../ui';
 export { Face };
 
@@ -138,6 +140,8 @@ export function PauseSheet({ space, me, people, now, onClose }: { space: Space; 
   const [error, setError] = useState<string | null>(null);
   const [looks, setLooks] = useState<Look[] | null>(null);
   const [asking, setAsking] = useState(false); // really leave?
+  const [linking, setLinking] = useState(false);
+  const link = useMayShare(), linked = useShare();
   const until = paused(me, now);
   const others = people.filter((p) => p !== me);
   const whenClosed = useClosed().on.includes(space.id);
@@ -180,6 +184,7 @@ export function PauseSheet({ space, me, people, now, onClose }: { space: Space; 
         </View>
       )}
       <View style={[line, { flexDirection: 'row', flexWrap: 'wrap', columnGap: 22 }]}>
+        {link && !linked.on && !until && <TextButton title="Share a live link" onPress={() => setLinking(true)} />}
         <TextButton title="Your marker" onPress={() => router.push('/family/marker')} />
         <TextButton title="Bus rides" onPress={() => router.push(`/family/rides?space=${space.id}`)} />
         {BACKGROUND && me.sharing && <TextButton title={whenClosed ? 'Share only while Zia is open' : 'Keep sharing when closed'}
@@ -187,6 +192,7 @@ export function PauseSheet({ space, me, people, now, onClose }: { space: Space; 
         {guardian && me.place && <TextButton title={space.home ? 'Move home here' : 'Home is here'} onPress={() => void go(() => family.setHome(space.id, me.place!), onClose)} />}
         {(space.role === 'adult' || space.role === 'guardian') && <TextButton plain title={asking ? `Yes, leave ${space.name}` : 'Leave this family'} onPress={() => (asking ? void go(() => family.leave(space.id, me.id), onClose) : setAsking(true))} />}
       </View>
+      {linking && <ShareSheet onClose={() => setLinking(false)} />}
       <ErrorText>{error}</ErrorText>
       <View style={{ flexDirection: 'row', gap: 10 }}>
         <Button ghost grow={1} title={me.pauseLocked || until ? 'Close' : 'Cancel'} onPress={onClose} />
