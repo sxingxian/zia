@@ -287,7 +287,7 @@ let index: { of: string; packs: Map<string, { pack: string; offset: number; byte
 export async function trialUrl(path: string, signal: AbortSignal): Promise<{ url: string; headers?: Record<string, string> } | { json: unknown } | { bytes: Uint8Array }> {
   if (path.startsWith('/photos/')) return { bytes: Uint8Array.from(atob(BEACH), (x) => x.charCodeAt(0)) };
   if (path.includes(line(86))) throw new HttpError(409, 'not_yet', '');
-  if (path.includes(line(85))) console.log('trial: photo given', path.split('=')[1]);
+  if (path.includes(line(85))) console.log(`trial: photo given ${path.split('=')[1]}`);
   if (path.includes('/pictures/')) return { bytes: Uint8Array.from(atob(SHOTS[shotOf[Number(path.split('/')[4]!.slice(24, 36)) - 80]!] ?? BEACH), (x) => x.charCodeAt(0)) };
   if (path.startsWith('/bus/')) return { json: planned.file() };
   const [, what, cc = '', version, file = ''] = path.split('/');
