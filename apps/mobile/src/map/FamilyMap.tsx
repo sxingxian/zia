@@ -705,7 +705,7 @@ export default function FamilyMap() {
               room={size.current.height - inset.top - Math.max(below, typing) - 290} onGo={goTo} onClose={() => setSeeking(null)} />
           : want ? <GetRoads area={want.area} onClose={() => { void roads.stop(); setWant(null); }} />
           : t.there ? <There person={chosen} home={!!group?.home && !group.ends && t.goal?.name !== 'Home'} onHome={() => goTo({ ...group!.home!, name: 'Home' })} onClose={endTrip} />
-          : t.going ? <OnTheWay person={chosen} now={now} room={size.current.height * 0.35} onEnd={endTrip} />
+          : t.going ? <OnTheWay person={chosen} now={now} room={size.current.height * 0.25} onEnd={endTrip} />
           : t.goal ? <ChooseWay person={t.goal.person ? chosen : undefined} now={now} room={size.current.height * 0.25} tells={seen1 ? tells : undefined} onTell={() => setTells(!tells)} onClose={endTrip} />
           : edge && !chosen && !stop && !s.countries[edge.country.code]?.version ? <Edge country={edge.country} at={edge.at} onClose={() => setEdge(null)} />
           : chosen && group && ride && !elsewhere && !plain ? <RideCard space={group} person={chosen} ride={ride} me={chosen.id === f.me} now={now}
