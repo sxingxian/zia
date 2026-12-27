@@ -224,7 +224,7 @@ if [ "$ONLY" = chat ]; then
   # and handing the space over: the pretend family says yes, and asks to give it back
   page account; tap 'Hand over The Tans,.*'; sees 'Who takes over.'; shot; tap 'Ask Dad'; sees 'You asked Dad'; tap 'Done$'
   sleep 45; adb shell input keyevent 3; sleep 3; page account; tap 'Take over$'; sees 'Hand over The Tans,.*'; shot
-  tap 'Family$'; sees 'Invite someone'; shot; tap 'Home$'; sees 'Get the map'; shot
+  page family; sees 'Invite someone'; shot; tap 'Home$'; sees 'Get the map'; shot
   adb shell pidof "$app"
   adb logcat -d > emulator/log.txt
   clean emulator/log.txt '|ReactNativeJS.*(map:|map tile|push:)'
