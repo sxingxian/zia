@@ -16,7 +16,7 @@ describe('the family’s photos', () => {
     expect(byDay(all).map((d) => [d.day, d.shots.length])).toEqual([['2026-12-05', 2], ['2026-12-03', 1]]);
   });
   it('leave out a hidden person, and their hearts', () => {
-    const heart = (n: number, by: string): Thing => ({ id: `${ID(n)}:${by}`, kind: 'react', by, at: 0, rev: 9, data: { e: '❤️' } });
+    const heart = (n: number, by: string): Thing => ({ id: `${ID(n)}:${by}`, kind: 'like', by, at: 0, rev: 9, data: { e: '❤️' } });
     const { all } = momentsOf(shelf([shot(1, 'dad', 1), shot(2, 'lena', 2), heart(1, 'lena'), heart(1, 'mum'), { id: 'hide:mum:lena', kind: 'hide', by: 'mum', at: 0, rev: 8, data: { on: true } } as never]), 'mum');
     expect(all.map((s) => [s.id, s.hearts])).toEqual([[ID(1), ['mum']]]);
   });

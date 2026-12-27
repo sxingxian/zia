@@ -85,10 +85,19 @@
         "expo-image-picker",
         {
           "photosPermission": "Zia opens your photos only when you choose one, as your marker or to show it to your family.",
-          "cameraPermission": "Zia opens the camera only when you take a photo for your family.",
-          "microphonePermission": false
+          "cameraPermission": "Zia opens the camera only when you take a photo or a video for your family.",
+          "microphonePermission": "Zia listens only while you take a video for your family."
         }
       ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Zia opens the camera only when you take a photo or a video for your family.",
+          "microphonePermission": "Zia listens only while you take a video for your family.",
+          "barcodeScannerEnabled": false
+        }
+      ],
+      ["expo-video", { "supportsBackgroundPlayback": false, "supportsPictureInPicture": false }],
       [
         "expo-location",
         {

@@ -1,0 +1,18 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'studio.midnightpoetry'
+version = '1.0.0'
+
+android {
+  namespace 'studio.midnightpoetry.video'
+}
+
+dependencies {
+  def media3 = '1.9.1' // the same as in expo-video
+  implementation "androidx.media3:media3-transformer:$media3"
+  implementation "androidx.media3:media3-effect:$media3"
+  implementation "androidx.media3:media3-common:$media3"
+}

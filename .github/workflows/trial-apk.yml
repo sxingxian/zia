@@ -94,7 +94,7 @@ jobs:
           script: bash apps/mobile/scripts/trial-emulator.sh
       # Installing it over an older app with an old map must bring the new map
       - name: Install it over an older one, on an emulator
-        if: ${{ inputs.share && inputs.only != 'over' }}
+        if: ${{ inputs.share && inputs.only != 'over' && (inputs.only != 'trains' || matrix.only == 'directions') }}
         env: { ONLY: over }
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -138,7 +138,7 @@ jobs:
           find emulator -empty -delete # GitHub takes no empty file
           gh release upload "$PAGE" --clobber emulator/*
       - name: Put the app on the page for people
-        if: ${{ inputs.share }}
+        if: ${{ inputs.share && (inputs.only != 'trains' || matrix.only == 'directions') }} # once, not by each of several
         run: |
           f=zia-test-$GITHUB_RUN_NUMBER.apk; cp apk/*.apk "$f"
           note="The newest test app of Zia. Open $f on an Android phone; it replaces an older test app. Inside, the line under the family's name says Test $GITHUB_RUN_NUMBER."

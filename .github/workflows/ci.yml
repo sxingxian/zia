@@ -22,3 +22,20 @@ jobs:
       - run: pnpm db:test
       - run: pnpm test
       - run: pnpm build
+  # The lock of the family chat: by itself, and from phone to phone through the real room
+  lock:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with: { node-version-file: .nvmrc, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            apps/mobile/modules/zia-lock/rust/target
+          key: lock-${{ hashFiles('apps/mobile/modules/zia-lock/rust/Cargo.lock', 'apps/mobile/modules/zia-lock/rust/rust-toolchain.toml') }}
+      - run: pnpm --filter @zia/api test:lock

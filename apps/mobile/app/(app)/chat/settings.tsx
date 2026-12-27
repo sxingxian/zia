@@ -54,11 +54,17 @@ export default function ChatSettings() {
       {hidden.length > 0 && <><Above>Hidden from you</Above>
         <Lines>{hidden.map((p) => <Line key={p.id} face={<Face id={avatarOf(p)} size={44} />} title={nameOf(p)} end={<TextButton title="Show again" onPress={() => chat.hide(id, p.id, false)} />} />)}</Lines></>}
 
+      <Above>On this phone</Above>
+      <Lines>
+        <Line icon={P.get} title="Earlier chats" note="From another phone or a backup" end={<Chevron />} onPress={() => router.push(`/chat/bring?space=${id}`)} />
+        <Line icon={P.shield} title="Chat backup" note="In your own Google Drive" end={<Chevron />} onPress={() => router.push('/account/backup')} />
+      </Lines>
+
       <Above>For everyone</Above>
       <Lines>
         <Line icon={P.file} title="Files" note={`Everything sent to ${space.name}`} end={<Chevron />} onPress={() => router.push(`/chat/files?space=${id}`)} />
         {space.ends ? <Line icon={P.clock} title={`Kept until ${goneOn(space)}`} note="Then all of the event is deleted for good" /> : rules}
-        <Line icon={P.shield} title={`Only ${space.name} can read here`} note="No ads. We only see what is reported." />
+        <Line icon={P.shield} title="Locked end to end" note={`Only phones of ${space.name} can open it. We only see what is reported.`} />
       </Lines>
       <ErrorText>{error}</ErrorText>
     </Place>

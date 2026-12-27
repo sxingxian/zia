@@ -1,5 +1,5 @@
 // The family's photos, from everything a family keeps. Pure, tested in Node.
-import type { Moment, Thing } from '@zia/shared';
+import type { Moment } from '@zia/shared';
 import type { Shelf } from '../things/things.ts';
 
 export type Shot = Moment & { id: string; by: string; state: 'sent' | 'waiting' | 'failed' | 'full'; hearts: string[] };
@@ -7,9 +7,9 @@ export type Moments = { ready: boolean; all: Shot[] }; // the newest first
 
 export function momentsOf(shelf: Shelf, me: string | null): Moments {
   const waits = new Map(shelf.waiting.map((w) => [w.id, w.failed === 'full' ? 'full' : w.failed ? 'failed' : 'waiting'] as const)), hidden = new Set<string>(), hearts = new Map<string, string[]>(), all: Shot[] = [];
-  const things: Thing[] = [...shelf.things.values()];
+  const things = [...shelf.things.values()];
   for (const t of things) if (t.kind === 'hide' && t.data) hidden.add(t.id.slice(t.id.lastIndexOf(':') + 1));
-  for (const t of things) if (t.kind === 'react' && t.data && !hidden.has(t.by)) hearts.set(t.id.slice(0, 36), [...(hearts.get(t.id.slice(0, 36)) ?? []), t.by]);
+  for (const t of things) if (t.kind === 'like' && t.data && !hidden.has(t.by)) hearts.set(t.id.slice(0, 36), [...(hearts.get(t.id.slice(0, 36)) ?? []), t.by]);
   for (const t of things) if (t.kind === 'moment' && t.data && !hidden.has(t.by)) all.push({ ...t.data, id: t.id, by: t.by, state: waits.get(t.id) ?? 'sent', hearts: hearts.get(t.id) ?? [] });
   return { ready: shelf.ready, all: all.sort((a, b) => b.taken - a.taken || (a.id < b.id ? 1 : -1)) };
 }

@@ -3,10 +3,10 @@ import { handOn, MOST, QUIET, type Deps } from '../src/moments/woken';
 
 const space = '11111111-1111-4111-8111-111111111111', want = { ask: 'a1', id: 'p1', size: 'big' as const };
 function phone(change: Partial<Deps> = {}) {
-  const s = { said: [] as unknown[], closed: 0, gave: [] as string[], opened: [] as string[], on: null as Parameters<Deps['line']>[1] | null };
+  const s = { said: [] as unknown[], closed: 0, done: 0, gave: [] as string[], opened: [] as string[], on: null as Parameters<Deps['line']>[1] | null };
   const d: Deps = {
     me: async () => 'mum', open: (me) => void s.opened.push(me),
-    body: (_s, id) => (id === 'p1' ? new Blob(['x']) : null),
+    body: async (_s, id) => (id === 'p1' ? { body: new Blob(['x']), done: () => void s.done++ } : null),
     line: async (_s, on) => { s.on = on; return { send: (t) => void s.said.push(JSON.parse(t)), close: () => void s.closed++ }; },
     give: async (_s, w) => { s.gave.push(w.ask); },
     wait: (ms, f) => { const t = setTimeout(f, ms); return () => clearTimeout(t); }, ...change,
@@ -24,7 +24,7 @@ describe('a closed phone that was woken', () => {
     s.on!.message(JSON.stringify({ want })); s.on!.message(JSON.stringify({ want: { ...want, ask: 'a2', id: 'p2' } }));
     await tick();
     expect(s.said).toEqual([{ awake: true }, { have: 'a1' }, { lack: 'a2' }]);
-    expect(s.gave).toEqual(['a1']);
+    expect([s.gave, s.done]).toEqual([['a1'], 1]);
     await vi.advanceTimersByTimeAsync(QUIET - 1); expect(done).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1); await p;
     expect(s.closed).toBe(1);

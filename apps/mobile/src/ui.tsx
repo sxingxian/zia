@@ -74,7 +74,7 @@ export function Button({ title, icon, onPress, busy, ghost, danger, disabled, gr
     >
       {busy ? <ActivityIndicator color={ghost ? c.ink : ink} /> : <>
         {icon && <Svg width={22} height={22} viewBox="0 0 24 24"><Path d={icon} stroke={ghost ? c.ink : ink} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" fill="none" /></Svg>}
-        <Text style={{ color: ghost ? c.ink : ink, fontFamily: fonts.bold, fontSize: small ? 15 : 16, textAlign: 'center', flexShrink: 1 }}>{title}</Text>
+        <Text style={{ color: ghost ? c.ink : ink, fontFamily: fonts.bold, fontSize: small ? 15 : 16, flexShrink: 1, textAlign: 'center' }}>{title}</Text>
       </>}
     </Pressable>
   );
