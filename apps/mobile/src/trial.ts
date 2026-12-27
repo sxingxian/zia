@@ -1,7 +1,7 @@
 // Trial builds (EXPO_PUBLIC_MAP_TRIAL=1) work before our own server exists: nobody signs in, the family is made up, and the
 // maps come straight from the public releases of zia-maps. Every other build never runs this and only talks to our server.
 import { SHOTS } from './trialShots';
-import { dayAt, timeAt, PASS_MS, type BusLine, type BusRoute, type BusStop, type BusTimes, type Live, type LonLat, type Me, type Member, type Pass, type Place, type Plan, type Put, type Ride, type Riding, type RoomMessage, type Sos, type SosAct, type Space, type Thing, type ThingsMessage, type Told } from '@zia/shared';
+import { dayAt, timeAt, PASS_MS, type BusLine, type BusRoute, type BusStop, type BusTimes, type Live, type LonLat, type Me, type Member, type Pass, type Place, type Note, type Plan, type Put, type Ride, type Riding, type RoomMessage, type Sos, type SosAct, type Space, type Thing, type ThingsMessage, type Told } from '@zia/shared';
 import * as Network from 'expo-network';
 import { onRoad, road } from './bus/timetable';
 import { newer } from './maps/pack';
@@ -220,12 +220,20 @@ const shot = (n: number, by: string, minutes: number, lon: number, lat: number, 
 shot(0, 'aiden', 190, 103.8541, 1.2905, 'We won 3 to 1!'); shot(1, 'grandpa', 260, 103.8462, 1.2851, 'Kopi with Uncle Lim'); shot(2, 'lena', 1_300, 103.8463, 1.2852);
 shot(3, 'dad', 1_460, 103.8558, 1.2868, 'Look at that sky'); shot(4, 'lena', 4_400, 103.8478, 1.2874, 'Happy birthday, Dad!');
 for (const who of ['lena', 'dad', 'grandpa']) keep({ id: `${line(80)}:${who}`, kind: 'react', by: who, at: 0, data: { e: '❤️' } });
+// and a pretend fridge door
+const noted = (n: number, by: string, minutes: number, data: Note) => keep({ id: line(70 + n), kind: 'note', by, at: Date.now() - minutes * 60_000, data });
+noted(0, 'dad', 6_000, { paper: 'purple', text: 'Wifi: ask Dad 😅' });
+noted(1, 'grandpa', 3_000, { paper: 'green', text: 'Kopi at the park 8am Sunday?' });
+noted(2, 'aiden', 1_500, { paper: 'blue', ink: [{ c: 2, p: [260, 250, 260, 400, 262, 520, 280, 590, 340, 610, 480, 612, 640, 612, 700, 606, 722, 570, 700, 530, 620, 500, 540, 450, 480, 380, 450, 300, 446, 250, 350, 248, 260, 250] }, { c: 2, p: [250, 680, 720, 680] }, { c: 2, p: [310, 682, 310, 730] }, { c: 2, p: [440, 682, 440, 730] }, { c: 2, p: [560, 682, 560, 730] }, { c: 2, p: [670, 682, 670, 730] }, { c: 2, p: [452, 320, 530, 296] }, { c: 2, p: [480, 385, 556, 356] }] });
+noted(3, 'lena', 400, { paper: 'pink', text: 'Love you all ♥' });
+noted(4, 'lena', 60, { paper: 'yellow', text: 'Shopping', list: [{ k: 'milk', t: 'milk' }, { k: 'bread', t: 'bread' }, { k: 'kaya', t: 'kaya!!' }] });
+keep({ id: `${line(74)}:bread`, kind: 'tick', by: 'dad', at: 0, data: { on: true } });
 let talks = 100;
 function chat(said: { since: number } | { older: number } | { put: Put[] }, answer: (m: ThingsMessage) => void) {
   const all = [...kept.values()];
   if ('since' in said) return answer({ things: said.since > rev ? all : all.filter((t) => t.rev > said.since), ...(said.since > rev || !said.since ? { fresh: true as const } : {}), rev, end: true });
   if ('older' in said) return answer({ older: [], end: true });
-  const now = said.put.map((p) => keep({ ...p, by: p.kind === 'plan' ? kept.get(p.id)?.by ?? 'trial' : 'trial', at: kept.get(p.id)?.at ?? Date.now() } as Omit<Thing, 'rev'>));
+  const now = said.put.map((p) => keep({ ...p, by: p.kind === 'plan' || p.kind === 'note' ? kept.get(p.id)?.by ?? 'trial' : 'trial', at: kept.get(p.id)?.at ?? Date.now() } as Omit<Thing, 'rev'>));
   for (const f of heard) f({ things: now, rev });
   answer({ ok: said.put.map((p) => p.id), no: [] });
   if (!now.some((t) => t.kind === 'msg' && t.data)) return;

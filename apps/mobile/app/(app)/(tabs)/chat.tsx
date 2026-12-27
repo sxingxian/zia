@@ -75,7 +75,7 @@ function Talk({ space, name }: { space: string; name: string }) {
 
   return (
     <View style={{ flex: 1, backgroundColor: c.bg, paddingBottom: keyboard }}>
-      <Head title="Chat" note={`${name}, ${howMany(members.length)}`} end={<Round path={P.tune} label="Chat settings" size={48} onPress={() => router.push(`/chat/settings?space=${space}`)} />} />
+      <Head title="Chat" note={`${name}, ${howMany(members.length)}`} end={<><Round path={P.sticky} label="Fridge door" size={48} onPress={() => router.push('/notes')} /><Round path={P.tune} label="Chat settings" size={48} onPress={() => router.push(`/chat/settings?space=${space}`)} /></>} />
       {late && <View style={{ paddingHorizontal: 16, paddingBottom: 6, width: '100%', maxWidth: 560, alignSelf: 'center' }}><Banner icon={P.off}>No internet. Messages go out by themselves when it is back.</Banner></View>}
       {!all.messages.length ? (
         <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32, gap: 8 }}>

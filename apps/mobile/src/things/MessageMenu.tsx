@@ -67,7 +67,7 @@ export function MessageMenu({ space, m, all, who, others, onReply, onClose }: { 
   );
 }
 
-export function Report({ space, m, name, what = 'message', onClose }: { space: string; m: { id: string; by: string }; name: string; what?: 'message' | 'photo'; onClose: () => void }) {
+export function Report({ space, m, name, what = 'message', onClose }: { space: string; m: { id: string; by: string }; name: string; what?: 'message' | 'photo' | 'note'; onClose: () => void }) {
   const [hide, setHide] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);

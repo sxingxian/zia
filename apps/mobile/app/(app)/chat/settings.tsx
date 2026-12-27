@@ -47,7 +47,7 @@ export default function ChatSettings() {
       </Lines>
 
       {children.length > 0 && <><Above>For the children</Above>
-        <Lines>{children.map((p) => <Line key={p.id} face={<Face id={avatarOf(p)} size={44} />} title={nameOf(p)} note={all.children[p.id] ? 'Can use chat and moments' : 'Cannot use chat and moments'} end={<Switcher label={`${nameOf(p)} can use the chat`} value={!!all.children[p.id]} onChange={(on) => chat.allow(id, p.id, on)} />} />)}</Lines></>}
+        <Lines>{children.map((p) => <Line key={p.id} face={<Face id={avatarOf(p)} size={44} />} title={nameOf(p)} note={all.children[p.id] ? 'Can use chat, moments and notes' : 'Cannot use chat, moments and notes'} end={<Switcher label={`${nameOf(p)} can use the chat`} value={!!all.children[p.id]} onChange={(on) => chat.allow(id, p.id, on)} />} />)}</Lines></>}
 
       {hidden.length > 0 && <><Above>Hidden from you</Above>
         <Lines>{hidden.map((p) => <Line key={p.id} face={<Face id={avatarOf(p)} size={44} />} title={nameOf(p)} end={<TextButton title="Show again" onPress={() => chat.hide(id, p.id, false)} />} />)}</Lines></>}

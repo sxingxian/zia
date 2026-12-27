@@ -11,6 +11,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@expo-google-fonts/caveat": "^0.4.2",
     "@expo-google-fonts/plus-jakarta-sans": "^0.4.2",
     "@noble/ed25519": "3.3.0",
     "@zia/shared": "workspace:*",

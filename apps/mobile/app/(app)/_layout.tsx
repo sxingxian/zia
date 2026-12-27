@@ -8,7 +8,7 @@ import { startMaps } from '../../src/maps/maps';
 import { startClosed } from '../../src/family/closedStore';
 import { family, pickSpace, startFamily } from '../../src/family/store';
 import { SosBar } from '../../src/sos/Alarm';
-import { onAlarm, onMessage, onMoments, onPlans, onReminder } from '../../src/sos/push';
+import { onAlarm, onMessage, onMoments, onNotes, onPlans, onReminder } from '../../src/sos/push';
 import { startMoments } from '../../src/moments/store';
 import { startRings } from '../../src/plans/store';
 import { startSos } from '../../src/sos/store';
@@ -40,6 +40,7 @@ export default function SignedIn() {
   // a message was tapped: its family's chat
   useEffect(() => (id ? onMessage((person) => { pickOf(person); router.dismissTo('/chat'); }) : undefined), [id]);
   useEffect(() => (id ? onMoments((person) => { pickOf(person); router.dismissTo('/moments'); }) : undefined), [id]);
+  useEffect(() => (id ? onNotes((person) => { pickOf(person); router.dismissTo('/family'); router.push('/notes'); }) : undefined), [id]);
   useEffect(() => (id ? onPlans((person) => { pickOf(person); router.dismissTo('/plans'); }) : undefined), [id]);
   useEffect(() => (id ? onReminder((plan, space, day) => { pickSpace(space); router.dismissTo('/plans'); router.push(`/plans/${plan}?space=${space}&day=${day}`); }) : undefined), [id]);
   if (me === null) return <Redirect href={goodbye.now ? '/deleted' : path === '/account/delete' ? '/sign-in?to=delete' : '/sign-in'} />;

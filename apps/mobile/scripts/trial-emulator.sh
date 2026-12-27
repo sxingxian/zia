@@ -6,6 +6,7 @@
 # with ONLY=chat it writes messages, also without internet;
 # with ONLY=plans it plans something, also without internet, and waits for a reminder;
 # with ONLY=moments it looks at photos, adds one without internet, and puts it on the map;
+# with ONLY=notes it draws a note and ticks a list, also without internet;
 # with ONLY=sos it sends an SOS, without internet first, and answers a pretend one;
 # with ONLY=malaysia or hongkong it finds a place there and drives to it.
 # Keeps screenshots and the log. Fails if the app crashed or the map did not open.
@@ -239,6 +240,27 @@ if [ "$ONLY" = moments ]; then
   adb shell pidof "$app"
   adb logcat -d > emulator/log.txt
   clean emulator/log.txt '|ReactNativeJS.*(map:|map tile|push:|moments:)'
+  exit
+fi
+if [ "$ONLY" = notes ]; then
+  adb shell am force-stop "$app"
+  page() { adb shell am start -a android.intent.action.VIEW -d "'zia://$1'" "$app" > /dev/null; }
+  page notes; sees '.*Shopping.*'; shot; tap '.*Shopping.*'; tap 'milk$'; sleep 3; shot
+  adb shell cmd connectivity airplane-mode enable
+  page notes; sees 'No internet.*'; tap 'New note'; sees 'Put it up'
+  for s in '300 900 500 1300' '500 1300 800 850' '400 1450 850 1450'; do adb shell input swipe $s 700; sleep 2; done; shot
+  tap 'Blue pen'; adb shell input swipe 300 700 800 700 700; tap 'Pink paper'; shot; tap 'Put it up'
+  sees '.*A drawing, Waiting for internet'; shot
+  tap 'New note'; tap 'List'; tap 'Title'; type_in c a m p; tap 'Line 1'; type_in t e n t; adb shell input keyevent 66; type_in r o p e; shot; adb shell input keyevent 4; tap 'Put it up'
+  sees '.*camp, tent, rope.*Waiting for internet|.*Camp, .*Waiting for internet'; shot
+  adb shell am force-stop "$app"; page notes; sees '.*A drawing, Waiting for internet'
+  adb shell cmd connectivity airplane-mode disable
+  for _ in $(seq 40); do [ -n "$(where '.*Waiting for internet')" ] || break; sleep 3; done
+  [ -z "$(where '.*Waiting for internet')" ] || { echo 'it was not sent'; exit 1; }
+  shot
+  adb shell pidof "$app"
+  adb logcat -d > emulator/log.txt
+  clean emulator/log.txt '|ReactNativeJS.*(map:|map tile|push:)'
   exit
 fi
 if [ "$ONLY" = sos ]; then

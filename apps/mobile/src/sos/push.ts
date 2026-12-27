@@ -20,6 +20,7 @@ async function channels() {
   });
   await Notifications.setNotificationChannelAsync('chat', { name: 'Messages', description: 'Someone in your family wrote', importance: Level.HIGH, lockscreenVisibility: Seen.PUBLIC }); // it says who, never what
   await Notifications.setNotificationChannelAsync('moments', { name: 'New photos', description: 'Someone in your family added a moment', importance: Level.DEFAULT, lockscreenVisibility: Seen.PUBLIC });
+  await Notifications.setNotificationChannelAsync('notes', { name: 'Notes', description: 'Someone in your family put a note on the fridge door', importance: Level.DEFAULT, lockscreenVisibility: Seen.PUBLIC });
   await Notifications.setNotificationChannelAsync('plans', { name: 'Changed plans', description: 'Someone in your family planned something', importance: Level.DEFAULT, lockscreenVisibility: Seen.PUBLIC });
   await Notifications.setNotificationChannelAsync('reminders', { name: 'Reminders', description: 'A plan is coming up', importance: Level.HIGH, lockscreenVisibility: Seen.PRIVATE }); // it says what: the phone's own setting decides who may read it
   await Notifications.setNotificationChannelAsync('sos-over', { name: 'An SOS is over', importance: Level.HIGH, lockscreenVisibility: Seen.PUBLIC });
@@ -64,9 +65,10 @@ export function startPush() {
 export const onAlarm = (f: (person: string) => void) => onTap('sos', (d) => { if (typeof d.person === 'string') f(d.person); });
 export const onMessage = (f: (person: string) => void) => onTap('chat', (d) => { if (typeof d.person === 'string') f(d.person); }); // who wrote
 export const onMoments = (f: (person: string) => void) => onTap('moments', (d) => { if (typeof d.person === 'string') f(d.person); }); // who added a photo
+export const onNotes = (f: (person: string) => void) => onTap('notes', (d) => { if (typeof d.person === 'string') f(d.person); }); // who put it up
 export const onPlans = (f: (person: string) => void) => onTap('plans', (d) => { if (typeof d.person === 'string') f(d.person); }); // who changed them
 export const onReminder = (f: (plan: string, space: string, day: string) => void) => onTap('plan', (d) => f(String(d.plan), String(d.space), String(d.day)));
-function onTap(what: 'sos' | 'chat' | 'moments' | 'plans' | 'plan', f: (data: Record<string, unknown>) => void) {
+function onTap(what: 'sos' | 'chat' | 'moments' | 'notes' | 'plans' | 'plan', f: (data: Record<string, unknown>) => void) {
   if (!canPush) return () => undefined;
   const heard = (r: Notifications.NotificationResponse | null) => { const p = r?.notification.request.content.data; if (p?.[what]) f(p); };
   const first = Notifications.getLastNotificationResponse();

@@ -64,6 +64,7 @@ export default function DeleteAccount() {
         <Goes title="Your place">Your last place, and who looked at it. Sharing stops.</Goes>
         <Goes title="Your messages">Everything you wrote, for everyone.</Goes>
         <Goes title="Your moments">Your photos and your hearts, for everyone.</Goes>
+        <Goes title="Your notes">What you put on the fridge door.</Goes>
         <Goes title="Your plans">Plans with others stay with them, without you.</Goes>
         <Goes title="Superior Niko">The link to it, if you made one.</Goes>
         {!!left.length && <Goes title={left.length > 1 ? 'Your families' : 'Your family'}>You leave {list(left)}. They see that you are gone.</Goes>}

@@ -7,6 +7,7 @@ export const fonts = {
   semibold: 'PlusJakartaSans_600SemiBold',
   bold: 'PlusJakartaSans_700Bold',
   heavy: 'PlusJakartaSans_800ExtraBold',
+  hand: 'Caveat_700Bold', // on notes only
 };
 
 export function useTheme() {
