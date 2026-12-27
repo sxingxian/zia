@@ -73,7 +73,7 @@ jobs:
         run: |
           cp apk/*.apk zia-map-trial.apk
           gh release view "$PAGE" > /dev/null || gh release create "$PAGE" --prerelease --title "3D map trial${ONLY:+: $ONLY}" --notes "Test app for the 3D map. Open zia-map-trial.apk on an Android phone to install it beside Zia."
-          gh release upload "$PAGE" --clobber zia-map-trial.apk
+          [ "$ONLY" = sos ] || gh release upload "$PAGE" --clobber zia-map-trial.apk # one test app for people: directions-trial
       - name: Let the emulator use hardware virtualisation
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
