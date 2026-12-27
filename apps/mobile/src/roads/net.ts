@@ -4,11 +4,12 @@
 import type { BusRoute, BusStop, LonLat, TrainAlert } from '@zia/shared';
 import { km } from '../maps/pack.ts';
 
-// zia-maps, bus/trains.py. Places in hundred-thousandths of a degree; secs: from the first stop to each
+// zia-maps, bus/trains.py. Places in hundred-thousandths of a degree; secs: from the first stop to each; every: usual minutes
+// between two trains; from: the first train, minutes of the day
 export type Trains = {
   format: 1;
   stations: [name: string, lon: number, lat: number, exits: [name: string, lon: number, lat: number][], codes?: string[]][];
-  lines: { id: string; no: string; name: string; colour: string; stops: number[]; secs: number[]; road?: string }[];
+  lines: { id: string; no: string; name: string; colour: string; stops: number[]; secs: number[]; every?: [peak: number, other: number]; from?: number; road?: string }[];
 };
 export type Door = LonLat & { name: string }; // an exit of a station
 export type Stop = BusStop & { doors?: Door[] }; // doors: only a station has them

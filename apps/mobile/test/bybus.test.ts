@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { BusRoute, BusStop, BusTimes, LonLat } from '@zia/shared';
+import { trainsAt } from '@zia/shared';
 import { choices, departs } from '../src/roads/bybus.ts';
 import { build, search, shut, type Trains } from '../src/roads/net.ts';
 import { best, ideas, join, notice, timed, timeLeft, toAsk, usual, type Idea } from '../src/roads/rides.ts';
@@ -141,6 +142,13 @@ describe('with changes', () => {
     expect([usual(bus, NOON), usual(bus, new Date(2026, 11, 28, 8)), usual(bus, new Date(2026, 11, 28, 0, 20)), usual(bus, new Date(2026, 11, 26, 12)), usual(bus, night)]).toEqual([360, 180, 600, null, null]);
     const owl = { route: { no: 'N213', dir: 1, stops: [] } }; // nobody gave its hours
     expect([usual(owl, NOON), usual(owl, night)]).toEqual([null, 480]);
+  });
+  it('waits for a train as long as is usual on its line, and not before the first', () => {
+    const slow = { train: { every: [8, 14] as [number, number], from: 360 } };
+    expect([usual(slow, NOON), usual(slow, new Date(2026, 11, 28, 8)), usual(slow, new Date(2026, 11, 28, 5, 45)), usual({ train: {} }, new Date(2026, 11, 28, 5, 45))]).toEqual([420, 240, null, 180]);
+  });
+  it('knows where trains are, and what people call them there', () => {
+    expect([trainsAt('HK', { lon: 114.17, lat: 22.3 }), trainsAt('MY', { lon: 101.7, lat: 3.15 }), trainsAt('MY', { lon: 103.76, lat: 1.46 }), trainsAt('GB', { lon: 0, lat: 51 }), trainsAt('SG', null)]).toEqual(['MTR', 'Train', null, null, null]);
   });
   it('leaves out the part of a line where no trains run, and says so', async () => {
     const coded: Trains = { ...trains, stations: trains.stations.map((s) => [s[0], s[1], s[2], s[3], [`X${s[0]}`]]) };

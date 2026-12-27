@@ -168,7 +168,8 @@ function trialSos(act: SosAct) {
 }
 
 export function trialApi<T>(path: string, body?: unknown): T {
-  if (path === '/bus/SG/plan') return { version: '0', areas: [{ name: 'trains', file: 'trains.json' }] } as T; // the roads are in the routes already; the trains are the real ones
+  if (path.startsWith('/trains/')) return { version: '0' } as T; // the real ones: the newest, see trialUrl
+  if (path === '/bus/SG/plan') return { version: '0', areas: [] } as T; // the roads are in the routes already
   if (path === '/bus/SG/trains') return { alert: null } as T;
   if (path === '/me/plus') return trialPlus(!!body) as T;
   if (path === '/bus/MY/plan') return planned as T;
@@ -290,7 +291,7 @@ async function newest(name: string, signal: AbortSignal) {
 // Our server's path -> where the same bytes are on GitHub
 export async function trialUrl(path: string, signal: AbortSignal): Promise<{ url: string; headers?: Record<string, string> } | { json: unknown } | { bytes: Uint8Array }> {
   if (path.startsWith('/photos/')) return { bytes: Uint8Array.from(atob(BEACH), (x) => x.charCodeAt(0)) };
-  if (path === '/bus/SG/plan/0/trains.json') return { url: `https://github.com/${REPO}/releases/download/bus-sg-${await newest('bus-sg', signal)}/trains.json` };
+  if (path.startsWith('/trains/')) { const name = `trains-${path.split('/')[2]!.toLowerCase()}`; return { url: `https://github.com/${REPO}/releases/download/${name}-${await newest(name, signal)}/trains.json` }; }
   if (path.includes('/moments/')) return { bytes: Uint8Array.from(atob(SHOTS[shotOf[Number(path.split('/')[4]!.slice(24, 36)) - 80]!] ?? BEACH), (x) => x.charCodeAt(0)) };
   if (path.startsWith('/bus/')) return { json: planned.file() };
   const [, what, cc = '', version, file = ''] = path.split('/');
