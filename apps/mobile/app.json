@@ -19,6 +19,7 @@
     "android": {
       "package": "studio.midnightpoetry.zia",
       "edgeToEdgeEnabled": true,
+      "permissions": ["android.permission.VIBRATE"],
       "blockedPermissions": ["android.permission.READ_EXTERNAL_STORAGE", "android.permission.WRITE_EXTERNAL_STORAGE"],
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-foreground.png",
@@ -65,7 +66,8 @@
         {
           "icon": "./assets/notice.png",
           "color": "#0E8F79",
-          "enableRemoteNotifications": false
+          "enableRemoteNotifications": true,
+          "sounds": ["./assets/sounds/sos.wav"]
         }
       ],
       [
@@ -79,7 +81,9 @@
       [
         "expo-location",
         {
-          "locationWhenInUsePermission": "Zia uses your location while it is open to show your family where you are, and to download the map around your home."
+          "locationWhenInUsePermission": "Zia uses your location while it is open to show your family where you are, and to download the map around your home.",
+          "isAndroidForegroundServiceEnabled": true,
+          "androidForegroundServiceIcon": "./assets/notice.png"
         }
       ]
     ],

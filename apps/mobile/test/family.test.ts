@@ -71,6 +71,24 @@ describe('sharing from this phone', () => {
     f.ride(null);
     expect(rides()).toEqual(['14', null]);
   });
+  it('sends where it is during their own SOS, whatever the rules say, and stops with it', async () => {
+    members = [member('mum', { sharing: false }), member('kid')];
+    const sos = { id: 'x', practice: false, at: t, ended: null, by: null, answers: {} };
+    await begin();
+    expect(onHere).toBeNull();
+    f.need(true); await settle();
+    onHere!(at(1.3)); await settle();
+    expect(f.get().here).not.toBeNull();
+    expect(places()).toEqual([]); // only on this phone until the room has the SOS
+    f.say('{"sos":1}');
+    expect(places()).toEqual([{ sos: 1 }]);
+    await say({ all: [live('mum', { sharing: false, sos }), live('kid')] });
+    expect(places().at(-1)).toMatchObject({ lat: 1.3 });
+    expect(status(f.get().people.s1![0]!, null, t)).toBe('Needs help');
+    f.need(false);
+    await say({ one: live('mum', { sharing: false, sos: { ...sos, ended: t, by: 'mum' } }) });
+    expect(onHere).toBeNull();
+  });
   it('sends where it is, but not every wobble', async () => {
     await begin();
     onHere!(at(1.3)); await settle();

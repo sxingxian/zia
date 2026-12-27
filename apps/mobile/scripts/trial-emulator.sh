@@ -3,6 +3,7 @@
 # keep sharing when Zia is closed. Then closes it, walks about, and restarts the phone.
 # With ONLY=ride it rides a pretend bus with Zia closed instead.
 # With ONLY=look it stops at the globe; with ONLY=directions it walks a pretend way to someone, and stops there;
+# with ONLY=sos it sends an SOS, without internet first, and answers a pretend one;
 # with ONLY=malaysia or hongkong it finds a place there and drives to it.
 # Keeps screenshots and the log. Fails if the app crashed or the map did not open.
 set -euo pipefail
@@ -158,6 +159,40 @@ if [ -n "$abroad" ]; then
   adb shell pidof "$app"
   adb logcat -d > emulator/log.txt
   clean emulator/log.txt '|ReactNativeJS.*(map:|map tile|way:|places:|roads:)'
+  exit
+fi
+if [ "$ONLY" = sos ]; then
+  # the button is held, not tapped
+  hold() { for _ in $(seq 20); do at=$(where 'SOS$'); [ -z "$at" ] || break; sleep 2; done; echo "hold at $at for $1 ms"; adb shell input swipe $at $at "$1"; }
+  sees() { for _ in $(seq 30); do [ -z "$(where "$1")" ] || { echo "saw: $1"; return; }; sleep 2; done; echo "never saw: $1"; return 1; }
+  hold 300; sleep 3; if [ -n "$(where 'I.m safe|Stop the SOS')" ]; then echo 'a short press sent it'; exit 1; fi
+  adb shell cmd connectivity airplane-mode enable; sleep 5
+  hold 1800; sees 'Not sent yet.*'; shot
+  adb shell cmd connectivity airplane-mode disable
+  sees 'Your family knows'; shot; sees 'On the way.*'; shot
+  tap 'Dim screen'; sleep 3; shot; adb shell input tap 500 900; sleep 3
+  # behind other apps it goes on saying where this phone is
+  adb shell input keyevent 3; sleep 5
+  for i in $(seq 9); do adb emu geo fix 103.85 "1.29$i" > /dev/null; sleep 5; done
+  adb shell dumpsys notification --noredact > emulator/notices.txt
+  grep -q 'Your SOS is on' emulator/notices.txt || { echo 'the notice is not there'; exit 1; }
+  n1=$(adb logcat -d -s ReactNativeJS | grep -c 'trial: sent while closed' || true); echo "places from behind: $n1"
+  if [ "$n1" -lt 2 ]; then exit 1; fi
+  adb shell cmd statusbar expand-notifications; sleep 5; shot; adb shell cmd statusbar collapse
+  adb shell monkey -p "$app" -c android.intent.category.LAUNCHER 1 > /dev/null
+  tap 'I.m safe'; sleep 5; shot
+  sees 'Lena needs help'; sleep 20; shot
+  adb shell dumpsys notification --noredact > emulator/notices.txt
+  grep -q 'SOS from Lena' emulator/notices.txt || { echo 'no alarm'; exit 1; }
+  grep -E "mId='sos'.*" emulator/notices.txt | grep -m1 -oE 'mSound=[^,]*|mAudioAttributes=[^,]*USAGE[A-Z_]*|mImportance=[0-9]' || true
+  adb shell cmd statusbar expand-notifications; sleep 5; shot; adb shell cmd statusbar collapse
+  tap 'I.m coming'; sleep 10; shot
+  adb shell pidof "$app"
+  adb shell am force-stop com.android.chrome; adb shell am start -n "$(adb shell cmd package resolve-activity --brief "$app" | tail -1)" > /dev/null
+  for _ in $(seq 60); do [ -z "$(where 'Lena is safe')" ] || break; sleep 3; done
+  sees 'Lena is safe'; shot; tap 'Done'
+  adb logcat -d > emulator/log.txt
+  clean emulator/log.txt '|ReactNativeJS.*(map:|map tile|sos:|push:)'
   exit
 fi
 tap 'Grandpa, ' # the pretend family: fly to him, with his card open. He has a photo

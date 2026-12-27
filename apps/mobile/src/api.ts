@@ -36,13 +36,13 @@ const refused = (status: number, json: unknown) => {
 };
 
 // `as`: other headers than the session's
-export async function api<T>(path: string, init: { method?: string; body?: unknown; as?: Record<string, string> } = {}): Promise<T> {
+export async function api<T>(path: string, init: { method?: string; body?: unknown; as?: Record<string, string>; wait?: number } = {}): Promise<T> {
   if (TRIAL) return trialApi<T>(path, init.body);
   const headers: Record<string, string> = { 'x-zia-csrf': '1', ...(init.as ?? (await auth())) };
   if (init.body !== undefined) headers['content-type'] = 'application/json';
   let res: Response;
   const stop = new AbortController(); // a phone in a pocket would wait for ever on a net that comes and goes
-  const timer = setTimeout(() => stop.abort(), 30_000);
+  const timer = setTimeout(() => stop.abort(), init.wait ?? 30_000);
   try {
     res = await fetch(`${base}/api/v1${path}`, {
       signal: stop.signal,
