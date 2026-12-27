@@ -361,7 +361,7 @@ if [ "$ONLY" = sharing ]; then
     if [ -n "$(where 'Try again')" ]; then tap 'Try again'; fi
   done
   tap 'Start$'; tap 'Share my trip.*'; sleep 5; shot; tap 'Share the link'; chooser; sleep 5; shot
-  tap 'Stop.*'; sleep 5; shot
+  tap 'Stop.*'; sees 'Share my trip.*'; shot
   adb shell pidof "$app"
   adb logcat -d > emulator/log.txt
   clean emulator/log.txt '|ReactNativeJS.*(map:|map tile|way:|invite:|trip:)'

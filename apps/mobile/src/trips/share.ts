@@ -149,9 +149,9 @@ export class Share {
     const k = this.k;
     if (!k || k.ending) return;
     this.news = null;
-    await this.keep({ ...k, ending: true });
-    await this.d.stop().catch(() => undefined);
-    await this.finish();
+    await this.keep({ ...k, ending: true }, { cut: false });
+    await Promise.all([this.finish(), this.d.stop().catch(() => undefined)]); // the server hears of it at once: Android may take its time
+    if (this.k && !this.k.ending) await this.d.begin().catch(() => undefined); // a new link was made meanwhile
   }
   private async finish() {
     const k = this.k;
@@ -159,7 +159,7 @@ export class Share {
     this.wake?.();
     try { await this.d.end(k.link.key); } catch (e) {
       if (this.k !== k) return;
-      if ((e as { status?: number }).status !== 404 && k.link.until > this.d.now()) { this.wake = this.d.later(AGAIN, () => void this.finish()); return; }
+      if ((e as { status?: number }).status !== 404 && k.link.until > this.d.now()) { this.show({ cut: true }); this.wake = this.d.later(AGAIN, () => void this.finish()); return; }
     }
     if (this.k?.link === k.link) await this.over();
   }

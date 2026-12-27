@@ -30,7 +30,7 @@ export function ShareLine({ card, eta }: { card?: boolean; eta?: number }) {
   );
   const row = { flexDirection: 'row', alignItems: 'center', gap: 13, minHeight: 60, ...(!card && { borderBottomWidth: 1, borderColor: c.line, paddingBottom: 6 }) } as const;
   const inside = ending && !on ? (
-    <View style={row}><Ic path={P.link} color={c.mute} size={22} />{text('Your link ends', 'As soon as this phone is online')}</View>
+    <View style={row}><Ic path={P.link} color={c.mute} size={22} />{text('Your link ends', cut ? 'As soon as this phone is online' : 'One moment')}</View>
   ) : on ? (
     <View style={row}>
       <Pressable accessibilityRole="button" accessibilityHint="Send the link again" onPress={() => void sendLink(on.url)} style={({ pressed }) => ({ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 13, opacity: pressed ? 0.6 : 1 })}>

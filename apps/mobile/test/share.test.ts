@@ -49,7 +49,7 @@ function phone(kept: string | null = null) {
     country: () => 'SG', now: () => p.now, later: (ms, f) => { const t = { at: p.now + ms, f }; p.timers.push(t); return () => { p.timers = p.timers.filter((x) => x !== t); }; },
   };
   const s = new Share(d), rest = () => new Promise((r) => setTimeout(r));
-  return Object.assign(p, { s, rest, wait: async (ms: number) => { p.now += ms; for (const t of p.timers.splice(0)) if (t.at <= p.now) t.f(); else p.timers.push(t); await rest(); } });
+  return Object.assign(p, { d, s, rest, wait: async (ms: number) => { p.now += ms; for (const t of p.timers.splice(0)) if (t.at <= p.now) t.f(); else p.timers.push(t); await rest(); } });
 }
 const fix = (east: number, north = 0) => ({ ...off(east, north), acc: 8 });
 
@@ -114,13 +114,23 @@ describe('sharing a trip', () => {
     const p = phone();
     await p.s.start('me', plan(), null); p.fails = 1;
     await p.s.end();
-    expect(p.s.get()).toMatchObject({ on: null, ending: true }); expect(p.service).toBe(false);
+    expect(p.s.get()).toMatchObject({ on: null, ending: true, cut: true }); expect(p.service).toBe(false);
     await p.s.at(fix(3_000)); // a place on its way says nothing anymore
     expect(p.said).toEqual([]); expect(p.ended).toBe(1); expect(p.disk).toBeNull();
     // and after Zia was closed meanwhile
     const q = phone(); await q.s.start('me', plan(), null); q.fails = 1; await q.s.end();
     const r = phone(q.disk); await r.s.open('me'); await r.rest();
     expect(r.ended).toBe(1); expect(r.disk).toBeNull();
+  });
+  it('tells the server at once, however long the phone takes to stop its service', async () => {
+    const p = phone(); await p.s.start('me', plan(), null);
+    const waiting: (() => void)[] = [], stop = p.d.stop;
+    p.d.stop = async () => { await new Promise<void>((r) => { waiting.push(r); }); await stop(); };
+    const done = p.s.end(); await p.rest();
+    expect(p.ended).toBe(1); expect(p.s.get()).toMatchObject({ on: null, ending: false });
+    for (const go of waiting) go();
+    await done;
+    expect(p.service).toBe(false);
   });
   it('goes on after the phone put Zia away, but not for someone else, nor after its time', async () => {
     const p = phone(); await p.s.start('me', plan({ routed: true }), null);
