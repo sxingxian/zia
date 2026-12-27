@@ -15,6 +15,16 @@ export const role = z.enum(['guardian', 'adult', 'child']);
 
 export const startSignIn = z.object({ email });
 export const verifySignIn = z.object({ email, code: emailCode, device: z.string().trim().max(80).optional() });
+// Passkeys: what the phone or browser answers, by the names of the WebAuthn standard. What is in it is checked on the server.
+const b64url = (max: number) => z.string().min(1).max(max).regex(/^[A-Za-z0-9_-]+$/);
+export const passkeyId = b64url(1364);
+const passkeyAnswer = { id: passkeyId, rawId: passkeyId, type: z.literal('public-key'), clientExtensionResults: z.object({}).default({}) };
+export const passkeySignIn = z.object({
+  answer: z.object({ ...passkeyAnswer, response: z.object({ clientDataJSON: b64url(4000), authenticatorData: b64url(4000), signature: b64url(2000), userHandle: b64url(200).nullish().transform((v) => v ?? undefined) }) }),
+  device: z.string().trim().max(80).optional(),
+});
+export const addPasskey = z.object({ answer: z.object({ ...passkeyAnswer, response: z.object({ clientDataJSON: b64url(4000), attestationObject: b64url(10_000) }) }), name: z.string().trim().min(1).max(60) });
+export type Passkey = { id: string; name: string; usedAt: number; here: boolean }; // here: this sign-in belongs to it
 export const createSpace = z.object({ name: spaceName });
 export const createInvite = z.object({ role, uses: z.number().int().min(1).max(20).default(1) });
 export const acceptInvite = z.object({ code: inviteCode });

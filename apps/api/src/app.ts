@@ -15,6 +15,7 @@ import type { Bought, Shop } from './plus';
 import { PLAN_FILE, type Plans } from './plans';
 import { ROAD_AREAS, ROAD_FILE, type Roads } from './roads';
 import { plainJpeg } from './jpeg';
+import { madeBy, signedBy, toAdd, toSignIn, unb64 } from './passkeys';
 import { inWords, named } from './niko';
 import { COUNTRY, FILE, RECHECK_MS, VERSION, archiveIndex, key, type Archive, type MapSource, type MapStore } from './maps';
 
@@ -37,7 +38,7 @@ export type Rooms = {
   asked(space: string, by: string, whom: string): Promise<void>; // to take the space over: a notification
   live(space: string): Promise<s.Live[]>; // everyone's latest, by the same rules as on the map
 };
-export type Deps = { db: Db; mail: Mailer; pepper: string; maps?: Maps; rooms?: Rooms; photos?: Pick<Bucket, 'put' | 'get'>; bus?: Partial<Record<string, BusSource>>; feed?: AskFeed; plans?: Plans; roads?: Roads; switches?: () => Promise<s.BusSwitches>; shop?: Shop; secret?: string };
+export type Deps = { db: Db; mail: Mailer; pepper: string; maps?: Maps; rooms?: Rooms; photos?: Pick<Bucket, 'put' | 'get'>; bus?: Partial<Record<string, BusSource>>; feed?: AskFeed; plans?: Plans; roads?: Roads; switches?: () => Promise<s.BusSwitches>; shop?: Shop; secret?: string; signers?: () => Promise<string[]> };
 type Env = { Variables: { deps: Deps; userId: string; tokenHash: string } };
 
 type PlusRow = { state: 'pending' | 'on' | 'unpaid' | 'ended'; until: number | null; renews: boolean; age: number; iv: string; sealed: string };
@@ -84,6 +85,8 @@ const DB_ERRORS: Record<string, [ApiError['status'], string]> = {
   offer_over: [409, 'You are not asked any more.'],
   plan_required: [402, 'Owning another space needs Zia Plus.'],
   too_many_spaces: [409, 'You have 10 spaces of your own already.'],
+  too_many_passkeys: [409, 'You have 10 devices already. Remove one first.'],
+  ask_over: [409, 'That took too long. Please try again.'],
   not_yours: [409, 'This Zia Plus belongs to another account.'],
   too_many_invites: [409, 'This space already has 10 open invites.'],
   rate_limited: [429, 'Too many tries. Wait a while and try again.'],
@@ -184,6 +187,12 @@ export function createApp(getDeps: (env: unknown) => Deps) {
     return c.json({ ok: true });
   });
 
+  // the phone keeps its token itself, a browser gets a cookie that no script can read
+  const hand = (c: Context<Env>, token: string) => {
+    if (isNative(c)) return c.json({ token });
+    setCookie(c, SESSION_COOKIE, token, { path: '/', secure: true, httpOnly: true, sameSite: 'Strict', maxAge: MAX_AGE });
+    return c.json({ ok: true });
+  };
   app.post('/auth/verify', async (c) => {
     const { db, pepper } = c.get('deps');
     const { email, code, device } = await body(c, s.verifySignIn);
@@ -194,9 +203,34 @@ export function createApp(getDeps: (env: unknown) => Deps) {
       [email, hex(await hmac(pepper, `email:${email}:${code}`)), hex(await sha256(token)), device ?? null],
     );
     checkCode(r?.status);
-    if (isNative(c)) return c.json({ token });
-    setCookie(c, SESSION_COOKIE, token, { path: '/', secure: true, httpOnly: true, sameSite: 'Strict', maxAge: MAX_AGE });
-    return c.json({ ok: true });
+    return hand(c, token);
+  });
+
+  // With a fingerprint, a face or the screen lock (passkeys.ts, 0023_passkeys.sql)
+  const bytes = (hexText: string) => Uint8Array.from(hexText.match(/../g) ?? [], (x) => parseInt(x, 16));
+  // The Android app may only use passkeys once we know who signs it
+  const signers = async (c: Context<Env>) => {
+    const all = (await c.get('deps').signers?.()) ?? [];
+    if (isNative(c) && !all.length) throw new ApiError(503, 'passkeys_off', 'Not set up on this server yet.');
+    return all;
+  };
+  app.post('/auth/passkey/start', async (c) => {
+    await signers(c);
+    return c.json(await toSignIn(c.req.url, c.get('deps').pepper));
+  });
+  app.post('/auth/passkey', async (c) => {
+    const { db, pepper } = c.get('deps');
+    const { answer, device } = await body(c, s.passkeySignIn);
+    const wrong = () => new ApiError(400, 'unknown_passkey', 'That didn’t work. Sign in with your email.');
+    const id = hex(unb64(answer.id));
+    const [k] = await db.run<{ user: string; key: string; counter: number }>(null, `select user_id as "user", encode(public_key, 'hex') as key, counter::float8 as counter from app.passkey(decode($1, 'hex'))`, [id]);
+    const good = k && (await signedBy(c.req.url, await signers(c), pepper, answer, { ...k, key: bytes(k.key) }));
+    if (!good) throw wrong();
+    const token = newToken();
+    const [r] = await db.run<{ status: string }>(null, `select app.auth_passkey(decode($1, 'hex'), $2, decode($3, 'hex'), decode($4, 'hex'), $5) as status`, [id, good.counter, good.ask, hex(await sha256(token)), device ?? null]);
+    if (r?.status === 'closed') checkCode('closed');
+    if (r?.status !== 'ok') throw wrong();
+    return hand(c, token);
   });
 
   // ---------- buses (see bus.ts) ----------
@@ -356,14 +390,17 @@ export function createApp(getDeps: (env: unknown) => Deps) {
 
   const run = <T>(c: Context<Env>, text: string, params: unknown[] = []) => c.get('deps').db.run<T>(c.get('userId'), text, params);
 
+  // The sharing passes of a phone end with its sign-in. The phone forgets them too, so a room that is down keeps nobody
+  // signed in. So does the address its alarms went to, which the rules no longer have.
+  const endInRooms = async (c: Context<Env>, sessions: string[]) => {
+    const r = c.get('deps').rooms;
+    if (!r || !sessions.length) return;
+    const end = async (id: string) => { for (const x of sessions) await r.end(id, x); await syncRoom(c, id); };
+    await Promise.all((await run<{ id: string }>(c, 'select space_id as id from app.space_members where user_id = app.uid()')).map(({ id }) => end(id).catch(() => end(id)).catch((e) => console.error('room:', (e as Error).message))));
+  };
   app.post('/auth/sign-out', async (c) => {
-    const { db, rooms: r } = c.get('deps');
-    const mine = r ? await run<{ id: string }>(c, 'select space_id as id from app.space_members where user_id = app.uid()') : [];
-    await db.run(null, `select app.auth_sign_out(decode($1, 'hex'))`, [c.get('tokenHash')]);
-    // The sharing passes of this phone end with it. The phone forgets them too, so a room that is down keeps nobody signed in.
-    // So does the address its alarms went to, which the rules no longer have.
-    const end = async (id: string) => { await r!.end(id, c.get('tokenHash')); await syncRoom(c, id); };
-    await Promise.all(mine.map(({ id }) => end(id).catch(() => end(id)).catch((e) => console.error('room:', (e as Error).message))));
+    await c.get('deps').db.run(null, `select app.auth_sign_out(decode($1, 'hex'))`, [c.get('tokenHash')]);
+    await endInRooms(c, [c.get('tokenHash')]);
     deleteCookie(c, SESSION_COOKIE, { path: '/', secure: true });
     return c.json({ ok: true });
   });
@@ -384,6 +421,30 @@ export function createApp(getDeps: (env: unknown) => Deps) {
       [v.displayName !== undefined, v.displayName ?? null, v.avatar !== undefined, v.avatar ?? null, v.number !== undefined, v.number ?? null],
     );
     return c.json(me);
+  });
+
+  // The phones that sign in with a fingerprint or a face
+  const MY_KEYS = `select translate(encode(k.id, 'base64'), E'+/=\\n', '-_') as id, k.name, floor(extract(epoch from k.used_at) * 1000)::float8 as "usedAt",
+    exists (select 1 from app.passkey_of(decode($1, 'hex')) p where p = k.id) as here from app.passkeys k order by k.created_at`;
+  const myKeys = (c: Context<Env>) => run<s.Passkey>(c, MY_KEYS, [c.get('tokenHash')]);
+  app.get('/me/passkeys', async (c) => c.json(await myKeys(c)));
+  app.post('/me/passkeys/start', async (c) => {
+    await signers(c);
+    const [[me], have] = await Promise.all([run<s.Me>(c, ME), myKeys(c)]);
+    return c.json(await toAdd(c.req.url, c.get('deps').pepper, { id: me!.id, email: me!.email, name: me!.displayName }, have.map((k) => k.id)));
+  });
+  app.post('/me/passkeys', async (c) => {
+    const { answer, name } = await body(c, s.addPasskey);
+    const made = await madeBy(c.req.url, await signers(c), c.get('deps').pepper, c.get('userId'), answer);
+    if (!made) throw new ApiError(400, 'bad_passkey', 'That didn’t work. Please try again.');
+    await run(c, `select app.add_passkey(decode($1, 'hex'), decode($2, 'hex'), $3, $4, decode($5, 'hex'), decode($6, 'hex'))`, [hex(unb64(made.id)), hex(made.publicKey), made.counter, name, made.ask, c.get('tokenHash')]);
+    return c.json(await myKeys(c));
+  });
+  app.delete('/me/passkeys/:id', async (c) => {
+    const id = s.passkeyId.safeParse(c.req.param('id'));
+    if (!id.success) throw new ApiError(404, 'not_found', 'No such device.');
+    await endInRooms(c, (await run<{ hash: string }>(c, `select encode(token_hash, 'hex') as hash from app.remove_passkey(decode($1, 'hex'), decode($2, 'hex'))`, [hex(unb64(id.data)), c.get('tokenHash')])).map((r) => r.hash));
+    return c.json(await myKeys(c));
   });
 
   // Deleting your account (rules: 0007_delete_account.sql). First a code by email, for this only
