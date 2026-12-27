@@ -143,7 +143,7 @@ export class SosDesk {
         method: 'POST',
         headers: { 'content-type': 'application/json', accept: 'application/json', ...(this.token && { authorization: `Bearer ${this.token}` }) },
         body: JSON.stringify(to.slice(i, i + 100).map((address) => ({
-          to: address, ...text, data: { sos: s.id, person: s.person },
+          to: address, ...text, data: { sos: s.id, person: s.person, ...(s.practice && { practice: true }) },
           priority: 'high', channelId: over ? 'sos-over' : 'sos', sound: 'default', interruptionLevel: over ? 'active' : 'time-sensitive',
           tag: s.id, collapseId: s.id, ttl: SOS_MS / 1000, // each one takes the place of the one before
         }))),

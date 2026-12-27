@@ -61,6 +61,7 @@
         }
       ],
       "expo-asset",
+      "./plugins/shortcut",
       [
         "expo-notifications",
         {

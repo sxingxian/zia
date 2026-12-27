@@ -6,8 +6,8 @@ let db: PGlite;
 let mum: { id: string; tokenHash: Buffer }, dad: typeof mum, space: string;
 const A = 'ExponentPushToken[aaaaaaaaaaaa]', B = 'ExpoPushToken[bbbbbbbbbbbb]';
 type Rules = { rev: number; people: { id: string; name: string | null; role: string; phones: string[] }[] };
-const set = (who: typeof mum, address: string | null, token = who.tokenHash) =>
-  asUser<{ space: string; rules: Rules }>(db, who.id, 'select * from app.set_phone($1, $2)', [token, address]);
+const set = (who: typeof mum, address: string | null, token = who.tokenHash, alarm = address ? 'loud' : 'off') =>
+  asUser<{ space: string; rules: Rules }>(db, who.id, 'select * from app.set_phone($1, $2, $3)', [token, address, alarm]);
 const rules = async () => (await asUser<{ r: Rules }>(db, mum.id, 'select app.room_rules($1) r', [space]))[0]!.r;
 const phones = async (who: typeof mum) => (await rules()).people.find((p) => p.id === who.id)!.phones;
 
@@ -52,6 +52,46 @@ describe('what the live room needs for an SOS', () => {
     expect(await phones(mum)).toEqual([]);
     expect((await rules()).rev).toBeGreaterThan(rev);
     await expect(set(mum, A)).rejects.toThrow(/not_signed_in/);
+  });
+
+  it('knows how loud the best phone of a relative is, and nothing of strangers', async () => {
+    const alarm = async (who: typeof mum, of = mum) => (await asUser<{ a: string | null }>(db, who.id, 'select app.alarm_of($1) a', [of.id]))[0]!.a;
+    expect(await alarm(dad)).toBeNull();
+    await set(mum, null);
+    expect(await alarm(dad)).toBe('off');
+    await set(mum, A);
+    await set(mum, A, mum.tokenHash, 'sound');
+    expect(await alarm(dad)).toBe('sound');
+    const again = await signIn(db, 'mum@x.co');
+    await set(again, B);
+    expect(await alarm(dad)).toBe('loud');
+    const other = await signIn(db, 'else@x.co');
+    expect(await alarm(other)).toBeNull();
+    await expect(set(mum, null, mum.tokenHash, 'loud')).rejects.toThrow(/check/);
+  });
+
+  it('lets only its owner write a number, and only the family read it', async () => {
+    const other = await signIn(db, 'else@x.co');
+    const read = (who: typeof mum) => asUser(db, who.id, 'select number from app.users where id = $1', [mum.id]);
+    await asUser(db, dad.id, `update app.users set number = '+6599999999' where id = $1`, [mum.id]);
+    expect(await read(dad)).toEqual([{ number: null }]);
+    await asUser(db, mum.id, `update app.users set number = '+6591234567' where id = $1`, [mum.id]);
+    expect(await read(dad)).toEqual([{ number: '+6591234567' }]);
+    expect(await read(other)).toEqual([]);
+    await expect(asUser(db, mum.id, `update app.users set number = '999; x' where id = $1`, [mum.id])).rejects.toThrow(/check/);
+  });
+
+  it('lets a guardian quiet a child, never a grown-up', async () => {
+    const kid = await signIn(db, 'kid@x.co');
+    await asUser(db, mum.id, 'select app.create_invite($1, $2, $3, 1)', [space, h('k'), 'child']);
+    await asUser(db, kid.id, 'select app.accept_invite($1)', [h('k')]);
+    await set(kid, A);
+    const quiet = (by: typeof mum, who: typeof mum) => asUser(db, by.id, 'select app.child_alarms($1, $2, false)', [space, who.id]);
+    await expect(quiet(kid, kid)).rejects.toThrow(/forbidden/);
+    await expect(quiet(mum, dad)).rejects.toThrow(/forbidden/);
+    expect(await phones(kid)).toEqual([A]);
+    await quiet(dad, kid);
+    expect(await phones(kid)).toEqual([]);
   });
 
   it("can't be used for someone else, or read past the rules", async () => {

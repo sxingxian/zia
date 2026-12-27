@@ -98,7 +98,7 @@ export default function Home() {
       {map.home && <Button title="Open the map" onPress={() => router.push('/map')} />}
       {map.ready && <Row title="3D map" note={mapNote} end={<TextButton title={map.home ? 'Manage' : 'Set up'} label={map.home ? 'Manage maps' : 'Set up the map'} onPress={() => router.push(map.home ? '/maps' : '/maps/start')} />} />}
 
-      <Row title="Emergency numbers" note="Work without internet" end={<TextButton title="Open" label="Open the emergency numbers" onPress={() => router.push('/numbers')} />} />
+      <Row title="SOS" note="Would it ring, and who to call" end={<TextButton title="Open" label="Open SOS" onPress={() => router.push('/ready')} />} />
       <Row title="Your account" note={me?.email} end={<TextButton title="Open" label="Open your account" onPress={() => router.push('/account')} />} />
     </Screen>
   );

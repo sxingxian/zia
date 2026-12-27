@@ -201,6 +201,11 @@ if [ "$ONLY" = sos ]; then
   # the map rests behind another screen, and draws again afterwards
   adb shell am start -a android.intent.action.VIEW -d 'zia://numbers' "$app" > /dev/null; sees 'Emergency numbers'; adb shell input keyevent 4; sleep 5
   tap 'Zoom out'; sleep 60; shot
+  # before it is needed: whose phone would ring, a practice, and the shortcut for the phone's home screen
+  adb shell am start -a android.intent.action.VIEW -d 'zia://ready' "$app" > /dev/null; sees 'Would the alarm ring.*'; shot
+  tap 'Practice run'; sees 'Got it'; shot; tap 'End the practice'; sees 'Practice SOS from Lena.*'; shot
+  adb shell dumpsys shortcut > emulator/shortcuts.txt; grep -q 'zia://press' emulator/shortcuts.txt || { echo 'no shortcut'; exit 1; }
+  adb shell am start -a android.intent.action.VIEW -d 'zia://press' "$app" > /dev/null; sees 'Do you need help.*'; shot
   adb logcat -d > emulator/log.txt
   clean emulator/log.txt '|ReactNativeJS.*(map:|map tile|sos:|push:)'
   exit

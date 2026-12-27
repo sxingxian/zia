@@ -44,6 +44,10 @@ export default function Child() {
         <Toggle label={`${name} can pause sharing`} note={child.pauseLocked ? `Off: only a guardian can pause it for ${name}.` : 'On: for up to 8 hours at a time.'}
           value={!child.pauseLocked} onChange={(on) => { if (!busy) void go(family.lock(id, user, !on)); }} />
       </Card>
+      <Card>
+        <Toggle label={`An SOS rings for ${name}`} note={child.alarmsOff ? 'Off: this phone stays quiet.' : 'On: when someone in the family needs help.'}
+          value={!child.alarmsOff} onChange={(on) => { if (!busy) void go(family.childAlarms(id, user, on)); }} />
+      </Card>
       {child.sharing && <Row title={until ? `Paused until ${clock(until)}` : 'Give a break'} note={until ? undefined : 'Pause for 1 hour. It starts again by itself.'}
         end={<TextButton title={until ? 'Share again' : 'Pause'} onPress={() => { if (!busy) void go(family.pause(id, user, until ? 0 : 1)); }} />} />}
       <Label>{`${name}’s phone shows`}</Label>

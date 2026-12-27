@@ -1,0 +1,4 @@
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+  <background><color android:color="#FF3B3F" /></background>
+  <foreground android:drawable="@drawable/zia_sos_word" />
+</adaptive-icon>

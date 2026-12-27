@@ -12,7 +12,8 @@ import { own, useOwn } from './store';
 const SIZE = 76, BIG = 140, R = 62, ROUND = 2 * Math.PI * R;
 const Ring = Animated.createAnimatedComponent(Circle);
 
-export function SosButton() {
+// big: alone on its page (press.tsx), in the middle and twice the size
+export function SosButton({ big = false }: { big?: boolean }) {
   const { c, fonts } = useTheme();
   const { mine } = useOwn();
   const f = useFamily();
@@ -58,14 +59,14 @@ export function SosButton() {
     stop();
     Vibration.vibrate(120); // it is felt, not heard
     void own.start();
-    router.push('/sos');
+    if (!big) router.push('/sos'); // press.tsx goes there by itself
   }
   const note = holding ? ['Keep holding', 'Let go now and nothing is sent.'] : short ? ['Nothing was sent', 'Hold it for one second to send an SOS.'] : null;
-  const round: ViewStyle = { width: SIZE, height: SIZE, borderRadius: SIZE / 2, backgroundColor: on ? c.danger : c.sos, borderWidth: 3, borderColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center', transform: [{ translateX: holding ? -26 : 0 }, { scale: holding ? 1.42 : 1 }], boxShadow: holding ? undefined : '0 6px 18px rgba(0,0,0,0.33)' };
+  const round: ViewStyle = { width: SIZE, height: SIZE, borderRadius: SIZE / 2, backgroundColor: on ? c.danger : c.sos, borderWidth: 3, borderColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center', transform: [{ translateX: holding && !big ? -26 : 0 }, { scale: holding ? 1.42 : 1 }], boxShadow: holding ? undefined : '0 6px 18px rgba(0,0,0,0.33)' };
   const word = <Text style={{ color: '#FFFFFF', fontFamily: fonts.heavy, fontSize: on ? 16 : 21, letterSpacing: 0.3, textAlign: 'center', lineHeight: on ? 19 : 26 }}>{on ? 'SOS\nis on' : 'SOS'}</Text>;
   return (
-    <View pointerEvents="box-none" style={{ height: SIZE, alignSelf: 'stretch', alignItems: 'flex-end', zIndex: 5 }}>
-      {note && (
+    <View pointerEvents="box-none" style={big ? { width: BIG, height: SIZE, alignSelf: 'center', alignItems: 'center', marginVertical: BIG, transform: [{ scale: 1.9 }] } : { height: SIZE, alignSelf: 'stretch', alignItems: 'flex-end', zIndex: 5 }}>
+      {note && !big && (
         <View pointerEvents="none" accessibilityLiveRegion="assertive" style={{ position: 'absolute', left: 0, right: holding ? BIG + 2 : SIZE + 12, top: 0, bottom: 0, justifyContent: 'center' }}>
           <View style={{ backgroundColor: c.danger, borderRadius: 20, paddingVertical: 11, paddingHorizontal: 16, alignSelf: 'flex-end', maxWidth: 320 }}>
             <Text style={{ color: '#FFFFFF', fontFamily: fonts.bold, fontSize: 17 }}>{note[0]}</Text>
@@ -74,7 +75,7 @@ export function SosButton() {
         </View>
       )}
       {holding && (
-        <View pointerEvents="none" style={{ position: 'absolute', right: -6, top: (SIZE - BIG) / 2, width: BIG, height: BIG, borderRadius: BIG / 2, backgroundColor: '#FFFFFF' }}>
+        <View pointerEvents="none" style={{ position: 'absolute', right: big ? 0 : -6, top: (SIZE - BIG) / 2, width: BIG, height: BIG, borderRadius: BIG / 2, backgroundColor: '#FFFFFF' }}>
           <Svg width={BIG} height={BIG} style={{ transform: [{ rotate: '-90deg' }] }}>
             <Circle cx={BIG / 2} cy={BIG / 2} r={R} stroke="#F3D6D6" strokeWidth={11} fill="none" />
             <Ring cx={BIG / 2} cy={BIG / 2} r={R} stroke={c.sos} strokeWidth={11} strokeLinecap="round" fill="none" strokeDasharray={[ROUND, ROUND]} strokeDashoffset={held.interpolate({ inputRange: [0, 1], outputRange: [ROUND, 0] })} />

@@ -13,9 +13,9 @@ import { useFamily, useNow } from '../family/store';
 import { otherApp, Panel } from '../map/FamilySheets';
 import { useTheme } from '../theme';
 import { ErrorText, TextButton } from '../ui';
-import { Big, Ic, PATHS, PersonLine, st } from './parts';
-import type { Alarm } from './sos';
-import { own, putAway, reply, useAlarms, useOwn } from './store';
+import { Big, dial, Ic, PATHS, PersonLine, st } from './parts';
+import { quiet, type Alarm } from './sos';
+import { own, putAway, reply, useAlarms, useOwn, usePractices } from './store';
 
 const since = (ms: number) => { const s = Math.max(0, Math.round(ms / 1000)); return s < 5 ? 'just now' : s < 60 ? `${s} seconds ago` : s < 3600 ? `${Math.floor(s / 60)} min ago` : `${Math.floor(s / 3600)} h ago`; };
 
@@ -56,6 +56,8 @@ export function SosSheet({ alarm, people, me, from, guardian, near, onWay, onClo
   }
   const way = () => { if (onWay) onWay(); else if (p.place) otherApp(p.place); };
 
+  const call = p.number && <Big look="ghost" icon={PATHS.call} title={`Call ${name}`} onPress={() => dial(p.number!)} />;
+
   if (over) {
     const by = people.find((x) => x.id === sos.by);
     const safe = sos.by === p.id;
@@ -65,7 +67,7 @@ export function SosSheet({ alarm, people, me, from, guardian, near, onWay, onClo
           <PersonLine first face={<Face id={avatarOf(p)} size={54} />} title={safe ? `${name} is safe` : sos.by ? `The SOS from ${name} is over` : `The SOS from ${name} ran out`}
             note={sos.by ? `${safe ? name : by?.id === me ? 'You' : by ? nameOf(by) : 'Someone'} ended the SOS at ${clock(sos.ended!)}. Sharing is back to how it was before.` : `Nobody said that ${name} is safe. Please check.`} />
         </View>
-        <View style={st.two}><Big title="Done" onPress={() => { putAway(sos.id); onClose?.(); }} /></View>
+        <View style={st.two}>{call}<Big title="Done" onPress={() => { putAway(sos.id); onClose?.(); }} /></View>
       </Panel>
     );
   }
@@ -88,6 +90,7 @@ export function SosSheet({ alarm, people, me, from, guardian, near, onWay, onClo
         </View>
       ) : (
         <View style={st.two}>
+          {call}
           {mine === 'coming' ? <Big look="ghost" icon={PATHS.way} title={p.place ? 'Show me the way' : 'You said you are coming'} disabled={!p.place} onPress={way} />
             : <Big icon={PATHS.way} title="I’m coming" disabled={!!busy} onPress={() => void say('coming').then((ok) => { if (ok && p.place) way(); })} />}
         </View>
@@ -120,7 +123,9 @@ export function SosBar() {
   const { c, fonts } = useTheme();
   const top = useSafeAreaInsets().top + 8;
   const path = usePathname();
-  const all = useAlarms();
+  const f = useFamily();
+  const all = useAlarms().filter((a) => !quiet(f.people[a.space], f.me));
+  const [practice] = usePractices();
   const { mine, trouble } = useOwn();
   const alarm = all.find((a) => a.sos.ended === null);
   const rung = useRef(new Set<string>());
@@ -129,16 +134,19 @@ export function SosBar() {
     rung.current.add(alarm.sos.id);
     Vibration.vibrate([0, 600, 250, 600, 250, 600]);
   }, [alarm?.sos.id]);
+  const [thanks, setThanks] = useState<string | null>(null); // answered here, before the room has said so
   const slow = !!mine?.ending && !!trouble;
   const [title, note, go] = slow ? ['Your family has not heard yet', 'Zia keeps trying to tell them that you are safe.', () => void own.go()]
     : alarm && path !== '/map' && path !== '/sos' ? [`${nameOf(alarm.person)} needs help`, 'Tap to see where', () => router.navigate(`/map?space=${alarm.space}&sos=${alarm.person.id}`)]
-    : mine && !mine.ending && !['/sos', '/map', '/home'].includes(path) ? ['Your SOS is on', 'Tap to see who is coming', () => router.navigate('/sos')] : [];
+    : mine && !mine.ending && !['/sos', '/map', '/home'].includes(path) ? ['Your SOS is on', 'Tap to see who is coming', () => router.navigate('/sos')]
+    : practice && practice.sos.id !== thanks ? [`Practice SOS from ${nameOf(practice.person)}`, 'Nobody needs help. Tap if it rang.', () => { setThanks(practice.sos.id); void reply(practice.sos.id, 'seen').catch(() => setThanks(null)); }] : [];
+  const calm = title?.startsWith('Practice');
   if (!title) return null;
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={`${title}. ${note}`} accessibilityLiveRegion="assertive" onPress={go}
-      style={{ position: 'absolute', top, left: 16, right: 16, maxWidth: 480, alignSelf: 'center', backgroundColor: c.danger, borderRadius: 20, paddingVertical: 12, paddingHorizontal: 18 }}>
-      <Text style={{ color: '#FFFFFF', fontFamily: fonts.bold, fontSize: 17 }}>{title}</Text>
-      <Text style={{ color: '#FFFFFF', fontFamily: fonts.medium, fontSize: 14 }}>{note}</Text>
+      style={{ position: 'absolute', top, left: 16, right: 16, maxWidth: 480, alignSelf: 'center', backgroundColor: calm ? c.accent : c.danger, borderRadius: 20, paddingVertical: 12, paddingHorizontal: 18 }}>
+      <Text style={{ color: calm ? c.accentInk : '#FFFFFF', fontFamily: fonts.bold, fontSize: 17 }}>{title}</Text>
+      <Text style={{ color: calm ? c.accentInk : '#FFFFFF', fontFamily: fonts.medium, fontSize: 14 }}>{note}</Text>
     </Pressable>
   );
 }
