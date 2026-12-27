@@ -1,5 +1,5 @@
 import { useRef, useState, type ComponentRef } from 'react';
-import { Pressable, ScrollView, Text, TextInput, useWindowDimensions, View } from 'react-native';
+import { Keyboard, Pressable, ScrollView, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { Redirect, router, useLocalSearchParams } from 'expo-router';
 import * as Crypto from 'expo-crypto';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -61,7 +61,7 @@ function Write({ space, id, old }: { space: { id: string; name: string }; id?: s
       <ScrollView scrollEnabled={way !== 'ink'} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 6, paddingBottom: 20, gap: 14, alignItems: 'center' }}>
         <View style={{ flexDirection: 'row', width: '100%', maxWidth: 480, backgroundColor: c.card, borderColor: c.line, borderWidth: 1, borderRadius: 26, padding: 3 }}>
           {WAYS.map(([k, name, icon]) => (
-            <Pressable key={k} accessibilityRole="tab" accessibilityState={{ selected: way === k }} onPress={() => setWay(k)} style={{ flex: 1, height: 48, borderRadius: 22, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, backgroundColor: way === k ? `${c.accent}26` : 'transparent' }}>
+            <Pressable key={k} accessibilityRole="tab" accessibilityState={{ selected: way === k }} onPress={() => { if (k === 'ink') Keyboard.dismiss(); setWay(k); }} style={{ flex: 1, height: 48, borderRadius: 22, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, backgroundColor: way === k ? `${c.accent}26` : 'transparent' }}>
               <Ic path={icon} color={way === k ? c.accentText : c.mute} size={18} /><Text style={{ color: way === k ? c.accentText : c.mute, fontFamily: fonts.bold, fontSize: 15 }}>{name}</Text>
             </Pressable>
           ))}
