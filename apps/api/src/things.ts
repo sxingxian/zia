@@ -2,7 +2,7 @@
 // the database so that a message arrives at once and also while the database sleeps, and so that no family's words lie
 // beside another's. Every change gets the next number (rev); a phone that was away asks for what came after its last.
 // What each person may read or change is decided here, on every message. Nothing here is ever logged.
-import { idOf, KINDS, MESSAGE_KEEP_MS, PUTS, thingsSaid, type Kind, type No, type Put, type Thing, type ThingsMessage } from '@zia/shared';
+import { idOf, isOver, KINDS, MESSAGE_KEEP_MS, PLAN_KEEP_MS, PUTS, thingsSaid, type Kind, type No, type Plan, type Put, type Thing, type ThingsMessage } from '@zia/shared';
 import { push } from './push';
 
 const DAY = 24 * 3_600_000;
@@ -18,6 +18,8 @@ const OWN: readonly Kind[] = ['quiet', 'hide']; // seen by nobody else
 
 type Row = { id: string; kind: Kind; by: string; at: number; rev: number; data: string | null; gone: number | null };
 type Who = { id: string; name: string | null; role: string; phones: string }; // the table is kept by sos.ts
+const NEWS = { plan: 'New plan', changed: 'Changed the plans' } as const; // said about who did it, never what
+type News = keyof typeof NEWS;
 type Send = (m: ThingsMessage) => void;
 export type Phone = { user: string; send: Send };
 
@@ -31,7 +33,8 @@ export class Things {
       create table if not exists things_count (one int primary key check (one = 1), rev int not null, floor int not null, day int not null, day_rev int not null);
       insert or ignore into things_count values (1, 0, 0, 0, 0);
       create table if not exists things_since (person text primary key, rev int not null) without rowid;
-      create table if not exists pings (person text primary key, by text not null, n int not null, last int not null, due int) without rowid;`);
+      create table if not exists pings (person text primary key, by text not null, n int not null, last int not null, due int) without rowid;
+      create table if not exists news (person text primary key, by text not null, what text not null, due int not null) without rowid;`);
   }
 
   private count() { return this.sql.exec<{ rev: number; floor: number; day: number; day_rev: number }>('select * from things_count').one(); }
@@ -48,14 +51,26 @@ export class Things {
       left = true;
       for (const { id: message } of this.rows(`by = ? and kind = 'msg'`, id)) this.sql.exec('delete from things where id > ? and id < ?', `${message}:`, `${message};`); // the answers to them
       this.sql.exec(`update things set by = substr(id, 6) where kind = 'chat' and by = ?`, id); // what a guardian allowed stays allowed
+      this.partOf(id);
       this.sql.exec('delete from things where by = ?1 or id = ?2 or id in (select id from things where kind = ?3 and substr(id, -length(?1)) = ?1)', id, idOf.chat(id), 'hide');
       this.sql.exec('delete from things_since where person = ?', id);
       this.sql.exec('delete from pings where person = ?1 or by = ?1', id);
+      this.sql.exec('delete from news where person = ?1 or by = ?1', id);
     }
     const rev = this.count().rev;
     for (const id of here) if (!known.includes(id)) this.sql.exec('insert into things_since values (?, ?)', id, rev); // reads from here on, not what was said before
     if (left) this.sql.exec('update things_count set floor = ?', this.next());
     return left;
+  }
+
+  // Someone who leaves takes along the plans that were only theirs. What others take part in stays with those others.
+  private partOf(id: string) {
+    const rest = this.sql.exec<Who>('select * from who').toArray().filter((w) => w.id !== id), heir = rest.find((w) => w.role !== 'child') ?? rest[0];
+    for (const r of this.rows(`kind = 'plan' and data is not null`)) {
+      const p = JSON.parse(r.data!) as Plan, who = p.who.filter((x) => x !== id && rest.some((w) => w.id === x));
+      if ((p.who.length && !who.length) || (!who.length && !heir)) { if (r.by === id || p.who.length) this.sql.exec('delete from things where id = ?', r.id); continue; }
+      if (r.by === id || who.length < p.who.length) this.sql.exec('update things set by = ?, data = ? where id = ?', r.by === id ? who[0] ?? heir!.id : r.by, JSON.stringify({ ...p, who }), r.id);
+    }
   }
 
   // --- who may what ---
@@ -77,6 +92,7 @@ export class Things {
     const other = p.id.slice(p.id.lastIndexOf(':') + 1);
     switch (p.kind) {
       case 'msg': return this.mayChat(user) && /^[0-9a-f-]{36}$/.test(p.id) && (p.data ? !is : !is || is.by === user || guardian(user));
+      case 'plan': return /^[0-9a-f-]{36}$/.test(p.id) && !is?.gone && (!is || is.by === user || this.who(user)?.role !== 'child');
       case 'react': {
         const message = this.rows('id = ?', p.id.slice(0, 36))[0];
         return this.mayChat(user) && p.id === idOf.react(p.id.slice(0, 36), user) && message?.kind === 'msg' && message.data !== null && this.sees(user)(message);
@@ -105,9 +121,14 @@ export class Things {
     for (const raw of puts.slice(0, PUTS)) {
       const data = raw.data === null ? null : KINDS[raw.kind].safeParse(raw.data);
       if (data && !data.success) { no.push({ id: raw.id, why: 'no' }); continue; }
+      if (raw.kind === 'plan' && data) { // someone in it may have left while this phone was away
+        const p = data.data as Plan, who = p.who.filter((x) => !!this.who(x));
+        if (p.who.length && !who.length) { no.push({ id: raw.id, why: 'no' }); continue; }
+        p.who = who;
+      }
       const p = { ...raw, data: data && data.data } as Put, is = this.rows('id = ?', p.id)[0], text = p.data && JSON.stringify(p.data);
       if (is && is.kind !== p.kind) { no.push({ id: p.id, why: 'no' }); continue; }
-      if (is && is.by === me.user && (is.data === text || (is.gone && p.kind === 'msg'))) { again.push(is); ok.push(p.id); continue; } // it came before
+      if (is && is.by === me.user && (is.data === text || (is.gone && (p.kind === 'msg' || p.kind === 'plan')))) { again.push(is); ok.push(p.id); continue; } // it came before
       if (!is && !text) { again.push({ id: p.id, kind: p.kind, by: me.user, at: now, rev: 0, data: null, gone: now }); ok.push(p.id); continue; } // nothing there to delete
       if (p.kind === 'seen' && is?.data && p.data && (JSON.parse(is.data) as { rev: number }).rev >= p.data.rev) { again.push(is); ok.push(p.id); continue; }
       if (!this.may(me.user, p, is)) { no.push({ id: p.id, why: 'no' }); continue; }
@@ -133,6 +154,7 @@ export class Things {
     const row: Row = { id: p.id, kind: p.kind, by: is?.by ?? user, at: p.kind === 'msg' && is ? is.at : now, rev: this.next(), data: text, gone: text === null ? now : null };
     this.sql.exec('insert or replace into things values (?, ?, ?, ?, ?, ?, ?)', row.id, row.kind, row.by, row.at, row.rev, row.data, row.gone);
     if (p.kind === 'msg') { if (text) this.ping(user, now); else this.sql.exec('delete from things where id > ? and id < ?', `${p.id}:`, `${p.id};`); }
+    if (p.kind === 'plan') this.tell(user, is?.data ?? null, text, now);
     if (p.kind === 'seen') this.sql.exec('delete from pings where person = ?', user);
     return row;
   }
@@ -195,7 +217,25 @@ export class Things {
       this.sql.exec('insert into pings values (?1, ?2, 1, 0, ?3) on conflict (person) do update set by = ?2, n = n + 1, due = coalesce(due, ?3)', w.id, by, due);
     }
   }
+  // Those who take part hear of it, once for changes that come close together
+  private tell(by: string, before: string | null, after: string | null, now: number) {
+    const all = this.sql.exec<Who>('select * from who').toArray();
+    const parts = (text: string | null) => { if (!text) return []; const { who } = JSON.parse(text) as Plan; return who.length ? who : all.map((w) => w.id); };
+    const what: News = before ? 'changed' : 'plan';
+    for (const w of all) {
+      if (w.id === by || w.phones === '[]' || ![...parts(before), ...parts(after)].includes(w.id)) continue;
+      this.sql.exec('insert into news values (?1, ?2, ?3, ?4) on conflict (person) do update set what = case when by = ?2 and what = ?3 then what else \'changed\' end, by = ?2', w.id, by, what, now + PING_GAP / 4);
+    }
+  }
+  private async ringNews(now: number) {
+    const due = this.sql.exec<{ person: string; by: string; what: News }>('delete from news where due <= ? returning person, by, what', now).toArray();
+    const notes = due.flatMap(({ person, by, what }) => (JSON.parse(this.who(person)?.phones ?? '[]') as string[]).map((to) => ({
+      to, title: this.who(by)?.name ?? 'Your family', body: NEWS[what], data: { plans: true, person: by }, channelId: 'plans', sound: 'default', tag: 'plans', collapseId: 'plans', ttl: DAY / 1000,
+    })));
+    if (notes.length && !(await push(notes, this.token))) for (const d of due) this.sql.exec('insert or ignore into news values (?, ?, ?, ?)', d.person, d.by, d.what, now + PING_GAP);
+  }
   async ring() {
+    await this.ringNews(Date.now());
     const now = Date.now(), due = this.sql.exec<{ person: string; by: string; n: number }>('update pings set due = null, last = ?1 where due <= ?1 returning person, by, n', now).toArray();
     const notes = due.flatMap(({ person, by, n }) => (JSON.parse(this.who(person)?.phones ?? '[]') as string[]).map((to) => ({
       to, title: this.who(by)?.name ?? 'Your family', body: n === 1 ? 'New message' : `${n} new messages`, data: { chat: true, person: by },
@@ -208,13 +248,14 @@ export class Things {
 
   due() {
     const now = Date.now();
-    const ping = this.sql.exec<{ due: number | null }>('select min(due) as due from pings').one().due ?? Infinity;
+    const ping = Math.min(...['pings', 'news'].map((t) => this.sql.exec<{ due: number | null }>(`select min(due) as due from ${t}`).one().due ?? Infinity));
     const first = this.rows(`kind = 'msg' and data is not null order by rev limit 1`)[0]?.at ?? Infinity;
     const gone = this.sql.exec<{ gone: number | null }>('select min(gone) as gone from things where gone is not null').one().gone ?? Infinity;
     return Math.min(ping, Math.max(Math.min(first + MESSAGE_KEEP_MS, gone + GONE_MS), now + DAY / 4)); // the old ones not one by one
   }
   tidy(now: number) {
     for (const { id } of this.rows(`kind = 'msg' and at <= ?`, now - MESSAGE_KEEP_MS)) this.sql.exec('delete from things where id >= ? and id < ?', id, `${id};`);
+    for (const r of this.rows(`kind = 'plan' and at <= ? and data is not null`, now - PLAN_KEEP_MS)) if (isOver(JSON.parse(r.data!) as Plan, now - PLAN_KEEP_MS)) this.sql.exec('delete from things where id = ?', r.id);
     const old = this.sql.exec<{ rev: number }>('delete from things where gone <= ? returning rev', now - GONE_MS).toArray();
     if (old.length) this.sql.exec('update things_count set floor = max(floor, ?)', Math.max(...old.map((r) => r.rev)));
   }
