@@ -250,6 +250,15 @@ describe('looking after space', () => {
     expect([...w.disk.keys()].filter((k) => k.endsWith('.json')).sort()).toEqual(['MY.2026.12.01-1.json', 'SG.2026.12.09-3.json']);
   });
 
+  it('looks again whenever Zia starts, so that a new version of it does not go on with an old map', async () => {
+    await expect.poll(() => m.get().checked).toBeGreaterThan(0);
+    w.releases.SG!['2026.12.09-3'] = build('sg', 'two');
+    w.now += 60_000;
+    m = app();
+    await m.start();
+    await expect.poll(() => m.get().countries.SG!.version).toBe('2026.12.09-3');
+  });
+
   describe('a newer map', () => {
     const NEW = '2026.12.09-3';
     const news = async () => { w.releases.SG![NEW] = build('sg', 'two'); w.now += 2 * 86400_000; w.calls = []; await m.check(); };
