@@ -202,7 +202,8 @@ open_map() {
   adb shell input keyevent 4
   tap 'Allow$' # the notice
   sleep 60; shot
-  [ -z "$(where 'Not now$')" ] || tap 'Not now$' # whether this phone rings for an SOS: the question covers the family
+  # whether this phone rings for an SOS: the question covers the family. A busy screen gives no answer at first
+  for _ in $(seq 10); do if [ -n "$(where 'Not now$')" ]; then tap 'Not now$'; break; fi; done
 }
 # Ending an app that draws a map can take the emulator down, so the walks that end it do so before there is a map
 case "$ONLY" in
