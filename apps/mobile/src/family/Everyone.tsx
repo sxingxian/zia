@@ -28,7 +28,7 @@ export function Everyone({ space }: { space: Space }) {
             end={!over && <Chevron />} onPress={over ? undefined : () => router.dismissTo(`/map?who=${encodeURIComponent(p.id)}&n=${Date.now()}`)} />
         ))}
       </Lines>
-      {space.ends ? <EventLines space={space} /> : guards(space.role) && <Lines><Line icon={P.plus} title="Invite someone" note="With a code that works once" onPress={() => router.push(`/family/invite?space=${space.id}`)} /></Lines>}
+      {space.ends ? <EventLines space={space} /> : guards(space.role) && <Lines><Line icon={P.plus} title="Invite someone" note="With a link that works once" onPress={() => router.push(`/family/invite?space=${space.id}`)} /></Lines>}
     </>
   );
 }

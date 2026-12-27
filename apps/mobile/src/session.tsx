@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useState, type React
 import type { Me } from '@zia/shared';
 import { forgetClosed } from './bus/pocketStore';
 import { forgetPhotos } from './family/photos';
+import { forgetInvite } from './invite/files';
 import { maps } from './maps/maps';
 import { forgetRoads } from './roads/store';
 import { forgetSos } from './sos/store';
@@ -66,6 +67,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     await forgetThings();
     setMe(null);
     forgetPhotos();
+    forgetInvite();
     await forgetRoads().catch((e) => console.warn('roads:', e));
     await maps.clear().catch((e) => console.warn('maps:', e));
   }, []);
