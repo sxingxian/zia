@@ -213,7 +213,8 @@ open_map() {
   tap 'Allow$' # the notice
   sleep 60; shot
   # whether this phone rings for an SOS: the question covers the family. A busy screen gives no answer at first
-  for _ in $(seq 10); do if [ -n "$(where 'Not now$')" ]; then tap 'Not now$'; break; fi; done
+  # and may drop the touch: it is over once the question was seen and then is gone twice in a row
+  local gone=-9; for _ in $(seq 20); do if [ -n "$(where 'Not now$')" ]; then tap 'Not now$' || true; gone=0; sleep 3; elif [ $((++gone)) -ge 2 ]; then break; fi; done
 }
 # Ending an app that draws a map can take the emulator down, so the walks that end it do so before there is a map
 case "$ONLY" in
