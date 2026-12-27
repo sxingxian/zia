@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { idOf, isLocked, type LockState, type Passed, type Put, type Thing, type ThingsMessage } from '@zia/shared';
-import { chatOf, inShort, lines, mayChat, seenBy } from '../src/things/chat.ts';
+import { choose, chatOf, inShort, lines, mayChat, seenBy } from '../src/things/chat.ts';
 import { Things } from '../src/things/things.ts';
 
 const ID = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -255,6 +255,16 @@ describe('the chat', () => {
     const h = chatOf(shelf(...all, { id: idOf.hide('mum', 'dad'), kind: 'hide', by: 'mum', at: 0, rev: 8, data: {} }), 'mum');
     expect(h.messages.map((m) => m.by)).toEqual(['gran', 'gran']);
     expect(h.messages[0]!.re).toEqual({ id: ID(1), by: null, text: '' });
+  });
+  it('counts votes: one each unless more are allowed, only answers that are there, and closed only by who asked', () => {
+    const vote = (by: string, of: string[], rev: number, over?: true): Thing => ({ id: idOf.vote(ID(1), by), kind: 'vote', by, at: 0, rev, data: { of, ...(over && { over }) } });
+    const poll = (many: boolean, ...votes: Thing[]) => chatOf(shelf({ id: ID(1), kind: 'msg', by: 'dad', at: 1, rev: 1, data: { text: 'Dinner?', poll: { of: [{ k: 'rice', t: 'Rice' }, { k: 'soup', t: 'Soup' }], many } } }, ...votes), 'mum').messages[0]!.poll!;
+    const one = poll(false, vote('gran', ['rice', 'soup'], 2), vote('mum', ['soup'], 3), vote('kid', ['nothing'], 4, true));
+    expect(one).toMatchObject({ over: false, voted: 2, mine: ['soup'], of: [{ by: ['gran'] }, { by: ['mum'] }] });
+    expect([choose(one, 'rice'), choose(one, 'soup')]).toEqual([['rice'], []]);
+    const two = poll(true, vote('mum', ['soup'], 3), vote('gran', ['rice', 'soup'], 5), vote('dad', [], 6, true));
+    expect(two).toMatchObject({ over: true, voted: 2, of: [{ by: ['gran'] }, { by: ['mum', 'gran'] }] });
+    expect(choose(two, 'rice')).toEqual(['soup', 'rice']);
   });
   it('is for children only when allowed', () => {
     const c = chatOf(shelf({ id: 'chat:kid', kind: 'chat', by: 'mum', at: 0, rev: 1, data: { on: true } }), 'kid');

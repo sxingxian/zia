@@ -237,6 +237,8 @@ keep({ id: line(87), kind: 'msg', by: 'lena', at: Date.now() - 26 * 60_000, data
 keep({ id: `${line(4)}:lena`, kind: 'react', by: 'lena', at: 0, data: { e: '❤️' } }); keep({ id: `${line(4)}:aiden`, kind: 'react', by: 'aiden', at: 0, data: { e: '❤️' } });
 keep({ id: 'chat:aiden', kind: 'chat', by: 'dad', at: 0, data: { on: true } });
 keep({ id: 'seen:trial', kind: 'seen', by: 'trial', at: 0, data: { rev } });
+keep({ id: line(88), kind: 'msg', by: 'grandpa', at: Date.now() - 24 * 60_000, data: { text: 'What’s for dinner on Friday?', poll: { of: [{ k: 'rice', t: 'Chicken rice' }, { k: 'pizza', t: 'Pizza' }, { k: 'prata', t: 'Prata' }], many: false } } });
+for (const [who, of] of [['lena', 'rice'], ['aiden', 'pizza'], ['grandpa', 'rice']] as const) keep({ id: `${line(88)}:${who}:vote`, kind: 'vote', by: who, at: 0, data: { of: [of] } });
 wrote(5, 'lena', 22, 'Dinner at 7? Bring an umbrella, it looks like rain.');
 // and pretend plans
 const DAYS = 86_400_000, zone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
@@ -284,7 +286,7 @@ export async function trialLock(question: object): Promise<unknown> {
   }
   if (q.do === 'said') {
     const all = [...opened.values()], msgs = all.filter((t) => t.kind === 'msg' && t.rev < q.before).sort((a, b) => a.rev - b.rev), some = msgs.slice(-q.n);
-    return { things: [...some, ...all.filter((t) => t.kind === 'react')], end: some.length === msgs.length, rev: 0 };
+    return { things: [...some, ...all.filter((t) => t.kind === 'react' || t.kind === 'vote')], end: some.length === msgs.length, rev: 0 };
   }
   return {};
 }

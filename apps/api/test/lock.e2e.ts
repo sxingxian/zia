@@ -89,6 +89,11 @@ describe('the locked chat', () => {
     await until('all of them', () => [mum, dad, gran].every((p) => p.texts.length === 4 && p.chat.messages.every((m) => m.state === 'sent')));
     expect(new Set([mum, dad, gran].map((p) => p.texts.join())).size).toBe(1);
     for (const p of [mum, dad, gran]) expect([...p.sent, ...p.got, ...p.disk.values()].join()).not.toMatch(/Dinner|I am|👍/);
+    const ask = randomUUID(); mum.things.put(space, 'msg', ask, { text: 'Friday?', poll: { of: [{ k: 'rice', t: 'Rice' }, { k: 'soup', t: 'Soup' }], many: false } });
+    const poll = (p: Phone) => p.chat.messages.find((m) => m.id === ask)?.poll; await until('the question', () => poll(dad) && poll(gran));
+    dad.things.put(space, 'vote', idOf.vote(ask, 'dad'), { of: ['rice'] }); gran.things.put(space, 'vote', idOf.vote(ask, 'gran'), { of: ['rice'] });
+    await until('two votes', () => [mum, dad, gran].every((p) => poll(p)!.of[0]!.by.length === 2)); mum.things.put(space, 'msg', ask, null); await until('no question', () => !poll(gran) && !poll(dad));
+    expect(await gran.lock({ do: 'said', space, before: 1e15, n: 50 }).then((r) => JSON.stringify(r))).not.toMatch(/rice/);
     mum.things.put(space, 'msg', id, null); await until('gone', () => gran.texts.length === 3 && dad.texts.length === 3);
   }, 30_000);
 

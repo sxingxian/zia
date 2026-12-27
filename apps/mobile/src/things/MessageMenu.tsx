@@ -27,7 +27,7 @@ export function MessageMenu({ space, m, all, who, others, onReply, onClose }: { 
   const { me } = useFamily();
   const mine = m.by === me, sent = m.state === 'sent';
   const [page, setPage] = useState<'seen' | 'report' | 'delete' | null>(null);
-  const now = myReaction(m, me), what = m.pic ? 'photo' : m.file ? 'file' : 'message';
+  const now = myReaction(m, me), what = m.poll ? 'poll' : m.pic ? 'photo' : m.file ? 'file' : 'message';
 
   if (page === 'seen') {
     const seen = seenBy(m, all, others), rest = others.filter((p) => p !== m.by);
@@ -51,7 +51,7 @@ export function MessageMenu({ space, m, all, who, others, onReply, onClose }: { 
   return (
     <Over sheet={false} onClose={onClose}>
       <View pointerEvents="box-none" style={{ paddingHorizontal: 20, gap: 12, width: '100%', maxWidth: 460, alignSelf: 'center' }}>
-        <View pointerEvents="none" style={{ maxHeight: 220, overflow: 'hidden', alignItems: mine ? 'flex-end' : 'flex-start' }}><Said space={space} m={m} mine={mine} who={who} /></View>
+        <View pointerEvents="none" style={{ maxHeight: 220, overflow: 'hidden', alignItems: mine ? 'flex-end' : 'flex-start' }}><Said space={space} m={m} mine={mine} who={who} of={others.length + 1} /></View>
         {sent && (
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', backgroundColor: c.card, borderRadius: 30, padding: 6 }}>
             {REACTIONS.map((e) => (
@@ -75,7 +75,7 @@ export function MessageMenu({ space, m, all, who, others, onReply, onClose }: { 
   );
 }
 
-export function Report({ space, m, name, what = 'message', onClose }: { space: string; m: { id: string; by: string; pic?: unknown }; name: string; what?: 'message' | 'photo' | 'note' | 'file'; onClose: () => void }) {
+export function Report({ space, m, name, what = 'message', onClose }: { space: string; m: { id: string; by: string; pic?: unknown }; name: string; what?: 'message' | 'poll' | 'photo' | 'note' | 'file'; onClose: () => void }) {
   const [hide, setHide] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);

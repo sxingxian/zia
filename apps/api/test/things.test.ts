@@ -173,6 +173,7 @@ describe('messages', () => {
     await until(() => g.things.has(m));
     g.put('react', idOf.react(m, 'mum'), { e: '❤️' });
     g.put('like', idOf.like(m, 'gran'), { e: '❤️' }); // that is for moments
+    g.put('vote', idOf.vote(m, 'mum'), { of: ['rice'] });
     g.put('react', idOf.react(randomUUID(), 'gran'), { e: '❤️' });
     g.put('seen', idOf.seen('mum'), { rev: 1 });
     g.put('quiet', idOf.quiet('mum'), { until: 1e14 });
@@ -180,7 +181,7 @@ describe('messages', () => {
     g.put('msg', 'not-an-id', { text: 'x' });
     g.say({ put: [{ id: randomUUID(), kind: 'msg', data: { text: 'not locked' } }], turn: g.turn });
     g.put('msg', randomUUID(), { text: 'x'.repeat(20_000) });
-    await until(() => g.no.length === 9);
+    await until(() => g.no.length === 10);
     expect(a.things.size).toBe(1);
     g.say({ put: [{ id: 'x', kind: 'nothing', data: {} }] });
     g.say({ put: Array.from({ length: 21 }, () => ({ id: randomUUID(), kind: 'msg', data: { text: 'x' } })) });

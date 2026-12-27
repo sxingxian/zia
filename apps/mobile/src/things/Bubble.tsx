@@ -1,5 +1,5 @@
 import { memo } from 'react';
-import { Image, Linking, Pressable, Text, View } from 'react-native';
+import { Image, Linking, Pressable, Text, useWindowDimensions, View } from 'react-native';
 import { avatarOf } from '../family/avatars';
 import { Face } from '../family/Face';
 import { clock } from '../family/say';
@@ -10,6 +10,7 @@ import { P } from '../paths';
 import { Ic } from '../sos/parts';
 import { useTheme } from '../theme';
 import type { Line, Message } from './chat';
+import { PollIn } from './Poll';
 
 export type Who = { id: string; name: string; avatar: string | null };
 const FACE = 34;
@@ -36,11 +37,11 @@ export function Words({ text, color, link }: { text: string; color: string; link
 }
 
 // What was written: the bubble alone, also shown above the choices when it is held
-export function Said({ m, mine, who, space }: { m: Message; mine: boolean; who: (id: string) => Who; space: string }) {
-  const { c, fonts } = useTheme();
+export function Said({ m, mine: own, who, space, of = 0, onHold }: { m: Message; mine: boolean; who: (id: string) => Who; space: string; of?: number; onHold?: () => void }) {
+  const { c, fonts } = useTheme(), mine = own && !m.poll;
   const ink = mine ? c.accentInk : c.ink;
   return (
-    <View style={{ backgroundColor: mine ? c.accent : c.card, borderWidth: 1, borderColor: mine ? c.accent : c.line, borderRadius: 18, borderBottomRightRadius: mine ? 6 : 18, borderBottomLeftRadius: mine ? 18 : 6, paddingHorizontal: m.pic ? 4 : m.file ? 12 : 14, paddingVertical: m.pic ? 4 : m.file ? 12 : 9, gap: 6, opacity: m.state === 'waiting' ? 0.65 : 1 }}>
+    <View style={{ backgroundColor: mine ? c.accent : c.card, borderWidth: 1, borderColor: mine ? c.accent : c.line, borderRadius: 18, borderBottomRightRadius: own ? 6 : 18, borderBottomLeftRadius: own ? 18 : 6, paddingHorizontal: m.pic ? 4 : m.file ? 12 : 14, paddingVertical: m.pic ? 4 : m.file ? 12 : 9, gap: 6, opacity: m.state === 'waiting' ? 0.65 : 1 }}>
       {m.re && (
         <View style={{ borderLeftWidth: 3, borderColor: mine ? c.accentInk : c.accent, paddingLeft: 9, opacity: 0.85, ...(m.pic && { marginLeft: 10, marginTop: 6 }) }}>
           {m.re.by ? <><Text style={{ color: ink, fontFamily: fonts.bold, fontSize: 13 }}>{who(m.re.by).name}</Text><Text numberOfLines={2} style={{ color: ink, fontFamily: fonts.regular, fontSize: 13, lineHeight: 18 }}>{m.re.text}</Text></>
@@ -49,18 +50,20 @@ export function Said({ m, mine, who, space }: { m: Message; mine: boolean; who: 
       )}
       {m.pic && <Photo m={m} ink={ink} from={mine ? null : who(m.by).name} />}
       {m.file && <PaperIn m={m} f={m.file} mine={mine} from={who(m.by).name} />}
-      {!!m.text && <View style={m.pic && { paddingHorizontal: 10, paddingBottom: 5 }}><Words text={m.text} color={ink} link={mine ? c.accentInk : c.accentText} /></View>}
+      {m.poll && <PollIn space={space} m={m} p={m.poll} of={of} who={who} onHold={onHold} />}
+      {!!m.text && !m.poll && <View style={m.pic && { paddingHorizontal: 10, paddingBottom: 5 }}><Words text={m.text} color={ink} link={mine ? c.accentInk : c.accentText} /></View>}
     </View>
   );
 }
 
 // As wide as a bubble may be, and not taller than half a screen
 const WIDE = 244;
+export const wide = (screen: number) => Math.floor((Math.min(screen, 560) - 32) * 0.8); // of a whole bubble
 function Photo({ m, ink, from }: { m: Message; ink: string; from: string | null }) {
   const { c, fonts } = useTheme();
-  const { uri, waits } = useChatPicture(m.id), { w, h } = m.pic!;
-  if (waits) return <View style={{ width: WIDE, maxWidth: '100%', flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 10, paddingVertical: 10 }}><Ic path={P.photo} color={ink} size={22} /><Text style={{ flex: 1, color: ink, fontFamily: fonts.medium, fontSize: 15, lineHeight: 20 }}>{from ? `Waiting for ${from}’s phone` : 'Waiting for a phone that has it'}</Text></View>;
-  return <View style={{ width: WIDE, maxWidth: '100%', aspectRatio: Math.max(0.75, Math.min(1.9, w / h)), borderRadius: 14, overflow: 'hidden', backgroundColor: c.line }}>{uri && <Image source={{ uri }} resizeMode="cover" fadeDuration={150} style={{ width: '100%', height: '100%' }} />}</View>;
+  const { uri, waits } = useChatPicture(m.id), { w, h } = m.pic!, width = Math.min(WIDE, wide(useWindowDimensions().width) - 10);
+  if (waits) return <View style={{ width, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 10, paddingVertical: 10 }}><Ic path={P.photo} color={ink} size={22} /><Text style={{ flex: 1, color: ink, fontFamily: fonts.medium, fontSize: 15, lineHeight: 20 }}>{from ? `Waiting for ${from}’s phone` : 'Waiting for a phone that has it'}</Text></View>;
+  return <View style={{ width, aspectRatio: Math.max(0.75, Math.min(1.9, w / h)), borderRadius: 14, overflow: 'hidden', backgroundColor: c.line }}>{uri && <Image source={{ uri }} resizeMode="cover" fadeDuration={150} style={{ width: '100%', height: '100%' }} />}</View>;
 }
 
 export const Bubble = memo(function Bubble({ space, line, mine, who, seen, of, onHold, onAgain, onOpen }: { space: string; line: Extract<Line, { m: Message }>; mine: boolean; who: (id: string) => Who; seen: number; of: number; onHold: (m: Message) => void; onAgain: () => void; onOpen: (m: Message) => void }) {
@@ -74,10 +77,10 @@ export const Bubble = memo(function Bubble({ space, line, mine, who, seen, of, o
       {!mine && <View style={{ width: FACE, alignSelf: 'flex-end', marginBottom: line.foot ? 20 : 0 }}>{line.face && <Face id={avatarOf(by)} size={FACE} />}</View>}
       <View style={{ maxWidth: '80%', alignItems: mine ? 'flex-end' : 'flex-start' }}>
         {line.name && <Text numberOfLines={1} style={{ ...small, fontFamily: fonts.semibold, fontSize: 13, paddingLeft: 4, paddingBottom: 3 }}>{by.name}</Text>}
-        <Pressable accessibilityRole="button" accessibilityLabel={`${mine ? 'You' : by.name}: ${m.pic ? `Photo. ${m.text}` : m.file ? `File ${titleOf(m.file.name)}, ${kindOf(m.file.name)}, ${mb(m.file.bytes)}` : m.text}. ${foot}${marks.length ? `. Reactions: ${marks.join(', ')}` : ''}`} accessibilityHint="Hold for choices" delayLongPress={280} onLongPress={() => onHold(m)}
-          accessibilityActions={[{ name: 'longpress', label: 'Choices' }]} onAccessibilityAction={() => onHold(m)} onPress={failed ? onAgain : m.pic ? () => { if (isHere(m.id)) onOpen(m); } : m.file ? () => onOpen(m) : undefined}
+        <Pressable accessible={!m.poll} accessibilityRole="button" accessibilityLabel={`${mine ? 'You' : by.name}: ${m.pic ? `Photo. ${m.text}` : m.poll ? `Poll: ${m.text}` : m.file ? `File ${titleOf(m.file.name)}, ${kindOf(m.file.name)}, ${mb(m.file.bytes)}` : m.text}. ${foot}${marks.length ? `. Reactions: ${marks.join(', ')}` : ''}`} accessibilityHint="Hold for choices" delayLongPress={280} onLongPress={() => onHold(m)}
+          accessibilityActions={[{ name: 'longpress', label: 'Choices' }]} onAccessibilityAction={() => onHold(m)} onPress={failed ? onAgain : m.pic ? () => { if (isHere(m.id)) onOpen(m); } : m.file || m.poll ? () => onOpen(m) : undefined}
           style={({ pressed }) => ({ opacity: pressed ? 0.8 : 1 })}>
-          <Said space={space} m={m} mine={mine} who={who} />
+          <Said space={space} m={m} mine={mine} who={who} of={of + 1} onHold={() => onHold(m)} />
         </Pressable>
         {marks.length > 0 && (
           <View style={{ flexDirection: 'row', gap: 4, marginTop: -7, marginRight: mine ? 10 : 0, marginLeft: mine ? 0 : 10 }}>

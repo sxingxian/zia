@@ -91,10 +91,16 @@ export const sealed = z.object({
   p: z.object({ big: print.optional(), full: print.optional(), parts: z.array(print).min(1).max(Math.ceil(FILE.plus / FILE.piece)).optional() }).refine((p) => (p.parts ? !p.big && !p.full : !!p.big)).optional(), // the prints of its photo or its file, locked as they travel
 });
 export type Sealed = z.infer<typeof sealed>;
-export const LOCKED = ['msg', 'react', 'hand'] as const;
+export const LOCKED = ['msg', 'react', 'vote', 'hand'] as const;
 export type Locked = (typeof LOCKED)[number];
 export const isLocked = (kind: string): kind is Locked => (LOCKED as readonly string[]).includes(kind);
 export type Card = { user: string; phone: string };
+
+// A question to the family. The question is the text of its message; k is the name of an answer, for `vote`
+export const POLL = { least: 2, most: 10, each: 100 } as const;
+const choice = z.string().regex(/^[a-z0-9]{4,12}$/);
+const poll = z.object({ of: z.array(z.object({ k: choice, t: words(POLL.each) })).min(POLL.least).max(POLL.most).refine((a) => new Set(a.map((x) => x.k)).size === a.length), many: z.boolean() });
+export type Poll = z.infer<typeof poll>;
 
 export const KINDS = {
   msg: z.object({
@@ -102,8 +108,10 @@ export const KINDS = {
     re: uuid.optional(), // the message it answers
     pic: z.object({ w: side, h: side, print, full: print.optional(), key }).optional(), // it comes with a photo, which is only on the phones of the family
     file: file.optional(),
-  }).refine((m) => (m.pic && m.file ? false : m.text || m.pic || m.file)),
+    poll: poll.optional(),
+  }).refine((m) => (m.poll ? !!m.text && !m.pic && !m.file : m.pic && m.file ? false : m.text || m.pic || m.file)),
   react: z.object({ e: z.enum(HEARTS) }), // to a message
+  vote: z.object({ of: z.array(choice).max(POLL.most), over: z.literal(true).optional() }), // over: whoever asked has closed it. From anyone else it says nothing
   hand: z.object({ to: phoneName, key, inner: key, bytes: z.number().int().min(1).max(FILE.plus) }), // the chat so far, for a new phone: a file that goes from phone to phone (key: of its pieces, inner: of itself)
   like: z.object({ e: z.enum(HEARTS) }), // to a moment
   seen: z.object({ rev: z.number().int().min(0) }), // everything up to here
@@ -128,6 +136,7 @@ export type Passed = Thing<Exclude<Kind, Locked>> | (Stamp & { kind: Locked; dat
 // Messages have an id of their own. Of the others there is one for each person, or for each pair, so it is named after them.
 export const idOf = {
   react: (message: string, me: string) => `${message}:${me}`,
+  vote: (message: string, me: string) => `${message}:${me}:vote`,
   like: (moment: string, me: string) => `${moment}:${me}`,
   tick: (note: string, line: string) => `${note}:${line}`,
   seen: (me: string) => `seen:${me}`,
@@ -157,7 +166,7 @@ export const partOf = (size: unknown) => { const m = /^p(\d{1,2})$/.exec(String(
 export type No = { id: string; why: 'slow' | 'full' | 'late' | 'no' };
 // The lock as the room knows it. turn: its last change. stay: the phones that may read. tidy: others have to be taken out
 // before anyone may write. people: the family, so that nothing is kept of who left
-export type Stamped = Stamp & { kind: 'msg' | 'react'; c: string };
+export type Stamped = Stamp & { kind: 'msg' | 'react' | 'vote'; c: string };
 export const STAMPS = 500; // at once
 export const HAND_KEEP_MS = 2 * 24 * 3_600_000; // the chat for a new phone waits so long to be fetched
 export type LockState = { turn: number; v: number; stay: Card[]; tidy: boolean; people: string[] };

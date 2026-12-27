@@ -207,7 +207,7 @@ if [ "$ONLY" = chat ]; then
   adb push "emulator/${ONLY}1.png" /sdcard/Pictures/walk.png > /dev/null
   adb shell content call --method scan_volume --uri content://media --arg external_primary > /dev/null; sleep 5
   adb shell cmd connectivity airplane-mode enable; sees 'No internet.*'
-  tap 'Send a photo or a file'; tap 'Choose a photo'; sleep 8; tap '.*[Pp]hoto taken.*|.*taken on.*'; sleep 8
+  tap 'Send a photo, a file or a poll'; tap 'Choose a photo'; sleep 8; tap '.*[Pp]hoto taken.*|.*taken on.*'; sleep 8
   [ -n "$(where 'To The Tans')" ] || tap 'Done.*|Add.*|Select.*'
   sees 'To The Tans'; shot; tap 'Send$'; sees 'You: Photo.*'; sees 'Waiting to be sent'; shot
   adb shell cmd connectivity airplane-mode disable

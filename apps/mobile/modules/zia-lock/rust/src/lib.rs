@@ -268,7 +268,7 @@ impl Work<'_> {
                 };
                 let mut pen = archive::Pen::new(&to, &key, (salt, self.kit.rand().random_array()?))?;
                 pen.row(&json!({ "user": self.me()?.user, "v": 1 }))?;
-                let mut q = self.db.prepare("select space, id, kind, by, data, k from said where k <> '' and kind in ('msg', 'react') and (?1 is null or space = ?1)")?;
+                let mut q = self.db.prepare("select space, id, kind, by, data, k from said where k <> '' and kind in ('msg', 'react', 'vote') and (?1 is null or space = ?1)")?;
                 let mut rows = q.query([&space])?;
                 let mut count = 0;
                 while let Some(r) = rows.next()? {

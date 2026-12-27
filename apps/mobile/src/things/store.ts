@@ -1,11 +1,11 @@
 // The app's one Things, on the live line of each family
 import { useSyncExternalStore } from 'react';
 import * as Crypto from 'expo-crypto';
-import { idOf, MESSAGE_KEEP_MS, type Want } from '@zia/shared';
+import { idOf, MESSAGE_KEEP_MS, type Poll, type Want } from '@zia/shared';
 import { family, useFamily } from '../family/store';
 import { files } from '../moments/files';
 import { papers } from '../papers/disk';
-import { chatOf, mayChat, type Chat } from './chat';
+import { chatOf, choose, mayChat, type Chat, type Message } from './chat';
 import { lock } from './lock';
 import { TRIAL } from '../trial';
 import { shelf } from './disk';
@@ -52,9 +52,13 @@ function chatFor(all: Shelf, me: string | null) {
 
 export const chat = {
   write: (space: string, text: string, re?: string) => things.put(space, 'msg', Crypto.randomUUID(), { text, ...(re && { re }) }),
+  ask: (space: string, text: string, poll: Poll) => things.put(space, 'msg', Crypto.randomUUID(), { text, poll }),
   remove: (space: string, id: string) => things.put(space, 'msg', id, null),
   again: (space: string, id: string) => things.again(space, id),
   react: (space: string, id: string, e: string | null) => { const me = family.get().me; if (me) things.put(space, 'react', idOf.react(id, me), e as never && { e: e as never }); },
+  // chosen, or taken back. over: whoever asked closes it, or opens it again
+  vote: (space: string, m: Message, k: string) => { const me = family.get().me; if (me && m.poll && !m.poll.over) things.put(space, 'vote', idOf.vote(m.id, me), { of: choose(m.poll, k) }); },
+  close: (space: string, m: Message, over: boolean) => { const me = family.get().me; if (me && m.poll && m.by === me) things.put(space, 'vote', idOf.vote(m.id, me), { of: m.poll.mine, ...(over && { over: true as const }) }); },
   like: (space: string, id: string, e: string | null) => { const me = family.get().me; if (me) things.put(space, 'like', idOf.like(id, me), e as never && { e: e as never }); },
   seen: (space: string, rev: number) => { const me = family.get().me; if (me) things.put(space, 'seen', idOf.seen(me), { rev }); },
   quiet: (space: string, until: number) => { const me = family.get().me; if (me) things.put(space, 'quiet', idOf.quiet(me), { until }); },

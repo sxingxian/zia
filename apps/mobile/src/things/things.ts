@@ -179,7 +179,7 @@ export class Things {
   private without(s: State, away: (t: Here) => boolean) {
     const ids = new Set<string>();
     for (const t of [...s.held.values()]) if ((said(t) || isLocked(t.kind)) && away(t)) { s.held.delete(t.id); ids.add(t.id); }
-    for (const t of [...s.held.values()]) if (t.kind === 'react' && ids.has(t.id.slice(0, 36))) s.held.delete(t.id);
+    for (const t of [...s.held.values()]) if ((t.kind === 'react' || t.kind === 'vote') && ids.has(t.id.slice(0, 36))) s.held.delete(t.id);
   }
   // Older ones, from this phone
   private async read(space: string, s: State, before: number, n: number) {
@@ -367,7 +367,7 @@ function here(t: Opened): Here[] {
   const { id, by, at, rev } = t, kind = t.kind as Kind | 'phone';
   if (kind === 'phone') return [{ id, kind, by, at, rev, data: t.data as { phone: string } }];
   if (t.data === null) return [{ id, kind, by, at, rev, data: null } as Thing];
-  const d = (kind === 'msg' || kind === 'react' || kind === 'hand') && KINDS[kind].safeParse(t.data);
-  if (d && d.success && (kind !== 'react' || id === idOf.react(id.slice(0, 36), by))) return [{ id, kind, by, at, rev, data: d.data } as Thing];
+  const d = (kind === 'msg' || kind === 'react' || kind === 'vote' || kind === 'hand') && KINDS[kind].safeParse(t.data);
+  if (d && d.success && ((kind !== 'react' && kind !== 'vote') || id === idOf[kind](id.slice(0, 36), by))) return [{ id, kind, by, at, rev, data: d.data } as Thing];
   return kind === 'msg' ? [{ id, kind: 'shut', by, at, rev, data: {} }] : [];
 }

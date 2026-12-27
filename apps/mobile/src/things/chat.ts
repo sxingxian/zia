@@ -1,16 +1,25 @@
 // The chat, from everything a family keeps. Pure, tested in Node.
-import { idOf, type Papers, type Space, type Thing } from '@zia/shared';
+import { idOf, POLL, type Papers, type Poll, type Space, type Thing } from '@zia/shared';
 import { LATER, type Shelf } from './things.ts';
 
+type Vote = Extract<Thing, { kind: 'vote' }>;
 export type Message = {
   id: string; by: string; at: number; rev: number; text: string;
   shut?: true; // it was sent while this phone was not in the lock
   pic: { w: number; h: number; print: string; full?: string; key: string } | null;
   file: Papers | null;
+  poll?: Asked;
   re: { id: string; by: string | null; text: string } | null; // by null: it is not here any more
   reactions: { e: string; by: string[] }[];
   state: 'sent' | 'waiting' | 'failed' | 'full'; // full: there is no room for its photo
 };
+// A question to the family, with who chose what. mine: what this person chose
+export type Asked = { of: { k: string; t: string; by: string[] }[]; many: boolean; over: boolean; mine: string[]; voted: number };
+export const choose = (p: Asked, k: string) => (p.mine.includes(k) ? p.mine.filter((x) => x !== k) : p.many ? [...p.mine, k] : [k]);
+function asked(p: Poll, by: string, votes: Vote[], me: string | null): Asked {
+  const said = votes.map((v) => ({ by: v.by, of: p.of.map((x) => x.k).filter((k) => v.data!.of.includes(k)).slice(0, p.many ? POLL.most : 1) }));
+  return { many: p.many, over: votes.some((v) => v.by === by && v.data!.over), mine: said.find((v) => v.by === me)?.of ?? [], voted: said.filter((v) => v.of.length).length, of: p.of.map((x) => ({ ...x, by: said.filter((v) => v.of.includes(x.k)).map((v) => v.by) })) };
+}
 // Where a message is told in one line
 export const inShort = (m: { text: string; pic?: unknown; file?: Papers | null }) => m.text || (m.pic ? 'Photo' : m.file?.name ?? '');
 export type Chat = {
@@ -27,6 +36,7 @@ export type Chat = {
 
 export function chatOf(shelf: Shelf, me: string | null): Chat {
   const messages: Message[] = [], moved: Chat['moved'] = [], reacts: Extract<Thing, { kind: 'react' }>[] = [], seen: Record<string, number> = {}, hidden: string[] = [], children: Record<string, boolean> = {};
+  const votes = new Map<string, Vote[]>();
   let quiet = 0;
   const waits = new Map(shelf.waiting.map((w) => [w.id, w.failed === 'full' ? 'full' : w.failed ? 'failed' : 'waiting'] as const));
   for (const t of shelf.things.values()) {
@@ -36,6 +46,7 @@ export function chatOf(shelf: Shelf, me: string | null): Chat {
     else if (t.kind === 'quiet') quiet = t.data.until;
     else if (t.kind === 'chat') children[t.id.slice(5)] = t.data.on;
     else if (t.kind === 'react') reacts.push(t);
+    else if (t.kind === 'vote') { const id = t.id.slice(0, 36); votes.set(id, [...(votes.get(id) ?? []), t]); }
   }
   const on = new Map<string, Message['reactions']>();
   for (const r of reacts.sort((a, b) => a.rev - b.rev)) {
@@ -51,6 +62,7 @@ export function chatOf(shelf: Shelf, me: string | null): Chat {
     const known = to?.kind === 'msg' && to.data && !hidden.includes(to.by) ? to : undefined;
     messages.push({
       id: t.id, by: t.by, at: t.at, rev: t.rev, text: t.data.text, pic: t.data.pic ?? null, file: t.data.file ?? null, reactions: on.get(t.id) ?? [], state: waits.get(t.id) ?? 'sent',
+      ...(t.data.poll && { poll: asked(t.data.poll, t.by, (votes.get(t.id) ?? []).filter((v) => !hidden.includes(v.by)).sort((a, b) => a.rev - b.rev), me) }),
       re: t.data.re ? { id: t.data.re, by: known?.by ?? null, text: known?.data ? inShort(known.data) : '' } : null,
     });
   }
