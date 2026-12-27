@@ -26,7 +26,9 @@ export type Rooms = {
   end(space: string, session: string): Promise<void>;
   sos(space: string, user: string, act: s.SosAct): Promise<boolean>; // false: it does not count in this family
   pastSos(space: string): Promise<s.PastSos[]>;
-  message(space: string, user: string, id: string): Promise<{ by: string; at: number; text: string } | null>; // one they can read
+  message(space: string, user: string, id: string): Promise<{ by: string; at: number; text: string; picture: Uint8Array | null } | null>; // a message or a moment that they can read
+  keepPicture(space: string, user: string, id: string, small: Uint8Array, big: Uint8Array): Promise<'ok' | 'no' | 'slow' | 'full'>;
+  picture(space: string, user: string, id: string, size: 'small' | 'big'): Promise<Uint8Array | null>;
   live(space: string): Promise<s.Live[]>; // everyone's latest, by the same rules as on the map
 };
 export type Deps = { db: Db; mail: Mailer; pepper: string; maps?: Maps; rooms?: Rooms; bus?: Partial<Record<string, BusSource>>; feed?: AskFeed; plans?: Plans; roads?: Roads; switches?: () => Promise<s.BusSwitches> };
@@ -114,8 +116,8 @@ export function createApp(getDeps: (env: unknown) => Deps) {
 
   app.use(secureHeaders({ contentSecurityPolicy: { defaultSrc: ["'none'"], frameAncestors: ["'none'"] } }));
   const limit = (maxSize: number) => bodyLimit({ maxSize, onError: (c) => c.json({ error: { code: 'too_large', message: 'Request too large.' } }, 413) });
-  const [small, forPhoto] = [limit(16 * 1024), limit(56 * 1024)];
-  app.use((c, next) => (c.req.path === '/api/v1/me/photo' ? forPhoto : small)(c, next));
+  const [small, forPhoto, forMoment] = [limit(16 * 1024), limit(56 * 1024), limit(900 * 1024)];
+  app.use((c, next) => (c.req.path === '/api/v1/me/photo' ? forPhoto : /^\/api\/v1\/spaces\/[^/]+\/moments\/[^/]+$/.test(c.req.path) ? forMoment : small)(c, next));
   app.use(async (c, next) => {
     c.set('deps', getDeps(c.env));
     c.header('cache-control', 'no-store');
@@ -419,6 +421,12 @@ export function createApp(getDeps: (env: unknown) => Deps) {
     return r.data;
   };
 
+  const momentId = (c: Context) => {
+    const r = uuid.safeParse(c.req.param('moment'));
+    if (!r.success) throw new ApiError(404, 'not_found', 'This photo is not there any more.');
+    return r.data;
+  };
+
   app.get('/spaces/:id/members', async (c) => {
     const id = spaceId(c);
     const rows = await run<s.Member>(
@@ -523,14 +531,40 @@ export function createApp(getDeps: (env: unknown) => Deps) {
     return c.json(await rooms(c).pastSos(id));
   });
 
-  // Someone reports a message. Its text comes from the room, so nobody can put words into another's mouth
+  // The picture of a moment. It is here before the moment, which comes over the live line like everything else a family
+  // writes, and it is kept in the family's room only. Sending it twice counts once.
+  app.put('/spaces/:id/moments/:moment', async (c) => {
+    const id = spaceId(c), moment = momentId(c), { small, big } = await body(c, s.momentPicture);
+    const plain = (text: string, side: number, most: number) => {
+      let b: Uint8Array | null = null;
+      try { b = plainJpeg(Uint8Array.from(atob(text), (x) => x.charCodeAt(0)), (w, h) => w > 0 && h > 0 && w <= side && h <= side); } catch { /* not base64 after all */ }
+      if (!b || b.length > most) throw new ApiError(400, 'bad_photo', 'This photo can’t be used. Try another one.');
+      return b;
+    };
+    const two = [plain(small, s.MOMENT.small, s.MOMENT.smallBytes), plain(big, s.MOMENT.big, s.MOMENT.bigBytes)] as const;
+    await syncRoom(c, id); // checks membership
+    const answer = await rooms(c).keepPicture(id, c.get('userId'), moment, ...two);
+    if (answer === 'full') throw new ApiError(409, 'full', 'There is no room for more photos. Delete some old ones first.');
+    if (answer === 'slow') throw new ApiError(429, 'rate_limited', 'Too many tries. Wait a while and try again.');
+    if (answer === 'no') throw new ApiError(403, 'forbidden', 'You cannot do that in this space.');
+    return c.json({ ok: true }, 201);
+  });
+  app.get('/spaces/:id/moments/:moment', async (c) => {
+    const picture = await rooms(c).picture(spaceId(c), c.get('userId'), momentId(c), c.req.query('size') === 'small' ? 'small' : 'big'); // the room knows who is in it
+    if (!picture) throw new ApiError(404, 'not_found', 'This photo is not there any more.');
+    c.header('content-type', 'image/jpeg');
+    c.header('cache-control', 'private, no-store'); // the phone keeps its own copy, and forgets it when it is deleted
+    return c.body(picture as Uint8Array<ArrayBuffer>);
+  });
+
+  // Someone reports a message or a moment. Its text comes from the room, so nobody can put words into another's mouth
   app.post('/spaces/:id/reports', async (c) => {
     const id = spaceId(c);
     const { message } = await body(c, s.reportMessage);
     await syncRoom(c, id); // checks membership
     const m = await rooms(c).message(id, c.get('userId'), message);
     if (!m) throw new ApiError(404, 'not_found', 'This message is not there any more.');
-    await run(c, 'select app.report_message($1, $2, $3, $4, $5)', [id, message, m.by, m.text, m.at]);
+    await run(c, `select app.report_message($1, $2, $3, $4, $5, decode($6, 'hex'))`, [id, message, m.by, m.text, m.at, m.picture && hex(m.picture)]);
     return c.json({ ok: true }, 201);
   });
 

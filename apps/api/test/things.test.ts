@@ -18,16 +18,17 @@ beforeAll(async () => {
       contents: `import { durableRooms } from '../src/room';
         export { FamilyRoom } from '../src/room';
         export default { async fetch(req, env) {
+          const bytes = (x) => (x?.b64 ? Uint8Array.from(atob(x.b64), (c) => c.charCodeAt(0)) : x);
           const rooms = durableRooms(env.ROOMS), url = new URL(req.url), space = url.pathname;
-          if (req.method === 'PUT') { const [what, ...args] = await req.json(); return Response.json(await rooms[what](space, ...args) ?? null); }
+          if (req.method === 'PUT') { const [what, ...args] = await req.json(); const r = await rooms[what](space, ...args.map(bytes)); return Response.json(r instanceof Uint8Array ? { size: r.length } : r?.picture ? { ...r, picture: r.picture.length } : r ?? null); }
           if (req.method === 'POST') { await rooms.sync(space, await req.json()); return new Response('ok'); }
           return rooms.connect(space, url.searchParams.get('as'), req);
         } };`,
     },
     bundle: true, write: false, format: 'esm', external: ['cloudflare:workers'],
     plugins: [{ name: 'faster', setup: (b) => b.onLoad({ filter: /api\/src\/things\.ts$/ }, async ({ path }) => {
-      const code = (await readFile(path, 'utf8')).replace('PING_GAP = 60_000', 'PING_GAP = 600').replace('FIRST = 100', 'FIRST = 5').replace('PAGE = 100', 'PAGE = 4').replace('BURST = 60', 'BURST = 30').replace('REFILL = 4', 'REFILL = 50').replace('at > now) return at;', 'at > now) return now + 400;'); // a reminder comes at once
-      if (!['PING_GAP = 600;', 'FIRST = 5;', 'PAGE = 4;', 'BURST = 30, REFILL = 50;', 'return now + 400;'].every((x) => code.includes(x))) throw new Error('things.ts has other numbers now');
+      const code = (await readFile(path, 'utf8')).replace('PING_GAP = 60_000', 'PING_GAP = 600').replace('FIRST = 100', 'FIRST = 5').replace('PAGE = 100', 'PAGE = 4').replace('BURST = 60', 'BURST = 30').replace('REFILL = 4', 'REFILL = 50').replace('PICTURES = 300e6', 'PICTURES = 2_000').replace('at > now) return at;', 'at > now) return now + 400;'); // a reminder comes at once
+      if (!['PING_GAP = 600;', 'FIRST = 5;', 'PAGE = 4;', 'BURST = 30, REFILL = 50;', 'return now + 400;', 'PICTURES = 2_000;'].every((x) => code.includes(x))) throw new Error('things.ts has other numbers now');
       return { contents: code, loader: 'ts' };
     }) }],
   });
@@ -369,5 +370,58 @@ describe('plans', () => {
     const n = rung().length;
     await wait(900);
     expect(rung()).toHaveLength(n);
+  });
+});
+
+describe('moments', () => {
+  const beach = { text: 'First goal!', at: { lon: 103.85, lat: 1.29 }, taken: 1_798_000_000_000, w: 1600, h: 1200 };
+  const pic = (n: number) => ({ b64: btoa('x'.repeat(n)) });
+  const send = (r: string, who: string, id: string, small = 10, big = 300) => ask(r, 'keepPicture', who, id, pic(small), pic(big));
+  it('come only after their picture, which only the family can open', async () => {
+    const r = await family(mum, gran), a = await phone(r, 'mum'), g = await phone(r, 'gran'), id = randomUUID();
+    a.put('moment', id, beach);
+    await until(() => a.no.length); // there is no picture
+    expect(await send(r, 'mum', id)).toBe('ok');
+    expect(await send(r, 'mum', id)).toBe('ok'); // again, after a lost answer
+    expect(await send(r, 'gran', id)).toBe('no'); // it is Mum's
+    expect(await send(r, 'stranger', randomUUID())).toBe('no');
+    expect(await ask(r, 'picture', 'gran', id, 'big')).toBeNull(); // not shown yet
+    a.put('moment', id, beach);
+    await until(() => g.things.has(id));
+    expect(g.things.get(id)).toMatchObject({ kind: 'moment', by: 'mum', data: beach });
+    expect([await ask(r, 'picture', 'gran', id, 'small'), await ask(r, 'picture', 'gran', id, 'big'), await ask(r, 'picture', 'stranger', id, 'big')]).toEqual([{ size: 10 }, { size: 300 }, null]);
+    g.put('react', idOf.react(id, 'gran'), { e: '❤️' });
+    await until(() => a.things.has(idOf.react(id, 'gran')));
+    g.put('moment', id, { ...beach, text: 'mine' }); // nobody changes another's words
+    await until(() => g.no.length);
+    expect(await ask(r, 'message', 'gran', id)).toMatchObject({ by: 'mum', text: 'First goal!', picture: 300 }); // for a report
+    a.put('moment', id, null);
+    await until(() => !g.things.has(id));
+    expect(await ask(r, 'picture', 'gran', id, 'big')).toBeNull();
+    expect(await send(r, 'mum', id)).toBe('no'); // deleted stays deleted
+  });
+  it('go with who leaves, and a child needs a guardian’s yes', async () => {
+    const r = await family(mum, dad, kid), d = await phone(r, 'dad'), k = await phone(r, 'kid'), a = await phone(r, 'mum'), id = randomUUID();
+    await send(r, 'dad', id); d.put('moment', id, beach);
+    await until(() => a.things.has(id));
+    expect(await send(r, 'kid', randomUUID())).toBe('no');
+    expect(await ask(r, 'picture', 'kid', id, 'big')).toBeNull();
+    expect(k.things.has(id)).toBe(false);
+    a.put('chat', 'chat:kid', { on: true });
+    await until(() => k.things.has(id));
+    expect(await ask(r, 'picture', 'kid', id, 'big')).toEqual({ size: 300 });
+    await sync(r, 2, [mum, kid]);
+    await until(() => a.fresh === 2);
+    expect(a.things.has(id)).toBe(false);
+    expect(await ask(r, 'picture', 'mum', id, 'big')).toBeNull();
+  });
+  it('leave room for messages, and tell others that there is a photo, not which', async () => {
+    pushed = [];
+    const r = await family(mum, { ...gran, phones: ['ExponentPushToken[photo-gran]'] }), a = await phone(r, 'mum'), id = randomUUID();
+    await send(r, 'mum', id); a.put('moment', id, beach);
+    await until(() => pushed.some((p) => p.to.includes('photo-')));
+    expect(pushed.filter((p) => p.to.includes('photo-')).map((p) => [p.title, p.body, p.channelId])).toEqual([['Mum', 'New photo', 'moments']]);
+    expect(JSON.stringify(pushed)).not.toContain('First goal');
+    expect(await send(r, 'mum', randomUUID(), 10, 1_800)).toBe('full');
   });
 });

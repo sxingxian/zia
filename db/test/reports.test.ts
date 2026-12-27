@@ -4,7 +4,7 @@ import { asUser, freshDb, h, signIn } from './helpers';
 
 let db: PGlite, mum: string, gran: string, other: string, space: string;
 const M = '6f0d6d0e-3e2b-4d53-9e0a-0e9b6f6d2a11';
-const report = (who: string, about: string, message: string | null = M) => asUser(db, who, 'select app.report_message($1, coalesce($2, gen_random_uuid()), $3, $4, 5000)', [space, message, about, 'hello']);
+const report = (who: string, about: string, message: string | null = M, text = 'hello', picture: Uint8Array | null = null) => asUser(db, who, 'select app.report_message($1, coalesce($2, gen_random_uuid()), $3, $4, 5000, $5)', [space, message, about, text, picture]);
 
 beforeEach(async () => {
   db = await freshDb();
@@ -26,6 +26,11 @@ describe('reports', () => {
     await expect(asUser(db, gran, 'select * from app.reports')).rejects.toThrow(/permission denied/);
     for (let i = 0; i < 20; i++) await report(gran, mum, null);
     await expect(report(gran, mum, null)).rejects.toThrow(/rate_limited/);
+  });
+  it('can be about a photo, with or without words', async () => {
+    await report(gran, mum, M, '', new Uint8Array([1, 2, 3]));
+    expect((await db.query<any>('select length(picture) n, text from app.reports')).rows).toEqual([{ n: 3, text: '' }]);
+    await expect(report(gran, mum, null, '')).rejects.toThrow(/reports_text_check/);
   });
   it('go after 90 days', async () => {
     await report(gran, mum);

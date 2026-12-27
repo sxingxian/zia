@@ -1,4 +1,4 @@
-// What a family keeps together: messages and plans; notes and photos the same way later. It lives in the family's
+// What a family keeps together: messages, plans and moments (photos on the map); notes the same way later. It lives in the family's
 // room (apps/api/src/things.ts), and each phone holds a copy. A phone writes to its copy first and sends that when it
 // can, so every id is made on the phone: the same thing sent twice counts once.
 import { z } from 'zod';
@@ -26,6 +26,18 @@ export const plan = z.object({
 });
 export type Plan = z.infer<typeof plan>;
 
+// A photo, where it was taken. The picture itself goes to our server first (PUT /spaces/:id/moments/:moment).
+export const moment = z.object({
+  text: words(200).optional(),
+  at: z.object({ lon: z.number().min(-180).max(180), lat: z.number().min(-90).max(90) }).nullable(), // null: no place
+  taken: z.number().int().min(0).max(8.64e15),
+  w: z.number().int().min(1).max(4_000), h: z.number().int().min(1).max(4_000),
+});
+export type Moment = z.infer<typeof moment>;
+export const MOMENT = { small: 320, big: 1_600, smallBytes: 40_000, bigBytes: 600_000 } as const; // the longest side, and what is taken at most
+const jpeg = (bytes: number) => z.string().max(Math.ceil(bytes / 3) * 4).regex(/^[A-Za-z0-9+/]+={0,2}$/, 'This is not a photo.');
+export const momentPicture = z.object({ small: jpeg(MOMENT.smallBytes), big: jpeg(MOMENT.bigBytes) });
+
 export const KINDS = {
   msg: z.object({ text: words(MESSAGE_MAX), re: uuid.optional() }), // re: the message it answers
   react: z.object({ e: z.enum(HEARTS) }),
@@ -33,6 +45,7 @@ export const KINDS = {
   quiet: z.object({ until: z.number().int().min(0).max(1e14) }), // no notifications of messages until then. Only its owner sees it
   hide: z.object({}), // does not want to read this person. Only its owner sees it
   plan,
+  moment,
   chat: z.object({ on: z.boolean() }), // whether this child may use the chat: off until a guardian turns it on
 } as const;
 export type Kind = keyof typeof KINDS;

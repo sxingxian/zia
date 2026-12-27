@@ -28,6 +28,8 @@ export const durableRooms = (ns: DurableObjectNamespace<FamilyRoom>): Rooms => (
   sos: async (space, user, act) => ns.get(ns.idFromName(space)).act(user, act),
   pastSos: async (space) => ns.get(ns.idFromName(space)).pastSos(),
   message: async (space, user, id) => ns.get(ns.idFromName(space)).message(user, id),
+  keepPicture: async (space, user, id, small, big) => ns.get(ns.idFromName(space)).keepPicture(user, id, small, big),
+  picture: async (space, user, id, size) => ns.get(ns.idFromName(space)).picture(user, id, size),
   end: async (space, session) => { await ns.get(ns.idFromName(space)).end(session); },
 });
 
@@ -121,6 +123,13 @@ export class FamilyRoom extends DurableObject {
     await this.wakeBy(this.things.due());
     return true;
   }
+  async keepPicture(user: string, id: string, small: Uint8Array, big: Uint8Array) {
+    if (!this.rows().some((r) => r.id === user)) return 'no' as const;
+    const answer = this.things.keepPicture(user, id, small, big);
+    await this.wakeBy(this.things.due());
+    return answer;
+  }
+  picture(user: string, id: string, size: 'small' | 'big') { return this.rows().some((r) => r.id === user) ? this.things.pictureFor(user, id, size) : null; }
   message(user: string, id: string) { return this.rows().some((r) => r.id === user) ? this.things.message(user, id) : null; }
 
   // --- SOS (sos.ts) ---
@@ -197,6 +206,7 @@ export class FamilyRoom extends DurableObject {
   }
 
   private async wakeBy(time: number) {
+    if (!Number.isFinite(time)) return;
     const set = await this.ctx.storage.getAlarm();
     if (!set || set > time) await this.ctx.storage.setAlarm(time);
   }

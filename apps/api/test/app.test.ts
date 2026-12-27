@@ -13,6 +13,7 @@ let room: Rules[]; // what the live room was told
 let roomDown: number; // how many calls to it fail
 let passes: { space: string; user: string; session: string; pass: string; until: number }[];
 let places: Record<string, Place | null>; let ride: Live['ride']; // what the room knows
+let shots: { space: string; user: string; id: string; small: Uint8Array; big: Uint8Array }[];
 let helped: { space: string; user: string; act: SosAct }[]; let sosDown: number; // SOS messages to the room
 let asked: number; // queries to the database
 
@@ -33,7 +34,7 @@ beforeEach(async () => {
   room = [];
   roomDown = 0;
   passes = [];
-  helped = []; sosDown = 0;
+  helped = []; sosDown = 0; shots = [];
   said = null;
   places = {}; ride = undefined;
   const db = testDb(pg);
@@ -50,7 +51,9 @@ beforeEach(async () => {
       live: async () => room.at(-1)!.people.map((p) => ({ ...p, place: p.sharing && !p.pausedUntil ? places[p.id] ?? null : null, ...(ride && places[p.id] && { ride }) })),
       sos: async (space, user, act) => { if (sosDown-- > 0) throw new Error('down'); helped.push({ space, user, act }); return act.do === 'start' ? !act.practice : false; },
       pastSos: async () => [],
-      message: async (_, user, id) => (said && said.id === id && said.by !== user ? { by: said.by, at: 5_000, text: said.text } : null),
+      message: async (_, user, id) => (said && said.id === id && said.by !== user ? { by: said.by, at: 5_000, text: said.text, picture: null } : null),
+      keepPicture: async (space, user, id, small, big) => { shots.push({ space, user, id, small, big }); return 'ok'; },
+      picture: async (space, user, id) => (shots.some((x) => x.space === space && x.id === id) && room.at(-1)?.people.some((p) => p.id === user) ? new Uint8Array([1, 2]) : null),
       end: async (_, session) => { if (roomDown-- > 0) throw new Error('down'); passes = passes.filter((p) => p.session !== session); },
     },
   }));
@@ -524,5 +527,20 @@ describe('reporting a message', () => {
     expect((await report(gran, 'x')).status).toBe(400);
     const { rows } = await pg.query<any>('select text, about, by_user from app.reports');
     expect(rows).toEqual([{ text: 'not nice', about: await me(mum), by_user: await me(gran) }]);
+  });
+  it('takes the picture of a moment from the family only, without what is hidden in it', async () => {
+    const [mum, other] = [await signIn('mum@x.co'), await signIn('other@x.co')];
+    const space = (await call('/spaces', { token: mum, body: { name: 'The Tans' } })).json.id as string;
+    const id = '6f0d6d0e-3e2b-4d53-9e0a-0e9b6f6d2a11', at = `/spaces/${space}/moments/${id}`;
+    const put = (token: string | undefined, body: unknown = { small: PHOTO, big: PHOTO }, path = at) => call(path, { token, method: 'PUT', body });
+    expect((await put(mum)).status).toBe(201);
+    expect(Buffer.from(shots[0]!.big).toString('latin1')).not.toContain('SECRET');
+    expect((await put(other)).status).toBe(403);
+    expect((await put(undefined)).status).toBe(401);
+    expect((await put(mum, { small: PHOTO, big: btoa('<svg onload="x"/>') })).status).toBe(400);
+    expect((await put(mum, { small: PHOTO, big: PHOTO }, `/spaces/${space}/moments/x`)).status).toBe(404);
+    expect(shots).toHaveLength(1);
+    expect((await call(at, { token: other })).status).toBe(404);
+    expect((await call(at)).status).toBe(401);
   });
 });
