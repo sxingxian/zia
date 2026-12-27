@@ -35,7 +35,7 @@ export const film = {
     from.moveSync(to);
     return to.uri;
   },
-  note(text: string | null) { try { if (text) { if (!waits.exists) waits.create({ intermediates: true }); list.write(text); } else if (waits.exists) waits.delete(); } catch (e) { console.warn('video:', (e as Error).message); } },
+  note(text: string | null) { try { if (text) { if (!waits.exists) waits.create({ intermediates: true }); list.writeSync(text); } else if (waits.exists) waits.delete(); } catch (e) { console.warn('video:', (e as Error).message); } },
   noted: () => { try { return list.exists ? list.textSync() : null; } catch { return null; } },
   there: (uri: string) => new File(uri).exists,
   clear() { film.note(null); try { if (cache.exists) cache.delete(); } catch { /* the same */ } },
