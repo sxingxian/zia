@@ -1,0 +1,61 @@
+// The app's one Things, on the live line of each family
+import { useSyncExternalStore } from 'react';
+import * as Crypto from 'expo-crypto';
+import { idOf } from '@zia/shared';
+import { family, useFamily } from '../family/store';
+import { chatOf, mayChat, type Chat } from './chat';
+import { shelf } from './disk';
+import { Things, type Shelf } from './things';
+
+export const things = new Things({
+  load: shelf.load, save: shelf.save,
+  send: (space, text) => family.sayTo(space, text),
+  now: Date.now,
+  later: (ms, f) => { const t = setTimeout(f, ms); return () => clearTimeout(t); },
+});
+family.rider = { opened: (space) => void things.opened(space), heard: (space, m) => things.heard(space, m) };
+
+// Runs while someone is signed in
+export function startThings(me: string) {
+  things.start(me);
+  const go = () => { const f = family.get(); if (f.ready && f.me === me) things.spaces(f.spaces.map((s) => s.id)); };
+  go();
+  return family.subscribe(go);
+}
+export async function forgetThings() { things.forget(); await shelf.clear().catch(() => undefined); }
+
+export const useShelf = (space: string | undefined) => useSyncExternalStore(things.subscribe, () => things.get(space ?? ''), () => things.get(space ?? ''));
+export function useChat(space: string | undefined) {
+  const all = useShelf(space), { me } = useFamily();
+  return chatFor(all, me);
+}
+// Made once for each state of a shelf: the numbers on the bottom bar are asked for at every step of anyone in the family
+const made = new WeakMap<Shelf, { me: string | null; chat: Chat }>();
+function chatFor(all: Shelf, me: string | null) {
+  let m = made.get(all);
+  if (!m || m.me !== me) made.set(all, (m = { me, chat: chatOf(all, me) }));
+  return m.chat;
+}
+
+export const chat = {
+  write: (space: string, text: string, re?: string) => things.put(space, 'msg', Crypto.randomUUID(), { text, ...(re && { re }) }),
+  remove: (space: string, id: string) => things.put(space, 'msg', id, null),
+  again: (space: string, id: string) => things.again(space, id),
+  react: (space: string, id: string, e: string | null) => { const me = family.get().me; if (me) things.put(space, 'react', idOf.react(id, me), e as never && { e: e as never }); },
+  seen: (space: string, rev: number) => { const me = family.get().me; if (me) things.put(space, 'seen', idOf.seen(me), { rev }); },
+  quiet: (space: string, until: number) => { const me = family.get().me; if (me) things.put(space, 'quiet', idOf.quiet(me), { until }); },
+  hide: (space: string, person: string, on: boolean) => { const me = family.get().me; if (me) things.put(space, 'hide', idOf.hide(me, person), on ? {} : null); },
+  allow: (space: string, child: string, on: boolean) => things.put(space, 'chat', idOf.chat(child), { on }),
+  older: (space: string) => things.older(space),
+};
+
+// New messages in each family, for the numbers on the bottom bar and in the list of spaces
+let counted: Record<string, number> = {};
+function count() {
+  const { me, spaces } = family.get();
+  const next = Object.fromEntries(spaces.map((s) => { const all = chatFor(things.get(s.id), me); return [s.id, mayChat(s.role, all, me) ? all.unread : 0]; }));
+  if (JSON.stringify(next) !== JSON.stringify(counted)) counted = next;
+  return counted;
+}
+const both = (f: () => void) => { const off = [things.subscribe(f), family.subscribe(f)]; return () => off.forEach((x) => x()); };
+export const useUnread = () => useSyncExternalStore(both, count, count);

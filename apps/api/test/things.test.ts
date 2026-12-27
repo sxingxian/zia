@@ -18,16 +18,17 @@ beforeAll(async () => {
       contents: `import { durableRooms } from '../src/room';
         export { FamilyRoom } from '../src/room';
         export default { async fetch(req, env) {
+          const bytes = (x) => (x?.b64 ? Uint8Array.from(atob(x.b64), (c) => c.charCodeAt(0)) : x);
           const rooms = durableRooms(env.ROOMS), url = new URL(req.url), space = url.pathname;
-          if (req.method === 'PUT') { const [what, ...args] = await req.json(); return Response.json(await rooms[what](space, ...args) ?? null); }
+          if (req.method === 'PUT') { const [what, ...args] = await req.json(); const r = rooms[what] ? await rooms[what](space, ...args.map(bytes)) : await env.ROOMS.get(env.ROOMS.idFromName(space))[what](...args); return Response.json(r instanceof Uint8Array ? { size: r.length } : r?.picture ? { ...r, picture: r.picture.length } : r ?? null); }
           if (req.method === 'POST') { await rooms.sync(space, await req.json()); return new Response('ok'); }
           return rooms.connect(space, url.searchParams.get('as'), req);
         } };`,
     },
     bundle: true, write: false, format: 'esm', external: ['cloudflare:workers'],
     plugins: [{ name: 'faster', setup: (b) => b.onLoad({ filter: /api\/src\/things\.ts$/ }, async ({ path }) => {
-      const code = (await readFile(path, 'utf8')).replace('PING_GAP = 60_000', 'PING_GAP = 600').replace('FIRST = 100', 'FIRST = 5').replace('PAGE = 100', 'PAGE = 4').replace('BURST = 60', 'BURST = 30').replace('REFILL = 4', 'REFILL = 50');
-      if (!['PING_GAP = 600;', 'FIRST = 5;', 'PAGE = 4;', 'BURST = 30, REFILL = 50;'].every((x) => code.includes(x))) throw new Error('things.ts has other numbers now');
+      const code = (await readFile(path, 'utf8')).replace('PING_GAP = 60_000', 'PING_GAP = 600').replace('FIRST = 100', 'FIRST = 5').replace('PAGE = 100', 'PAGE = 4').replace('BURST = 60', 'BURST = 30').replace('REFILL = 4', 'REFILL = 50').replace('PICTURES = 300e6', 'PICTURES = 2_000').replace('PICTURES_DAY = 500', 'PICTURES_DAY = 6').replace('at > now) return at;', 'at > now) return now + 400;'); // a reminder comes at once
+      if (!['PING_GAP = 600;', 'FIRST = 5;', 'PAGE = 4;', 'BURST = 30, REFILL = 50;', 'return now + 400;', 'PICTURES = 2_000;', 'PICTURES_DAY = 6;'].every((x) => code.includes(x))) throw new Error('things.ts has other numbers now');
       return { contents: code, loader: 'ts' };
     }) }],
   });
@@ -58,7 +59,8 @@ const until = async (ok: () => unknown) => { for (let i = 0; i < 150 && !ok(); i
 async function phone(room: string, user: string, since: number | null = 0) {
   const res = await mf.dispatchFetch(`http://x${room}?as=${user}`, { headers: { upgrade: 'websocket' } });
   const ws = res.webSocket!;
-  const s = { things: new Map<string, Thing>(), rev: 0, end: undefined as boolean | undefined, fresh: 0, got: 0, no: [] as No[], ok: [] as string[], older: [] as Thing[], olderEnd: false };
+  const s = { things: new Map<string, Thing>(), rev: 0, end: undefined as boolean | undefined, fresh: 0, got: 0, no: [] as No[], ok: [] as string[], older: [] as Thing[], olderEnd: false, closed: 0 };
+  ws.addEventListener('close', (e) => { s.closed = e.code; });
   ws.addEventListener('message', (e) => {
     const m = JSON.parse(String(e.data)) as ThingsMessage;
     if ('no' in m) { s.no.push(...m.no); s.ok.push(...m.ok); }
@@ -295,5 +297,194 @@ describe('notifications of messages', () => {
     expect(to(`dad${key}`)).toHaveLength(1);
     expect(to(`gran${key}`)).toHaveLength(0);
     expect(to(`lena${key}`)).toHaveLength(0);
+  });
+});
+
+describe('plans', () => {
+  const football = { title: 'Football', day: '2027-01-04', from: '17:00', to: '18:30', zone: 'Asia/Singapore', who: ['kid', 'dad'], every: 'week', until: null, remind: 60 };
+  const plan = (s: Awaited<ReturnType<typeof phone>>, data: object, id: string = randomUUID()) => { s.put('plan', id, data); return id; };
+  it('are for the whole family, also a child without the chat, and only their own can a child change', async () => {
+    const r = await family(mum, kid), a = await phone(r, 'mum'), k = await phone(r, 'kid');
+    const one = plan(a, { ...football, who: [] }), two = plan(k, { ...football, title: 'Swim', who: ['kid'] });
+    await until(() => k.things.size === 2 && a.things.size === 2);
+    plan(k, { ...football, title: 'No football' }, one);
+    await until(() => k.no.length);
+    plan(k, { ...football, title: 'Swimming', who: ['kid'] }, two);
+    plan(a, { ...football, from: '18:00', to: null, who: [] }, one);
+    await until(() => (a.things.get(two)?.data as { title: string }).title === 'Swimming' && (k.things.get(one)?.data as { from: string }).from === '18:00');
+    expect(a.things.get(one)!.by).toBe('mum');
+    k.put('plan', one, null);
+    await until(() => k.no.length === 2);
+    a.put('plan', two, null);
+    await until(() => !k.things.has(two));
+    plan(k, { ...football, title: 'Swim again', who: ['kid'] }, two); // changed without internet, and deleted by then
+    await until(() => k.ok.filter((x) => x === two).length === 3);
+    expect(k.things.has(two)).toBe(false);
+  });
+  it('have to make sense', async () => {
+    const r = await family(mum, kid), a = await phone(r, 'mum');
+    const bad = [{ day: '2027-02-30' }, { from: '25:00' }, { zone: 'Mars/Olympus' }, { title: ' ' }, { remind: -1 }, { every: 'hour' }];
+    for (const b of bad) plan(a, { ...football, ...b });
+    await until(() => a.no.length === bad.length);
+    const id = plan(a, { ...football, who: ['kid', 'stranger'] });
+    await until(() => a.things.has(id));
+    expect((a.things.get(id)!.data as { who: string[] }).who).toEqual(['kid']);
+    const gone = plan(a, { ...football, who: ['stranger'] });
+    await until(() => a.things.has(gone));
+    expect((a.things.get(gone)!.data as { who: string[] }).who).toEqual(['mum']); // nothing someone wrote is lost
+  });
+  it('tell those who take part who did it, never what', async () => {
+    pushed = [];
+    const at = (id: string) => ({ phones: [`ExponentPushToken[${id}]`] });
+    const r = await family({ ...mum, ...at('mum') }, { ...dad, ...at('dad') }, { ...gran, ...at('gran') }, { ...kid, ...at('kid') }), a = await phone(r, 'mum');
+    const id = plan(a, football);
+    await until(() => pushed.length === 2);
+    expect(pushed.map((p) => [p.to, p.title, p.body, p.channelId]).sort()).toEqual([['ExponentPushToken[dad]', 'Mum', 'New plan', 'plans'], ['ExponentPushToken[kid]', 'Mum', 'New plan', 'plans']]);
+    expect(JSON.stringify(pushed)).not.toContain('Football');
+    plan(a, { ...football, who: ['dad'] }, id);
+    await until(() => pushed.length === 4);
+    expect(pushed.slice(2).map((p) => p.body)).toEqual(['Changed the plans', 'Changed the plans']);
+  });
+  it('stay with the others when someone leaves', async () => {
+    const r = await family(mum, dad, gran), g = await phone(r, 'gran'), a = await phone(r, 'mum');
+    const [own, both, all] = [plan(g, { ...football, who: ['gran'] }), plan(g, { ...football, who: ['gran', 'dad'] }), plan(g, { ...football, who: [] })];
+    await until(() => a.things.size === 3);
+    await sync(r, 2, [mum, dad]);
+    await until(() => a.fresh === 2 && a.things.size === 2);
+    expect(a.things.has(own)).toBe(false);
+    expect(a.things.get(both)).toMatchObject({ by: 'dad', data: { who: ['dad'] } });
+    expect(a.things.get(all)).toMatchObject({ by: 'mum', data: { who: [] } });
+  });
+  it('ring a phone that has not heard of a plan yet, without saying what', async () => {
+    pushed = [];
+    const at = (id: string) => ({ phones: [`ExponentPushToken[late-${id}]`] });
+    const r = await family(mum, { ...dad, ...at('dad') }, { ...kid, ...at('kid') }), a = await phone(r, 'mum');
+    await phone(r, 'kid'); // has it on the phone, which reminds by itself
+    plan(a, { ...football, who: [] });
+    const rung = () => pushed.filter((p) => p.to.includes('late-') && p.body === 'A plan is coming up');
+    await until(() => rung().length);
+    expect([...new Set(rung().map((p) => `${p.to} ${p.title}`))]).toEqual(['ExponentPushToken[late-dad] Zia']);
+    expect(JSON.stringify(pushed)).not.toContain('Football');
+    const d = await phone(r, 'dad'); // now it knows, and we are quiet
+    await until(() => d.things.size);
+    await wait(100);
+    const n = rung().length;
+    await wait(900);
+    expect(rung()).toHaveLength(n);
+  });
+});
+
+describe('moments', () => {
+  const beach = { text: 'First goal!', at: { lon: 103.85, lat: 1.29 }, taken: 1_798_000_000_000, w: 1600, h: 1200 };
+  const pic = (n: number) => ({ b64: btoa('x'.repeat(n)) });
+  const send = (r: string, who: string, id: string, small = 10, big = 300) => ask(r, 'keepPicture', who, id, pic(small), pic(big));
+  it('come only after their picture, which only the family can open', async () => {
+    const r = await family(mum, gran), a = await phone(r, 'mum'), g = await phone(r, 'gran'), id = randomUUID();
+    a.put('moment', id, beach);
+    await until(() => a.no.length); // there is no picture
+    expect(await send(r, 'mum', id)).toBe('ok');
+    expect(await send(r, 'mum', id)).toBe('ok'); // again, after a lost answer
+    expect(await send(r, 'gran', id)).toBe('no'); // it is Mum's
+    expect(await send(r, 'stranger', randomUUID())).toBe('no');
+    expect(await ask(r, 'picture', 'gran', id, 'big')).toBeNull(); // not shown yet
+    a.put('moment', id, beach);
+    await until(() => g.things.has(id));
+    expect(g.things.get(id)).toMatchObject({ kind: 'moment', by: 'mum', data: beach });
+    expect([await ask(r, 'picture', 'gran', id, 'small'), await ask(r, 'picture', 'gran', id, 'big'), await ask(r, 'picture', 'stranger', id, 'big')]).toEqual([{ size: 10 }, { size: 300 }, null]);
+    g.put('react', idOf.react(id, 'gran'), { e: '❤️' });
+    await until(() => a.things.has(idOf.react(id, 'gran')));
+    g.put('moment', id, { ...beach, text: 'mine' }); // nobody changes another's words
+    await until(() => g.no.length);
+    expect(await ask(r, 'message', 'gran', id)).toMatchObject({ by: 'mum', text: 'First goal!', picture: 300 }); // for a report
+    a.put('moment', id, null);
+    await until(() => !g.things.has(id));
+    expect(await ask(r, 'picture', 'gran', id, 'big')).toBeNull();
+    expect(await send(r, 'mum', id)).toBe('no'); // deleted stays deleted
+  });
+  it('go with who leaves, and a child needs a guardian’s yes', async () => {
+    const r = await family(mum, dad, kid), d = await phone(r, 'dad'), k = await phone(r, 'kid'), a = await phone(r, 'mum'), id = randomUUID();
+    await send(r, 'dad', id); d.put('moment', id, beach);
+    await until(() => a.things.has(id));
+    expect(await send(r, 'kid', randomUUID())).toBe('no');
+    expect(await ask(r, 'picture', 'kid', id, 'big')).toBeNull();
+    expect(k.things.has(id)).toBe(false);
+    a.put('chat', 'chat:kid', { on: true });
+    await until(() => k.things.has(id));
+    expect(await ask(r, 'picture', 'kid', id, 'big')).toEqual({ size: 300 });
+    await sync(r, 2, [mum, kid]);
+    await until(() => a.fresh === 2);
+    expect(a.things.has(id)).toBe(false);
+    expect(await ask(r, 'picture', 'mum', id, 'big')).toBeNull();
+  });
+  it('leave room for messages, and tell others that there is a photo, not which', async () => {
+    pushed = [];
+    const r = await family(mum, { ...gran, phones: ['ExponentPushToken[photo-gran]'] }), a = await phone(r, 'mum'), id = randomUUID();
+    await send(r, 'mum', id); a.put('moment', id, beach);
+    await until(() => pushed.some((p) => p.to.includes('photo-')));
+    expect(pushed.filter((p) => p.to.includes('photo-')).map((p) => [p.title, p.body, p.channelId])).toEqual([['Mum', 'New photo', 'moments']]);
+    expect(JSON.stringify(pushed)).not.toContain('First goal');
+    expect(await send(r, 'mum', randomUUID(), 10, 1_800)).toBe('full');
+    for (let i = 0; i < 5; i++) expect(await send(r, 'mum', randomUUID(), 1, 1)).toBe('ok');
+    expect(await send(r, 'mum', randomUUID(), 1, 1)).toBe('slow'); // enough of them for a day
+  });
+});
+
+describe('notes on the fridge door', () => {
+  const list = { paper: 'yellow', text: 'Shopping', list: [{ k: 'milk', t: 'milk' }, { k: 'bread', t: 'bread' }] };
+  it('are changed by who wrote them, and ticked by anyone', async () => {
+    const r = await family(mum, gran), a = await phone(r, 'mum'), g = await phone(r, 'gran'), id = randomUUID();
+    a.put('note', id, list);
+    await until(() => g.things.has(id));
+    g.put('tick', idOf.tick(id, 'milk'), { on: true });
+    a.put('tick', idOf.tick(id, 'bread'), { on: true }); // at the same time: both count
+    await until(() => a.things.has(idOf.tick(id, 'milk')) && g.things.has(idOf.tick(id, 'bread')));
+    g.put('tick', idOf.tick(id, 'gold'), { on: true });
+    await until(() => g.no.length === 1);
+    g.put('note', id, { ...list, text: 'Mine' });
+    await until(() => g.no.length === 2);
+    expect(await ask(r, 'message', 'gran', id)).toMatchObject({ by: 'mum', text: 'Shopping\n- milk\n- bread', drawing: null });
+    const at = g.things.get(id)!.at;
+    a.put('note', id, { ...list, text: 'Shop' });
+    await until(() => (g.things.get(id)?.data as { text: string }).text === 'Shop');
+    expect(g.things.get(id)!.at).toBe(at); // it keeps its place on the door
+    a.put('note', id, null);
+    await until(() => !g.things.has(id));
+    const n = await phone(r, 'gran');
+    expect([...n.things.keys()].some((k) => k.startsWith(id))).toBe(false);
+  });
+  it('can be drawn, are never empty, and wait for a guardian’s yes', async () => {
+    const r = await family(mum, kid), a = await phone(r, 'mum'), k = await phone(r, 'kid'), id = randomUUID();
+    const ink = [{ c: 2, p: [0, 0, 500, 1000] }];
+    for (const bad of [{ paper: 'blue' }, { paper: 'blue', ink: [{ c: 1, p: [1, 2, 3] }] }, { paper: 'blue', ink, text: 'both' }, { paper: 'blue', ink: [{ c: 1, p: [0, 1001] }] }]) a.put('note', randomUUID(), bad as never);
+    await until(() => a.no.length === 4);
+    a.put('note', id, { paper: 'blue', ink });
+    await until(() => a.things.has(id));
+    expect(k.things.has(id)).toBe(false);
+    k.put('note', randomUUID(), { paper: 'blue', ink });
+    await until(() => k.no.length);
+    a.put('chat', 'chat:kid', { on: true });
+    await until(() => k.things.has(id));
+    expect(await ask(r, 'message', 'kid', id)).toMatchObject({ text: '', drawing: JSON.stringify(ink) });
+  });
+});
+
+describe('decided in the admin portal', () => {
+  it('a reported message goes from every phone, and a closed account goes out', async () => {
+    const r = await family(mum, gran, kid), a = await phone(r, 'mum'), b = await phone(r, 'gran');
+    const [bad, good] = [b.write('bad'), b.write('good')];
+    await until(() => a.things.size === 2);
+    await ask(r, 'removeThing', bad);
+    await ask(r, 'removeThing', bad); // twice is once
+    await ask(r, 'removeThing', randomUUID());
+    await until(() => !b.things.has(bad) && !a.things.has(bad));
+    expect(a.texts()).toEqual(['good']);
+    expect(a.things.has(good)).toBe(true);
+    expect((await phone(r, 'gran')).texts()).toEqual(['good']);
+    expect(await ask(r, 'grant', 'gran', 's', 'pass', Date.now() + 60_000)).toBe(true);
+    await ask(r, 'signOut', 'gran');
+    await until(() => b.closed === 4000);
+    expect(await ask(r, 'report', 'pass', { lon: 1, lat: 1, acc: 1, moving: false, battery: null })).toBeNull();
+    a.write('still here');
+    await until(() => a.texts().includes('still here'));
   });
 });

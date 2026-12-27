@@ -1,8 +1,9 @@
 // Keys for outside services. An admin adds them in the portal (apps/admin), which tests, encrypts and saves them;
 // the API reads them here. The secret that opens them (KEYS_SECRET) is only in the two Workers, never in the database.
 import { hex, type Db } from './db';
+import { askPlay, playKey, playSignIn } from './plus';
 
-export const KEY_NAMES = ['lta', 'tfl', 'resend', 'github'] as const;
+export const KEY_NAMES = ['lta', 'tfl', 'resend', 'play', 'github'] as const;
 export type KeyName = (typeof KEY_NAMES)[number];
 export class KeyMissing extends Error {}
 export class KeyRefused extends Error {} // the service does not take the key
@@ -16,14 +17,15 @@ async function lock(secret: string) {
   return crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['encrypt', 'decrypt']);
 }
 // the name is part of the lock: one key's row copied over another's does not open
-const params = (iv: Uint8Array<ArrayBuffer>, name: KeyName) => ({ name: 'AES-GCM', iv, additionalData: new TextEncoder().encode(`zia-key:${name}`) });
+type Sealed = KeyName | 'purchase'; // a purchase of Zia Plus (plus.ts) is sealed the same way
+const params = (iv: Uint8Array<ArrayBuffer>, name: Sealed) => ({ name: 'AES-GCM', iv, additionalData: new TextEncoder().encode(`zia-key:${name}`) });
 
-export async function seal(secret: string, name: KeyName, key: string) {
+export async function seal(secret: string, name: Sealed, key: string) {
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const sealed = await crypto.subtle.encrypt(params(iv, name), await lock(secret), new TextEncoder().encode(key));
   return { iv: hex(iv), sealed: hex(new Uint8Array(sealed)) };
 }
-export async function open(secret: string, name: KeyName, iv: string, sealed: string) {
+export async function open(secret: string, name: Sealed, iv: string, sealed: string) {
   return new TextDecoder().decode(await crypto.subtle.decrypt(params(unhex(iv), name), await lock(secret), unhex(sealed)));
 }
 
@@ -86,16 +88,19 @@ export async function tryKey(name: KeyName, key: string, f: typeof fetch = fetch
     lta: () => f('https://datamall2.mytransport.sg/ltaodataservice/BusStops', { headers: { AccountKey: key, accept: 'application/json' }, signal: AbortSignal.timeout(8_000) }),
     tfl: () => f('https://api.tfl.gov.uk/Line/Meta/Modes', { headers: { app_key: key, accept: 'application/json', 'user-agent': 'bus-times/1.0' }, signal: AbortSignal.timeout(8_000) }),
     resend: () => f('https://api.resend.com/domains', { headers: { authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(8_000) }),
+    // nobody's purchase: the answer only tells whether this account may ask
+    play: async () => { const k = playKey(key); return k ? askPlay(await playSignIn(k, f), 'subscriptionsv2/tokens/none', {}, f) : new Response(null, { status: 401 }); },
     github: () => f('https://api.github.com/rate_limit', { headers: { authorization: `Bearer ${key}`, 'user-agent': 'zia-admin' }, signal: AbortSignal.timeout(8_000) }),
   }[name];
   try {
     const res = await ask();
     if (res.ok) return 'works';
+    if (name === 'play') return res.status === 401 || res.status === 403 ? 'refused' : [400, 404, 410].includes(res.status) ? 'works' : 'down';
     if (name === 'tfl') return (await tflRefuses(res)) ? 'refused' : 'down'; // its other refusals are not about the key
     // a key that may only send emails, the best kind, is told so when it asks for anything else
     if (name === 'resend' && res.status === 401 && /only send emails/i.test(await res.text())) return 'works';
     return res.status < 500 && res.status !== 408 && res.status !== 429 ? 'refused' : 'down';
-  } catch {
-    return 'down';
+  } catch (e) {
+    return e instanceof KeyRefused ? 'refused' : 'down';
   }
 }

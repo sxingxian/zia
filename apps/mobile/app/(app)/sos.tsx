@@ -14,10 +14,10 @@ import { useTheme } from '../../src/theme';
 import { Body, Button, Card, Screen, Title } from '../../src/ui';
 
 const PATIENCE = 5_000; // then other ways to get help are shown, whatever the reason
-const leave = () => (router.canGoBack() ? router.back() : router.replace('/home'));
+const leave = () => (router.canGoBack() ? router.back() : router.dismissTo('/map'));
 
 export default function SosScreen() {
-  const { c, fonts, scheme } = useTheme();
+  const { c, fonts } = useTheme();
   const { ready, mine, trouble, over } = useOwn();
   const f = useFamily();
   const at = useWhere();
@@ -80,7 +80,7 @@ export default function SosScreen() {
 
   const says: Record<State, { note: string; color?: string; icon?: string }> = {
     coming: { note: 'On the way', color: c.accentText, icon: PATHS.way }, seen: { note: 'Has seen it', icon: PATHS.ok },
-    sent: { note: 'Sent, not seen yet' }, none: { note: 'Gets no alarm, better call', color: scheme === 'dark' ? c.glow : '#8A4B00' },
+    sent: { note: 'Sent, not seen yet' }, none: { note: 'Gets no alarm, better call', color: c.glowText },
   };
   return (
     <Screen footer={(

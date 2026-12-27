@@ -12,6 +12,7 @@ import { Cover, makeMaterials, night } from './materials.ts';
 import { makePeople, type Marker, type People, type Placed } from './people.ts';
 import { makeLine, type Point } from './line.ts';
 import { fixedOf, shown as withSigns, type Fixed } from './fixed.ts';
+import { makeShots, type ShotAt } from './shots.ts';
 import { makeSigns, type Sign, type Signs } from './signs.ts';
 import { Recorded } from './record.ts';
 import { litPart, moonAt, sunAt, toward, type Spot } from './sky.ts';
@@ -133,6 +134,8 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
   let people: People | null = null;
   let crowd: Marker[] = [];
   let signs: Signs | null = null;
+  const shots = makeShots(() => { dirty = true; });
+  shots.root.renderOrder = 1.5;
   let posts: Sign[] = [];
   let fixed: Fixed[] = []; // the signs of the map itself
   let stopsToo = false; // the bus stops as well as the stations
@@ -140,7 +143,7 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
   // is recorded too, last of all and afresh for each picture. Inside, three.js keeps the order of the children.
   const above = new THREE.BundleGroup();
   const route = makeLine();
-  above.add(route.root);
+  above.add(route.root, shots.root);
   let keys: Drive | null = null;
   const arm = { now: 1, goal: 1 }; // how much of its distance the camera keeps: it comes nearer when a building stands right before it
   const over = { now: 0, goal: 0 }; // metres the camera stands higher than it would, to clear a roof
@@ -621,7 +624,8 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
     dirty = moving || walking; // one more frame after the last move, exactly on the spot
     place(moving);
     route.place(camera, origin, canvas.clientHeight);
-    const placed = [...(people?.place(camera, origin, canvas.clientHeight) ?? []), ...(signs?.place(camera, origin, canvas.clientHeight) ?? [])];
+    const faces = people?.place(camera, origin, canvas.clientHeight) ?? [];
+    const placed = [...faces, ...shots.place(camera, origin, canvas.clientHeight, faces), ...(signs?.place(camera, origin, canvas.clientHeight) ?? [])];
     deps.onMoved(placed);
     // the app hears of people who walk on a map that rests ten times a second
     if (moving) { if (resting) deps.onPlaced(null); } else if (!dirty || time - told > 100) { told = time; deps.onPlaced(placed); }
@@ -802,6 +806,9 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
       post();
     },
     fixed: (id: string) => fixed.find((f) => f.id === id),
+    // the family's photos, the newest first
+    shots(list: ShotAt[]) { shots.set(list); dirty = true; },
+    hitShot: (x: number, y: number) => (space ? undefined : shots.hit(x, y)),
     // the way of a bus: driven up to `done`, still ahead after it
     route(points: Point[], done: number) { route.set(points, done); dirty = true; },
     hitStop: (x: number, y: number) => (space ? undefined : signs?.hit(x, y)),
@@ -816,6 +823,7 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
       void globe?.then((g) => g.dispose(), () => undefined);
       people?.dispose();
       signs?.dispose();
+      shots.dispose();
       route.dispose();
       leafy.near.geometry.dispose(); (leafy.near.material as THREE.Material).dispose(); leafy.near.dispose(); sea.geometry.dispose();
       material.dispose();

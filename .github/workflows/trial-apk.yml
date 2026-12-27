@@ -11,7 +11,7 @@ on:
       only:
         description: Try only this on the emulator
         type: choice
-        options: ['', look, directions, malaysia, hongkong, sos, over]
+        options: ['', look, directions, malaysia, hongkong, sos, chat, plans, moments, notes, chat+plans+moments+notes, over]
       share:
         description: For people. Once its tests have passed, put the app on the page test-app
         type: boolean
@@ -60,13 +60,16 @@ jobs:
     if: ${{ !cancelled() && (needs.build.result == 'success' || github.event.label.name == 'trial-open') }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
+    strategy: # several at once, each on an emulator of its own
+      fail-fast: false
+      matrix: { only: "${{ fromJSON(inputs.only == 'chat+plans+moments+notes' && '[\"chat\", \"plans\", \"moments\", \"notes\"]' || format('[\"{0}\"]', inputs.only)) }}" }
     permissions:
       contents: write # to put the app on the release page
       actions: read
     env:
       GH_TOKEN: ${{ github.token }}
-      ONLY: ${{ inputs.only }}
-      PAGE: ${{ inputs.only || 'map' }}-trial
+      ONLY: ${{ matrix.only }}
+      PAGE: ${{ matrix.only || 'map' }}-trial
     steps:
       - uses: actions/checkout@v5
       - name: Get the app this run built, or for "trial-open" the newest one of this branch
@@ -79,7 +82,7 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
       - name: A bus ride with Zia closed, on an emulator
-        if: ${{ !inputs.only }}
+        if: ${{ !matrix.only }}
         env: { ONLY: ride }
         uses: reactivecircus/android-emulator-runner@v2
         with:

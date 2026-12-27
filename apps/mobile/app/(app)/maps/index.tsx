@@ -10,8 +10,9 @@ import { amount, made, mb } from '../../../src/maps/pack';
 import { APP } from '../../../src/version';
 import { AREAS } from '../../../src/roads/roads';
 import { roads, useRoads } from '../../../src/roads/store';
+import { Place } from '../../../src/parts';
 import { useTheme } from '../../../src/theme';
-import { Body, Button, Card, Label, Row, Screen, TextButton, Title, Toggle } from '../../../src/ui';
+import { Body, Button, Card, Row, TextButton, Toggle } from '../../../src/ui';
 
 const DAY = 86_400_000;
 const SOON = 14; // days of warning before an unused map goes
@@ -60,9 +61,7 @@ export default function MapsOnThisPhone() {
   }
 
   return (
-    <Screen footer={<Button ghost grow={1} title="Done" onPress={() => router.replace('/home')} />}>
-      <Label>Settings</Label>
-      <Title>Maps on this phone</Title>
+    <Place title="Maps on this phone">
       <Card>
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
           <Text style={{ color: c.ink, fontFamily: fonts.bold, fontSize: 16 }}>{used ? mb(used) : '0 MB'} used of {mb(s.prefs.limit)}</Text>
@@ -120,8 +119,11 @@ export default function MapsOnThisPhone() {
       {s.home ? <Button ghost title="Add a map" onPress={() => router.push('/maps/start?add=1')} />
         : <Button title="Choose your home map" onPress={() => router.push('/maps/start')} />}
 
-      <Toggle label="Download on Wi-Fi only" note="Mobile data is used only when you say so" value={s.prefs.wifiOnly} onChange={(wifiOnly) => void maps.setPrefs({ wifiOnly })} />
-      <Toggle label="Keep maps up to date" note="New versions come by themselves" value={s.prefs.autoUpdate} onChange={(autoUpdate) => void maps.setPrefs({ autoUpdate })} />
+      <Card>
+        <Toggle label="Download on Wi-Fi only" note="Mobile data is used only when you say so" value={s.prefs.wifiOnly} onChange={(wifiOnly) => void maps.setPrefs({ wifiOnly })} />
+        <View style={{ height: 1, backgroundColor: c.line }} />
+        <Toggle label="Keep maps up to date" note="New versions come by themselves" value={s.prefs.autoUpdate} onChange={(autoUpdate) => void maps.setPrefs({ autoUpdate })} />
+      </Card>
       <Body mute>A map you don’t open for {UNUSED_DAYS} days is removed. Your home map stays.</Body>
       <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 12, lineHeight: 18 }}>{[APP, ...list.flatMap(([, k]) => (k.version ? [`${k.name}: map of ${made(k.version)}`] : []))].join('. ')}.</Text>
       <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 12, lineHeight: 18 }}>Map data © OpenStreetMap contributors. Town names from GeoNames.</Text>
@@ -131,6 +133,6 @@ export default function MapsOnThisPhone() {
           <Text accessibilityRole="link" onPress={() => void Linking.openURL('https://data.gov.sg/open-data-licence').catch(() => undefined)} style={{ color: c.accentText, fontFamily: fonts.semibold }}>Singapore Open Data Licence version 1.0</Text>.
         </Text>
       )}
-    </Screen>
+    </Place>
   );
 }

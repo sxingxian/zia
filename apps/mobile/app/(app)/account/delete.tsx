@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Pressable, Text, View, type TextInputInstance } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import { router } from 'expo-router';
-import { emailCode } from '@zia/shared';
+import { emailCode, hasPlus } from '@zia/shared';
 import { api, HttpError } from '../../../src/api';
 import { avatarOf } from '../../../src/family/avatars';
 import { Face } from '../../../src/family/Face';
@@ -10,6 +10,7 @@ import { owned, type Heirs, type Owned } from '../../../src/family/leaving';
 import { list, nameOf } from '../../../src/family/say';
 import { family, useFamily } from '../../../src/family/store';
 import { goodbye } from '../../../src/goodbye';
+import { read } from '../../../src/plus/store';
 import { useSession } from '../../../src/session';
 import { useTheme } from '../../../src/theme';
 import { Body, Button, Card, ErrorText, Field, Label, Screen, TextButton, Title } from '../../../src/ui';
@@ -25,13 +26,14 @@ export default function DeleteAccount() {
   const [heirs, setHeirs] = useState<Heirs>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  useEffect(() => { void family.refresh(); }, []);
+  const [plus, setPlus] = useState(false);
+  useEffect(() => { void family.refresh(); void read().then((p) => setPlus((hasPlus(p) && p.renews) || p.state === 'pending' || p.state === 'unpaid'), () => undefined); }, []);
   if (!me || !f.ready) return f.error ? <Screen><ErrorText>Can’t reach Zia. Check your connection.</ErrorText></Screen> : null;
 
   const mine = owned(f.spaces, f.people, me.id);
   const ask = mine.filter((o) => o.others.length); // a family of one goes without a question
   const at = ask[step - 1];
-  const back = () => { setError(null); if (step) setStep(step - 1); else if (router.canGoBack()) router.back(); else router.replace('/home'); };
+  const back = () => { setError(null); if (step) setStep(step - 1); else if (router.canGoBack()) router.back(); else router.dismissTo('/map'); };
 
   async function go(what: () => Promise<void>) {
     setBusy(true); setError(null);
@@ -50,7 +52,7 @@ export default function DeleteAccount() {
   });
 
   if (at) return <Handover key={at.space.id} of={at} busy={busy} error={error} onBack={back} onChoose={(id) => { setHeirs({ ...heirs, [at.space.id]: id }); void next(); }} />;
-  if (step) return <Code email={me.email} busy={busy} error={error} onAgain={() => go(async () => { await send(); })} onKeep={() => router.replace('/home')} onDelete={(c) => void finish(c)} />;
+  if (step) return <Code email={me.email} busy={busy} error={error} onAgain={() => go(async () => { await send(); })} onKeep={() => router.dismissTo('/map')} onDelete={(c) => void finish(c)} />;
 
   const alone = mine.filter((o) => !o.others.length).map((o) => o.space);
   const left = f.spaces.filter((s) => !alone.includes(s)).map((s) => s.name);
@@ -62,7 +64,12 @@ export default function DeleteAccount() {
       <Card>
         <Goes first title="Your account">Email, name, marker and photo.</Goes>
         <Goes title="Your place">Your last place, and who looked at it. Sharing stops.</Goes>
+        <Goes title="Your messages">Everything you wrote, for everyone.</Goes>
+        <Goes title="Your moments">Your photos and your hearts, for everyone.</Goes>
+        <Goes title="Your notes">What you put on the fridge door.</Goes>
+        <Goes title="Your plans">Plans with others stay with them, without you.</Goes>
         <Goes title="Superior Niko">The link to it, if you made one.</Goes>
+        {plus && <Goes title="Zia Plus">It ends here, but Google Play goes on taking the money. Please cancel it there too.</Goes>}
         {!!left.length && <Goes title={left.length > 1 ? 'Your families' : 'Your family'}>You leave {list(left)}. They see that you are gone.</Goes>}
         {!!alone.length && <Goes title={list(alone.map((s) => s.name))}>Nobody else is in {alone.length > 1 ? 'them, so they are' : 'it, so it is'} deleted too.</Goes>}
       </Card>

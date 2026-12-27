@@ -23,7 +23,7 @@ export default function Marker() {
   const [tab, setTab] = useState(id.split(':')[0]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const leave = () => (router.canGoBack() ? router.back() : router.replace('/home'));
+  const leave = () => (router.canGoBack() ? router.back() : router.dismissTo('/map'));
 
   async function save() {
     if (!name.trim()) return setError('Give your family a name to see.');

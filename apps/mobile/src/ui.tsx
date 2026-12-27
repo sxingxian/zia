@@ -53,7 +53,7 @@ export function Field({ label, style, ref, ...p }: TextInputProps & { label: str
   );
 }
 
-export function Button({ title, onPress, busy, ghost, danger, disabled, grow }: { title: string; onPress: () => void; busy?: boolean; ghost?: boolean; danger?: boolean; disabled?: boolean; grow?: number }) {
+export function Button({ title, onPress, busy, ghost, danger, disabled, grow, small }: { title: string; small?: boolean; onPress: () => void; busy?: boolean; ghost?: boolean; danger?: boolean; disabled?: boolean; grow?: number }) {
   const { c, fonts, radius } = useTheme();
   const off = disabled || busy;
   const [fill, ink] = danger ? [c.danger, '#FFFFFF'] : [c.accent, c.accentInk];
@@ -66,14 +66,14 @@ export function Button({ title, onPress, busy, ghost, danger, disabled, grow }: 
       style={({ pressed }) => ({
         backgroundColor: ghost ? 'transparent' : fill,
         borderColor: ghost ? c.line : fill, borderWidth: 1,
-        borderRadius: radius.pill, minHeight: 52, paddingHorizontal: 22,
+        borderRadius: radius.pill, minHeight: small ? 44 : 52, paddingHorizontal: small ? 10 : 22,
         alignItems: 'center', justifyContent: 'center',
         opacity: off ? 0.55 : 1, flexGrow: grow, flexBasis: grow ? 0 : undefined,
         transform: [{ scale: pressed ? 0.97 : 1 }],
       })}
     >
       {busy ? <ActivityIndicator color={ghost ? c.ink : ink} /> : (
-        <Text style={{ color: ghost ? c.ink : ink, fontFamily: fonts.bold, fontSize: 16 }}>{title}</Text>
+        <Text style={{ color: ghost ? c.ink : ink, fontFamily: fonts.bold, fontSize: small ? 15 : 16 }}>{title}</Text>
       )}
     </Pressable>
   );
@@ -109,7 +109,7 @@ export function Row({ title, note, end, onPress, checked, inside: bare }: { titl
     <>
       <View style={{ flex: 1, gap: 2 }}>
         <Text style={{ color: c.ink, fontFamily: fonts.bold, fontSize: 16 }}>{title}</Text>
-        {!!note && <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 13, lineHeight: 18 }}>{note}</Text>}
+        {!!note && <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 14, lineHeight: 19 }}>{note}</Text>}
       </View>
       {tick ? (
         <View style={{ width: 26, height: 26, borderRadius: 8, borderWidth: 2, borderColor: checked ? c.accent : c.mute, backgroundColor: checked ? c.accent : 'transparent', alignItems: 'center', justifyContent: 'center' }}>
@@ -135,16 +135,21 @@ export function Chevron() {
   return <Svg width={20} height={20} viewBox="0 0 24 24"><Path d="M9 5l7 7-7 7" stroke={c.mute} strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round" fill="none" /></Svg>;
 }
 
+export function Switcher({ label, value, onChange }: { label: string; value: boolean; onChange: (v: boolean) => void }) {
+  const { c } = useTheme();
+  return <Switch accessibilityLabel={label} value={value} onValueChange={onChange} trackColor={{ true: c.accent, false: c.mute }} thumbColor="#FFFFFF"
+    {...{ activeThumbColor: '#FFFFFF' } /* react-native-web has its own default */} />;
+}
+
 export function Toggle({ label, note, value, onChange }: { label: string; note?: string; value: boolean; onChange: (v: boolean) => void }) {
   const { c, fonts } = useTheme();
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 44 }}>
       <View style={{ flex: 1 }}>
-        <Text style={{ color: c.ink, fontFamily: fonts.semibold, fontSize: 15 }}>{label}</Text>
-        {!!note && <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 13 }}>{note}</Text>}
+        <Text style={{ color: c.ink, fontFamily: fonts.bold, fontSize: 16, lineHeight: 22 }}>{label}</Text>
+        {!!note && <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 14, lineHeight: 19 }}>{note}</Text>}
       </View>
-      <Switch accessibilityLabel={label} value={value} onValueChange={onChange} trackColor={{ true: c.accent, false: c.mute }} thumbColor="#FFFFFF"
-        {...{ activeThumbColor: '#FFFFFF' } /* react-native-web has its own default */} />
+      <Switcher label={label} value={value} onChange={onChange} />
     </View>
   );
 }
