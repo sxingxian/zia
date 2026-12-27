@@ -95,13 +95,20 @@ function Talk({ in: { id: space, name, ...of } }: { in: Space }) {
     return <Note {...(can && { does: 'Send the chat to it', onPress: () => setGive({ phone, whose: own ? 'your new phone' : `${who(by).name}’s new phone` }) })}>{own ? 'You use a new phone' : `${who(by).name} uses a new phone`}</Note>;
   };
 
+  // whatever one sends, from here or from another screen: down to it, once the chat is back in front
+  const own = shownAll.findLast((m) => m.by === f.me), down = useRef(own);
+  useEffect(() => {
+    if (!front || own?.id === down.current?.id) return;
+    if (own && own.at >= (down.current?.at ?? 0)) list.current?.scrollToOffset({ offset: 0, animated: true });
+    down.current = own;
+  }, [own, front]);
+
   const write = (v: string) => { setText(v); drafts.set(space, v); };
   function send() {
     const said = text.trim();
     if (!said) return;
     chat.write(space, said, re?.id);
     write(''); setRe(null);
-    list.current?.scrollToOffset({ offset: 0, animated: true });
   }
   const last = all.last;
   const day = Date.now();
@@ -147,7 +154,7 @@ function Talk({ in: { id: space, name, ...of } }: { in: Space }) {
         </View>
       </View>}
       {adding && <AddPhoto title={`Send to ${name}`} onFile={chooseFile} onPoll={() => { setAdding(false); router.push(`/chat/poll?space=${space}`); }} room={plus ? 'Up to 100 MB' : 'Up to 20 MB'} choose={(from) => chooseForChat(space, from, (uri) => take(space, uri))} onVideo={() => { router.push(`/chat/film${re ? `?re=${re.id}` : ''}`); setRe(null); }} onDone={() => { router.push(`/chat/send${re ? `?re=${re.id}` : ''}`); setRe(null); }} onClose={() => setAdding(false)} />}
-      {sending && <SendPaper key={sending.uri} space={space} name={name} c={sending} plus={plus} own={f.spaces.find((s) => s.id === space)?.role === 'owner'} re={re?.id} onOther={chooseFile} onPhoto={() => { setSending(null); setAdding(true); }} onSent={() => { setSending(null); setRe(null); list.current?.scrollToOffset({ offset: 0, animated: true }); }} onClose={() => setSending(null)} />}
+      {sending && <SendPaper key={sending.uri} space={space} name={name} c={sending} plus={plus} own={f.spaces.find((s) => s.id === space)?.role === 'owner'} re={re?.id} onOther={chooseFile} onPhoto={() => { setSending(null); setAdding(true); }} onSent={() => { setSending(null); setRe(null); }} onClose={() => setSending(null)} />}
       {shown && <PaperSheet space={space} m={shown} mine={shown.by === f.me} from={shown.by === f.me ? 'you' : who(shown.by).name} onClose={() => setPaper(null)} />}
       {asked?.poll && <PollSheet space={space} m={asked} p={asked.poll} me={f.me} who={who} onClose={() => setVotes(null)} />}
       {give && <GiveChat space={space} {...give} onClose={() => setGive(null)} />}

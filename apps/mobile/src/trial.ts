@@ -260,6 +260,9 @@ const wrote = (n: number, by: string, minutes: number, text: string, re?: number
 keep({ id: line(88), kind: 'msg', by: 'dad', at: Date.now() - 9 * 24 * 60 * 60_000, data: { text: '', file: { name: 'Insurance papers.pdf', bytes: 12_400_000, key: KEY } } });
 wrote(1, 'aiden', 1_500, 'Can we have pancakes tomorrow?'); wrote(2, 'lena', 1_496, 'Only if you help me cook 😄');
 keep({ id: line(86), kind: 'msg', by: 'lena', at: Date.now() - 1_490 * 60_000, data: { text: '', pic: { w: 480, h: 600, print: '0'.repeat(64), key: KEY } } }); // Lena’s phone is off
+// a video that comes by itself, a round note, and a large one that waits for a tap
+const PRINT = 'c7cb123faaeb8f9436a56df5859a0bee4f55c87489e598ad570907ebbac845e2', filmed = (n: number, by: string, minutes: number, text: string, video: Partial<Video>) => keep({ id: line(n), kind: 'msg', by, at: Date.now() - minutes * 60_000, data: { text, pic: { w: 640, h: 360, print: PRINT, key: KEY }, video: { ms: 6_000, bytes: 25_097, key: KEY, ...video } } });
+filmed(92, 'grandpa', 1_400, '', { ms: 130_000, bytes: 38_000_000 });
 wrote(3, 'aiden', 34, 'I’m on the bus now'); wrote(4, 'dad', 30, 'See you soon! Coach says well done today.');
 keep({ id: line(85), kind: 'msg', by: 'dad', at: Date.now() - 28 * 60_000, data: { text: 'Look what we saw!', pic: { w: 480, h: 600, print: '0b30f8b4ed19b425dc8c0acb0fa19af735e0d23819a978fff08cf32c16a3fc6d', key: KEY } } });
 // and files: a form that comes by itself, papers that wait for a tap, and then for Dad’s phone
@@ -268,9 +271,6 @@ keep({ id: line(87), kind: 'msg', by: 'lena', at: Date.now() - 26 * 60_000, data
 keep({ id: `${line(4)}:lena`, kind: 'react', by: 'lena', at: 0, data: { e: '❤️' } }); keep({ id: `${line(4)}:aiden`, kind: 'react', by: 'aiden', at: 0, data: { e: '❤️' } });
 keep({ id: 'chat:aiden', kind: 'chat', by: 'dad', at: 0, data: { on: true } });
 keep({ id: 'seen:trial', kind: 'seen', by: 'trial', at: 0, data: { rev: desk.rev } });
-// a video that comes by itself, a round note, and a large one that waits for a tap
-const PRINT = 'c7cb123faaeb8f9436a56df5859a0bee4f55c87489e598ad570907ebbac845e2', filmed = (n: number, by: string, minutes: number, text: string, video: Partial<Video>) => keep({ id: line(n), kind: 'msg', by, at: Date.now() - minutes * 60_000, data: { text, pic: { w: 640, h: 360, print: PRINT, key: KEY }, video: { ms: 6_000, bytes: 25_097, key: KEY, ...video } } });
-filmed(92, 'grandpa', 1_400, '', { ms: 130_000, bytes: 38_000_000 });
 filmed(90, 'aiden', 25, 'Watch the last goal!', {}); filmed(91, 'lena', 24.5, '', { round: true });
 keep({ id: line(89), kind: 'msg', by: 'grandpa', at: Date.now() - 24 * 60_000, data: { text: 'What’s for dinner on Friday?', poll: { of: [{ k: 'rice', t: 'Chicken rice' }, { k: 'pizza', t: 'Pizza' }, { k: 'prata', t: 'Prata' }], many: false } } });
 for (const [who, of] of [['lena', 'rice'], ['aiden', 'pizza'], ['grandpa', 'rice']] as const) keep({ id: `${line(89)}:${who}:vote`, kind: 'vote', by: who, at: 0, data: { of: [of] } });
