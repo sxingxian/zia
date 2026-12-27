@@ -26,6 +26,7 @@ export type Rooms = {
   end(space: string, session: string): Promise<void>;
   sos(space: string, user: string, act: s.SosAct): Promise<boolean>; // false: it does not count in this family
   pastSos(space: string): Promise<s.PastSos[]>;
+  message(space: string, user: string, id: string): Promise<{ by: string; at: number; text: string } | null>; // one they can read
   live(space: string): Promise<s.Live[]>; // everyone's latest, by the same rules as on the map
 };
 export type Deps = { db: Db; mail: Mailer; pepper: string; maps?: Maps; rooms?: Rooms; bus?: Partial<Record<string, BusSource>>; feed?: AskFeed; plans?: Plans; roads?: Roads; switches?: () => Promise<s.BusSwitches> };
@@ -520,6 +521,17 @@ export function createApp(getDeps: (env: unknown) => Deps) {
     const id = spaceId(c);
     await syncRoom(c, id); // checks membership
     return c.json(await rooms(c).pastSos(id));
+  });
+
+  // Someone reports a message. Its text comes from the room, so nobody can put words into another's mouth
+  app.post('/spaces/:id/reports', async (c) => {
+    const id = spaceId(c);
+    const { message } = await body(c, s.reportMessage);
+    await syncRoom(c, id); // checks membership
+    const m = await rooms(c).message(id, c.get('userId'), message);
+    if (!m) throw new ApiError(404, 'not_found', 'This message is not there any more.');
+    await run(c, 'select app.report_message($1, $2, $3, $4, $5)', [id, message, m.by, m.text, m.at]);
+    return c.json({ ok: true }, 201);
   });
 
   // Where alarms for this phone go, said again each time Zia opens
