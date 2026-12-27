@@ -1,4 +1,4 @@
-import { createApp, plusByClock, type Deps } from './app';
+import { createApp, clearEvents, plusByClock, type Deps } from './app';
 import { edgeKeep, hkSource, ltaSource, tflSource } from './bus';
 import { releasePlans } from './plans';
 import { releaseRoads } from './roads';
@@ -54,5 +54,5 @@ export { SharedTrip } from './trips';
 const app = createApp((env) => deps(env as Bindings));
 export default {
   fetch: app.fetch,
-  scheduled: async (_, env) => { await plusByClock(deps(env)); }, // every few hours (wrangler.jsonc)
+  scheduled: async (_, env) => { const d = deps(env); await Promise.all([plusByClock(d), clearEvents(d)]); }, // every few hours (wrangler.jsonc)
 } satisfies ExportedHandler<Bindings>;

@@ -5,7 +5,7 @@ import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import { z } from 'zod';
 import * as s from '@zia/shared';
 import { hex, type Db } from './db';
-import { base64url, hmac, newEmailCode, newInviteCode, newNikoCode, newSessionToken as newToken, newTripId, sha256 } from './crypto';
+import { base64url, eventCode, hmac, newEmailCode, newInviteCode, newNikoCode, newSessionToken as newToken, newTripId, sha256 } from './crypto';
 import type { Mailer } from './email';
 import { limiter, type BusSource } from './bus';
 import type { AskFeed } from './feeds';
@@ -32,6 +32,7 @@ export type Rooms = {
   keepPicture(space: string, user: string, id: string, small: Uint8Array, big: Uint8Array): Promise<'ok' | 'no' | 'slow' | 'full'>;
   picture(space: string, user: string, id: string, size: 'small' | 'big'): Promise<Uint8Array | null>;
   live(space: string): Promise<s.Live[]>; // everyone's latest, by the same rules as on the map
+  clear?(space: string): Promise<void>; // an event that is long over
 };
 export type Deps = { db: Db; mail: Mailer; pepper: string; maps?: Maps; rooms?: Rooms; trips?: Trips; bus?: Partial<Record<string, BusSource>>; feed?: AskFeed; plans?: Plans; roads?: Roads; switches?: () => Promise<s.BusSwitches>; shop?: Shop; secret?: string };
 type Env = { Variables: { deps: Deps; userId: string; tokenHash: string } };
@@ -59,6 +60,11 @@ export async function plusByClock({ db, shop, secret }: Deps) {
   }
 }
 
+// Events that ended 7 days ago. Their rooms empty themselves by then; this is for one that was asleep
+export async function clearEvents({ db, rooms }: Deps) {
+  for (const { id } of await db.run<{ id: string }>(null, 'select app.clear_events() as id')) await rooms?.clear?.(id).catch((e) => console.error('room:', (e as Error).message));
+}
+
 export const SESSION_COOKIE = '__Host-zia_session';
 const MAX_AGE = 30 * 24 * 3600;
 const uuid = z.uuid();
@@ -79,6 +85,12 @@ const DB_ERRORS: Record<string, [ApiError['status'], string]> = {
   not_yours: [409, 'This Zia Plus belongs to another account.'],
   too_many_invites: [409, 'This space already has 10 open invites.'],
   rate_limited: [429, 'Too many tries. Wait a while and try again.'],
+  adults_only: [403, 'Only adults can start an event.'],
+  bad_end: [400, 'An event can last up to 8 days.'],
+  too_many_events: [409, 'You already have 3 events. End one first.'],
+  event_over: [409, 'This event is over.'],
+  event_full: [409, 'This event is full. 50 people can be there.'],
+  child_with_guardian: [403, 'A parent or guardian has to join this event first. Then you can.'],
   child_no_link: [403, 'A link can be opened by anyone, so only adults can make one.'],
   heir_needed: [409, 'Your families have changed. Please choose again who takes over.'],
 };
@@ -546,6 +558,7 @@ export function createApp(getDeps: (env: unknown) => Deps) {
         c,
         `select s.id, s.name, m.role,
                 case when s.home_lon is not null then json_build_object('lon', s.home_lon, 'lat', s.home_lat) end as home,
+                floor(extract(epoch from s.ends_at) * 1000)::float8 as ends, s.place_name as place,
                 (select count(*)::int from app.space_members x where x.space_id = s.id) as members
            from app.spaces s join app.space_members m on m.space_id = s.id and m.user_id = app.uid()
           order by m.joined_at`,
@@ -561,8 +574,30 @@ export function createApp(getDeps: (env: unknown) => Deps) {
       await refreshPlus(c); // perhaps it was renewed a moment ago
       return make();
     });
-    return c.json({ id: r!.id, name: name, role: 'owner', members: 1, home: null } satisfies s.Space, 201);
+    return c.json({ id: r!.id, name: name, role: 'owner', members: 1, home: null, ends: null, place: null } satisfies s.Space, 201);
   });
+
+  // ---------- events (0020_events.sql) ----------
+  app.post('/events', async (c) => {
+    const { name, ends, place } = await body(c, s.createEvent);
+    const [r] = await run<{ id: string }>(c, 'select app.create_event($1, to_timestamp($2::float8 / 1000), $3, $4, $5) as id', [name, ends, place?.name ?? null, place?.lon ?? null, place?.lat ?? null]);
+    return c.json({ id: r!.id, name, role: 'owner', members: 1, home: place && { lon: place.lon, lat: place.lat }, ends, place: place?.name ?? null } satisfies s.Space, 201);
+  });
+  app.post('/spaces/:id/end', async (c) => {
+    const id = spaceId(c), { ends } = await body(c, s.endEvent);
+    const [r] = await run<{ r: s.Rules }>(c, 'select app.end_event($1, to_timestamp($2::float8 / 1000)) as r', [id, ends]);
+    await syncRoom(c, id, r!.r);
+    return c.json({ ends: r!.r.ends });
+  });
+  const codeOf = async (c: Context<Env>, fresh: boolean) => {
+    const id = spaceId(c), { pepper } = c.get('deps');
+    const [r] = await run<{ round: number; ends: string | Date }>(c, 'select * from app.event_round($1, $2)', [id, fresh]);
+    const code = await eventCode(pepper, id, r!.round);
+    await run(c, `select app.event_code($1, decode($2, 'hex'))`, [id, hex(await hmac(pepper, `invite:${code}`))]);
+    return c.json({ code, ends: new Date(r!.ends).getTime() } satisfies s.EventCode);
+  };
+  app.get('/spaces/:id/code', (c) => codeOf(c, false));
+  app.post('/spaces/:id/code', (c) => codeOf(c, true)); // the old one is worth nothing then
 
   const spaceId = (c: Context) => {
     const r = uuid.safeParse(c.req.param('id'));
@@ -645,6 +680,13 @@ export function createApp(getDeps: (env: unknown) => Deps) {
   });
   app.delete('/me/niko', async (c) => { await run(c, 'select app.niko_end()'); return c.json({ ok: true }); });
 
+  // What a code leads to, for the question before joining
+  app.post('/invites/look', async (c) => {
+    const { code } = await body(c, s.acceptInvite);
+    const [r] = await run<{ name: string; ends: string | Date | null; role: s.Space['role']; inside: boolean }>(c, `select * from app.look_at_invite(decode($1, 'hex'))`, [hex(await hmac(c.get('deps').pepper, `invite:${code}`))]);
+    if (!r) throw new ApiError(404, 'bad_invite', 'That invite code is wrong, used up or expired.');
+    return c.json({ ...r, ends: r.ends ? new Date(r.ends).getTime() : null } satisfies s.InviteLook);
+  });
   app.post('/invites/accept', async (c) => {
     const { code } = await body(c, s.acceptInvite);
     const [r] = await run<{ id: string | null }>(c, `select app.accept_invite(decode($1, 'hex')) as id`, [
@@ -685,7 +727,7 @@ export function createApp(getDeps: (env: unknown) => Deps) {
   // live connections too (room.ts), so it may come twice. What matters is that one of them gets through.
   app.post('/sos', async (c) => {
     const act = await body(c, s.sosAct);
-    const mine = await run<{ id: string; r: s.Rules }>(c, 'select space_id as id, app.room_rules(space_id) as r from app.space_members where user_id = app.uid()');
+    const mine = await run<{ id: string; r: s.Rules }>(c, 'select space_id as id, app.room_rules(space_id) as r from app.space_members where user_id = app.uid() and space_id in (select id from app.spaces where ends_at is null)'); // families only: an event is full of others
     const live = rooms(c), user = c.get('userId');
     const got = await Promise.all(mine.map(async ({ id, r }) => {
       const tell = async () => { await live.sync(id, r); return live.sos(id, user, act); };
