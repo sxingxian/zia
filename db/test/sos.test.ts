@@ -5,7 +5,7 @@ import { asUser, freshDb, h, signIn } from './helpers';
 let db: PGlite;
 let mum: { id: string; tokenHash: Buffer }, dad: typeof mum, space: string;
 const A = 'ExponentPushToken[aaaaaaaaaaaa]', B = 'ExpoPushToken[bbbbbbbbbbbb]';
-type Rules = { rev: number; people: { id: string; name: string | null; role: string; phones: string[] }[] };
+type Rules = { rev: number; people: { id: string; name: string | null; role: string; phones: string[]; quiet: boolean }[] };
 const set = (who: typeof mum, address: string | null, token = who.tokenHash, alarm = address ? 'loud' : 'off') =>
   asUser<{ space: string; rules: Rules }>(db, who.id, 'select * from app.set_phone($1, $2, $3)', [token, address, alarm]);
 const rules = async () => (await asUser<{ r: Rules }>(db, mum.id, 'select app.room_rules($1) r', [space]))[0]!.r;
@@ -89,9 +89,11 @@ describe('what the live room needs for an SOS', () => {
     const quiet = (by: typeof mum, who: typeof mum) => asUser(db, by.id, 'select app.child_alarms($1, $2, false)', [space, who.id]);
     await expect(quiet(kid, kid)).rejects.toThrow(/forbidden/);
     await expect(quiet(mum, dad)).rejects.toThrow(/forbidden/);
-    expect(await phones(kid)).toEqual([A]);
+    const isQuiet = async () => (await rules()).people.find((p) => p.id === kid.id)!.quiet;
+    expect(await isQuiet()).toBe(false);
     await quiet(dad, kid);
-    expect(await phones(kid)).toEqual([]);
+    expect(await isQuiet()).toBe(true);
+    expect(await phones(kid)).toEqual([A]); // for everything else
   });
 
   it("can't be used for someone else, or read past the rules", async () => {

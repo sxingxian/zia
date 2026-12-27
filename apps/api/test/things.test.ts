@@ -1,0 +1,299 @@
+// The family's messages, in the real Durable Object in Miniflare.
+import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { build } from 'esbuild';
+import { convertV4MiniflareOptions, Miniflare } from 'miniflare';
+import { idOf, type No, type Rules, type Thing, type ThingsMessage } from '@zia/shared';
+
+type Push = { to: string; title: string; body: string; channelId: string };
+let pushed: Push[] = [];
+let mf: Miniflare;
+const here = new URL('.', import.meta.url).pathname;
+
+beforeAll(async () => {
+  const out = await build({
+    stdin: {
+      resolveDir: here,
+      contents: `import { durableRooms } from '../src/room';
+        export { FamilyRoom } from '../src/room';
+        export default { async fetch(req, env) {
+          const rooms = durableRooms(env.ROOMS), url = new URL(req.url), space = url.pathname;
+          if (req.method === 'PUT') { const [what, ...args] = await req.json(); return Response.json(await rooms[what](space, ...args) ?? null); }
+          if (req.method === 'POST') { await rooms.sync(space, await req.json()); return new Response('ok'); }
+          return rooms.connect(space, url.searchParams.get('as'), req);
+        } };`,
+    },
+    bundle: true, write: false, format: 'esm', external: ['cloudflare:workers'],
+    plugins: [{ name: 'faster', setup: (b) => b.onLoad({ filter: /api\/src\/things\.ts$/ }, async ({ path }) => {
+      const code = (await readFile(path, 'utf8')).replace('PING_GAP = 60_000', 'PING_GAP = 600').replace('FIRST = 100', 'FIRST = 5').replace('PAGE = 100', 'PAGE = 4').replace('BURST = 60', 'BURST = 30').replace('REFILL = 4', 'REFILL = 50');
+      if (!['PING_GAP = 600;', 'FIRST = 5;', 'PAGE = 4;', 'BURST = 30, REFILL = 50;'].every((x) => code.includes(x))) throw new Error('things.ts has other numbers now');
+      return { contents: code, loader: 'ts' };
+    }) }],
+  });
+  mf = new Miniflare(convertV4MiniflareOptions({
+    modules: true, script: out.outputFiles[0]!.text, compatibilityDate: '2026-12-01',
+    outboundService: async (req: Request) => {
+      const all = (await req.json()) as Push[];
+      pushed.push(...all);
+      return Response.json({ data: all.map(() => ({ status: 'ok', id: 'x' })) });
+    },
+    durableObjects: { ROOMS: { className: 'FamilyRoom', useSQLite: true } },
+  }));
+  await mf.ready;
+}, 60_000);
+afterAll(() => mf.dispose());
+
+let n = 0;
+type P = Partial<Rules['people'][number]> & { id: string };
+const person = (id: string, more: Partial<P> = {}): P => ({ id, name: id[0]!.toUpperCase() + id.slice(1), role: 'adult', ...more });
+const mum = person('mum', { role: 'owner' }), dad = person('dad', { role: 'guardian' }), gran = person('gran'), kid = person('kid', { role: 'child' });
+const sync = (room: string, rev: number, people: P[]) =>
+  mf.dispatchFetch(`http://x${room}`, { method: 'POST', body: JSON.stringify({ rev, people: people.map((p) => ({ sharing: true, pausedUntil: null, phones: [], ...p })) }) });
+const ask = async (room: string, ...call: unknown[]) => (await mf.dispatchFetch(`http://x${room}`, { method: 'PUT', body: JSON.stringify(call) })).json();
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const until = async (ok: () => unknown) => { for (let i = 0; i < 150 && !ok(); i++) await wait(20); expect(ok()).toBeTruthy(); };
+
+// A phone: keeps what it hears, by the same rules as the app
+async function phone(room: string, user: string, since: number | null = 0) {
+  const res = await mf.dispatchFetch(`http://x${room}?as=${user}`, { headers: { upgrade: 'websocket' } });
+  const ws = res.webSocket!;
+  const s = { things: new Map<string, Thing>(), rev: 0, end: undefined as boolean | undefined, fresh: 0, got: 0, no: [] as No[], ok: [] as string[], older: [] as Thing[], olderEnd: false };
+  ws.addEventListener('message', (e) => {
+    const m = JSON.parse(String(e.data)) as ThingsMessage;
+    if ('no' in m) { s.no.push(...m.no); s.ok.push(...m.ok); }
+    if ('older' in m) { s.older = m.older; s.olderEnd = m.end; }
+    if (!('things' in m)) return;
+    s.got++;
+    if (m.fresh) { s.things.clear(); s.fresh++; }
+    for (const t of m.things) if (t.data) s.things.set(t.id, t); else s.things.delete(t.id);
+    if (m.rev !== undefined) s.rev = m.rev;
+    if (m.end !== undefined) s.end = m.end;
+  });
+  ws.accept();
+  const say = (v: unknown) => ws.send(JSON.stringify(v));
+  const put = (kind: string, id: string, data: unknown) => say({ put: [{ id, kind, data }] });
+  if (since !== null) { say({ since }); if (since === 0) await until(() => s.fresh); }
+  return Object.assign(s, { say, put, close: () => ws.close(), write: (text: string, re?: string) => { const id = randomUUID(); put('msg', id, { text, ...(re && { re }) }); return id; }, texts: () => [...s.things.values()].filter((t) => t.kind === 'msg').map((t) => (t.data as { text: string }).text) });
+}
+async function family(...people: P[]) { const r = `/things-${n++}`; await sync(r, 1, people); return r; }
+
+describe('messages', () => {
+  it('reach everyone, stamped by the server, and count once', async () => {
+    const r = await family(mum, gran), [a, b] = [await phone(r, 'mum'), await phone(r, 'gran')];
+    const id = a.write('  Dinner at 7?\u202E ');
+    await until(() => b.things.get(id) && a.things.get(id));
+    expect(b.things.get(id)).toMatchObject({ kind: 'msg', by: 'mum', data: { text: 'Dinner at 7?' } });
+    expect(Math.abs(b.things.get(id)!.at - Date.now())).toBeLessThan(5_000);
+    expect(b.rev).toBe(a.rev);
+    const got = b.got;
+    a.put('msg', id, { text: 'Dinner at 7?' }); // sent again after a lost answer
+    a.put('msg', id, { text: 'something else' }); // and nobody changes what was said
+    await wait(150);
+    expect(b.got).toBe(got);
+    expect(a.texts()).toEqual(['Dinner at 7?']);
+    expect(a.ok).toEqual([id, id]); // so the phone stops sending it
+    b.put('msg', id, { text: 'I am Mum' });
+    await until(() => b.no.length);
+    expect(b.no).toEqual([{ id, why: 'no' }]);
+    expect(a.texts()).toEqual(['Dinner at 7?']);
+  });
+
+  it('bring a phone that was away up to date, with what was deleted', async () => {
+    const r = await family(mum, gran), a = await phone(r, 'mum'), b = await phone(r, 'gran');
+    const [one, two] = [a.write('one'), a.write('two')];
+    await until(() => b.things.size === 2);
+    b.close();
+    a.put('msg', one, null);
+    for (const t of ['three', 'four', 'five', 'six', 'seven']) a.write(t);
+    await until(() => a.things.size === 6);
+    const c = await phone(r, 'gran', b.rev);
+    await until(() => c.rev === a.rev);
+    expect(c.fresh).toBe(0);
+    expect(c.texts()).toEqual(['three', 'four', 'five', 'six', 'seven']);
+    expect(c.things.has(two)).toBe(false); // it has that one already
+    // a new phone gets the last ones, and the others when it asks
+    const d = await phone(r, 'gran');
+    await until(() => d.rev === a.rev);
+    expect(d.texts()).toEqual(['three', 'four', 'five', 'six', 'seven']);
+    expect(d.end).toBe(false);
+    d.say({ older: Math.min(...[...d.things.values()].map((t) => t.rev)) });
+    await until(() => d.older.length);
+    expect(d.older.map((t) => (t.data as { text: string }).text)).toEqual(['two']);
+    expect(d.olderEnd).toBe(true);
+  });
+
+  it('are deleted by who wrote them or by a guardian, with the answers', async () => {
+    const r = await family(mum, dad, gran), [a, b, g] = [await phone(r, 'mum'), await phone(r, 'dad'), await phone(r, 'gran')];
+    const [m, x] = [a.write('from mum'), g.write('from gran')];
+    await until(() => g.things.size === 2);
+    g.put('react', idOf.react(m, 'gran'), { e: '❤️' });
+    await until(() => a.things.has(idOf.react(m, 'gran')));
+    g.put('msg', m, null);
+    await until(() => g.no.length);
+    b.put('msg', x, null);
+    b.put('msg', m, null);
+    await until(() => !g.things.has(m) && !g.things.has(x));
+    g.put('react', idOf.react(m, 'gran'), { e: '👍' });
+    await until(() => g.no.length === 2);
+    const fresh = await phone(r, 'gran');
+    await until(() => fresh.rev);
+    expect(fresh.things.size).toBe(0);
+    g.put('msg', m, { text: 'back again' });
+    a.put('msg', m, { text: 'from mum' }); // its own phone was late: it stays deleted
+    await wait(150);
+    expect(b.texts()).toEqual([]);
+  });
+
+  it('take only what is theirs to say', async () => {
+    const r = await family(mum, gran), [a, g] = [await phone(r, 'mum'), await phone(r, 'gran')];
+    const m = a.write('hello');
+    await until(() => g.things.has(m));
+    g.put('react', idOf.react(m, 'mum'), { e: '❤️' });
+    g.put('react', idOf.react(m, 'gran'), { e: '<script>' });
+    g.put('react', idOf.react(randomUUID(), 'gran'), { e: '❤️' });
+    g.put('seen', idOf.seen('mum'), { rev: 1 });
+    g.put('quiet', idOf.quiet('mum'), { until: 1e14 });
+    g.put('hide', idOf.hide('mum', 'gran'), {});
+    g.put('msg', 'not-an-id', { text: 'x' });
+    g.put('msg', randomUUID(), { text: ' ' });
+    g.put('msg', randomUUID(), { text: 'x'.repeat(2001) });
+    await until(() => g.no.length === 9);
+    expect(a.things.size).toBe(1);
+    g.say({ put: [{ id: 'x', kind: 'nothing', data: {} }] });
+    g.say({ put: Array.from({ length: 21 }, () => ({ id: randomUUID(), kind: 'msg', data: { text: 'x' } })) });
+    await wait(100);
+    expect(a.things.size).toBe(1);
+  });
+
+  it('say who has seen them, and never go back', async () => {
+    const r = await family(mum, gran), [a, g] = [await phone(r, 'mum'), await phone(r, 'gran')];
+    a.write('one'); const two = a.write('two');
+    await until(() => g.things.has(two));
+    const rev = g.things.get(two)!.rev;
+    g.put('seen', idOf.seen('gran'), { rev });
+    await until(() => a.things.get(idOf.seen('gran')));
+    g.put('seen', idOf.seen('gran'), { rev: rev - 1 });
+    await wait(100);
+    expect(a.things.get(idOf.seen('gran'))!.data).toEqual({ rev });
+  });
+
+  it('keep what is private to one person from the others', async () => {
+    const r = await family(mum, gran), [a, g] = [await phone(r, 'mum'), await phone(r, 'gran')], other = await phone(r, 'gran');
+    g.put('hide', idOf.hide('gran', 'mum'), {});
+    g.put('quiet', idOf.quiet('gran'), { until: 1e14 });
+    await until(() => other.things.size === 2); // their other phone knows
+    a.write('x');
+    await until(() => a.things.size === 1);
+    expect((await phone(r, 'mum')).things.size).toBe(1);
+  });
+
+  it('slow someone down who sends too much', async () => {
+    const r = await family(mum), a = await phone(r, 'mum');
+    for (let i = 0; i < 60; i++) a.write(`m${i}`);
+    await until(() => a.no.length);
+    expect(a.no.every((x) => x.why === 'slow')).toBe(true);
+    expect(a.things.size).toBeGreaterThanOrEqual(30);
+  });
+
+  it('leave apps alone that do not know about them', async () => {
+    const r = await family(mum, gran), a = await phone(r, 'mum'), old = await phone(r, 'gran', null);
+    a.write('x');
+    await until(() => a.things.size);
+    await wait(100);
+    expect(old.got).toBe(0);
+  });
+});
+
+describe('who reads the chat', () => {
+  it('a child only once a guardian allows it, and no longer when it is turned off', async () => {
+    const r = await family(mum, gran, kid), [a, g, k] = [await phone(r, 'mum'), await phone(r, 'gran'), await phone(r, 'kid')];
+    const m = a.write('not for kids yet');
+    await until(() => g.things.has(m));
+    k.write('hi');
+    k.put('chat', idOf.chat('kid'), { on: true });
+    g.put('chat', idOf.chat('kid'), { on: true });
+    await until(() => k.no.length === 2 && g.no.length === 1);
+    expect(k.things.size).toBe(0);
+    expect(await ask(r, 'message', 'kid', m)).toBeNull();
+    a.put('chat', idOf.chat('kid'), { on: true });
+    await until(() => k.things.has(m));
+    const h = k.write('hi');
+    await until(() => a.things.has(h));
+    a.put('chat', idOf.chat('kid'), { on: false });
+    await until(() => !k.things.has(m) && k.things.has(idOf.chat('kid')));
+    a.write('secret');
+    await wait(100);
+    expect(k.texts()).toEqual([]);
+  });
+
+  it('someone new reads from the day they came', async () => {
+    const r = await family(mum), a = await phone(r, 'mum'), old = a.write('before');
+    await until(() => a.things.size);
+    await sync(r, 2, [mum, gran]);
+    const now = a.write('after');
+    await until(() => a.things.has(now));
+    const g = await phone(r, 'gran');
+    await until(() => g.rev);
+    expect(g.texts()).toEqual(['after']);
+    expect(g.end).toBe(true);
+    expect(await ask(r, 'message', 'gran', old)).toBeNull();
+    g.put('react', idOf.react(old, 'gran'), { e: '👍' });
+    await until(() => g.no.length);
+  });
+
+  it('nothing is left of someone who has gone, and the others see that', async () => {
+    const r = await family(mum, dad, gran, kid), [a, d, g] = [await phone(r, 'mum'), await phone(r, 'dad'), await phone(r, 'gran')];
+    const mine = a.write('from mum'), theirs = d.write('from dad');
+    await until(() => a.things.size === 2);
+    g.put('react', idOf.react(theirs, 'gran'), { e: '❤️' });
+    d.put('react', idOf.react(mine, 'dad'), { e: '❤️' });
+    d.put('seen', idOf.seen('dad'), { rev: 1 });
+    g.put('hide', idOf.hide('gran', 'dad'), {});
+    d.put('chat', idOf.chat('kid'), { on: true });
+    await until(() => a.things.size === 6 && g.things.size === 7);
+    await sync(r, 2, [mum, gran, kid]);
+    await until(() => a.fresh === 2 && g.fresh === 2);
+    for (const p of [a, g]) {
+      expect(p.texts()).toEqual(['from mum']);
+      expect(JSON.stringify([...p.things])).not.toContain('dad');
+      expect(p.things.has(idOf.chat('kid'))).toBe(true); // what was allowed stays allowed
+    }
+    // a phone that was away hears of it too
+    const late = await phone(r, 'gran', a.rev - 1);
+    await until(() => late.fresh);
+  });
+});
+
+describe('notifications of messages', () => {
+  const to = (id: string) => pushed.filter((p) => p.to.includes(id));
+  const phoned = (p: P): P => ({ ...p, phones: [`ExponentPushToken[${p.id}-${n}]`] });
+  it('say who, never what, and not one for each message', async () => {
+    const r = await family(phoned(mum), phoned(gran), phoned(kid)), key = `-${n - 1}]`, a = await phone(r, 'mum');
+    a.write('the secret plan');
+    await until(() => to(`gran${key}`).length);
+    expect(to(`gran${key}`)[0]).toMatchObject({ title: 'Mum', body: 'New message', channelId: 'chat' });
+    a.write('two'); a.write('three');
+    await until(() => to(`gran${key}`).length === 2);
+    expect(to(`gran${key}`)[1]!.body).toBe('3 new messages');
+    expect(to(`mum${key}`)).toHaveLength(0);
+    expect(to(`kid${key}`)).toHaveLength(0); // may not use the chat
+    expect(JSON.stringify(pushed)).not.toContain('secret');
+  });
+  it('stay away when someone wants quiet, or has read them, or does not want to read that person', async () => {
+    const r = await family(phoned(mum), phoned(gran), phoned(dad), phoned(person('lena'))), key = `-${n - 1}]`;
+    const [a, g, d, l] = [await phone(r, 'mum'), await phone(r, 'gran'), await phone(r, 'dad'), await phone(r, 'lena')];
+    g.put('quiet', idOf.quiet('gran'), { until: Date.now() + 60_000 });
+    l.put('hide', idOf.hide('lena', 'mum'), {});
+    await until(() => g.things.size && l.things.size);
+    const one = a.write('one');
+    await until(() => to(`dad${key}`).length && d.things.has(one));
+    a.write('two');
+    await until(() => d.texts().length === 2);
+    d.put('seen', idOf.seen('dad'), { rev: d.rev });
+    await wait(900);
+    expect(to(`dad${key}`)).toHaveLength(1);
+    expect(to(`gran${key}`)).toHaveLength(0);
+    expect(to(`lena${key}`)).toHaveLength(0);
+  });
+});

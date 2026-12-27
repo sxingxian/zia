@@ -25,6 +25,8 @@ const testDb = (pg: PGlite): Db => ({
     }),
 });
 
+let said: { id: string; by: string; text: string } | null = null; // a message in the room
+
 beforeEach(async () => {
   pg = await freshDb();
   sent = {};
@@ -32,6 +34,7 @@ beforeEach(async () => {
   roomDown = 0;
   passes = [];
   helped = []; sosDown = 0;
+  said = null;
   places = {}; ride = undefined;
   const db = testDb(pg);
   app = createApp(() => ({ db: { run: (...a) => { asked++; return db.run(...a); } }, pepper: 'p'.repeat(32), mail: async (to, code, why) => void (sent[why === 'delete' ? `delete ${to}` : to] = code),
@@ -47,6 +50,7 @@ beforeEach(async () => {
       live: async () => room.at(-1)!.people.map((p) => ({ ...p, place: p.sharing && !p.pausedUntil ? places[p.id] ?? null : null, ...(ride && places[p.id] && { ride }) })),
       sos: async (space, user, act) => { if (sosDown-- > 0) throw new Error('down'); helped.push({ space, user, act }); return act.do === 'start' ? !act.practice : false; },
       pastSos: async () => [],
+      message: async (_, user, id) => (said && said.id === id && said.by !== user ? { by: said.by, at: 5_000, text: said.text } : null),
       end: async (_, session) => { if (roomDown-- > 0) throw new Error('down'); passes = passes.filter((p) => p.session !== session); },
     },
   }));
@@ -528,10 +532,31 @@ describe('SOS', () => {
     const alarms = (token: string, on: boolean, who = me.id) => call(`/spaces/${id}/members/${who}/alarms`, { token, body: { on } });
     expect((await alarms(kid, false)).status).toBe(403);
     expect((await alarms(other, false)).status).toBe(403);
+    const quiet = () => room.at(-1)!.people.find((p) => p.id === me.id)!.quiet;
     expect((await alarms(mum, false)).status).toBe(200);
-    expect(phones()).toEqual([]);
+    expect(quiet()).toBe(true);
     expect(await kidIs()).toMatchObject({ alarm: 'loud', alarmsOff: true });
     await alarms(mum, true);
-    expect(phones()).toEqual([address]);
+    expect(quiet()).toBe(false);
+  });
+});
+
+describe('reporting a message', () => {
+  it('copies what was said, once, and only for someone who can read it', async () => {
+    const [mum, gran, other] = [await signIn('mum@x.co'), await signIn('gran@x.co'), await signIn('else@x.co')];
+    const space = (await call('/spaces', { token: mum, body: { name: 'Tans' } })).json.id;
+    const { code } = (await call(`/spaces/${space}/invites`, { token: mum, body: { role: 'adult' } })).json;
+    await call('/invites/accept', { token: gran, body: { code } });
+    const me = async (token: string) => (await call('/me', { token })).json.id as string;
+    said = { id: '6f0d6d0e-3e2b-4d53-9e0a-0e9b6f6d2a11', by: await me(mum), text: 'not nice' };
+    const report = (token: string, message = said!.id) => call(`/spaces/${space}/reports`, { token, body: { message } });
+    expect((await report(gran)).status).toBe(201);
+    expect((await report(gran)).status).toBe(201);
+    expect((await report(mum)).status).toBe(404); // their own
+    expect((await report(gran, '6f0d6d0e-3e2b-4d53-9e0a-0e9b6f6d2a12')).status).toBe(404);
+    expect((await report(other)).status).toBe(403);
+    expect((await report(gran, 'x')).status).toBe(400);
+    const { rows } = await pg.query<any>('select text, about, by_user from app.reports');
+    expect(rows).toEqual([{ text: 'not nice', about: await me(mum), by_user: await me(gran) }]);
   });
 });

@@ -1,4 +1,4 @@
--- Zia 0013: before an SOS is needed (apps/mobile/app/(app)/ready.tsx): would the alarm ring on each phone of the family,
+-- Zia 0015: before an SOS is needed (apps/mobile/app/(app)/ready.tsx): would the alarm ring on each phone of the family,
 -- a number to call each other, and a guardian's switch for the alarms of a child.
 
 -- Only the family reads it (users_read), and only its owner writes it (users_update_self).
@@ -16,14 +16,14 @@ alter table app.space_members
   add column alarms_off boolean not null default false, -- only ever true for a child
   add constraint alarms_off_is_for_children check (not alarms_off or role = 'child');
 
--- as in 0012, without phones that stay quiet
+-- as in 0012, without phones that stay quiet, and with the children for whom no SOS rings
 create or replace function app.rules_of(p_space uuid) returns jsonb
 language sql stable set search_path = app, pg_temp as $$
   select jsonb_build_object('rev', s.rules_rev, 'people', coalesce((
     select jsonb_agg(jsonb_build_object('id', m.user_id, 'sharing', m.sharing_at is not null,
       'pausedUntil', floor(extract(epoch from m.paused_until) * 1000),
-      'name', u.display_name, 'role', m.role,
-      'phones', array(select p.address from app.push_phones p where p.user_id = m.user_id and p.address is not null and not m.alarms_off order by p.at desc limit 5)))
+      'name', u.display_name, 'role', m.role, 'quiet', m.alarms_off,
+      'phones', array(select p.address from app.push_phones p where p.user_id = m.user_id and p.address is not null order by p.at desc limit 5)))
       from app.space_members m join app.users u on u.id = m.user_id where m.space_id = s.id), '[]'))
     from app.spaces s where s.id = p_space
 $$;

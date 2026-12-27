@@ -3,30 +3,31 @@
 // someone says "I'm coming"; you end it, or a guardian for a child, or it runs out. It beats a pause. The place is never
 // in a notification, because those pass through Expo and then Google or Apple. Nothing here is ever logged.
 import { SOS_KEEP_MS, SOS_MS, SOS_SHOWN_MS, type PastSos, type Rules, type Sos, type SosAct, type SosAnswer } from '@zia/shared';
+import { push } from './push';
 
 const RINGS = [0, 30_000, 60_000, 120_000, 300_000]; // after the start
 const PRACTICE_MS = 10 * 60_000;
 const HOUR = 3_600_000;
 const LOUD = 20; // alarms by one person in an hour. More still show on the map, but ring nobody
 const PRACTICES = 5; // in an hour
-const PUSH = 'https://exp.host/--/api/v2/push/send'; // up to 100 at once
 
 type Row = { id: string; person: string; practice: number; at: number; ended: number | null; ended_by: string | null; ring: number; ring_at: number | null };
 type Who = { id: string; name: string | null; role: string; phones: string };
-type Ticket = { status: 'ok' | 'error'; details?: { error?: string } };
 
 export class SosDesk {
   constructor(private sql: SqlStorage, private token?: string) {
     // ring: how many alarms went out. ring_at: when the next notification is due, an alarm or the news that it is over
     sql.exec(`create table if not exists who (id text primary key, name text, role text not null, phones text not null);
+      create table if not exists sos_quiet (id text primary key);
       create table if not exists sos (id text primary key, person text not null, practice int not null, at int not null, ended int, ended_by text, ring int not null, ring_at int);
       create table if not exists sos_answers (sos text not null, person text not null, state text not null, at int not null, primary key (sos, person));`);
   }
 
   // The people as the database has them. Whoever is gone leaves nothing behind.
   know(people: Rules['people']) {
-    this.sql.exec('delete from who');
+    this.sql.exec('delete from who; delete from sos_quiet;');
     for (const p of people) this.sql.exec('insert into who values (?, ?, ?, ?)', p.id, p.name, p.role, JSON.stringify(p.phones));
+    for (const p of people) if (p.quiet) this.sql.exec('insert into sos_quiet values (?)', p.id);
     this.sql.exec(`delete from sos where person not in (select id from who);
       delete from sos_answers where person not in (select id from who) or sos not in (select id from sos);
       update sos set ended_by = null where ended_by not in (select id from who);`);
@@ -38,7 +39,8 @@ export class SosDesk {
     return this.rows('person = ? and practice = ? and ended is null', person, practice)[0];
   }
   private rows(where: string, ...args: (string | number)[]) { return this.sql.exec<Row>(`select * from sos where ${where} order by at desc`, ...args).toArray(); }
-  private who() { return this.sql.exec<Who>('select * from who').toArray(); }
+  // no phones for a child whose guardian lets no SOS ring; their chat still reaches them
+  private who() { return this.sql.exec<Who>(`select id, name, role, case when id in (select id from sos_quiet) then '[]' else phones end as phones from who`).toArray(); }
 
   // Whose SOS it was about; null: it does not count
   act(user: string, act: SosAct): string | null {
@@ -119,7 +121,12 @@ export class SosDesk {
     const answered = new Set(this.sql.exec<{ person: string }>(`select person from sos_answers where sos = ? and state in ('seen', 'coming')`, s.id).toArray().map((a) => a.person));
     const to = people.filter((w) => w.id !== s.person && (s.ended !== null || !answered.has(w.id)))
       .flatMap((w) => (JSON.parse(w.phones) as string[]).map((address) => ({ person: w.id, address })));
-    const tickets = await this.push(to.map((t) => t.address), s, words(s, name(s.person), name(s.ended_by)));
+    const over = s.ended !== null, text = words(s, name(s.person), name(s.ended_by));
+    const tickets = await push(to.map(({ address }) => ({
+      to: address, ...text, data: { sos: s.id, person: s.person, ...(s.practice && { practice: true }) },
+      priority: 'high', channelId: over ? 'sos-over' : 'sos', sound: 'default', interruptionLevel: over ? 'active' : 'time-sensitive',
+      tag: s.id, collapseId: s.id, ttl: SOS_MS / 1000, // each one takes the place of the one before
+    })), this.token);
 
     // While that was on its way, someone may have answered or ended it: what they changed stands
     const now = Date.now(), is = this.rows('id = ?', s.id)[0];
@@ -133,27 +140,6 @@ export class SosDesk {
     const again = !tickets ? (s.ended !== null && now - s.ended > HOUR ? null : now + (now - s.at < 300_000 ? 10_000 : 60_000))
       : s.ended !== null || s.practice || ring >= RINGS.length ? null : Math.max(now, s.at + RINGS[ring]!);
     this.sql.exec('update sos set ring = ?, ring_at = ? where id = ?', ring, again, s.id);
-  }
-
-  // shortcut: Expo's receipts, 15 minutes later, are not read; a phone that is gone is noticed at the next alarm.
-  private async push(to: string[], s: Row, text: { title: string; body: string }): Promise<Ticket[] | null> {
-    const over = s.ended !== null, all: Ticket[] = [];
-    for (let i = 0; i < to.length; i += 100) {
-      const res = await fetch(PUSH, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', accept: 'application/json', ...(this.token && { authorization: `Bearer ${this.token}` }) },
-        body: JSON.stringify(to.slice(i, i + 100).map((address) => ({
-          to: address, ...text, data: { sos: s.id, person: s.person, ...(s.practice && { practice: true }) },
-          priority: 'high', channelId: over ? 'sos-over' : 'sos', sound: 'default', interruptionLevel: over ? 'active' : 'time-sensitive',
-          tag: s.id, collapseId: s.id, ttl: SOS_MS / 1000, // each one takes the place of the one before
-        }))),
-        signal: AbortSignal.timeout(10_000),
-      }).catch(() => null);
-      const got = res?.ok ? ((await res.json().catch(() => null)) as { data?: Ticket[] } | null)?.data : null;
-      if (!got) { console.error('push:', res?.status ?? 'no answer'); return null; }
-      all.push(...got);
-    }
-    return all;
   }
 }
 

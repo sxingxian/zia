@@ -69,7 +69,7 @@ export type Fix = z.infer<typeof fix>;
 export type Place = Fix & { at: number };
 export type Rule = { id: string; sharing: boolean; pausedUntil: number | null };
 // `phones`: where alarms go. Only the server and the room know them; the room never passes them on
-export type Rules = { rev: number; people: (Rule & { name: string | null; role: Space['role']; phones: string[] })[] };
+export type Rules = { rev: number; people: (Rule & { name: string | null; role: Space['role']; phones: string[]; quiet?: boolean })[] }; // quiet: no SOS rings for them
 export type Live = Rule & { place: Place | null; ride?: Riding; sos?: Sos };
 export type RoomMessage = { all: Live[] } | { one: Live };
 export const PASS_MS = 14 * 24 * 3_600_000; // a sharing pass: lets a phone say where its owner is, and on which bus, while Zia is closed, and nothing else
