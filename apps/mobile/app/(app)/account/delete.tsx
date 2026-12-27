@@ -62,8 +62,9 @@ export default function DeleteAccount() {
       <Title>Delete your account?</Title>
       <Body mute>This cannot be undone. It happens at once, on all your devices.</Body>
       <Card>
-        <Goes first title="Your account">Email, name, marker and photo.</Goes>
+        <Goes first title="Your account">Email, name, phone number, marker and photo.</Goes>
         <Goes title="Your place">Your last place, and who looked at it. Sharing stops.</Goes>
+        <Goes title="SOS">Your alerts, and how you answered others.</Goes>
         <Goes title="Your messages">Everything you wrote and every photo, for everyone.</Goes>
         <Goes title="Your moments">Your photos and your hearts, for everyone.</Goes>
         <Goes title="Your notes">What you put on the fridge door.</Goes>

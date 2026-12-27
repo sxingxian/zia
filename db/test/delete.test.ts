@@ -26,7 +26,7 @@ async function traces(id: string, email: string) {
 
 const phoneOf = async (id: string) => {
   const t = (await all('select token_hash t from app.sessions where user_id = $1', [id]))[0].t;
-  await asUser(db, id, 'select * from app.set_phone($1, $2)', [t, `ExponentPushToken[${id}]`]);
+  await asUser(db, id, 'select * from app.set_phone($1, $2, $3)', [t, `ExponentPushToken[${id}]`, 'loud']);
 };
 
 beforeEach(async () => {

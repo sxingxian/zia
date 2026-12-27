@@ -590,16 +590,50 @@ describe('SOS', () => {
     await family(t, 'A');
     const address = 'ExponentPushToken[abcdefghij_0123456789]';
     const phones = () => room.at(-1)!.people[0]!.phones;
-    expect((await call('/me/phone', { token: t, method: 'PUT', body: { address } })).status).toBe(200);
+    expect((await call('/me/phone', { token: t, method: 'PUT', body: { address, alarm: 'loud' } })).status).toBe(200);
     expect(phones()).toEqual([address]);
-    expect((await call('/me/phone', { token: t, method: 'PUT', body: { address: 'https://evil.example' } })).status).toBe(400);
+    expect((await call('/me/phone', { token: t, method: 'PUT', body: { address: 'https://evil.example', alarm: 'loud' } })).status).toBe(400);
     const members = await call(`/spaces/${(await call('/spaces', { token: t })).json[0].id}/members`, { token: t });
     expect(JSON.stringify(members.json)).not.toContain('PushToken');
-    await call('/me/phone', { token: t, method: 'PUT', body: { address: null } });
+    await call('/me/phone', { token: t, method: 'PUT', body: { address: null, alarm: 'off' } });
     expect(phones()).toEqual([]);
-    await call('/me/phone', { token: t, method: 'PUT', body: { address } });
+    await call('/me/phone', { token: t, method: 'PUT', body: { address, alarm: 'loud' } });
     await call('/auth/sign-out', { token: t, body: {} });
     expect(phones()).toEqual([]);
+  });
+
+  it('tells the family whether a phone would ring, and keeps a number for them only', async () => {
+    const [mum, kid, other] = [await signIn('mum@x.co'), await signIn('kid@x.co'), await signIn('else@x.co')];
+    const id = await family(mum, 'A');
+    const { json: { code } } = await call(`/spaces/${id}/invites`, { token: mum, body: { role: 'child', uses: 1 } });
+    await call('/invites/accept', { token: kid, body: { code } });
+    const kidIs = async () => (await call(`/spaces/${id}/members`, { token: mum })).json.find((m: { role: string }) => m.role === 'child');
+    const me = await kidIs();
+    expect(me).toMatchObject({ number: null, alarm: null, alarmsOff: false });
+    const ring = (body: unknown) => call('/me/phone', { token: kid, method: 'PUT', body });
+    const address = 'ExponentPushToken[abcdefghij_0123456789]';
+    for (const bad of [{ address }, { address, alarm: 'off' }, { address: null, alarm: 'loud' }, { address, alarm: 'very' }]) expect((await ring(bad)).status).toBe(400);
+    await ring({ address, alarm: 'loud' });
+    expect((await kidIs()).alarm).toBe('loud');
+    const phones = () => room.at(-1)!.people.find((p) => p.id === me.id)!.phones;
+    expect(phones()).toEqual([address]);
+
+    const set = (number: string | null) => call('/me', { token: kid, method: 'PATCH', body: { number } });
+    expect((await set('9123 4567')).status).toBe(400);
+    expect((await set('+65 9123-4567')).json.number).toBe('+6591234567');
+    expect((await kidIs()).number).toBe('+6591234567');
+    expect((await call(`/spaces/${id}/members`, { token: other })).status).toBe(404);
+    expect((await set(null)).json.number).toBeNull();
+
+    const alarms = (token: string, on: boolean, who = me.id) => call(`/spaces/${id}/members/${who}/alarms`, { token, body: { on } });
+    expect((await alarms(kid, false)).status).toBe(403);
+    expect((await alarms(other, false)).status).toBe(403);
+    const quiet = () => room.at(-1)!.people.find((p) => p.id === me.id)!.quiet;
+    expect((await alarms(mum, false)).status).toBe(200);
+    expect(quiet()).toBe(true);
+    expect(await kidIs()).toMatchObject({ alarm: 'loud', alarmsOff: true });
+    await alarms(mum, true);
+    expect(quiet()).toBe(false);
   });
 });
 

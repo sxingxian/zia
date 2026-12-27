@@ -41,7 +41,7 @@ describe('reports', () => {
   });
   it('can close the account of who wrote it, and nobody else', async () => {
     const phone = await signIn(db, 'gran@x.co');
-    await asUser(db, gran, 'select * from app.set_phone($1, $2)', [phone.tokenHash, 'ExponentPushToken[abcdefghijkl]']);
+    await asUser(db, gran, 'select * from app.set_phone($1, $2, $3)', [phone.tokenHash, 'ExponentPushToken[abcdefghijkl]', 'loud']);
     await expect(asUser(db, mum, 'select * from app.close_account($1)', [M])).rejects.toThrow(/permission denied/);
     expect((await db.query('select * from app.close_account($1)', [M])).rows).toEqual([]); // no report, no closing
     await report(mum, gran);

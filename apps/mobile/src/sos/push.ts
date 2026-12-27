@@ -2,6 +2,7 @@
 import { AppState, Platform } from 'react-native';
 import Constants from 'expo-constants';
 import * as Notifications from 'expo-notifications';
+import type { AlarmSound } from '@zia/shared';
 import { api } from '../api';
 import { TRIAL, trialRing } from '../trial';
 
@@ -30,8 +31,9 @@ async function channels() {
 export async function mayRing() {
   const p = await Notifications.getPermissionsAsync();
   if (!p.granted) return { on: false, ask: p.canAskAgain };
-  const level = android ? (await Notifications.getNotificationChannelAsync('sos'))?.importance : undefined;
-  return { on: level !== Notifications.AndroidImportance.NONE, ask: false };
+  if (!android) return { on: p.ios?.allowsSound !== false, ask: false };
+  const channel = await Notifications.getNotificationChannelAsync('sos'); // its owner may have made only this one quiet
+  return { on: !channel || (channel.importance >= Notifications.AndroidImportance.DEFAULT && channel.sound !== null), ask: false };
 }
 export async function askToRing() {
   await channels();
@@ -40,15 +42,18 @@ export async function askToRing() {
   return ok;
 }
 
-let said: string | null | undefined; // what our server knows since Zia opened
+let said: string | undefined; // what our server knows since Zia opened
 async function register() {
   if (TRIAL) return;
   const projectId = (Constants.expoConfig?.extra?.eas as { projectId?: string } | undefined)?.projectId;
   if (!projectId) return; // a build without a push service
-  const address = (await mayRing()).on ? (await Notifications.getExpoPushTokenAsync({ projectId })).data : null;
-  if (address === said) return;
-  await api('/me/phone', { method: 'PUT', body: { address } });
-  said = address;
+  const { on } = await mayRing();
+  const alarm: AlarmSound = !on ? 'off' : android ? 'loud' : 'sound'; // an iPhone rings on silent only with a special yes from Apple
+  const address = on ? (await Notifications.getExpoPushTokenAsync({ projectId })).data : null;
+  const now = `${alarm} ${address}`;
+  if (now === said) return;
+  await api('/me/phone', { method: 'PUT', body: { address, alarm } });
+  said = now;
   // shortcut: Android only. An iPhone wakes for this once its build has the background mode for it
   if (address && android) await Notifications.registerTaskAsync(PHOTOS);
 }
@@ -64,8 +69,8 @@ export function startPush() {
   const moved = Notifications.addPushTokenListener(() => { said = undefined; go(); });
   return () => { sub.remove(); moved.remove(); };
 }
-// An alarm that was tapped, now or to open Zia: whose it is
-export const onAlarm = (f: (person: string) => void) => onTap('sos', (d) => { if (typeof d.person === 'string') f(d.person); });
+// An alarm that was tapped, now or to open Zia: whose it is. A practice leads nowhere: its strip is over every screen
+export const onAlarm = (f: (person: string) => void) => onTap('sos', (d) => { if (!d.practice && typeof d.person === 'string') f(d.person); });
 export const onMessage = (f: (person: string) => void) => onTap('chat', (d) => { if (typeof d.person === 'string') f(d.person); }); // who wrote
 // Someone asks this person to take a space over. While Zia is in front the notice stays quiet, and the question comes up by itself
 export function onAsked(tapped: () => void, heard: () => void) {
@@ -89,4 +94,4 @@ function onTap(what: 'sos' | 'chat' | 'asks' | 'moments' | 'notes' | 'plans' | '
 export async function stopPush() { if (canPush) await Notifications.dismissAllNotificationsAsync().catch(() => undefined); }
 
 // Test app only: there is no server to ring this phone, so it rings itself
-if (TRIAL && canPush) trialRing.now = (title, body, sos, person, over) => Notifications.scheduleNotificationAsync({ identifier: sos, content: { title, body, data: { sos, person }, sound: true }, trigger: { channelId: over ? 'sos-over' : 'sos' } }).catch((e) => console.warn('push:', (e as Error).message));
+if (TRIAL && canPush) trialRing.now = (title, body, sos, person, over, practice) => Notifications.scheduleNotificationAsync({ identifier: sos, content: { title, body, data: { sos, person, practice }, sound: true }, trigger: { channelId: over ? 'sos-over' : 'sos' } }).catch((e) => console.warn('push:', (e as Error).message));

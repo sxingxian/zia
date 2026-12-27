@@ -368,7 +368,7 @@ export function createApp(getDeps: (env: unknown) => Deps) {
     return c.json({ ok: true });
   });
 
-  const ME = 'select id, email, display_name as "displayName", avatar from app.users where id = app.uid()';
+  const ME = 'select id, email, display_name as "displayName", avatar, number from app.users where id = app.uid()';
   app.get('/me', async (c) => c.json((await run<s.Me>(c, ME))[0]));
 
   app.patch('/me', async (c) => {
@@ -377,10 +377,11 @@ export function createApp(getDeps: (env: unknown) => Deps) {
       c,
       `update app.users set
          display_name = case when $1 then $2 else display_name end,
-         avatar = case when $3 then $4 else avatar end
+         avatar = case when $3 then $4 else avatar end,
+         number = case when $5 then $6 else number end
        where id = app.uid()
-       returning id, email, display_name as "displayName", avatar`,
-      [v.displayName !== undefined, v.displayName ?? null, v.avatar !== undefined, v.avatar ?? null],
+       returning id, email, display_name as "displayName", avatar, number`,
+      [v.displayName !== undefined, v.displayName ?? null, v.avatar !== undefined, v.avatar ?? null, v.number !== undefined, v.number ?? null],
     );
     return c.json(me);
   });
@@ -498,6 +499,7 @@ export function createApp(getDeps: (env: unknown) => Deps) {
       c,
       `select u.id, u.display_name as "displayName", u.avatar, m.role,
               m.sharing_at is not null as sharing, m.pause_locked as "pauseLocked", m.share_rides as "shareRides",
+              u.number, app.alarm_of(m.user_id) as alarm, m.alarms_off as "alarmsOff",
               case when m.paused_until > now() then floor(extract(epoch from m.paused_until) * 1000)::float8 end as "pausedUntil"
          from app.space_members m join app.users u on u.id = m.user_id
         where m.space_id = $1 order by m.joined_at`,
@@ -688,10 +690,10 @@ export function createApp(getDeps: (env: unknown) => Deps) {
     return c.json({ ok: true }, 201);
   });
 
-  // Where alarms for this phone go, said again each time Zia opens
+  // Where alarms for this phone go and how they sound, said again each time Zia opens
   app.put('/me/phone', async (c) => {
-    const { address } = await body(c, s.phoneAddress);
-    const mine = await run<{ space: string; rules: s.Rules }>(c, `select * from app.set_phone(decode($1, 'hex'), $2)`, [c.get('tokenHash'), address]);
+    const { address, alarm } = await body(c, s.phoneAddress);
+    const mine = await run<{ space: string; rules: s.Rules }>(c, `select * from app.set_phone(decode($1, 'hex'), $2, $3)`, [c.get('tokenHash'), address, alarm]);
     await Promise.all(mine.map(({ space, rules }) => syncRoom(c, space, rules)));
     return c.json({ ok: true });
   });
@@ -727,6 +729,14 @@ export function createApp(getDeps: (env: unknown) => Deps) {
   app.post('/spaces/:id/members/:user/rides', async (c) => {
     const { on } = await body(c, s.shareRides);
     await run(c, 'select app.share_rides($1, $2, $3)', [spaceId(c), person(c), on]);
+    return c.json({ ok: true });
+  });
+
+  app.post('/spaces/:id/members/:user/alarms', async (c) => {
+    const id = spaceId(c);
+    const { on } = await body(c, s.childAlarms);
+    await run(c, 'select app.child_alarms($1, $2, $3)', [id, person(c), on]);
+    await syncRoom(c, id);
     return c.json({ ok: true });
   });
 

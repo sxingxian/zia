@@ -16,7 +16,7 @@ import { useMaps } from '../maps/maps';
 import { TRIAL } from '../trial';
 import { where } from './numbers';
 import { startPush, stopPush } from './push';
-import { alarms, Own, type Alarm, type Mine } from './sos';
+import { alarms, Own, practices, relatives, type Alarm, type Mine } from './sos';
 
 export const SOS_TASK = 'zia.sos';
 const KEY = 'zia.sos';
@@ -78,12 +78,27 @@ export async function reply(id: string, act: 'seen' | 'coming' | 'end') {
   await post({ do: act, id });
 }
 
+// One alarm on every phone of the family that says "Practice". Nobody's place goes with it.
+export const practise = () => post({ do: 'start', id: Crypto.randomUUID(), place: null, practice: true });
+
+// The family's numbers are kept on this phone, because a text message matters most when Zia can't be reached
+const NUMBERS = 'zia.numbers';
+let numbers = '';
+export const familyNumbers = () => numbers.split(',').filter(Boolean);
+async function keepNumbers(now: string) {
+  if (now === numbers) return;
+  numbers = now;
+  if (native) await (now ? SecureStore.setItemAsync(NUMBERS, now, LOCKED_TOO) : SecureStore.deleteItemAsync(NUMBERS, LOCKED_TOO));
+}
+
 // Runs while someone is signed in
 export function startSos(me: string) {
+  if (native) void SecureStore.getItemAsync(NUMBERS, LOCKED_TOO).then((t) => { numbers ||= t ?? ''; }).catch(() => undefined);
   const ready = own.open(me);
   void load('sos-done').then((t) => { if (t) { done = JSON.parse(t) as string[]; tell(); } }).catch(() => undefined);
   const hear = () => {
-    const { me: known, people } = family.get();
+    const { me: known, people, ready: whole } = family.get();
+    if (known === me && whole) void keepNumbers(relatives(people, me).flatMap((p) => p.number ?? []).join()).catch(() => undefined);
     if (known === me) void own.heard(Object.values(people).flatMap((l) => l.flatMap((p) => (p.id === me && p.sos ? [p.sos] : []))));
   };
   void ready.then(hear);
@@ -95,6 +110,7 @@ export function startSos(me: string) {
 export async function forgetSos() {
   await own.forget();
   done = []; tell();
+  await keepNumbers('').catch(() => undefined);
   await stopPush();
 }
 export const useOwn = () => useSyncExternalStore(own.subscribe, own.get, own.get);
@@ -112,6 +128,10 @@ export function useAlarms(): Alarm<Person>[] {
   const f = useFamily();
   const away = useSyncExternalStore(doneStore.subscribe, doneStore.get, doneStore.get);
   return useMemo(() => alarms(f.people, f.me, away), [f.people, f.me, away]);
+}
+export function usePractices(): Alarm<Person>[] {
+  const f = useFamily();
+  return useMemo(() => practices(f.people, f.me), [f.people, f.me]);
 }
 // True once so much time has passed since then
 export function useLate(from: number, ms: number) {

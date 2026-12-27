@@ -1,7 +1,7 @@
 // The SOS of the person who holds this phone, from the press to "I'm safe". It lives on this phone first: it is written
 // down before anything is sent, sent by every way there is, and tried again until the family's room has it. Everything it
 // touches comes in through Deps, so it is tested without a phone (test/sos.test.ts).
-import { SOS_MS, type Fix, type Pass, type Said, type Sos, type SosAct, type Told } from '@zia/shared';
+import { SOS_MS, type Fix, type Pass, type Said, type Sos, type AlarmSound, type SosAct, type Told } from '@zia/shared';
 
 export type Mine = {
   me: string; id: string; at: number;
@@ -187,6 +187,26 @@ export function alarms<P extends { id: string; sos?: Sos }>(people: Record<strin
   return all.sort((a, b) => Number(!!a.sos.ended) - Number(!!b.sos.ended) || b.sos.at - a.sos.at).filter((a, i, l) => l.findIndex((x) => x.sos.id === a.sos.id) === i);
 }
 
+// The practice of someone else that this person has not answered yet
+export function practices<P extends { id: string; alarmsOff: boolean; sos?: Sos }>(people: Record<string, P[]>, me: string | null): Alarm<P>[] {
+  return Object.entries(people).flatMap(([space, list]) => list.flatMap((p) =>
+    (p.sos?.practice && p.sos.ended === null && p.id !== me && me && p.sos.answers[me]?.state !== 'seen' && !quiet(list, me) ? [{ person: p, space, sos: p.sos }] : [])));
+}
+// A guardian lets no SOS ring for this child
+export const quiet = (list: { id: string; alarmsOff: boolean }[] | undefined, me: string | null) => !!list?.find((p) => p.id === me)?.alarmsOff;
+
+// Everyone in this person's families, once
+export function relatives<P extends { id: string }>(people: Record<string, P[]>, me: string | null): P[] {
+  return [...new Map(Object.values(people).flat().filter((p) => p.id !== me).map((p) => [p.id, p])).values()];
+}
+// What would happen on their phone if someone needed help now
+export function ringing(p: { alarm: AlarmSound | null; alarmsOff: boolean }): { note: string; tone: 'good' | 'half' | 'bad' | 'none' } {
+  if (p.alarmsOff) return { note: 'A guardian turned the alarm off', tone: 'none' };
+  if (p.alarm === 'loud') return { note: 'Rings, even on silent', tone: 'good' };
+  if (p.alarm === 'sound') return { note: 'Rings, but not on silent', tone: 'half' };
+  return { note: p.alarm ? 'Notifications are off' : 'Not on a phone yet', tone: 'bad' };
+}
+
 // How far everyone is with this person's SOS, over all their families: the best that is known of each
 const RANK = { none: 0, sent: 1, seen: 2, coming: 3 } as const;
 export type State = keyof typeof RANK;
@@ -209,6 +229,10 @@ export function message(at: { lon: number; lat: number } | null, time: string) {
   const [lat, lon] = [at.lat.toFixed(5), at.lon.toFixed(5)];
   return `I need help. I am here: ${lat}, ${lon} (${time})\nhttps://maps.google.com/?q=${lat},${lon}`;
 }
+
+// Opens the phone's messages with it filled in: the last tap is always the person's
+export const texting = (ios: boolean, to: string[], text: string) =>
+  `sms:${ios ? (to.length ? `/open?addresses=${to.join(',')}&` : '&') : `${to.join(';')}?`}body=${encodeURIComponent(text)}`;
 
 // How long the button has been held. A phone busy with the map can stop for seconds and learn only then that the finger has
 // left, so a gap counts as a moment, not as holding; the times of the touches themselves decide when it is let go.
