@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Text } from 'react-native';
-import { Redirect, router } from 'expo-router';
+import { Redirect } from 'expo-router';
 import type { NikoLink } from '@zia/shared';
 import { api, HttpError } from '../../../src/api';
+import { Place } from '../../../src/parts';
 import { useTheme } from '../../../src/theme';
-import { Body, Button, Card, ErrorText, Label, Screen, Title } from '../../../src/ui';
+import { Body, Button, Card, ErrorText } from '../../../src/ui';
 
 // Lets Superior Niko answer "Is Nora home yet?" for a grown-up. The code shows once, here; the rest is in 0011_superior_niko.sql.
 export default function Niko() {
@@ -32,14 +33,9 @@ export default function Niko() {
   if (link && !link.may) return <Redirect href="/account" />;
   const linked = link?.linkedAt;
   return (
-    <Screen footer={<>
-      <Button ghost grow={1} title="Done" onPress={() => (router.canGoBack() ? router.back() : router.replace('/account'))} />
-      {link && !code && <Button grow={1.4} busy={busy} ghost={!!linked} title={linked ? 'End the link' : 'Make a code'} onPress={() => void go(async () => {
-        if (linked) { await api('/me/niko', { method: 'DELETE' }); await read(); } else setCode((await api<{ code: string }>('/me/niko', { body: {} })).code);
-      })} />}
-    </>}>
-      <Label>Your account</Label>
-      <Title>Superior Niko</Title>
+    <Place title="Superior Niko" back="/account" footer={link && !code && <Button grow={1} busy={busy} ghost={!!linked} title={linked ? 'End the link' : 'Make a code'} onPress={() => void go(async () => {
+      if (linked) { await api('/me/niko', { method: 'DELETE' }); await read(); } else setCode((await api<{ code: string }>('/me/niko', { body: {} })).code);
+    })} />}>
       <Body mute>Superior Niko can answer “Is Nora home yet?” for you. It gets words, such as “about 3 km from home”, never a place on the map.</Body>
       {code ? (
         <Card>
@@ -54,6 +50,6 @@ export default function Niko() {
         </Card>
       )}
       <ErrorText>{error}</ErrorText>
-    </Screen>
+    </Place>
   );
 }

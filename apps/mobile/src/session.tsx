@@ -5,6 +5,10 @@ import { forgetPhotos } from './family/photos';
 import { maps } from './maps/maps';
 import { forgetRoads } from './roads/store';
 import { forgetSos } from './sos/store';
+import { shelf } from './things/disk';
+import { forgetMoments } from './moments/store';
+import { cancelRings } from './plans/rings';
+import { forgetThings } from './things/store';
 import { api, HttpError, tokenStore } from './api';
 
 type Session = {
@@ -22,18 +26,28 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   const refresh = useCallback(async () => {
     try {
-      setMe(await api<Me>('/me'));
+      const m = await api<Me>('/me');
+      setMe(m);
+      void shelf.save('me', JSON.stringify(m)).catch(() => undefined);
     } catch (e) {
       if (e instanceof HttpError && e.status === 401) {
         await tokenStore.clear();
         await forgetClosed();
         await forgetSos();
+        await cancelRings();
+        await forgetMoments();
+    await forgetThings();
         setMe(null);
       } else setMe((m) => (m === undefined ? null : m));
     }
   }, []);
 
-  useEffect(() => void refresh(), [refresh]);
+  // Whoever was signed in is let in at once, also without internet; our server still has the last word
+  useEffect(() => void (async () => {
+    const [text, token] = await Promise.all([shelf.load('me'), tokenStore.get()]).catch(() => [null, null]);
+    if (text && token) setMe((m) => (m === undefined ? (JSON.parse(text) as Me) : m));
+    await refresh();
+  })(), [refresh]);
 
   const signedIn = useCallback(async (token?: string) => {
     if (token) await tokenStore.set(token);
@@ -44,6 +58,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     await forgetClosed();
     await forgetSos();
     await tokenStore.clear();
+    await cancelRings();
+    await forgetMoments();
+    await forgetThings();
     setMe(null);
     forgetPhotos();
     await forgetRoads().catch((e) => console.warn('roads:', e));

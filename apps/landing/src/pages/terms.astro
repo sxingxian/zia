@@ -1,0 +1,52 @@
+---
+import Text from '../layouts/Text.astro';
+
+// A draft like the privacy policy: see there. The owner has to check every line, best with a lawyer.
+const DRAFT = true;
+const CONTACT = '[email address to be added]';
+const DATE = '[date to be added]';
+---
+<Text title="Terms of use" description="The rules for using Zia, in plain words." hidden={DRAFT}>
+  {DRAFT && <p class="draft" role="note"><strong>This is a draft.</strong> It is not in force yet, and Zia is not open to the public yet.</p>}
+  <h1>Terms of use</h1>
+  <p class="mute">Zia, by Midnight Poetry Studio, Singapore. In force from {DATE}.</p>
+  <p class="lead">Zia is for families and people who trust each other. By using it you agree to these rules.</p>
+
+  <h2>Who may use Zia</h2>
+  <ul>
+    <li>Grown-ups, and children whose parent or guardian adds them to a family space and looks after them there.</li>
+    <li>Use your own email address, and keep your phone and sign-in codes to yourself.</li>
+    <li>Only add people who agree to be there. Never use Zia to follow someone who does not know it or does not want it.</li>
+  </ul>
+
+  <h2 id="rules">What you share</h2>
+  <p>What you write, draw and photograph stays yours. You let us store it and show it to your family, and nothing else. In Zia there is no place for:</p>
+  <ul>
+    <li>threats, bullying, hate or pressure on anyone;</li>
+    <li>sexual content that involves children, or any that is sent to them, and pictures of anyone who did not agree to them;</li>
+    <li>violence, self-harm or crimes that are praised or planned;</li>
+    <li>spam, fraud, harmful software, or anything that belongs to someone else.</li>
+  </ul>
+  <p>Hold a message, or open a photo or a note, to report it or to hide what that person shares. A person at Zia looks at each report. We may remove what breaks these rules and close the account of who shared it. Where the law asks us to, we tell the authorities. If you think we were wrong, write to {CONTACT}.</p>
+
+  <h2>SOS, places and times</h2>
+  <p><strong>Zia is not an emergency service.</strong> An SOS goes to your family, not to the police or an ambulance. It needs a charged phone and a connection, so it can come late or not at all. In danger, call the emergency number of the country you are in. Places, directions and bus times can be wrong or old. Look at the road, not at the phone.</p>
+
+  <h2 id="plus">Zia Plus</h2>
+  <ul>
+    <li>Zia is free, with one family space of your own. Zia Plus lets you start up to 10.</li>
+    <li>You buy it in Google Play, which shows the price before you pay. It renews by itself for the same time until you cancel.</li>
+    <li>Cancel at any time in Google Play, under Subscriptions. It then stays on until the end of the time you paid for. Deleting the app or your Zia account does not cancel it.</li>
+    <li>When it ends you keep all your spaces and everything in them. You only can’t start new ones.</li>
+    <li>For money back, Google Play’s rules apply, and any right that the law gives you.</li>
+  </ul>
+
+  <h2>If something goes wrong</h2>
+  <p>We work hard to keep Zia running, but cannot promise that it always does or never makes a mistake. As far as the law allows, we are not liable for what follows from that. Nothing here takes away rights that the law gives you as a consumer.</p>
+
+  <h2>Ending</h2>
+  <p>You can <a href="/delete-account">delete your account</a> at any time. If we ever close Zia, we tell you early enough to save what matters to you.</p>
+
+  <h2>Changes and law</h2>
+  <p>If we change these rules in a way that matters, we tell you in the app before it starts. The law of Singapore applies, and the consumer protection of the country you live in stays with you. How we handle your data is in the <a href="/privacy">privacy policy</a>.</p>
+</Text>

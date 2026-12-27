@@ -1,4 +1,4 @@
-import { createApp, type Deps } from './app';
+import { createApp, plusByClock, type Deps } from './app';
 import { edgeKeep, hkSource, ltaSource, tflSource } from './bus';
 import { releasePlans } from './plans';
 import { releaseRoads } from './roads';
@@ -7,6 +7,7 @@ import { neonDb } from './db';
 import { resendMailer, type Mailer } from './email';
 import { keyring } from './keys';
 import { busSwitches } from './switches';
+import { playShop } from './plus';
 import { githubSource, r2Store } from './maps';
 import { durableRooms, type FamilyRoom } from './room';
 
@@ -41,10 +42,14 @@ function deps(env: Bindings): Deps {
   const maps = env.MAPS
     ? { store: r2Store(env.MAPS), source, limitBytes: Number(env.MAPS_CACHE_LIMIT_BYTES) }
     : undefined;
-  cached = { env, deps: { db, mail, pepper: env.AUTH_PEPPER, maps, rooms: durableRooms(env.ROOMS), bus: { SG: ltaSource(key('lta'), edgeKeep), HK: hkSource(edgeKeep), GB: tflSource(key('tfl'), edgeKeep), TW: twSource(env.FEEDS, plans, edgeKeep) }, feed: liveFeeds(env.FEEDS), plans, roads, switches: busSwitches(db, edgeKeep) } };
+  cached = { env, deps: { db, mail, pepper: env.AUTH_PEPPER, maps, rooms: durableRooms(env.ROOMS), bus: { SG: ltaSource(key('lta'), edgeKeep), HK: hkSource(edgeKeep), GB: tflSource(key('tfl'), edgeKeep), TW: twSource(env.FEEDS, plans, edgeKeep) }, feed: liveFeeds(env.FEEDS), plans, roads, switches: busSwitches(db, edgeKeep), shop: playShop(key('play')), secret: env.KEYS_SECRET } };
   return cached.deps;
 }
 
 export { FamilyRoom } from './room';
 export { LiveFeeds } from './feeds';
-export default createApp((env) => deps(env as Bindings));
+const app = createApp((env) => deps(env as Bindings));
+export default {
+  fetch: app.fetch,
+  scheduled: async (_, env) => { await plusByClock(deps(env)); }, // every few hours (wrangler.jsonc)
+} satisfies ExportedHandler<Bindings>;

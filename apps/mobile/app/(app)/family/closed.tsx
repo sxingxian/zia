@@ -24,8 +24,8 @@ export default function KeepSharing() {
   const space = f.spaces.find((s) => s.id === id);
   const me = f.people[id]?.find((p) => p.id === f.me);
   if (!f.ready) return null;
-  if (!space || !me?.sharing) return <Redirect href="/home" />;
-  const leave = () => (router.canGoBack() ? router.back() : router.replace('/map'));
+  if (!space || !me?.sharing) return <Redirect href="/map" />;
+  const leave = () => (router.canGoBack() ? router.back() : router.dismissTo('/map'));
 
   async function go(what: () => Promise<unknown>) {
     setBusy(true); setError(null);

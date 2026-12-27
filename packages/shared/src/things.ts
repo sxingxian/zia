@@ -1,7 +1,8 @@
-// What a family keeps together: messages now; plans, notes and photos the same way later. It lives in the family's
+// What a family keeps together: messages, plans, moments (photos on the map) and notes on the fridge door. It lives in the family's
 // room (apps/api/src/things.ts), and each phone holds a copy. A phone writes to its copy first and sends that when it
 // can, so every id is made on the phone: the same thing sent twice counts once.
 import { z } from 'zod';
+import { clockTime, day, zoneName } from './plans';
 
 const uuid = z.uuid();
 const HEARTS = ['❤️', '👍', '😂', '😮', '😢', '🙏'] as const;
@@ -11,12 +12,55 @@ export const MESSAGE_MAX = 2_000;
 const clean = (v: string) => v.replace(/[\u0000-\u0008\u000B-\u001F\u007F\u200E\u200F\u202A-\u202E\u2066-\u2069]/g, '').trim();
 const words = (max: number) => z.string().max(max * 2).transform(clean).pipe(z.string().min(1).max(max));
 
+const person = z.string().min(1).max(40);
+export const REPEATS = ['day', 'week', 'month', 'year'] as const;
+export const plan = z.object({
+  title: words(80),
+  day, from: clockTime.nullable(), to: clockTime.nullable(), // from null: the whole day. `to` before `from`: it ends on the next day
+  days: z.number().int().min(1).max(60).optional(), // of a plan for whole days
+  zone: zoneName, // where that clock stands
+  who: z.array(person).max(30), // nobody named: everyone
+  every: z.enum(REPEATS).nullable(), until: day.nullable(), skip: z.array(day).max(200).optional(), // days it does not happen
+  remind: z.number().int().min(0).max(20_160).nullable(), // minutes before
+  place: words(80).optional(), note: words(500).optional(),
+});
+export type Plan = z.infer<typeof plan>;
+
+// A photo, where it was taken. The picture itself goes to our server first (PUT /spaces/:id/moments/:moment).
+export const moment = z.object({
+  text: words(200).optional(),
+  at: z.object({ lon: z.number().min(-180).max(180), lat: z.number().min(-90).max(90) }).nullable(), // null: no place
+  taken: z.number().int().min(0).max(8.64e15),
+  w: z.number().int().min(1).max(4_000), h: z.number().int().min(1).max(4_000),
+});
+export type Moment = z.infer<typeof moment>;
+export const MOMENT = { small: 320, big: 1_600, smallBytes: 40_000, bigBytes: 600_000 } as const; // the longest side, and what is taken at most
+const jpeg = (bytes: number) => z.string().max(Math.ceil(bytes / 3) * 4).regex(/^[A-Za-z0-9+/]+={0,2}$/, 'This is not a photo.');
+export const momentPicture = z.object({ small: jpeg(MOMENT.smallBytes), big: jpeg(MOMENT.bigBytes) });
+
+// A note on the fridge door: drawn by hand, typed, or a list to tick off (its text is the title then).
+export const PAPERS = ['yellow', 'pink', 'blue', 'green', 'purple'] as const;
+export const NOTE = { side: 1_000, points: 6_000, strokes: 400, items: 30, each: 100 } as const; // each: notes of one family
+const spot = z.number().int().min(0).max(NOTE.side);
+export const note = z.object({
+  paper: z.enum(PAPERS),
+  text: words(300).optional(),
+  list: z.array(z.object({ k: z.string().regex(/^[a-z0-9]{4,12}$/), t: words(60) })).min(1).max(NOTE.items).optional(), // k: its name, for `tick`
+  ink: z.array(z.object({ c: z.number().int().min(0).max(3), p: z.array(spot).min(2).max(4_000).refine((p) => p.length % 2 === 0) })).min(1).max(NOTE.strokes).optional(), // c: which pen. p: x, y, x, y
+}).refine((n) => (n.ink ? !n.text && !n.list && n.ink.reduce((s, x) => s + x.p.length, 0) <= 2 * NOTE.points : !!n.text || !!n.list), 'This note is empty.')
+  .refine((n) => new Set(n.list?.map((x) => x.k)).size === (n.list?.length ?? 0));
+export type Note = z.infer<typeof note>;
+
 export const KINDS = {
   msg: z.object({ text: words(MESSAGE_MAX), re: uuid.optional() }), // re: the message it answers
   react: z.object({ e: z.enum(HEARTS) }),
   seen: z.object({ rev: z.number().int().min(0) }), // everything up to here
   quiet: z.object({ until: z.number().int().min(0).max(1e14) }), // no notifications of messages until then. Only its owner sees it
   hide: z.object({}), // does not want to read this person. Only its owner sees it
+  plan,
+  moment,
+  note,
+  tick: z.object({ on: z.boolean() }), // one line of a list. By itself, so that two people can tick at the same time
   chat: z.object({ on: z.boolean() }), // whether this child may use the chat: off until a guardian turns it on
 } as const;
 export type Kind = keyof typeof KINDS;
@@ -28,6 +72,7 @@ export type Thing<K extends Kind = Kind> = {
 // Messages have an id of their own. Of the others there is one for each person, or for each pair, so it is named after them.
 export const idOf = {
   react: (message: string, me: string) => `${message}:${me}`,
+  tick: (note: string, line: string) => `${note}:${line}`,
   seen: (me: string) => `seen:${me}`,
   quiet: (me: string) => `quiet:${me}`,
   hide: (me: string, person: string) => `hide:${me}:${person}`,
@@ -36,7 +81,7 @@ export const idOf = {
 
 export const put = z.object({ id: z.string().min(1).max(90), kind: z.enum(Object.keys(KINDS) as [Kind, ...Kind[]]), data: z.unknown() }); // data null: delete it
 export type Put = { [K in Kind]: { id: string; kind: K; data: DataOf<K> | null } }[Kind];
-export const PUTS = 20; // at once
+export const PUTS = 20, PUT_LETTERS = 90_000; // at once
 export const thingsSaid = z.union([
   z.object({ since: z.number().int().min(0) }), // what is new since then; 0: this phone has nothing
   z.object({ older: z.number().int().min(1) }), // messages from before that one
@@ -51,5 +96,6 @@ export type ThingsMessage =
   | { ok: string[]; no: No[] }; // what became of each `put`, after the things themselves
 
 export const MESSAGE_KEEP_MS = 365 * 24 * 3_600_000;
+export const PLAN_KEEP_MS = MESSAGE_KEEP_MS; // after it is over
 export const ALWAYS = 1e14; // quiet until turned on again
 export const reportMessage = z.object({ message: uuid });
