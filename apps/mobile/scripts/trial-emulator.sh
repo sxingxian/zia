@@ -20,7 +20,13 @@ ONLY=${ONLY:-}
 adb() { timeout 300 adb "$@"; }
 n=0
 shot() { n=$((n + 1)); adb exec-out screencap -p > "emulator/$ONLY$n.png"; [ -s "emulator/$ONLY$n.png" ] || rm "emulator/$ONLY$n.png"; } # GitHub takes no empty file
-finish() { [ "$(timeout 20 adb get-state 2> /dev/null)" = device ] || { echo died > emulator/died; exit 3; }; shot || true; adb logcat -d >> "emulator/${ONLY}log.txt" || true; }
+finish() {
+  local was=$?
+  [ "$(timeout 20 adb get-state 2> /dev/null)" = device ] || { echo died > emulator/died; exit 3; }
+  shot || true; adb logcat -d >> "emulator/${ONLY}log.txt" || true
+  # another run may write over the pictures, so a walk that failed also says here what the app said last
+  if [ "$was" != 0 ]; then adb logcat -d -b main,crash -s ReactNativeJS AndroidRuntime DEBUG libc ActivityManager:W | grep -v 'AndroidRuntime: \(>>>\|Using\|Leaving\|Calling\|Shutting\)' | tail -80 | cut -c1-300 || true; fi
+}
 trap finish EXIT
 
 # The emulator's graphics can take the emulator down. Then there is nothing to wait for
