@@ -106,12 +106,15 @@ export function trialWatch(on: (h: LonLat & { acc: number; speed: number | null 
 // A pretend family around the middle of Singapore, to try the markers with. Pauses and locks work, on this phone only.
 const HOUR = 3_600_000;
 const person = (id: string, displayName: string, avatar: string, role: Member['role']): Member =>
-  ({ id, displayName, avatar, role, sharing: true, pausedUntil: null, pauseLocked: false, shareRides: false });
+  ({ id, displayName, avatar, role, sharing: true, pausedUntil: null, pauseLocked: false, shareRides: false, number: null, alarm: 'loud', alarmsOff: false });
 const family = [
   person('trial', 'You', 'pal:bunny', 'owner'), person('aiden', 'Aiden', 'pal:fox', 'child'), person('lena', 'Lena', 'pal:cat', 'adult'),
   person('grandpa', 'Grandpa', `photo:${'0'.repeat(32)}`, 'adult'), person('dad', 'Dad', 'pal:bear', 'guardian'),
 ];
-const me: Me = { id: 'trial', email: '', displayName: 'You', avatar: 'pal:bunny' };
+Object.assign(family[2]!, { number: '+12025550143' }); // from the numbers that belong to nobody
+Object.assign(family[3]!, { alarm: 'sound' });
+Object.assign(family[4]!, { alarm: 'off', number: '+12025550168' });
+const me: Me = { id: 'trial', email: '', displayName: 'You', avatar: 'pal:bunny', number: null };
 const space: Space = { id: 'trial', name: 'The Tans', role: 'owner', members: family.length, home: { lon: 103.8478, lat: 1.2874 } };
 const place = (lon: number, lat: number, minutes: number, moving = false): Place => ({ lon, lat, acc: 12, moving, battery: 62, at: Date.now() - minutes * 60_000 });
 let step = 0;
@@ -135,7 +138,7 @@ const told = new Set<() => void>();
 // are safe, Lena sends one, so that the other side can be tried on the same phone: it rings, and she is safe four minutes later.
 const alarmsOn: Record<string, Sos> = {};
 const allTold = () => { for (const f of told) f(); };
-export const trialRing: { now?: (title: string, body: string, sos: string, person: string, over?: boolean) => unknown } = {};
+export const trialRing: { now?: (title: string, body: string, sos: string, person: string, over?: boolean, practice?: boolean) => unknown } = {};
 function change(id: string, p: Partial<Sos>) { const s = alarmsOn[id]; if (s) { alarmsOn[id] = { ...s, ...p }; allTold(); } }
 function trialSos(act: SosAct) {
   const own = alarmsOn.trial, hers = alarmsOn.lena;
@@ -143,9 +146,14 @@ function trialSos(act: SosAct) {
   if (act.do === 'start') {
     if (own?.id === act.id) return;
     const at = Date.now();
-    alarmsOn.trial = { id: act.id, practice: false, at, ended: null, by: null, answers: Object.fromEntries(['aiden', 'lena', 'grandpa', 'dad'].map((p) => [p, { state: p === 'dad' ? 'none' : 'sent', at }])) };
+    alarmsOn.trial = { id: act.id, practice: act.practice, at, ended: null, by: null, answers: Object.fromEntries(['aiden', 'lena', 'grandpa', 'dad'].map((p) => [p, { state: p === 'dad' ? 'none' : 'sent', at }])) };
     setTimeout(() => answer('lena', 'seen'), 6_000);
-    setTimeout(() => answer('grandpa', 'coming'), 12_000);
+    setTimeout(() => answer('grandpa', act.practice ? 'seen' : 'coming'), 12_000);
+  } else if (own?.id === act.id && act.do === 'end' && own.practice) { // and then Lena tries it
+    delete alarmsOn.trial;
+    const id = `practice-${Date.now()}`, at = Date.now();
+    setTimeout(() => { alarmsOn.lena = { id, practice: true, at, ended: null, by: null, answers: {} }; allTold(); void trialRing.now?.('Practice SOS from Lena', 'Nobody needs help. This only shows that the alarm works.', id, 'lena', false, true); }, 8_000);
+    setTimeout(() => { if (alarmsOn.lena?.id === id) { delete alarmsOn.lena; allTold(); } }, 60_000);
   } else if (own?.id === act.id && act.do === 'end') {
     change('trial', { ended: Date.now(), by: 'trial' });
     setTimeout(() => {
@@ -173,13 +181,14 @@ export function trialApi<T>(path: string, body?: unknown): T {
   }) as T;
   if (path === '/here') { // the emulator test looks for this line (scripts/trial-emulator.sh)
     console.log('trial: sent while closed', JSON.stringify(body));
-    return { pausedUntil: seen(family[0]!).pausedUntil, ...(alarmsOn.trial?.ended === null && { sos: true as const }) } satisfies Told as T;
+    return { pausedUntil: seen(family[0]!).pausedUntil, ...(alarmsOn.trial?.ended === null && !alarmsOn.trial.practice && { sos: true as const }) } satisfies Told as T;
   }
   if (path.includes('/moments/')) return Network.getNetworkStateAsync().then((n) => { if (!n.isConnected) throw Object.assign(new Error('offline'), { status: 0 }); console.log('trial: photo sent'); return { ok: true }; }) as T;
   const [, , , , id, what] = path.split('/');
   const m = family.find((p) => p.id === id);
   if (m && what === 'pause') { const { hours } = body as { hours: number }; m.pausedUntil = hours ? Date.now() + hours * HOUR : null; }
   if (m && what === 'lock') { m.pauseLocked = (body as { locked: boolean }).locked; if (m.pauseLocked) m.pausedUntil = null; }
+  if (m && what === 'alarms') m.alarmsOff = !(body as { on: boolean }).on;
   if (m && what === 'rides') m.shareRides = (body as { on: boolean }).on;
   if (path === '/me' && body) { Object.assign(me, body); Object.assign(family[0]!, body); }
   if (path === '/me/photo') { me.avatar = family[0]!.avatar = `photo:f${(++step).toString(16).padStart(31, '0')}`; return { avatar: me.avatar } as T; }

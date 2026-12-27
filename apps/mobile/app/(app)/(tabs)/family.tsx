@@ -27,7 +27,7 @@ export default function FamilyTab() {
         {space ? <Everyone key={space.id} space={space} /> : <NoLine />}
         <Lines>
           {space && mayChat(space.role, chat, f.me) && <Line icon={P.sticky} title="Fridge door" note={notes ? `${notes} ${notes === 1 ? 'note' : 'notes'}` : 'Notes for your family'} end={<Chevron />} onPress={() => router.push('/notes')} />}
-          <Line icon={PATHS.call} title="Emergency numbers" note="Work without internet" end={<Chevron />} onPress={() => router.push('/numbers')} />
+          <Line icon={PATHS.call} title="SOS" note="Would it ring, and who to call" end={<Chevron />} onPress={() => router.push('/ready')} />
           <Line icon={P.map} title="Maps on this phone" end={<Chevron />} onPress={() => router.push('/maps')} />
           <Line icon={P.shield} title="Your account" end={<Chevron />} onPress={() => router.push('/account')} />
         </Lines>
