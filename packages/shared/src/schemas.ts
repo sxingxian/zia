@@ -61,15 +61,37 @@ export const fix = lonLat.extend({
 export type Fix = z.infer<typeof fix>;
 export type Place = Fix & { at: number };
 export type Rule = { id: string; sharing: boolean; pausedUntil: number | null };
-export type Rules = { rev: number; people: Rule[] };
-export type Live = Rule & { place: Place | null; ride?: Riding };
+// `phones`: where alarms go. Only the server and the room know them; the room never passes them on
+export type Rules = { rev: number; people: (Rule & { name: string | null; role: Space['role']; phones: string[] })[] };
+export type Live = Rule & { place: Place | null; ride?: Riding; sos?: Sos };
 export type RoomMessage = { all: Live[] } | { one: Live };
 export const PASS_MS = 14 * 24 * 3_600_000; // a sharing pass: lets a phone say where its owner is, and on which bus, while Zia is closed, and nothing else
 export type Pass = { pass: string; until: number };
-export type Told = { pausedUntil: number | null }; // the answer to what was sent with a pass
+export type Told = { pausedUntil: number | null; sos?: true }; // sos: an SOS is on, so places count even during a pause; the answer to what was sent with a pass
 export const STALE_MS = 24 * 3_600_000; // an older place is deleted
 export const SEND_GAP_MS = 5_000; // the room ignores anything faster
 export const CLOSED = { again: 4000, out: 4001 } as const; // connect again; you are no longer in this family
+
+// ---------- SOS (apps/api/src/sos.ts) ----------
+// The phone makes the id. The same SOS may arrive twice, by two ways and in every family of the sender: it counts once.
+const sosId = z.uuid();
+export const sosAct = z.discriminatedUnion('do', [
+  z.object({ do: z.literal('start'), id: sosId, place: fix.nullable(), practice: z.boolean().default(false) }), // no place: it follows when the phone has one
+  z.object({ do: z.enum(['seen', 'coming', 'end']), id: sosId }),
+]);
+export type SosAct = z.infer<typeof sosAct>;
+export const sosSaid = z.object({ sos: sosAct }); // over the live connection
+export type SosAnswer = { state: 'sent' | 'none' | 'seen' | 'coming'; at: number }; // none: no phone of theirs takes notifications
+export type Sos = {
+  id: string; practice: boolean; at: number;
+  ended: number | null; by: string | null; // by: who ended it; null when it ran out
+  answers: Record<string, SosAnswer>; // by person
+};
+export type PastSos = Sos & { person: string };
+export const SOS_MS = 24 * 3_600_000; // ends by itself, and the family hears that nobody said "safe"
+export const SOS_SHOWN_MS = 3_600_000; // an SOS that is over stays on the map this long
+export const SOS_KEEP_MS = 30 * 24 * 3_600_000; // then nothing is left of it
+export const phoneAddress = z.object({ address: z.string().regex(/^Expo(nent)?PushToken\[[A-Za-z0-9_-]{10,100}\]$/).nullable() }); // null: notifications are off
 
 // ---------- Superior Niko (apps/api/src/niko.ts): who is home, in words, never a place ----------
 export const NIKO_CODE = 8; // letters and numbers, from INVITE_ALPHABET
