@@ -14,13 +14,13 @@
 # Keeps screenshots and the log. Fails if the app crashed or the map did not open.
 set -euo pipefail
 app=studio.midnightpoetry.zia.trial
-mkdir -p emulator
+mkdir -p emulator; rm -f emulator/died
 ONLY=${ONLY:-}
 # an emulator that hangs never answers adb, and the walk would wait for it until the job's own limit
 adb() { timeout 300 adb "$@"; }
 n=0
 shot() { n=$((n + 1)); adb exec-out screencap -p > "emulator/$ONLY$n.png"; [ -s "emulator/$ONLY$n.png" ] || rm "emulator/$ONLY$n.png"; } # GitHub takes no empty file
-finish() { shot || true; adb logcat -d >> "emulator/${ONLY}log.txt" || true; }
+finish() { [ "$(timeout 20 adb get-state 2> /dev/null)" = device ] || { echo died > emulator/died; exit 3; }; shot || true; adb logcat -d >> "emulator/${ONLY}log.txt" || true; }
 trap finish EXIT
 
 # The emulator's graphics can take the emulator down. Then there is nothing to wait for
@@ -203,7 +203,8 @@ open_map() {
   adb shell input keyevent 4
   tap 'Allow$' # the notice
   sleep 60; shot
-  [ -z "$(where 'Not now$')" ] || tap 'Not now$' # whether this phone rings for an SOS: the question covers the family
+  # whether this phone rings for an SOS: the question covers the family. A busy screen gives no answer at first
+  for _ in $(seq 10); do if [ -n "$(where 'Not now$')" ]; then tap 'Not now$'; break; fi; done
 }
 # Ending an app that draws a map can take the emulator down, so the walks that end it do so before there is a map
 case "$ONLY" in
