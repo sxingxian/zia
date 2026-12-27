@@ -4,8 +4,9 @@ import { secureHeaders } from 'hono/secure-headers';
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import { z } from 'zod';
 import * as s from '@zia/shared';
+import type { Bucket } from './bucket';
 import { hex, type Db } from './db';
-import { hmac, newEmailCode, newInviteCode, newNikoCode, newSessionToken as newToken, sha256 } from './crypto';
+import { base64url, eventCode, hmac, newEmailCode, newInviteCode, newNikoCode, newSessionToken as newToken, newTripId, printOf, sha256 } from './crypto';
 import type { Mailer } from './email';
 import { limiter, type BusSource } from './bus';
 import type { AskFeed } from './feeds';
@@ -15,7 +16,8 @@ import { PLAN_FILE, type Plans } from './plans';
 import { ROAD_AREAS, ROAD_FILE, type Roads } from './roads';
 import { plainJpeg } from './jpeg';
 import { inWords, named } from './niko';
-import { COUNTRY, FILE, RECHECK_MS, VERSION, archiveIndex, key, type Archive, type MapSource, type MapStore } from './maps';
+import { COUNTRY, FILE, RECHECK_MS, VERSION, archiveOf, key, openArchive, readEntry, readManifest, type MapSource, type MapStore, type Range, type Tiles } from './maps';
+import type { Trips } from './trips';
 
 export type Maps = { store: MapStore; source: MapSource; limitBytes: number };
 export type Rooms = {
@@ -27,35 +29,48 @@ export type Rooms = {
   end(space: string, session: string): Promise<void>;
   sos(space: string, user: string, act: s.SosAct): Promise<boolean>; // false: it does not count in this family
   pastSos(space: string): Promise<s.PastSos[]>;
-  message(space: string, user: string, id: string): Promise<{ by: string; at: number; text: string; picture: Uint8Array | null; drawing: string | null } | null>; // a message or a moment that they can read
+  message(space: string, user: string, id: string): Promise<{ by: string; at: number; text: string; picture: Uint8Array | null; print: string | null; drawing: string | null } | null>; // a message or a moment that they can read
   keepPicture(space: string, user: string, id: string, small: Uint8Array, big: Uint8Array): Promise<'ok' | 'no' | 'slow' | 'full'>;
-  picture(space: string, user: string, id: string, size: 'small' | 'big'): Promise<Uint8Array | null>;
+  give(space: string, user: string, id: string, ask: string, photo: Uint8Array): Promise<boolean>; // a photo of the chat, from a phone that was asked for it (post.ts)
+  picture(space: string, user: string, id: string, size: 'small' | 'big' | 'full'): Promise<Uint8Array | { name: string } | 'later' | null>; // name: where it is in `photos`
+  mayFull(space: string, user: string, id: string): Promise<{ put: string; pixels: number; bytes: number } | 'ok' | 'no' | 'full'>;
+  keptFull(space: string, user: string, id: string, bytes: number): Promise<void>;
+  asked(space: string, by: string, whom: string): Promise<void>; // to take the space over: a notification
   live(space: string): Promise<s.Live[]>; // everyone's latest, by the same rules as on the map
+  clear?(space: string): Promise<void>; // an event that is long over
 };
-export type Deps = { db: Db; mail: Mailer; pepper: string; maps?: Maps; rooms?: Rooms; bus?: Partial<Record<string, BusSource>>; feed?: AskFeed; plans?: Plans; roads?: Roads; switches?: () => Promise<s.BusSwitches>; shop?: Shop; secret?: string };
+export type Deps = { db: Db; mail: Mailer; pepper: string; maps?: Maps; rooms?: Rooms; trips?: Trips; photos?: Pick<Bucket, 'put' | 'get'>; bus?: Partial<Record<string, BusSource>>; feed?: AskFeed; plans?: Plans; roads?: Roads; switches?: () => Promise<s.BusSwitches>; shop?: Shop; secret?: string };
 type Env = { Variables: { deps: Deps; userId: string; tokenHash: string } };
 
 type PlusRow = { state: 'pending' | 'on' | 'unpaid' | 'ended'; until: number | null; renews: boolean; age: number; iv: string; sealed: string };
 const MY_PLUS = `select state, floor(extract(epoch from until) * 1000)::float8 as until, renews, extract(epoch from now() - checked_at)::float8 * 1000 as age, encode(iv, 'hex') as iv, encode(sealed, 'hex') as sealed from app.my_plus()`;
+type Till = { db: Db; shop: Shop; secret: string; rooms?: Rooms };
 // Google is told that we have a purchase only after it is saved: otherwise it could be paid for and lost
-async function savePlus(db: Db, shop: Shop, secret: string, userId: string, token: string, b: Bought) {
+async function savePlus({ db, shop, secret, rooms }: Till, userId: string, token: string, b: Bought) {
   const [{ iv, sealed }, hash] = [await seal(secret, 'purchase', token), hex(await sha256(token))];
   const save = (told: boolean) => db.run(userId, "select app.save_plus(decode($1, 'hex'), decode($2, 'hex'), decode($3, 'hex'), $4, $5, $6, $7)", [hash, iv, sealed, b.state, b.until, b.renews, told]);
   await save(b.told);
+  // Every space of this person hears of it. If one does not, it asks the next time someone opens it
+  if (rooms) for (const { space, rules } of await db.run<{ space: string; rules: s.Rules }>(userId, 'select space, rules from app.my_space_rules()')) await rooms.sync(space, rules).catch((e: Error) => console.error('room:', e.message));
   if (b.told || b.state === 'pending' || b.state === 'ended') return;
   try { await shop.tell(token); await save(true); } catch (e) { console.error('plus:', (e as Error).message); } // the clock below tries again
 }
-async function askAgain(db: Db, shop: Shop, secret: string, p: { userId: string; until: number | null; iv: string; sealed: string }) {
-  const token = await open(secret, 'purchase', p.iv, p.sealed), b = await shop.look(token);
+async function askAgain(till: Till, p: { userId: string; until: number | null; iv: string; sealed: string }) {
+  const token = await open(till.secret, 'purchase', p.iv, p.sealed), b = await till.shop.look(token);
   if (!b && (p.until ?? 0) > Date.now()) throw new Error('google does not know a paid purchase'); // more likely our fault than theirs
-  await savePlus(db, shop, secret, p.userId, token, b ?? { state: 'ended', until: null, renews: false, told: true, account: null });
+  await savePlus(till, p.userId, token, b ?? { state: 'ended', until: null, renews: false, told: true, account: null });
 }
 // By the clock (index.ts): renewed, paid late, given back
-export async function plusByClock({ db, shop, secret }: Deps) {
+export async function plusByClock({ db, shop, secret, rooms }: Deps) {
   if (!shop || !secret || !(await shop.ready())) return;
   for (const p of await db.run<{ userId: string; until: number | null; iv: string; sealed: string }>(null, `select user_id as "userId", floor(extract(epoch from until) * 1000)::float8 as until, encode(iv, 'hex') as iv, encode(sealed, 'hex') as sealed from app.plus_due(20)`)) {
-    await askAgain(db, shop, secret, p).catch((e) => console.error('plus:', (e as Error).message));
+    await askAgain({ db, shop, secret, rooms }, p).catch((e) => console.error('plus:', (e as Error).message));
   }
+}
+
+// Events that ended 7 days ago. Their rooms empty themselves by then; this is for one that was asleep
+export async function clearEvents({ db, rooms }: Deps) {
+  for (const { id } of await db.run<{ id: string }>(null, 'select app.clear_events() as id')) await rooms?.clear?.(id).catch((e) => console.error('room:', (e as Error).message));
 }
 
 export const SESSION_COOKIE = '__Host-zia_session';
@@ -73,11 +88,19 @@ const DB_ERRORS: Record<string, [ApiError['status'], string]> = {
   not_signed_in: [401, 'Please sign in again.'],
   pause_locked: [403, 'A guardian keeps your location on. Ask them if you need a break.'],
   forbidden: [403, 'You cannot do that in this space.'],
+  offer_over: [409, 'You are not asked any more.'],
   plan_required: [402, 'Owning another space needs Zia Plus.'],
   too_many_spaces: [409, 'You have 10 spaces of your own already.'],
   not_yours: [409, 'This Zia Plus belongs to another account.'],
   too_many_invites: [409, 'This space already has 10 open invites.'],
   rate_limited: [429, 'Too many tries. Wait a while and try again.'],
+  adults_only: [403, 'Only adults can start an event.'],
+  bad_end: [400, 'An event can last up to 8 days.'],
+  too_many_events: [409, 'You already have 3 events. End one first.'],
+  event_over: [409, 'This event is over.'],
+  event_full: [409, 'This event is full. 50 people can be there.'],
+  child_with_guardian: [403, 'A parent or guardian has to join this event first. Then you can.'],
+  child_no_link: [403, 'A link can be opened by anyone, so only adults can make one.'],
   heir_needed: [409, 'Your families have changed. Please choose again who takes over.'],
 };
 
@@ -111,7 +134,7 @@ function later(c: Context, p: Promise<unknown>) {
 }
 
 export function createApp(getDeps: (env: unknown) => Deps) {
-  const indexes = new Map<string, Map<string, Archive>>(); // archive locations by country@version, per isolate
+  const indexes = new Map<string, Tiles>(); // archive locations by country@version, per isolate
   const recent = new Map<string, { user: string; until: number }>(); // sessions seen just now, for bus times only
   const mayAsk = limiter(80);
   const app = new Hono<Env>().basePath('/api/v1');
@@ -141,10 +164,37 @@ export function createApp(getDeps: (env: unknown) => Deps) {
     return rooms(c).connect(id, c.get('userId'), c.req.raw);
   });
 
+  // ---------- a trip shared by a link (trips.ts) ----------
+  // The link is `/trip/#token`: a random id and our mark on it, so made-up links are turned away here and wake nothing.
+  // The key is the same with another mark; only the phone that shares has it. The database is asked at the start and never after.
+  const marked = async (c: Context<Env>, what: 'look' | 'tell', id: string) => id + base64url((await hmac(c.get('deps').pepper, `trip ${what}:${id}`)).subarray(0, 16));
+  const tripOf = async (c: Context<Env>, what: 'look' | 'tell', given = '') => {
+    const id = /^[\w-]{44}$/.test(given) ? given.slice(0, 22) : '';
+    if (!id || hex(await sha256(given)) !== hex(await sha256(await marked(c, what, id)))) // hashed, so that the time it takes tells nothing
+      throw new ApiError(404, 'trip_over', 'This trip has ended.');
+    return hex(await sha256(id));
+  };
+  const trips = (c: Context<Env>) => {
+    const t = c.get('deps').trips;
+    if (!t) throw new ApiError(503, 'live_off', 'The live map is not set up on this server yet.');
+    return t;
+  };
+  const looked = limiter(30), tiled = limiter(600);
+  const visitor = (c: Context) => c.req.header('cf-connecting-ip') ?? '';
+  const slow = () => new ApiError(429, 'rate_limited', DB_ERRORS.rate_limited![1]);
+  // Stands before the middleware below for the same reason as the families' line. The token is in a header, as addresses end up in logs
+  app.get('/trip/live', async (c) => {
+    c.set('deps', getDeps(c.env));
+    if (c.req.header('upgrade')?.toLowerCase() !== 'websocket') throw new ApiError(400, 'invalid', 'This address needs a WebSocket.');
+    if (!looked(visitor(c))) throw slow();
+    const hash = await tripOf(c, 'look', /^zia, ?([\w-]+)$/.exec(c.req.header('sec-websocket-protocol') ?? '')?.[1]);
+    return trips(c).watch(hash, c.req.raw);
+  });
+
   app.use(secureHeaders({ contentSecurityPolicy: { defaultSrc: ["'none'"], frameAncestors: ["'none'"] } }));
   const limit = (maxSize: number) => bodyLimit({ maxSize, onError: (c) => c.json({ error: { code: 'too_large', message: 'Request too large.' } }, 413) });
-  const [small, forPhoto, forMoment] = [limit(16 * 1024), limit(56 * 1024), limit(900 * 1024)];
-  app.use((c, next) => (c.req.path === '/api/v1/me/photo' ? forPhoto : /^\/api\/v1\/spaces\/[^/]+\/moments\/[^/]+$/.test(c.req.path) ? forMoment : small)(c, next));
+  const [small, forPhoto, forPicture, forFull] = [limit(16 * 1024), limit(56 * 1024), limit(900 * 1024), limit(s.MOMENT.fullBytes)];
+  app.use((c, next) => (c.req.path === '/api/v1/me/photo' ? forPhoto : /^\/api\/v1\/spaces\/[^/]+\/pictures\/[^/]+$/.test(c.req.path) ? (c.req.query('size') === 'full' || c.req.query('ask') ? forFull : forPicture) : /^\/api\/v1\/spaces\/[^/]+\/reports$/.test(c.req.path) ? forPicture : small)(c, next));
   app.use(async (c, next) => {
     c.set('deps', getDeps(c.env));
     c.header('cache-control', 'no-store');
@@ -300,6 +350,73 @@ export function createApp(getDeps: (env: unknown) => Deps) {
     return c.json(told);
   });
 
+  // What a page with a link asks for. It has no session, sees one trip, and can change nothing
+  const linked = (c: Context<Env>) => tripOf(c, 'look', /^Trip ([\w-]+)$/.exec(c.req.header('authorization') ?? '')?.[1]);
+  app.get('/trip', async (c) => {
+    if (!looked(visitor(c))) throw slow();
+    const trip = await trips(c).look(await linked(c));
+    if (!trip) throw new ApiError(404, 'trip_over', 'This trip has ended.');
+    return c.json({ trip } satisfies s.TripMessage);
+  });
+  // The map around the trip: the overview and the city, tile by tile. The streets' detail stays in the app
+  const versions = new Map<string, { version: string; until: number }>();
+  const asOwner = async (c: Context<Env>, hash: string) => {
+    const owner = await trips(c).owner(hash);
+    if (!owner) throw new ApiError(404, 'trip_over', 'This trip has ended.');
+    c.set('userId', owner); // for the list of kept map files only
+  };
+  const versionNow = async (c: Context<Env>, hash: string, cc: string) => {
+    const known = versions.get(cc);
+    if (known && known.until > Date.now()) return known.version;
+    await asOwner(c, hash);
+    const version = await newestMap(c, cc);
+    versions.set(cc, { version, until: Date.now() + 10 * 60_000 });
+    return version;
+  };
+  app.get('/trip/map/:country', async (c) => {
+    if (!tiled(visitor(c))) throw slow();
+    const hash = await linked(c), cc = country(c), version = await versionNow(c, hash, cc);
+    const m = await manifest(c, cc, version);
+    if (!m?.tile.area) throw new ApiError(404, 'no_map', 'No map for this country yet.');
+    return c.json({ country: cc, version, origin: m.origin, tile: m.tile } satisfies s.TripMap);
+  });
+  const archives = new Map<string, Map<string, Range>>(); // what is in the archives read lately
+  app.get('/trip/map/:country/:version/:lod{island|area}/:i/:j', async (c) => {
+    if (!tiled(visitor(c))) throw slow();
+    const hash = await linked(c), cc = country(c), { version, lod, i, j } = c.req.param(), store = maps(c).store;
+    if (![i, j].every((n) => /^-?\d{1,5}$/.test(n)) || version !== (await versionNow(c, hash, cc))) throw new ApiError(404, 'old_version', 'This map has been updated.');
+    const m = await manifest(c, cc, version);
+    const file = m && archiveOf(m, cc, lod, Number(i), Number(j));
+    c.header('cache-control', 'private, max-age=604800, immutable');
+    if (!file) return c.body(null, 204); // open sea
+    const k = key(cc, version, file), tile = `${lod}_${i}_${j}.glb`;
+    const read = async () => {
+      const held = archives.get(k) ?? (await openArchive(store, k));
+      if (!held) return undefined; // not here yet
+      if (archives.size >= 200) archives.clear();
+      archives.set(k, held);
+      const at = held.get(tile);
+      return at ? await readEntry(store, k, at) ?? undefined : null;
+    };
+    let got = await read();
+    if (got === undefined) { // copied from the release first, as for a phone
+      archives.delete(k);
+      await asOwner(c, hash);
+      await fetchMap(c, cc, version, file);
+      got = await read();
+    }
+    if (!got) return c.body(null, 204);
+    return c.body(got as Uint8Array<ArrayBuffer>, 200, { 'content-type': 'model/gltf-binary' });
+  });
+  // The phone of who shares it, with its key: where they are, and the end
+  const mine = (c: Context<Env>) => tripOf(c, 'tell', /^Bearer ([\w-]+)$/.exec(c.req.header('authorization') ?? '')?.[1]);
+  app.post('/trips/at', async (c) => {
+    const told = await trips(c).say(await mine(c), await body(c, s.tripSaid));
+    if (!told) throw new ApiError(404, 'trip_over', 'This trip has ended.');
+    return c.json(told satisfies s.TripTold);
+  });
+  app.post('/trips/end', async (c) => { await trips(c).end(await mine(c)); return c.json({ ok: true }); });
+
   // ---------- Superior Niko, with its own token (0011_superior_niko.sql, niko.ts) ----------
   const codeHash = async (c: Context<Env>, code: string) => hex(await hmac(c.get('deps').pepper, `niko:${code}`));
   app.post('/niko/exchange', async (c) => {
@@ -355,14 +472,34 @@ export function createApp(getDeps: (env: unknown) => Deps) {
     await next();
   });
 
-  const run = <T>(c: Context<Env>, text: string, params: unknown[] = []) => c.get('deps').db.run<T>(c.get('userId'), text, params);
+  function run<T>(c: Context<Env>, text: string, params: unknown[] = []) { return c.get('deps').db.run<T>(c.get('userId'), text, params); }
+
+  const starts = limiter(6);
+  app.post('/trips', async (c) => {
+    const { avatar, home, eta } = await body(c, s.tripStart), user = c.get('userId'), t = trips(c);
+    if (!starts(user)) throw slow();
+    const id = newTripId(), hash = hex(await sha256(id));
+    const [r] = await run<{ name: string | null; gone: string[] }>(c, `select * from app.start_trip(decode($1, 'hex'))`, [hash]);
+    const until = await t.start(hash, { user, name: r!.name ?? 'Someone', avatar, home, eta });
+    await endTrips(c, r!.gone);
+    return c.json({ token: await marked(c, 'look', id), key: await marked(c, 'tell', id), until } satisfies s.TripLink, 201);
+  });
+  // A link that does not answer ends by itself after some hours, so what was asked for is done all the same
+  async function endTrips(c: Context<Env>, hashes: string[]) {
+    const t = c.get('deps').trips;
+    if (t) await Promise.all(hashes.map((h) => t.end(h).catch(() => t.end(h)).catch((e) => console.error('trip:', (e as Error).message))));
+  }
+  const myTrips = async (c: Context<Env>) => (c.get('deps').trips ? (await run<{ h: string }>(c, 'select app.my_trips() as h')).map((r) => r.h) : []);
+  app.delete('/trips', async (c) => { await endTrips(c, await myTrips(c)); return c.json({ ok: true }); });
 
   app.post('/auth/sign-out', async (c) => {
     const { db, rooms: r } = c.get('deps');
+    const links = await myTrips(c);
     const mine = r ? await run<{ id: string }>(c, 'select space_id as id from app.space_members where user_id = app.uid()') : [];
     await db.run(null, `select app.auth_sign_out(decode($1, 'hex'))`, [c.get('tokenHash')]);
     // The sharing passes of this phone end with it. The phone forgets them too, so a room that is down keeps nobody signed in.
     // So does the address its alarms went to, which the rules no longer have.
+    await endTrips(c, links);
     const end = async (id: string) => { await r!.end(id, c.get('tokenHash')); await syncRoom(c, id); };
     await Promise.all(mine.map(({ id }) => end(id).catch(() => end(id)).catch((e) => console.error('room:', (e as Error).message))));
     deleteCookie(c, SESSION_COOKIE, { path: '/', secure: true });
@@ -399,9 +536,11 @@ export function createApp(getDeps: (env: unknown) => Deps) {
 
   app.post('/me/delete', async (c) => {
     const { code, families } = await body(c, s.deleteMe);
+    const links = await myTrips(c);
     const [r] = await run<{ status: string; rooms: { space: string; rules: s.Rules }[] | null }>(
       c, `select * from app.delete_me(decode($1, 'hex'), $2::jsonb)`, [await deleteCode(c, code), JSON.stringify(families)]);
     checkCode(r?.status);
+    await endTrips(c, links);
     // The live rooms still know the last place and the sharing passes. The account is gone by now, so a room that does
     // not answer is no reason to say that it failed; it forgets both by itself (24 hours, 14 days).
     const live = c.get('deps').rooms;
@@ -440,8 +579,11 @@ export function createApp(getDeps: (env: unknown) => Deps) {
         c,
         `select s.id, s.name, m.role,
                 case when s.home_lon is not null then json_build_object('lon', s.home_lon, 'lat', s.home_lat) end as home,
-                (select count(*)::int from app.space_members x where x.space_id = s.id) as members
+                floor(extract(epoch from s.ends_at) * 1000)::float8 as ends, s.place_name as place,
+                (select count(*)::int from app.space_members x where x.space_id = s.id) as members,
+                p.plus, s.full_photos as "full", floor(extract(epoch from p.keep) * 1000)::float8 as keep, o.user_id as offer
            from app.spaces s join app.space_members m on m.space_id = s.id and m.user_id = app.uid()
+           cross join lateral app.space_plan(s.id) p left join app.handovers o on o.space_id = s.id
           order by m.joined_at`,
       ),
     ),
@@ -455,8 +597,30 @@ export function createApp(getDeps: (env: unknown) => Deps) {
       await refreshPlus(c); // perhaps it was renewed a moment ago
       return make();
     });
-    return c.json({ id: r!.id, name: name, role: 'owner', members: 1, home: null } satisfies s.Space, 201);
+    return c.json({ id: r!.id, name: name, role: 'owner', members: 1, home: null, ends: null, place: null, plus: (await run<{ p: boolean }>(c, 'select plus as p from app.space_plan($1)', [r!.id]))[0]!.p, full: true, keep: null, offer: null } satisfies s.Space, 201);
   });
+
+  // ---------- events (0020_events.sql) ----------
+  app.post('/events', async (c) => {
+    const { name, ends, place } = await body(c, s.createEvent);
+    const [r] = await run<{ id: string }>(c, 'select app.create_event($1, to_timestamp($2::float8 / 1000), $3, $4, $5) as id', [name, ends, place?.name ?? null, place?.lon ?? null, place?.lat ?? null]);
+    return c.json({ id: r!.id, name, role: 'owner', members: 1, home: place && { lon: place.lon, lat: place.lat }, ends, place: place?.name ?? null, plus: (await run<{ p: boolean }>(c, 'select plus as p from app.space_plan($1)', [r!.id]))[0]!.p, full: true, keep: null, offer: null } satisfies s.Space, 201);
+  });
+  app.post('/spaces/:id/end', async (c) => {
+    const id = spaceId(c), { ends } = await body(c, s.endEvent);
+    const [r] = await run<{ r: s.Rules }>(c, 'select app.end_event($1, to_timestamp($2::float8 / 1000)) as r', [id, ends]);
+    await syncRoom(c, id, r!.r);
+    return c.json({ ends: r!.r.ends });
+  });
+  const codeOf = async (c: Context<Env>, fresh: boolean) => {
+    const id = spaceId(c), { pepper } = c.get('deps');
+    const [r] = await run<{ round: number; ends: string | Date }>(c, 'select * from app.event_round($1, $2)', [id, fresh]);
+    const code = await eventCode(pepper, id, r!.round);
+    await run(c, `select app.event_code($1, decode($2, 'hex'))`, [id, hex(await hmac(pepper, `invite:${code}`))]);
+    return c.json({ code, ends: new Date(r!.ends).getTime() } satisfies s.EventCode);
+  };
+  app.get('/spaces/:id/code', (c) => codeOf(c, false));
+  app.post('/spaces/:id/code', (c) => codeOf(c, true)); // the old one is worth nothing then
 
   const spaceId = (c: Context) => {
     const r = uuid.safeParse(c.req.param('id'));
@@ -464,8 +628,30 @@ export function createApp(getDeps: (env: unknown) => Deps) {
     return r.data;
   };
 
-  const momentId = (c: Context) => {
-    const r = uuid.safeParse(c.req.param('moment'));
+  // The owner's switch for photos in full size
+  app.patch('/spaces/:id', async (c) => {
+    const id = spaceId(c), { full } = await body(c, s.spaceChoice);
+    await run(c, 'select app.set_full_photos($1, $2)', [id, full]);
+    await syncRoom(c, id);
+    return c.json({ ok: true });
+  });
+  // The owner asks someone to take the space over, and that person says yes or no
+  app.put('/spaces/:id/offer', async (c) => {
+    const id = spaceId(c), { person } = await body(c, s.offerSpace);
+    await run(c, 'select app.offer_space($1, $2)', [id, person]);
+    if (person) { await syncRoom(c, id); await later(c, rooms(c).asked(id, c.get('userId'), person)); }
+    return c.json({ ok: true });
+  });
+  app.post('/spaces/:id/offer', async (c) => {
+    const id = spaceId(c), { yes } = await body(c, s.answerOffer);
+    const answer = () => run(c, 'select app.answer_offer($1, $2)', [id, yes]);
+    await answer().catch(async (e: Error) => { if (e.message !== 'plan_required') throw e; await refreshPlus(c); return answer(); });
+    if (yes) await syncRoom(c, id);
+    return c.json({ ok: true });
+  });
+
+  const pictureId = (c: Context) => {
+    const r = uuid.safeParse(c.req.param('picture'));
     if (!r.success) throw new ApiError(404, 'not_found', 'This photo is not there any more.');
     return r.data;
   };
@@ -476,9 +662,10 @@ export function createApp(getDeps: (env: unknown) => Deps) {
       c,
       `select u.id, u.display_name as "displayName", u.avatar, m.role,
               m.sharing_at is not null as sharing, m.pause_locked as "pauseLocked", m.share_rides as "shareRides",
-              u.number, app.alarm_of(m.user_id) as alarm, m.alarms_off as "alarmsOff",
+              case when s.ends_at is null then u.number end as number, -- for families; guests at an event never see it
+              case when s.ends_at is null then app.alarm_of(m.user_id) end as alarm, m.alarms_off as "alarmsOff",
               case when m.paused_until > now() then floor(extract(epoch from m.paused_until) * 1000)::float8 end as "pausedUntil"
-         from app.space_members m join app.users u on u.id = m.user_id
+         from app.space_members m join app.users u on u.id = m.user_id join app.spaces s on s.id = m.space_id
         where m.space_id = $1 order by m.joined_at`,
       [id],
     );
@@ -507,7 +694,7 @@ export function createApp(getDeps: (env: unknown) => Deps) {
     const { db, shop, secret } = c.get('deps'), userId = c.get('userId');
     const [p] = await run<PlusRow>(c, MY_PLUS);
     if (!p || p.state === 'ended' || !shop || !secret || p.age < 60_000) return p;
-    try { await askAgain(db, shop, secret, { userId, ...p }); } catch (e) { console.error('plus:', (e as Error).message); return p; } // what was known still counts
+    try { await askAgain({ db, shop, secret, rooms: c.get('deps').rooms }, { userId, ...p }); } catch (e) { console.error('plus:', (e as Error).message); return p; } // what was known still counts
     return (await run<PlusRow>(c, MY_PLUS))[0];
   };
   const plusOf = async (c: Context<Env>): Promise<s.Plus> => {
@@ -524,7 +711,7 @@ export function createApp(getDeps: (env: unknown) => Deps) {
     const b = await shop.look(token).catch((e: Error) => { console.error('plus:', e.message); throw new ApiError(503, 'shop_off', 'We cannot check purchases right now. Yours is safe, and Zia tries again by itself.'); });
     if (!b) throw new ApiError(404, 'not_found', 'Google Play does not know this purchase.');
     if (b.account !== (await accountOf(c))) throw new ApiError(409, 'not_yours', DB_ERRORS.not_yours![1]);
-    await savePlus(db, shop, secret, c.get('userId'), token, b);
+    await savePlus({ db, shop, secret, rooms: c.get('deps').rooms }, c.get('userId'), token, b);
     return c.json(await plusOf(c));
   });
 
@@ -540,6 +727,13 @@ export function createApp(getDeps: (env: unknown) => Deps) {
   });
   app.delete('/me/niko', async (c) => { await run(c, 'select app.niko_end()'); return c.json({ ok: true }); });
 
+  // What a code leads to, for the question before joining
+  app.post('/invites/look', async (c) => {
+    const { code } = await body(c, s.acceptInvite);
+    const [r] = await run<{ name: string; ends: string | Date | null; role: s.Space['role']; inside: boolean }>(c, `select * from app.look_at_invite(decode($1, 'hex'))`, [hex(await hmac(c.get('deps').pepper, `invite:${code}`))]);
+    if (!r) throw new ApiError(404, 'bad_invite', 'That invite code is wrong, used up or expired.');
+    return c.json({ ...r, ends: r.ends ? new Date(r.ends).getTime() : null } satisfies s.InviteLook);
+  });
   app.post('/invites/accept', async (c) => {
     const { code } = await body(c, s.acceptInvite);
     const [r] = await run<{ id: string | null }>(c, `select app.accept_invite(decode($1, 'hex')) as id`, [
@@ -580,7 +774,7 @@ export function createApp(getDeps: (env: unknown) => Deps) {
   // live connections too (room.ts), so it may come twice. What matters is that one of them gets through.
   app.post('/sos', async (c) => {
     const act = await body(c, s.sosAct);
-    const mine = await run<{ id: string; r: s.Rules }>(c, 'select space_id as id, app.room_rules(space_id) as r from app.space_members where user_id = app.uid()');
+    const mine = await run<{ id: string; r: s.Rules }>(c, 'select space_id as id, app.room_rules(space_id) as r from app.space_members where user_id = app.uid() and space_id in (select id from app.spaces where ends_at is null)'); // families only: an event is full of others
     const live = rooms(c), user = c.get('userId');
     const got = await Promise.all(mine.map(async ({ id, r }) => {
       const tell = async () => { await live.sync(id, r); return live.sos(id, user, act); };
@@ -602,39 +796,67 @@ export function createApp(getDeps: (env: unknown) => Deps) {
     return c.json(await rooms(c).pastSos(id));
   });
 
-  // The picture of a moment. It is here before the moment, which comes over the live line like everything else a family
-  // writes, and it is kept in the family's room only. Sending it twice counts once.
-  app.put('/spaces/:id/moments/:moment', async (c) => {
-    const id = spaceId(c), moment = momentId(c), { small, big } = await body(c, s.momentPicture);
-    const plain = (text: string, side: number, most: number) => {
-      let b: Uint8Array | null = null;
-      try { b = plainJpeg(Uint8Array.from(atob(text), (x) => x.charCodeAt(0)), (w, h) => w > 0 && h > 0 && w <= side && h <= side); } catch { /* not base64 after all */ }
-      if (!b || b.length > most) throw new ApiError(400, 'bad_photo', 'This photo can’t be used. Try another one.');
-      return b;
-    };
-    const two = [plain(small, s.MOMENT.small, s.MOMENT.smallBytes), plain(big, s.MOMENT.big, s.MOMENT.bigBytes)] as const;
+  // The photo of a moment. It is here before the moment itself, which comes over the live line like everything else a
+  // family writes. The family's room decides who sends and who opens one. Sending it twice counts once.
+  const pictures = (c: Context<Env>) => { const p = c.get('deps').photos; if (!p) throw new ApiError(503, 'live_off', 'Photos are not set up on this server yet.'); return p; };
+  const plain = (b: Uint8Array | null, side: number, most: number, pixels = Infinity) => {
+    const p = b && plainJpeg(b, (w, h) => w > 0 && h > 0 && w <= side && h <= side && w * h <= pixels);
+    if (!p || p.length > most) throw new ApiError(400, 'bad_photo', 'This photo can’t be used. Try another one.');
+    return p;
+  };
+  const read = (text: string) => { try { return Uint8Array.from(atob(text), (x) => x.charCodeAt(0)); } catch { return null; } }; // not base64 after all
+  const NOT_KEPT = {
+    full: () => new ApiError(409, 'full', 'There is no room for more photos. Delete some old ones first.'),
+    slow: () => new ApiError(429, 'rate_limited', 'Too many tries. Wait a while and try again.'),
+    no: () => new ApiError(403, 'forbidden', 'You cannot do that in this space.'),
+  };
+  app.put('/spaces/:id/pictures/:picture', async (c) => {
+    const id = spaceId(c), picture = pictureId(c), user = c.get('userId');
+    const ask = c.req.query('ask');
+    if (ask) { // of the chat: someone is waiting for it now. It is passed on and never kept
+      const b = new Uint8Array(await c.req.arrayBuffer());
+      if (b.length > s.MOMENT.fullBytes || !(await rooms(c).give(id, user, picture, ask, b))) throw new ApiError(409, 'too_late', 'Nobody waits for this photo any more.');
+      return c.json({ ok: true }, 201);
+    }
+    if (c.req.query('size') === 'full') { // a larger one, after the others. The room knows how large
+      await syncRoom(c, id); // checks membership
+      const may = await rooms(c).mayFull(id, user, picture);
+      if (may === 'ok') return c.json({ ok: true }, 201);
+      if (typeof may === 'string') throw NOT_KEPT[may]();
+      const b = plain(new Uint8Array(await c.req.arrayBuffer()), s.MOMENT.full, may.bytes, may.pixels);
+      await pictures(c).put(may.put, b);
+      await rooms(c).keptFull(id, user, picture, b.length);
+      return c.json({ ok: true }, 201);
+    }
+    const { small, big } = await body(c, s.momentPicture);
+    const two = [plain(read(small), s.MOMENT.small, s.MOMENT.smallBytes), plain(read(big), s.MOMENT.big, s.MOMENT.bigBytes)] as const;
     await syncRoom(c, id); // checks membership
-    const answer = await rooms(c).keepPicture(id, c.get('userId'), moment, ...two);
-    if (answer === 'full') throw new ApiError(409, 'full', 'There is no room for more photos. Delete some old ones first.');
-    if (answer === 'slow') throw new ApiError(429, 'rate_limited', 'Too many tries. Wait a while and try again.');
-    if (answer === 'no') throw new ApiError(403, 'forbidden', 'You cannot do that in this space.');
+    const answer = await rooms(c).keepPicture(id, user, picture, ...two);
+    if (answer !== 'ok') throw NOT_KEPT[answer]();
     return c.json({ ok: true }, 201);
   });
-  app.get('/spaces/:id/moments/:moment', async (c) => {
-    const picture = await rooms(c).picture(spaceId(c), c.get('userId'), momentId(c), c.req.query('size') === 'small' ? 'small' : 'big'); // the room knows who is in it
-    if (!picture) throw new ApiError(404, 'not_found', 'This photo is not there any more.');
+  app.get('/spaces/:id/pictures/:picture', async (c) => {
+    const size = c.req.query('size');
+    const found = await rooms(c).picture(spaceId(c), c.get('userId'), pictureId(c), size === 'small' || size === 'full' ? size : 'big'); // the room knows who is in it
+    if (found === 'later') throw new ApiError(409, 'not_yet', 'This photo comes when a phone that has it is online.');
+    const data = (found && 'name' in found ? await pictures(c).get(found.name) : found) as Uint8Array<ArrayBuffer> | null;
+    if (!data) throw new ApiError(404, 'not_found', 'This photo is not there any more.');
     c.header('content-type', 'image/jpeg');
     c.header('cache-control', 'private, no-store'); // the phone keeps its own copy, and forgets it when it is deleted
-    return c.body(picture as Uint8Array<ArrayBuffer>);
+    return c.body(data);
   });
 
   // Someone reports a message, a moment or a note. Its text comes from the room, so nobody can put words into another's mouth
   app.post('/spaces/:id/reports', async (c) => {
     const id = spaceId(c);
-    const { message } = await body(c, s.reportMessage);
+    const { message, picture: sent } = await body(c, s.reportMessage);
     await syncRoom(c, id); // checks membership
     const m = await rooms(c).message(id, c.get('userId'), message);
     if (!m) throw new ApiError(404, 'not_found', 'This message is not there any more.');
+    if (m.print) { // a photo of the chat, which only phones have: the same one that was sent, or none
+      m.picture = sent ? read(sent) : null;
+      if (!m.picture || (await printOf(m.picture)) !== m.print) throw new ApiError(400, 'bad_photo', 'This photo is no longer on this phone, so it can’t be reported.');
+    }
     await run(c, `select app.report_message($1, $2, $3, $4, $5, decode($6, 'hex'), $7)`, [id, message, m.by, m.text, m.at, m.picture && hex(m.picture), m.drawing]);
     return c.json({ ok: true }, 201);
   });
@@ -663,6 +885,7 @@ export function createApp(getDeps: (env: unknown) => Deps) {
     const { hours } = await body(c, s.pause);
     await run(c, 'select app.pause_sharing($1, $2, $3)', [id, person(c), hours]);
     await syncRoom(c, id);
+    if (hours && person(c) === c.get('userId')) await endTrips(c, await myTrips(c)); // a break is a break from everyone
     return c.json({ ok: true });
   });
 
@@ -731,9 +954,9 @@ export function createApp(getDeps: (env: unknown) => Deps) {
     return v;
   };
 
-  app.get('/maps/:country', async (c) => {
+  app.get('/maps/:country', async (c) => { const cc = country(c); return c.json({ country: cc, version: await newestMap(c, cc) }); });
+  async function newestMap(c: Context<Env>, cc: string) {
     const m = maps(c);
-    const cc = country(c);
     const [row] = await run<PackRow>(c, 'select * from app.map_pack_get($1)', [cc]);
     let version = row?.version;
     if (!row || Date.now() - new Date(row.checked_at).getTime() > RECHECK_MS) {
@@ -748,8 +971,8 @@ export function createApp(getDeps: (env: unknown) => Deps) {
       }
     }
     if (!version) throw new ApiError(404, 'no_map', 'No map for this country yet.');
-    return c.json({ country: cc, version });
-  });
+    return version;
+  }
 
   app.get('/maps/:country/:version/:file', async (c) => {
     const m = maps(c);
@@ -759,17 +982,11 @@ export function createApp(getDeps: (env: unknown) => Deps) {
     // only the current version, so nobody can pull old builds into the cache
     const [row] = await run<PackRow>(c, 'select * from app.map_pack_get($1)', [cc]);
     if (row?.version !== version) throw new ApiError(404, 'old_version', 'This map has been updated. Check for the newest version.');
-    const k = key(cc, version, file);
-    let f = await m.store.get(k);
-    if (f) {
-      await run(c, 'select app.map_file_touch($1, $2, $3)', [cc, version, file]);
-    } else {
-      const src = file.endsWith('.zip') ? await archive(c, cc, version, file) : await m.source.download(cc, version, file);
-      if (!src) throw new ApiError(404, 'not_found', 'No such map file.');
-      await m.store.put(k, src);
-      await run(c, 'select app.map_file_add($1, $2, $3, $4)', [cc, version, file, src.size]);
-      await later(c, evict(c, cc, version, file));
-      f = await m.store.get(k);
+    let f = await m.store.get(key(cc, version, file));
+    if (f) await run(c, 'select app.map_file_touch($1, $2, $3)', [cc, version, file]);
+    else {
+      await fetchMap(c, cc, version, file);
+      f = await m.store.get(key(cc, version, file));
       if (!f) throw new Error('map file vanished after copy');
     }
     c.header('cache-control', 'private, max-age=31536000, immutable');
@@ -777,23 +994,31 @@ export function createApp(getDeps: (env: unknown) => Deps) {
     c.header('content-type', file.endsWith('.zip') ? 'application/zip' : file.endsWith('.json') ? 'application/json' : 'text/plain');
     return c.body(f.body);
   });
+  // From the release into our own store
+  async function fetchMap(c: Context<Env>, cc: string, version: string, file: string) {
+    const m = maps(c);
+    const at = file.endsWith('.zip') ? (await manifest(c, cc, version))?.files.get(file) : undefined;
+    const src = !file.endsWith('.zip') ? await m.source.download(cc, version, file) : at ? await m.source.download(cc, version, at.pack, at) : null;
+    if (!src) throw new ApiError(404, 'not_found', 'No such map file.');
+    await m.store.put(key(cc, version, file), src);
+    await run(c, 'select app.map_file_add($1, $2, $3, $4)', [cc, version, file, src.size]);
+    await later(c, evict(c, cc, version, file));
+  }
 
   // An archive is a byte range of a pack file; the manifest says where. Parsed manifests are kept per
   // isolate (a big country's is a few MB, too slow to parse on every miss).
-  async function archive(c: Context<Env>, cc: string, version: string, file: string) {
+  async function manifest(c: Context<Env>, cc: string, version: string) {
     const m = maps(c);
     const id = `${cc}@${version}`;
-    let idx = indexes.get(id);
-    if (!idx) {
-      const cached = await m.store.get(key(cc, version, 'manifest.json'));
-      const src = cached ?? (await m.source.download(cc, version, 'manifest.json'));
+    let read = indexes.get(id);
+    if (!read) {
+      const src = (await m.store.get(key(cc, version, 'manifest.json'))) ?? (await m.source.download(cc, version, 'manifest.json'));
       if (!src) return null;
-      idx = archiveIndex(await new Response(src.body).text());
+      read = readManifest(await new Response(src.body).text());
       if (indexes.size >= 4) indexes.delete(indexes.keys().next().value!);
-      indexes.set(id, idx);
+      indexes.set(id, read);
     }
-    const at = idx.get(file);
-    return at ? m.source.download(cc, version, at.pack, at) : null;
+    return read;
   }
 
   // drop the least recently served files, any country, to keep R2 under the limit

@@ -8,6 +8,7 @@
 # with ONLY=moments it looks at photos, adds one without internet, and puts it on the map;
 # with ONLY=notes it draws a note and ticks a list, also without internet, and gets Zia Plus;
 # with ONLY=sos it sends an SOS, without internet first, and answers a pretend one;
+# with ONLY=sharing it sends an invitation with its picture, starts an event and shares a trip;
 # with ONLY=over it is installed over an older app with an old map, which must become the new one;
 # with ONLY=malaysia or hongkong it finds a place there and drives to it.
 # Keeps screenshots and the log. Fails if the app crashed or the map did not open.
@@ -257,8 +258,30 @@ if [ "$ONLY" = chat ]; then
   [ -z "$(where 'Waiting to be sent')" ] || { echo 'it was not sent'; exit 1; }
   sees 'You: later.*'; shot
   at=$(where 'Lena: Dinner.*'); adb shell input swipe $at $at 1500; sees 'Who has seen it'; shot; adb shell input keyevent 4
+  # a photo: looked at closely, and one sent without internet
+  tap 'Dad: Photo.*'; sees 'Look what we saw!'; adb shell input tap 540 1000; adb shell input tap 540 1000; sleep 3; shot; tap 'Back'
+  adb push "emulator/${ONLY}1.png" /sdcard/Pictures/walk.png > /dev/null
+  adb shell content call --method scan_volume --uri content://media --arg external_primary > /dev/null; sleep 5
+  adb shell cmd connectivity airplane-mode enable; sees 'No internet.*'
+  tap 'Send a photo'; tap 'Choose from this phone'; sleep 8; tap '.*[Pp]hoto taken.*|.*taken on.*'; sleep 8
+  [ -n "$(where 'To The Tans')" ] || tap 'Done.*|Add.*|Select.*'
+  sees 'To The Tans'; shot; tap 'Send$'; sees 'You: Photo.*'; sees 'Waiting to be sent'; shot
+  adb shell cmd connectivity airplane-mode disable
+  for _ in $(seq 40); do [ -n "$(where 'Waiting to be sent')" ] || break; sleep 3; done
+  [ -z "$(where 'Waiting to be sent')" ] || { echo 'the photo was not sent'; exit 1; }
+  for _ in $(seq 10); do ! adb logcat -d -s ReactNativeJS | grep 'trial: photo handed on' || break; sleep 2; done
+  adb logcat -d -s ReactNativeJS | grep 'trial: photo handed on'; shot
   tap 'Chat settings'; sees 'Quiet for 1 hour'; shot; tap 'Back'
-  tap 'Family$'; sees 'Invite someone'; shot; tap 'Home$'; sees 'Get the map'; shot
+  # photos of the chat are kept here: not asked for again after a restart
+  given() { adb logcat -d -s ReactNativeJS | grep -c 'trial: photo given big'; }
+  [ "$(given)" = 1 ] || { echo "asked for $(given) times"; exit 1; }
+  adb shell am force-stop "$app"; page chat; sees 'Dad: Photo.*'; sleep 8; shot
+  [ "$(given)" = 1 ] || { echo 'the photo was not kept'; exit 1; }
+  page account; tap 'Sign out'; sees 'Sign out[?]'; shot; tap 'Stay'
+  # and handing the space over: the pretend family says yes, and asks to give it back
+  page account; tap 'Hand over The Tans,.*'; sees 'Who takes over.'; shot; tap 'Ask Dad'; sees 'You asked Dad'; tap 'Done$'
+  sleep 45; adb shell input keyevent 3; sleep 3; page account; tap 'Take over$'; sees 'Hand over The Tans,.*'; shot
+  page family; sees 'Invite someone'; shot; tap 'Home$'; sees 'Get the map'; shot
   adb shell pidof "$app"
   adb logcat -d > emulator/log.txt
   clean emulator/log.txt '|ReactNativeJS.*(map:|map tile|push:)'
@@ -392,6 +415,33 @@ if [ "$ONLY" = sos ]; then
   adb shell am start -a android.intent.action.VIEW -d 'zia://press' "$app" > /dev/null; sees 'Do you need help.*'; shot
   adb logcat -d > emulator/log.txt
   clean emulator/log.txt '|ReactNativeJS.*(map:|map tile|sos:|push:)'
+  exit
+fi
+if [ "$ONLY" = sharing ]; then
+  page() { adb shell am start -a android.intent.action.VIEW -d "'zia://$1'" "$app" > /dev/null; }
+  chooser() { for _ in $(seq 20); do ! adb shell dumpsys activity activities | grep -qE 'ResumedActivity.*(Chooser|Resolver)' || { echo 'the chooser is open'; sleep 6; shot; adb shell input keyevent 4; sleep 3; return; }; sleep 2; done; echo 'no chooser'; return 1; }
+  # an invitation, with its picture
+  page family; tap 'Invite someone'; tap 'Next$'; sees 'A 3D picture of a town.*'; sleep 5; shot
+  tap 'Send$'; chooser
+  tap 'Our city'; sleep 5; sees 'A 3D picture of a town.*'; shot
+  tap 'No picture'; tap 'Send$'; chooser; tap 'Done$'
+  # an event with a place
+  page events/new; tap 'Name$' last; type_in p a r t y; adb shell input keyevent 4; tap 'Choose a place'; sleep 30; shot
+  tap 'Put it here'; sees 'Start the event'; shot; tap 'Start the event'; sees 'QR code to join'; shot
+  tap 'Share the link'; chooser; tap 'Next$'; sleep 5; shot
+  tap 'Turn on location'; sees 'Keep sharing when Zia is closed'; shot; tap 'Not now$'; sleep 5
+  page map; sleep 45; shot
+  # and a trip
+  page 'map?space=trial'; tap 'Grandpa, '; sleep 40; tap 'Directions$'; sleep 5; tap 'Get them, '
+  for _ in 1 2 3 4; do
+    if tap 'Walk, [0-9]'; then break; fi
+    if [ -n "$(where 'Try again')" ]; then tap 'Try again'; fi
+  done
+  tap 'Start$'; tap 'Share my trip.*'; sleep 5; shot; tap 'Share the link'; chooser; sleep 5; shot
+  tap 'Stop.*'; sees 'Share my trip.*'; shot
+  adb shell pidof "$app"
+  adb logcat -d > emulator/log.txt
+  clean emulator/log.txt '|ReactNativeJS.*(map:|map tile|way:|invite:|trip:)'
   exit
 fi
 tap 'Grandpa, ' # the pretend family: fly to him, with his card open. He has a photo

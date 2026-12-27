@@ -27,6 +27,8 @@ For the API locally, copy `apps/api/.dev.vars.example` to `apps/api/.dev.vars`, 
 ## Security model
 
 - Sign-in by 6-digit email code (passkeys come later). Codes are stored as HMAC-SHA256 with a secret pepper, expire in 10 minutes, lock after 5 wrong tries and are rate limited per email and per IP.
+- A shared trip (Home Safe link) is a page anyone with the link can open (`apps/trip`, served by `apps/api`). The secret, a random 128-bit id with the server's own mark on it, stands after `#`, so it is in no log and no chat preview; the server keeps only its hash. It holds one latest place, which ends by itself, and the phone hides the area around home. Children cannot make one.
+- An event is a space that closes by itself. Its code is made anew from a secret, never stored; whoever joins sees nothing of anyone's families; an SOS is not sent to it.
 - Sessions: random 256-bit token, stored as SHA-256. Web uses a `__Host-` cookie (HttpOnly, Secure, SameSite=Strict) plus a required `x-zia-csrf` header on writes. Phones keep a bearer token in the Keychain / Keystore.
 - The API connects as `zia_api`, a member of `app_user`: Postgres row-level security keeps families apart even if a query is wrong. Sign-in tables are not readable by it at all.
 - Admins see counts, names of spaces and what a family reported, never a place, a chat, a note or a photo. A report can be closed, removed from the family's room, or end in a closed account; each is in the audit log. Reports go after 90 days.
@@ -50,8 +52,11 @@ For the API locally, copy `apps/api/.dev.vars.example` to `apps/api/.dev.vars`, 
 1. In Neon's SQL editor, make its login: `create role zia_admin login password '...' in role app_admin;` with a long random password. It can only do what the portal's pages do: keys, bus switches, counts and names of spaces, and reports. It cannot read a table with people, places or codes.
 2. In Cloudflare Zero Trust, under Access controls, add a self-hosted application with the two addresses `zia.midnightpoetry.studio/admin` and `zia.midnightpoetry.studio/admin/*`, a policy that allows only your own email address, and multi-factor authentication required. Until this is there, the portal answers everyone with "Only for admins".
 3. Build `pnpm install --frozen-lockfile`, deploy `cd apps/admin && npx wrangler deploy --env=""`.
-4. Worker secrets: `DATABASE_URL` (the `zia_admin` connection string, pooled host) and `KEYS_SECRET` (the same value as in `zia-app`). If this secret is lost or changed, add the keys again.
-5. Open the portal and add the keys for Resend (needed for sign-in) and [LTA DataMall](https://datamall.lta.gov.sg) (bus times in Singapore). London’s bus times need a free key from [TfL](https://api-portal.tfl.gov.uk). Its page “Bus times” turns them off and on for a country, a state or a city; the places are in `packages/shared/src/places.ts`.
-6. For Zia Plus: make the subscription `zia_plus` in Google Play Console with one monthly plan, give a Google Cloud service account the right to view orders and manage subscriptions there, and paste its key on the portal's Keys page. Until then the app says that Zia Plus can’t be bought right now.
+4. Worker secrets: `DATABASE_URL` (the `zia_admin` connection string, pooled host) and `KEYS_SECRET` (the same value as in `zia-app`). If this secret is lost or changed, add the keys again. The photos of moments are locked with it too: if it is lost, so are they, so keep a copy in a safe place.
+5. Photos of moments: a private Backblaze B2 bucket, and an application key for that bucket only (read and write), added in the portal under Keys.
+6. Open the portal and add the keys for Resend (needed for sign-in) and [LTA DataMall](https://datamall.lta.gov.sg) (bus times in Singapore). London’s bus times need a free key from [TfL](https://api-portal.tfl.gov.uk). Its page “Bus times” turns them off and on for a country, a state or a city; the places are in `packages/shared/src/places.ts`.
+7. For Zia Plus: make the subscription `zia_plus` in Google Play Console with one monthly plan, give a Google Cloud service account the right to view orders and manage subscriptions there, and paste its key on the portal's Keys page. Until then the app says that Zia Plus can’t be bought right now.
+
+For links to open in the Android app instead of the browser, put the fingerprint of the Play signing key in `/.well-known/assetlinks.json` of the app's address (Play Console shows the finished file under App integrity). Until then they open the website, where one can join too.
 
 Email is sent with Resend (free tier: 3,000 emails a month). Verify the `midnightpoetry.studio` domain in Resend first.

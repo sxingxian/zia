@@ -13,6 +13,7 @@ type Room = { space: string; rules: unknown; person: string };
 
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const PAGE = 50;
+const FREE_GB = 10; // Backblaze B2, December 2026: https://www.backblaze.com/pricing.md
 const PENS = ['#1B1D28', '#C7315F', '#1F5FD0', '#1C7A48']; // as on the paper in the app
 const num = new Intl.NumberFormat('en-SG');
 const weekday = new Intl.DateTimeFormat('en-SG', { timeZone: 'UTC', weekday: 'long', day: 'numeric', month: 'long' });
@@ -28,13 +29,16 @@ export function familyPages(app: Hono<Env>, page: Page) {
   const search = (find = '') => html`<form class="find" action="/admin/spaces" role="search"><input type="search" name="q" value="${find}" maxlength="100" autocomplete="off" placeholder="Space, owner or email" aria-label="Find a space by its name, its owner or a member’s email address"><button class="button">Find</button></form>`;
 
   app.get('/', async (c) => {
-    const { db } = c.get('deps');
-    const [[n], days, last] = await Promise.all([db.run<Counts>(null, 'select * from app.admin_counts()'), db.run<{ day: string; n: number }>(null, 'select day::text, n from app.admin_new_spaces(14)'), spaces(db, '', 0, 5)]);
+    const { db, rooms } = c.get('deps');
+    // the portal opens also when that room does not answer
+    const [[n], days, last, kept] = await Promise.all([db.run<Counts>(null, 'select * from app.admin_counts()'), db.run<{ day: string; n: number }>(null, 'select day::text, n from app.admin_new_spaces(14)'), spaces(db, '', 0, 5), Promise.race([rooms.stored(), new Promise<null>((r) => setTimeout(() => r(null), 2_000))]).catch(() => null)]);
+    const gb = (kept?.bytes ?? 0) / 1e9;
     const most = Math.max(1, ...days.map((d) => d.n));
-    const tile = (title: string, value: number, note: string, look = '') => html`<li><span>${title}</span><b>${num.format(value)}</b><small class="${look}">${note}</small></li>`;
+    const tile = (title: string, value: number | string, note: string, look = '') => html`<li><span>${title}</span><b>${typeof value === 'number' ? num.format(value) : value}</b><small class="${look}">${note}</small></li>`;
     return c.html(page(c.get('email'), 'Overview', 'overview', html`<div class="top"><h1>Overview</h1>${search()}</div>
 <ul class="tiles">${tile('Active spaces', n!.active, `of ${num.format(n!.spaces)}, in the last 7 days`)}${tile('People', n!.people, `${num.format(n!.new_people)} new this week`)}${tile('People with Zia Plus', n!.plus, n!.people ? `${Math.round((100 * n!.plus) / n!.people)}% of all people` : 'None yet')}
-<li><a href="/admin/reports"><span>Open reports</span><b>${num.format(n!.reports)}</b><small class="${n!.reports ? 'waits' : ''}">${n!.reports ? 'Waiting for you' : 'Nothing waits'}</small></a></li></ul>
+<li><a href="/admin/reports"><span>Open reports</span><b>${num.format(n!.reports)}</b><small class="${n!.reports ? 'waits' : ''}">${n!.reports ? 'Waiting for you' : 'Nothing waits'}</small></a></li>
+${kept ? tile('Moments stored', `${kept.more ? 'Over ' : ''}${gb < 0.1 ? `${Math.round(gb * 1e3)} MB` : `${gb.toFixed(1)} GB`}`, gb < 8 ? `of ${FREE_GB} GB free` : gb < FREE_GB ? `Nearly at the free ${FREE_GB} GB` : `Backblaze bills what is over ${FREE_GB} GB`, gb < 8 ? '' : 'waits') : tile('Moments stored', '–', 'Not counted yet')}</ul>
 <section class="card pad"><h2>New spaces, last 14 days</h2>
 <ol class="bars">${days.map((d) => html`<li><span class="hear">${weekday.format(new Date(`${d.day}T00:00Z`))}: ${d.n}</span><span aria-hidden="true">${d.n || ''}</span><svg viewBox="0 0 10 100" preserveAspectRatio="none" aria-hidden="true"><rect width="10" y="${100 - Math.max(1, (100 * d.n) / most)}" height="${Math.max(1, (100 * d.n) / most)}"/></svg><small aria-hidden="true">${Number(d.day.slice(8))}</small></li>`)}</ol></section>
 <section class="card pad"><div class="top"><h2>Newest spaces</h2><a href="/admin/spaces">All spaces</a></div>${last.length ? table(last) : html`<p class="sub">No family has started yet.</p>`}</section>
@@ -94,7 +98,10 @@ ${closed.length ? html`<h2>Closed accounts</h2><ul class="card">${closed.map((p)
     if (!r) return c.redirect('/admin/reports?did=gone', 303);
     // The report is closed last: if anything before fails, it is still here and can be decided again
     if (what !== 'keep') await rooms.remove(r.space_id, r.message);
-    if (what === 'close') await Promise.all((await db.run<Room>(null, 'select * from app.close_account($1)', [r.message])).map((x) => rooms.signOut(x.space, x.person, x.rules)));
+    if (what === 'close') {
+      await Promise.all((await db.run<Room>(null, 'select * from app.close_account($1)', [r.message])).map((x) => rooms.signOut(x.space, x.person, x.rules)));
+      await Promise.all((await db.run<{ h: string }>(null, 'select app.trips_of($1) as h', [r.message])).map(({ h }) => rooms.endTrip(h))); // links to follow them
+    }
     await db.run(null, 'select app.decide_report($1, $2, $3)', [r.message, WHAT[what as What], c.get('email')]);
     return c.redirect(`/admin/reports?did=${what}`, 303);
   });

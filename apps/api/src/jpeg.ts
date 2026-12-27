@@ -22,9 +22,9 @@ export function plainJpeg(b: Uint8Array, fits = (w: number, h: number) => w === 
       right = true;
     }
     if (kind === 0xda) { // the picture itself, up to the end mark. What comes after that is left out
-      let stop = end;
-      while (stop + 1 < b.length && !(b[stop] === 0xff && b[stop + 1] === 0xd9)) stop++;
-      if (!right || stop + 1 >= b.length) return null;
+      let stop = b.indexOf(0xff, end); // from one mark to the next: a photo in full size has millions of bytes
+      while (stop >= 0 && b[stop + 1] !== 0xd9) stop = b.indexOf(0xff, stop + 1);
+      if (!right || stop < 0) return null;
       keep.push(b.subarray(at, stop + 2));
       const out = new Uint8Array(keep.reduce((n, k) => n + k.length, 0));
       let to = 0;

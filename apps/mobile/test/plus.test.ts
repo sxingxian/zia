@@ -10,6 +10,9 @@ describe('Zia Plus in words', () => {
     const at = (p: Partial<Plus>) => look(plus(p), now).at;
     expect(at({})).toBe('offer');
     expect(at({ state: 'ended', until: later })).toBe('offer');
+    expect(look(plus({ state: 'ended', until: now - 1 }), now, later)).toMatchObject({ at: 'ended', note: expect.stringMatching(/January.*2027|2027/) });
+    expect(look(plus({ state: 'ended', until: now - 1 }), now, now - 1).at).toBe('offer'); // the 30 days are over
+    expect(look(plus({ state: 'on', until: later, renews: true }), now, later).at).toBe('on');
     expect(at({ state: 'on', until: now - 1, renews: true })).toBe('offer');
     expect(at({ state: 'on', until: later, renews: true })).toBe('on');
     expect(at({ state: 'on', until: later })).toBe('ending');

@@ -55,7 +55,7 @@ export default function DeleteAccount() {
   if (step) return <Code email={me.email} busy={busy} error={error} onAgain={() => go(async () => { await send(); })} onKeep={() => router.dismissTo('/map')} onDelete={(c) => void finish(c)} />;
 
   const alone = mine.filter((o) => !o.others.length).map((o) => o.space);
-  const left = f.spaces.filter((s) => !alone.includes(s)).map((s) => s.name);
+  const left = f.spaces.filter((s) => !alone.includes(s) && !s.ends).map((s) => s.name), events = f.spaces.filter((s) => s.ends && s.role === 'owner').map((s) => s.name);
   return (
     <Screen footer={<><Button ghost grow={1} title="Keep it" onPress={back} /><Button danger grow={1.3} busy={busy} title="Continue" onPress={() => void next()} /></>}>
       <Label>Your account</Label>
@@ -65,13 +65,14 @@ export default function DeleteAccount() {
         <Goes first title="Your account">Email, name, phone number, marker and photo.</Goes>
         <Goes title="Your place">Your last place, and who looked at it. Sharing stops.</Goes>
         <Goes title="SOS">Your alerts, and how you answered others.</Goes>
-        <Goes title="Your messages">Everything you wrote, for everyone.</Goes>
+        <Goes title="Your messages">Everything you wrote and every photo, for everyone.</Goes>
         <Goes title="Your moments">Your photos and your hearts, for everyone.</Goes>
         <Goes title="Your notes">What you put on the fridge door.</Goes>
         <Goes title="Your plans">Plans with others stay with them, without you.</Goes>
         <Goes title="Superior Niko">The link to it, if you made one.</Goes>
         {plus && <Goes title="Zia Plus">It ends here, but Google Play goes on taking the money. Please cancel it there too.</Goes>}
         {!!left.length && <Goes title={left.length > 1 ? 'Your families' : 'Your family'}>You leave {list(left)}. They see that you are gone.</Goes>}
+        {!!events.length && <Goes title={events.length > 1 ? 'Your events' : 'Your event'}>{list(events)}, for everyone there.</Goes>}
         {!!alone.length && <Goes title={list(alone.map((s) => s.name))}>Nobody else is in {alone.length > 1 ? 'them, so they are' : 'it, so it is'} deleted too.</Goes>}
       </Card>
       <Body mute>We keep a security record of dates and actions. It has no name, email or place in it. Emergency copies at the companies that run our servers are gone after 30 days.</Body>

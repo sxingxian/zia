@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it } from 'vitest';
+import { createHash } from 'node:crypto';
 import type { PGlite } from '@electric-sql/pglite';
 import { freshDb } from '../../../db/test/helpers';
-import { createApp, plusByClock, type Deps } from '../src/app';
+import { clearEvents, createApp, plusByClock, type Deps } from '../src/app';
 import type { Bought } from '../src/plus';
 import type { Db } from '../src/db';
 import { PHOTO_PATTERN, type Live, type Place, type Rules, type SosAct } from '@zia/shared';
@@ -16,6 +17,7 @@ let passes: { space: string; user: string; session: string; pass: string; until:
 let places: Record<string, Place | null>; let ride: Live['ride']; // what the room knows
 let shots: { space: string; user: string; id: string; small: Uint8Array; big: Uint8Array }[];
 let helped: { space: string; user: string; act: SosAct }[]; let sosDown: number; // SOS messages to the room
+let cleared: string[]; // rooms that were emptied
 let asked: number; // queries to the database
 
 const testDb = (pg: PGlite): Db => ({
@@ -27,17 +29,19 @@ const testDb = (pg: PGlite): Db => ({
     }),
 });
 
-let said: { id: string; by: string; text: string } | null = null; // a message in the room
+let said: { id: string; by: string; text: string; print?: string } | null = null; // a message in the room
 
+let given: { user: string; id: string; bytes: number }[], wide: number;
+let full: { id: string; bytes: number }[], asks: { by: string; whom: string }[], bin: Record<string, Uint8Array>;
 let deps: Deps, known: Record<string, Bought>, told: string[], shopDown = false;
 beforeEach(async () => {
   pg = await freshDb();
   sent = {};
   room = [];
   roomDown = 0;
-  passes = [];
+  passes = []; given = []; wide = 1e9; full = []; asks = []; bin = {};
   helped = []; sosDown = 0; shots = [];
-  said = null;
+  said = null; cleared = [];
   places = {}; ride = undefined;
   const db = testDb(pg);
   known = {}; told = []; shopDown = false;
@@ -55,11 +59,17 @@ beforeEach(async () => {
       live: async () => room.at(-1)!.people.map((p) => ({ ...p, place: p.sharing && !p.pausedUntil ? places[p.id] ?? null : null, ...(ride && places[p.id] && { ride }) })),
       sos: async (space, user, act) => { if (sosDown-- > 0) throw new Error('down'); helped.push({ space, user, act }); return act.do === 'start' ? !act.practice : false; },
       pastSos: async () => [],
-      message: async (_, user, id) => (said && said.id === id && said.by !== user ? { by: said.by, at: 5_000, text: said.text, picture: null, drawing: null } : null),
+      clear: async (space) => void cleared.push(space),
+      message: async (_, user, id) => (said && said.id === id && said.by !== user ? { by: said.by, at: 5_000, text: said.text, picture: null, print: said.print ?? null, drawing: null } : null),
+      give: async (_, user, id, ask, photo) => { if (ask !== 'asked') return false; given.push({ user, id, bytes: photo.length }); return true; },
       keepPicture: async (space, user, id, small, big) => { shots.push({ space, user, id, small, big }); return 'ok'; },
-      picture: async (space, user, id) => (shots.some((x) => x.space === space && x.id === id) && room.at(-1)?.people.some((p) => p.id === user) ? new Uint8Array([1, 2]) : null),
+      picture: async (space, user, id) => (shots.some((x) => x.space === space && x.id === id) && room.at(-1)?.people.some((p) => p.id === user) ? { name: `room/${id}/big` } : null),
+      mayFull: async (_, __, id) => (room.at(-1)?.plan?.plus && room.at(-1)!.plan!.full ? { put: `room/${id}/full`, bytes: 6_000_000, pixels: wide } : 'no'),
+      keptFull: async (_, __, id, bytes) => { full.push({ id, bytes }); },
+      asked: async (_, by, whom) => { asks.push({ by, whom }); },
       end: async (_, session) => { if (roomDown-- > 0) throw new Error('down'); passes = passes.filter((p) => p.session !== session); },
     },
+    photos: { put: async (name: string, b: Uint8Array) => { bin[name] = b; }, get: async (name: string) => (name.endsWith('big') ? new TextEncoder().encode('ab') : null) } as never,
     secret: 'ab'.repeat(32),
     shop: { ready: async () => true, look: async (t) => { down(); return known[t] ?? null; }, tell: async (t) => { down(); told.push(t); known[t]!.told = true; } },
   };
@@ -156,7 +166,7 @@ describe('spaces and invites', () => {
     expect(members.json.map((m: any) => m.role).sort()).toEqual(['child', 'owner']);
     expect(JSON.stringify(members.json)).not.toContain('@');
     expect((await call('/spaces', { token: kid })).json).toEqual([
-      { id: space.json.id, name: 'Tan family', role: 'child', members: 2, home: null },
+      { id: space.json.id, name: 'Tan family', role: 'child', members: 2, home: null, ends: null, place: null, plus: false, full: true, keep: null, offer: null },
     ]);
   });
 
@@ -647,19 +657,153 @@ describe('reporting a message', () => {
     const { rows } = await pg.query<any>('select text, about, by_user from app.reports');
     expect(rows).toEqual([{ text: 'not nice', about: await me(mum), by_user: await me(gran) }]);
   });
+  it('takes a photo of the chat from the phone that reports it, and only the one that was sent', async () => {
+    const [mum, gran] = [await signIn('mum@x.co'), await signIn('gran@x.co')], space = (await call('/spaces', { token: mum, body: { name: 'The Tans' } })).json.id as string, id = '6f0d6d0e-3e2b-4d53-9e0a-0e9b6f6d2a11';
+    const { code } = (await call(`/spaces/${space}/invites`, { token: mum, body: { role: 'adult' } })).json;
+    await call('/invites/accept', { token: gran, body: { code } });
+    const mumId = (await call('/me', { token: mum })).json.id as string;
+    said = { id, by: mumId, text: '', print: createHash('sha256').update(Buffer.from(PHOTO, 'base64')).digest('hex') };
+    const report = async (picture?: string) => (await call(`/spaces/${space}/reports`, { token: gran, body: { message: id, picture } })).status;
+    expect(await report()).toBe(400);
+    expect(await report(btoa('another one'))).toBe(400);
+    expect(await report(PHOTO)).toBe(201);
+    expect((await pg.query<any>("select encode(picture, 'base64') as p from app.reports")).rows[0].p.replace(/\n/g, '')).toBe(PHOTO);
+    // and hands one on that someone else waits for
+    const give = async (ask: string) => (await app.request(`/api/v1/spaces/${space}/pictures/${id}?ask=${ask}`, { method: 'PUT', headers: { authorization: `Bearer ${gran}`, 'x-zia-csrf': '1' }, body: Buffer.from(PHOTO, 'base64') })).status;
+    expect(await give('old')).toBe(409);
+    expect(await give('asked')).toBe(201);
+    expect(given).toEqual([{ user: (await call('/me', { token: gran })).json.id, id, bytes: Buffer.from(PHOTO, 'base64').length }]);
+  });
   it('takes the picture of a moment from the family only, without what is hidden in it', async () => {
     const [mum, other] = [await signIn('mum@x.co'), await signIn('other@x.co')];
     const space = (await call('/spaces', { token: mum, body: { name: 'The Tans' } })).json.id as string;
-    const id = '6f0d6d0e-3e2b-4d53-9e0a-0e9b6f6d2a11', at = `/spaces/${space}/moments/${id}`;
+    const id = '6f0d6d0e-3e2b-4d53-9e0a-0e9b6f6d2a11', at = `/spaces/${space}/pictures/${id}`;
     const put = (token: string | undefined, body: unknown = { small: PHOTO, big: PHOTO }, path = at) => call(path, { token, method: 'PUT', body });
     expect((await put(mum)).status).toBe(201);
     expect(Buffer.from(shots[0]!.big).toString('latin1')).not.toContain('SECRET');
     expect((await put(other)).status).toBe(403);
     expect((await put(undefined)).status).toBe(401);
     expect((await put(mum, { small: PHOTO, big: btoa('<svg onload="x"/>') })).status).toBe(400);
-    expect((await put(mum, { small: PHOTO, big: PHOTO }, `/spaces/${space}/moments/x`)).status).toBe(404);
+    expect((await put(mum, { small: PHOTO, big: PHOTO }, `/spaces/${space}/pictures/x`)).status).toBe(404);
     expect(shots).toHaveLength(1);
     expect((await call(at, { token: other })).status).toBe(404);
     expect((await call(at)).status).toBe(401);
+    expect(await (await app.request(`/api/v1${at}`, { headers: { authorization: `Bearer ${mum}` } })).text()).toBe('ab');
+  });
+});
+
+describe('the plan of a space', () => {
+  const plus = async (token: string, state: string, until: string) => {
+    const id = (await call('/me', { token })).json.id;
+    await pg.query(`insert into app.plus (user_id, token_hash, iv, sealed, state, until, renews, told) values ($1::uuid, sha256($1::uuid::text::bytea), '\\x00', '\\x00', $2, now() + $3::interval, true, true)
+      on conflict (user_id) do update set state = excluded.state, until = excluded.until`, [id, state, until]);
+    return id as string;
+  };
+  const two = async () => {
+    const [mum, dad] = [await signIn('mum@x.co'), await signIn('dad@x.co')], space = (await call('/spaces', { token: mum, body: { name: 'The Tans' } })).json.id as string;
+    const { code } = (await call(`/spaces/${space}/invites`, { token: mum, body: { role: 'guardian' } })).json;
+    await call('/invites/accept', { token: dad, body: { code } });
+    return { mum, dad, space, of: async (token: string) => (await call('/spaces', { token })).json[0], id: async (token: string) => (await call('/me', { token })).json.id as string };
+  };
+  it('is that of its owner, for everyone in it, and never of a member', async () => {
+    const { mum, dad, space, of } = await two(), id = '6f0d6d0e-3e2b-4d53-9e0a-0e9b6f6d2a11', at = `/api/v1/spaces/${space}/pictures/${id}?size=full`;
+    const put = async (token: string, body = Buffer.from(PHOTO, 'base64')) => (await app.request(at, { method: 'PUT', headers: { authorization: `Bearer ${token}`, 'x-zia-csrf': '1' }, body })).status;
+    await plus(dad, 'on', '20 days');
+    expect(await of(dad)).toMatchObject({ plus: false, full: true, keep: null, offer: null });
+    expect(await put(dad)).toBe(403);
+    await plus(mum, 'on', '20 days');
+    expect(await of(dad)).toMatchObject({ plus: true, keep: null });
+    expect(await put(dad)).toBe(201);
+    expect(Buffer.from(bin[`room/${id}/full`]!).toString('latin1')).not.toContain('SECRET');
+    expect(full).toEqual([{ id, bytes: bin[`room/${id}/full`]!.length }]);
+    expect(await put(dad, Buffer.from('<svg/>'))).toBe(400);
+    wide = 100; // the room allows no larger one
+    expect(await put(dad)).toBe(400);
+    expect((await call(`/spaces/${space}`, { token: dad, method: 'PATCH', body: { full: false } })).status).toBe(403);
+    expect((await call(`/spaces/${space}`, { token: mum, method: 'PATCH', body: { full: false } })).status).toBe(200);
+    expect(await put(dad)).toBe(403);
+    await plus(mum, 'ended', '-2 days');
+    const now = await of(mum);
+    expect(now.plus).toBe(false);
+    expect(now.keep - Date.now()).toBeGreaterThan(17 * 86_400_000);
+  });
+  it('goes to a new owner only after their yes', async () => {
+    const { mum, dad, space, of, id } = await two(), her = await id(mum), him = await id(dad), at = `/spaces/${space}/offer`;
+    const answer = (yes: boolean, token = dad) => call(at, { token, body: { yes } });
+    expect((await call(at, { token: dad, method: 'PUT', body: { person: her } })).status).toBe(403);
+    expect((await answer(true)).json.error.code).toBe('offer_over');
+    expect((await call(at, { token: mum, method: 'PUT', body: { person: him } })).status).toBe(200);
+    expect(asks).toEqual([{ by: her, whom: him }]);
+    expect((await of(dad)).offer).toBe(him);
+    expect((await answer(true, mum)).json.error.code).toBe('offer_over');
+    const own = (await call('/spaces', { token: dad, body: { name: 'Mine' } })).json;
+    expect(own).toMatchObject({ plus: false });
+    expect((await answer(true)).json.error.code).toBe('plan_required'); // free, and has one already
+    expect((await of(dad)).role).toBe('guardian');
+    expect((await answer(false)).status).toBe(200);
+    expect((await of(mum)).offer).toBeNull();
+    await call(at, { token: mum, method: 'PUT', body: { person: him } });
+    await plus(dad, 'on', '20 days');
+    expect((await answer(true)).status).toBe(200);
+    expect(await of(dad)).toMatchObject({ role: 'owner', plus: true, offer: null });
+    expect((await of(mum)).role).toBe('guardian');
+  });
+});
+
+describe('events', () => {
+  const day = 24 * 3_600_000;
+  const start = async (token: string, more = {}) => call('/events', { token, body: { name: 'Wedding', ends: Date.now() + day, place: { name: 'Fort Canning', lon: 103.846, lat: 1.294 }, ...more } });
+  it('are started, joined by the shown code, and ended', async () => {
+    const mum = await signIn('mum@x.co'), gran = await signIn('gran@x.co');
+    const e = await start(mum);
+    expect(e.status).toBe(201);
+    expect((await call('/spaces', { token: mum })).json).toEqual([{ ...e.json, ends: expect.any(Number) }]);
+    expect(e.json).toMatchObject({ role: 'owner', place: 'Fort Canning', home: { lon: 103.846, lat: 1.294 } });
+    const code = (await call(`/spaces/${e.json.id}/code`, { token: mum })).json;
+    expect(code.code).toMatch(/^[0-9A-Z]{10}$/);
+    expect((await call(`/spaces/${e.json.id}/code`, { token: mum })).json).toEqual(code); // the same again
+    expect((await call('/invites/look', { token: gran, body: { code: code.code } })).json).toMatchObject({ name: 'Wedding', role: 'adult', inside: false, ends: code.ends });
+    expect((await call(`/spaces/${e.json.id}/code`, { token: gran })).status).toBe(403);
+    expect((await call('/invites/accept', { token: gran, body: { code: code.code } })).status).toBe(200);
+    expect((await call('/spaces', { token: gran })).json).toMatchObject([{ id: e.json.id, role: 'adult', members: 2 }]);
+    const next = (await call(`/spaces/${e.json.id}/code`, { token: mum, body: {} })).json;
+    expect(next.code).not.toBe(code.code);
+    expect((await call('/invites/look', { token: gran, body: { code: code.code } })).status).toBe(404);
+    expect((await call(`/spaces/${e.json.id}/end`, { token: gran, body: { ends: null } })).status).toBe(403);
+    expect((await call(`/spaces/${e.json.id}/end`, { token: mum, body: { ends: null } })).status).toBe(200);
+    expect(room.at(-1)!.ends).toBeLessThanOrEqual(Date.now() + 1_000);
+    expect((await call(`/spaces/${e.json.id}/code`, { token: mum })).json.error.code).toBe('event_over');
+  });
+  it('take no nonsense', async () => {
+    const t = await signIn('mum@x.co');
+    expect((await start(t, { ends: Date.now() + 9 * day })).json.error.code).toBe('bad_end');
+    for (const bad of [{ name: '' }, { ends: 'soon' }, { place: { name: 'x', lon: 200, lat: 0 } }]) expect((await start(t, bad)).status).toBe(400);
+  });
+  it('hear nothing of an SOS', async () => {
+    const t = await signIn('mum@x.co');
+    await start(t);
+    const sos = { do: 'start', id: '4b0c8d1e-8f59-4f0a-9d8c-1f2e3d4c5b6a', place: null };
+    expect((await call('/sos', { token: t, body: sos })).status).toBe(409);
+    const family = (await call('/spaces', { token: t, body: { name: 'Home' } })).json.id;
+    expect((await call('/sos', { token: t, body: sos })).status).toBe(200);
+    expect(helped.map((h) => h.space)).toEqual([family]);
+  });
+  it('show nobody’s phone number, and not whether it would ring', async () => {
+    const t = await signIn('mum@x.co'), gran = await signIn('gran@x.co'), id = (await start(t)).json.id;
+    const { code } = (await call(`/spaces/${id}/code`, { token: t })).json;
+    await call('/invites/accept', { token: gran, body: { code } });
+    const family = (await call('/spaces', { token: t, body: { name: 'Home' } })).json.id;
+    await call('/me', { token: t, method: 'PATCH', body: { number: '+6591234567' } });
+    await call('/me/phone', { token: t, method: 'PUT', body: { address: 'ExponentPushToken[abcdefghij_0123456789]', alarm: 'loud' } });
+    const guests = (await call(`/spaces/${id}/members`, { token: gran })).json;
+    expect(guests.map((m: { number: unknown; alarm: unknown }) => [m.number, m.alarm])).toEqual([[null, null], [null, null]]);
+    expect((await call(`/spaces/${family}/members`, { token: t })).json[0]).toMatchObject({ number: '+6591234567', alarm: 'loud' });
+  });
+  it('are cleared away a week later, room and all', async () => {
+    const t = await signIn('mum@x.co'), id = (await start(t)).json.id;
+    await clearEvents(deps); expect(cleared).toEqual([]);
+    await pg.query(`update app.spaces set ends_at = now() - interval '8 days' where id = $1`, [id]);
+    await clearEvents(deps); expect(cleared).toEqual([id]);
+    expect((await call('/spaces', { token: t })).json).toEqual([]);
   });
 });
