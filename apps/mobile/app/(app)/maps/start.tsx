@@ -132,7 +132,7 @@ export default function StartMaps() {
 
   return (
     <Screen footer={<>
-      <Button ghost grow={1} title={adding ? 'Cancel' : 'Not now'} onPress={async () => { if (!adding && !savedHome) await maps.skip(); router.replace(adding || savedHome ? '/maps' : '/home'); }} />
+      <Button ghost grow={1} title={adding ? 'Cancel' : 'Not now'} onPress={async () => { if (!adding && !savedHome) await maps.skip(); { if (adding || savedHome) router.replace('/maps'); else router.dismissTo('/map'); }; }} />
       {get('Download')}
     </>}>
       <Label>{adding || savedHome ? 'Maps on this phone' : 'Set up'}</Label>

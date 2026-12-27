@@ -15,7 +15,7 @@ export default function Press() {
   if (mine && !mine.ending) return <Redirect href="/sos" />;
   const alone = f.ready && !f.spaces.length;
   return (
-    <Screen footer={<View style={{ flex: 1, gap: 10 }}><Calls at={at} /><Button ghost title="Not now" onPress={() => (router.canGoBack() ? router.back() : router.replace('/home'))} /></View>}>
+    <Screen footer={<View style={{ flex: 1, gap: 10 }}><Calls at={at} /><Button ghost title="Not now" onPress={() => (router.canGoBack() ? router.back() : router.replace('/map'))} /></View>}>
       <View style={{ gap: 8, paddingTop: 12 }}>
         <Title>{alone ? 'Nobody to tell yet' : 'Do you need help?'}</Title>
         <Body mute>{alone ? 'You are not in a family on Zia. Please call for help.' : 'Hold the button for one second. Your family’s phones ring, and they see where you are.'}</Body>

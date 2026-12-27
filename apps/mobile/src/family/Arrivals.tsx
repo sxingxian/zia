@@ -23,7 +23,7 @@ export function Arrivals({ me }: { me: string }) {
   const top = useSafeAreaInsets().top + 12;
   const mine = Object.values(people).flat().find((p) => p.id === me);
   const own = avatarOf({ id: me, avatar: mine?.avatar ?? null });
-  const map = () => router.navigate('/map');
+  const map = () => router.dismissTo('/map');
   const ask = onMap ? null : found;
   if (path === '/sos') return null; // nothing covers an SOS; it is said afterwards
   if (!all.length && !ask && !began) return null;

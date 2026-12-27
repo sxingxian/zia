@@ -20,8 +20,8 @@ export default function Share() {
   const space = f.spaces.find((s) => s.id === id);
   const me = f.people[id]?.find((p) => p.id === f.me);
   if (!f.ready) return null;
-  if (!space || !me) return <Redirect href="/home" />;
-  const leave = () => (router.canGoBack() ? router.back() : router.replace('/home'));
+  if (!space || !me) return <Redirect href="/map" />;
+  const leave = () => (router.canGoBack() ? router.back() : router.dismissTo('/map'));
 
   async function yes() {
     setBusy(true); setError(null);

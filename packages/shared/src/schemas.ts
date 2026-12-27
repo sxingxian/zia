@@ -107,6 +107,18 @@ export const phoneAddress = z.object({
 // ---------- Superior Niko (apps/api/src/niko.ts): who is home, in words, never a place ----------
 export const NIKO_CODE = 8; // letters and numbers, from INVITE_ALPHABET
 export const nikoCode = z.object({ code: z.string().transform((v) => v.toUpperCase().replace(/[\s-]/g, '')).pipe(z.string().regex(new RegExp(`^[${INVITE_ALPHABET}]{${NIKO_CODE}}$`))) });
+// ---------- Zia Plus: more than one space of one's own, bought in Google Play (apps/api/src/plus.ts) ----------
+export const PLUS = { product: 'zia_plus', app: 'studio.midnightpoetry.zia', most: 10 } as const; // most: spaces of one person
+export const plusToken = z.object({ token: z.string().regex(/^[\w.~-]{20,1000}$/) }); // Google's name for a purchase
+export type Plus = {
+  state: 'none' | 'pending' | 'on' | 'unpaid' | 'ended';
+  until: number | null;
+  renews: boolean;
+  account: string; // goes along with a purchase, so that it counts for this person only
+  ready: boolean; // false: our server cannot check purchases yet, so the app offers none
+};
+export const hasPlus = (p: Pick<Plus, 'state' | 'until'>, now = Date.now()) => (p.state === 'on' || p.state === 'unpaid') && (p.until ?? 0) > now;
+
 export const nikoWho = z.object({ who: z.string().max(60).nullable() }); // null: everyone
 export const nikoPause = z.object({ hours: z.number().int().min(0).max(8) }); // 0 ends it
 export type NikoLink = { linkedAt: number | null; may: boolean };

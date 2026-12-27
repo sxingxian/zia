@@ -27,11 +27,11 @@ export function useKeyboard() {
   return high;
 }
 
-export function FindPlace({ area, from, home, people, now, room, onGo, onClose }: {
-  area: Area; from: LonLat | null; home?: LonLat & { name: string; of: string }; people: Person[]; now: number; room: number; onGo: (g: Goal) => void; onClose: () => void;
+export function FindPlace({ start = '', area, from, home, people, now, room, onGo, onClose }: {
+  start?: string; area: Area; from: LonLat | null; home?: LonLat & { name: string; of: string }; people: Person[]; now: number; room: number; onGo: (g: Goal) => void; onClose: () => void;
 }) {
   const { c, fonts, radius } = useTheme();
-  const [typed, setTyped] = useState('');
+  const [typed, setTyped] = useState(start);
   const [all, setAll] = useState<Names | null>(null);
   const [done, setDone] = useState(false); // all of them are in
   const [failed, setFailed] = useState(false);
@@ -69,7 +69,7 @@ export function FindPlace({ area, from, home, people, now, room, onGo, onClose }
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, borderWidth: 2, borderColor: c.accent, borderRadius: radius.pill, paddingHorizontal: 16 }}>
         <Icon name="find" size={20} color={c.mute} />
         {/* no value: given back late by a busy phone, it would swallow the letters typed meanwhile */}
-        <TextInput autoFocus onChangeText={setTyped} maxLength={80} placeholder="Name, street or postcode" placeholderTextColor={c.mute} accessibilityLabel="Find a place"
+        <TextInput autoFocus={!start} defaultValue={start} onChangeText={setTyped} maxLength={80} placeholder="Name, street or postcode" placeholderTextColor={c.mute} accessibilityLabel="Find a place"
           autoCorrect={false} autoComplete="off" importantForAutofill="no" returnKeyType="search"
           style={{ flex: 1, minHeight: 48, color: c.ink, fontFamily: fonts.medium, fontSize: 17 }} />
       </View>

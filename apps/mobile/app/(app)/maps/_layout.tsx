@@ -7,7 +7,7 @@ export default function MapsLayout() {
   const { ready, broken } = useMaps();
   if (broken) {
     return (
-      <Screen footer={<Button grow={1} title="Back" onPress={() => router.replace('/home')} />}>
+      <Screen footer={<Button grow={1} title="Back" onPress={() => router.dismissTo('/map')} />}>
         <Title>No room for maps here</Title>
         <Body mute>Zia couldn’t open its map storage. A private browser window can cause this. Everything else works.</Body>
       </Screen>

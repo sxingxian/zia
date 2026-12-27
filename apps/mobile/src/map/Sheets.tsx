@@ -110,3 +110,14 @@ export function Opening({ name }: { name?: string }) {
   const note = { wifi: 'Waiting for Wi-Fi.', offline: 'You’re offline. It starts when you’re back.', full: 'Your phone is full.', error: 'The download didn’t work.', paused: 'The download is paused.', idle: 'Opening the map.', running: 'Getting the map ready.' }[status];
   return <Sheet title={name ?? 'Your map'} note={note} end={status === 'idle' ? undefined : <TextButton title="See" label="See the download" onPress={() => router.push('/maps/progress')} />} />;
 }
+
+// Moving the map under a photo, to say where it was taken. Null: it is not known where this phone is
+export function PlaceSheet({ ready, here, onPut }: { ready: boolean; here: (() => void) | null; onPut: () => void }) {
+  const { c, radius } = useTheme();
+  return (
+    <View style={{ flexDirection: 'row', gap: 10, backgroundColor: c.card, borderColor: c.line, borderWidth: 1, borderRadius: radius.md, padding: 12, maxWidth: 480, width: '100%', alignSelf: 'center' }}>
+      {here && <Button ghost grow={1} title="Where I am" onPress={here} />}
+      <Button grow={1.2} title="Put it here" disabled={!ready} onPress={onPut} />
+    </View>
+  );
+}

@@ -6,13 +6,14 @@ import {
   PlusJakartaSans_400Regular, PlusJakartaSans_500Medium, PlusJakartaSans_600SemiBold,
   PlusJakartaSans_700Bold, PlusJakartaSans_800ExtraBold,
 } from '@expo-google-fonts/plus-jakarta-sans';
+import { Caveat_700Bold } from '@expo-google-fonts/caveat/700Bold';
 import { SessionProvider } from '../src/session';
 import { useTheme } from '../src/theme';
 
 export default function Root() {
   const [loaded] = useFonts({
     PlusJakartaSans_400Regular, PlusJakartaSans_500Medium, PlusJakartaSans_600SemiBold,
-    PlusJakartaSans_700Bold, PlusJakartaSans_800ExtraBold,
+    PlusJakartaSans_700Bold, PlusJakartaSans_800ExtraBold, Caveat_700Bold,
   });
   const { c } = useTheme();
   if (!loaded) return null;

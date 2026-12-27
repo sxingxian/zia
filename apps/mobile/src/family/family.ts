@@ -14,13 +14,19 @@ export type Deps = {
   battery(): Promise<number | null>; // percent
   now(): number;
   later(ms: number, f: () => void): () => void; // returns how to cancel
+  load?(): Promise<Known | null>; // the families as last heard of, for a start without internet
+  save?(k: Known | null): Promise<void>;
 };
+export type Known = { me: string; spaces: Space[]; people: Record<string, Member[]> };
+// Others that use the same live line (things/store.ts)
+export type Rider = { opened(space: string): void; heard(space: string, m: object): boolean };
 export type Person = Member & { place: Place | null; ride?: Riding; sos?: Sos };
 export type Snapshot = {
   me: string | null; ready: boolean; error: boolean;
   spaces: Space[]; people: Record<string, Person[]>;
   here: Here | null; // where this phone is; only on this phone until it is sent
   allowed: boolean | null; // null: not looked yet
+  open: Record<string, boolean>; // which families this phone is in touch with right now
 };
 
 const GAP = 10_000; // between two places sent
@@ -34,7 +40,7 @@ const metres = (a: LonLat, b: LonLat) => {
 type Line = { socket?: Socket; open: boolean; tries: number; heard: number; cancel?: () => void };
 
 export class Family {
-  private s: Snapshot = { me: null, ready: false, error: false, spaces: [], people: {}, here: null, allowed: null };
+  private s: Snapshot = { me: null, ready: false, error: false, spaces: [], people: {}, here: null, allowed: null, open: {} };
   private lines = new Map<string, Line>();
   private live: Record<string, Record<string, Live>> = {};
   private listeners = new Set<() => void>();
@@ -45,6 +51,8 @@ export class Family {
   private wake?: () => void;
   private last?: Here & { at: number }; // the last place sent
   private riding: Ride | null = null; // the bus this person is on
+
+  rider?: Rider;
 
   constructor(private d: Deps) {}
 
@@ -57,9 +65,21 @@ export class Family {
   async start(me: string) {
     if (this.going && this.s.me === me) return;
     this.stop();
-    if (this.s.me !== me) { this.live = {}; this.last = undefined; this.set({ me, ready: false, spaces: [], people: {}, here: null }); }
+    if (this.s.me !== me) { this.live = {}; this.last = undefined; this.set({ me, ready: false, spaces: [], people: {}, here: null, open: {} }); }
     this.going = true;
+    if (!this.s.ready) {
+      const run = this.run, known = await this.d.load?.().catch(() => null);
+      if (run !== this.run) return;
+      if (known?.me === me) this.set({ spaces: known.spaces, people: Object.fromEntries(Object.entries(known.people).map(([id, list]) => [id, list.map((m) => this.merge(id, { ...m, place: null }))])), ready: true });
+    }
     await this.refresh();
+  }
+
+  // The internet is back: do not wait for the next try
+  nudge() {
+    if (!this.going) return;
+    if (this.s.error) return void this.refresh();
+    for (const [space, l] of this.lines) if (!l.open && l.cancel) { l.cancel(); void this.connect(space, 0); }
   }
 
   // Signed out, or the app went to the back
@@ -73,7 +93,7 @@ export class Family {
     this.wake?.();
     for (const l of this.lines.values()) { l.cancel?.(); l.socket?.close(); }
     this.lines.clear();
-    if (forget) { this.live = {}; this.last = undefined; this.set({ me: null, ready: false, error: false, spaces: [], people: {}, here: null }); }
+    if (forget) { this.live = {}; this.last = undefined; this.set({ me: null, ready: false, error: false, spaces: [], people: {}, here: null, open: {} }); } else if (Object.keys(this.s.open).length) this.set({ open: {} });
   }
 
   // Spaces and members, afresh
@@ -84,10 +104,11 @@ export class Family {
       const people = Object.fromEntries(await Promise.all(spaces.map(async (s) => [s.id, await this.members(s.id)] as const)));
       if (run !== this.run) return;
       this.set({ spaces, people, ready: true, error: false });
+      void this.d.save?.({ me: this.s.me!, spaces, people: Object.fromEntries(Object.entries(people).map(([id, list]) => [id, list.map(({ place, ride, sos, ...m }) => m)])) }).catch(() => undefined); // never a place
     } catch {
       if (run !== this.run) return;
       this.set({ error: true });
-      if (!this.s.ready) this.retry(run);
+      this.retry(run);
       return;
     }
     for (const [id, l] of this.lines) if (!this.s.spaces.some((s) => s.id === id)) { l.cancel?.(); l.socket?.close(); this.lines.delete(id); }
@@ -117,6 +138,7 @@ export class Family {
       if (!mine()) return;
       line.cancel?.();
       line.open = false;
+      this.touch(space, false);
       if (code === CLOSED.out) { this.lines.delete(space); void this.refresh(); return; }
       const wait = code === CLOSED.again ? 500 : Math.min(60_000, 1_000 * 2 ** line.tries);
       line.cancel = this.d.later(wait, () => { if (mine()) void this.connect(space, Math.min(line.tries + 1, 6)); });
@@ -131,19 +153,27 @@ export class Family {
     };
     try {
       const socket = await this.d.socket(`/spaces/${space}/live`, {
-        open: () => { if (!mine()) return; line.open = true; line.tries = 0; line.heard = this.d.now(); ping(); void this.send(true); this.tell(space); },
+        open: () => { if (!mine()) return; line.open = true; line.tries = 0; line.heard = this.d.now(); ping(); this.touch(space, true); void this.send(true); this.tell(space); },
         message: (text) => { if (mine()) { line.heard = this.d.now(); this.hear(space, text); } },
         close: again,
       });
       if (!mine()) return socket.close();
       line.socket = socket;
-      if (line.open) this.tell(space); // it may open before it is handed over
+      if (line.open) { this.tell(space); this.rider?.opened(space); } // it may open before it is handed over
     } catch { again(0); }
   }
+
+  private touch(space: string, open: boolean) {
+    if (!!this.s.open[space] !== open) this.set({ open: { ...this.s.open, [space]: open } });
+    if (open) this.rider?.opened(space);
+  }
+  // Said to one family. False: there is no line now
+  sayTo(space: string, text: string) { const l = this.lines.get(space); if (!l?.open || !l.socket) return false; l.socket.send(text); return true; }
 
   private hear(space: string, text: string) {
     if (text === 'pong') return;
     const m = JSON.parse(text) as RoomMessage;
+    if (!('all' in m) && !('one' in m)) return void this.rider?.heard(space, m);
     const was = !!this.helping(space);
     this.live[space] = 'all' in m ? Object.fromEntries(m.all.map((p) => [p.id, p])) : { ...this.live[space], [m.one.id]: m.one };
     const known = this.s.people[space] ?? [];

@@ -1,6 +1,8 @@
 // Trial builds (EXPO_PUBLIC_MAP_TRIAL=1) work before our own server exists: nobody signs in, the family is made up, and the
 // maps come straight from the public releases of zia-maps. Every other build never runs this and only talks to our server.
-import { PASS_MS, type BusLine, type BusRoute, type BusStop, type BusTimes, type Live, type LonLat, type Me, type Member, type Pass, type Place, type Ride, type Riding, type RoomMessage, type Sos, type SosAct, type Space, type Told } from '@zia/shared';
+import { trialPlus } from './plus/trialShop';
+import { SHOTS } from './trialShots';
+import { dayAt, timeAt, PASS_MS, type BusLine, type BusRoute, type BusStop, type BusTimes, type Live, type LonLat, type Me, type Member, type Pass, type Place, type Note, type Plan, type Put, type Ride, type Riding, type RoomMessage, type Sos, type SosAct, type Space, type Thing, type ThingsMessage, type Told } from '@zia/shared';
 import * as Network from 'expo-network';
 import { onRoad, road } from './bus/timetable';
 import { newer } from './maps/pack';
@@ -166,6 +168,7 @@ function trialSos(act: SosAct) {
 }
 
 export function trialApi<T>(path: string, body?: unknown): T {
+  if (path === '/me/plus') return trialPlus(!!body) as T;
   if (path === '/bus/SG/plan') return { version: '0', areas: [] } as T; // the roads are in the routes already
   if (path === '/bus/MY/plan') return planned as T;
   if (path.startsWith('/bus/')) return buses(path) as T;
@@ -180,6 +183,7 @@ export function trialApi<T>(path: string, body?: unknown): T {
     console.log('trial: sent while closed', JSON.stringify(body));
     return { pausedUntil: seen(family[0]!).pausedUntil, ...(alarmsOn.trial?.ended === null && !alarmsOn.trial.practice && { sos: true as const }) } satisfies Told as T;
   }
+  if (path.includes('/moments/')) return Network.getNetworkStateAsync().then((n) => { if (!n.isConnected) throw Object.assign(new Error('offline'), { status: 0 }); console.log('trial: photo sent'); return { ok: true }; }) as T;
   const [, , , , id, what] = path.split('/');
   const m = family.find((p) => p.id === id);
   if (m && what === 'pause') { const { hours } = body as { hours: number }; m.pausedUntil = hours ? Date.now() + hours * HOUR : null; }
@@ -198,18 +202,74 @@ export function trialApi<T>(path: string, body?: unknown): T {
   return (answers[path] ?? { ok: true }) as T;
 }
 
-export async function trialSocket(on: { open(): void; message(text: string): void }) {
+// A pretend chat: Dad answers what you write. Its line breaks in flight mode, so that waiting messages can be tried
+let rev = 0;
+const kept = new Map<string, Thing>();
+const heard = new Set<(m: ThingsMessage) => void>();
+const keep = (t: Omit<Thing, 'rev'>) => { const x = { ...t, rev: ++rev } as Thing; kept.set(x.id, x); return x; };
+const line = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+const wrote = (n: number, by: string, minutes: number, text: string, re?: number) => keep({ id: line(n), kind: 'msg', by, at: Date.now() - minutes * 60_000, data: { text, ...(re && { re: line(re) }) } });
+wrote(1, 'aiden', 1_500, 'Can we have pancakes tomorrow?'); wrote(2, 'lena', 1_496, 'Only if you help me cook 😄');
+wrote(3, 'aiden', 34, 'I’m on the bus now'); wrote(4, 'dad', 30, 'See you soon! Coach says well done today.');
+keep({ id: `${line(4)}:lena`, kind: 'react', by: 'lena', at: 0, data: { e: '❤️' } }); keep({ id: `${line(4)}:aiden`, kind: 'react', by: 'aiden', at: 0, data: { e: '❤️' } });
+keep({ id: 'chat:aiden', kind: 'chat', by: 'dad', at: 0, data: { on: true } });
+keep({ id: 'seen:trial', kind: 'seen', by: 'trial', at: 0, data: { rev } });
+wrote(5, 'lena', 22, 'Dinner at 7? Bring an umbrella, it looks like rain.');
+// and pretend plans
+const DAYS = 86_400_000, zone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+const plan = (n: number, by: string, days: number, data: Partial<Plan> & { title: string }) => keep({ id: line(50 + n), kind: 'plan', by, at: 0, data: { day: dayAt(Date.now() + days * DAYS, zone), from: null, to: null, zone, who: [], every: null, until: null, remind: null, ...data } });
+plan(1, 'lena', 1, { title: 'Dentist', from: '09:00', to: '09:45', who: ['trial'], remind: 60 });
+plan(2, 'dad', 1, { title: 'Football', from: '17:00', to: '18:30', who: ['aiden', 'dad'], every: 'week', remind: 60, place: 'Sports hall', note: 'Bring both shirts' });
+plan(3, 'lena', 2, { title: 'Library books due', who: ['lena'], remind: 1_440 });
+plan(4, 'grandpa', 4, { title: 'Dinner at Grandpa’s', from: '19:30', note: 'Bring the cake' });
+plan(5, 'dad', 9, { title: 'Camping', days: 3, who: ['trial', 'aiden', 'dad'], place: 'East Coast Park', remind: 1_440 });
+const tea = Date.now() + 20 * 60_000; // so that a reminder can be seen: it rings ten minutes after Zia first opened
+plan(6, 'lena', 0, { title: 'Tea with Lena', day: dayAt(tea, zone), from: timeAt(tea, zone), who: ['trial', 'lena'], remind: 10 });
+// and pretend photos
+const shotOf = ['goal', 'kopi', 'night', 'sea', 'cake'];
+const shot = (n: number, by: string, minutes: number, lon: number, lat: number, text?: string) => keep({ id: line(80 + n), kind: 'moment', by, at: 0, data: { ...(text && { text }), at: { lon, lat }, taken: Date.now() - minutes * 60_000, w: 480, h: 600 } });
+shot(0, 'aiden', 190, 103.8541, 1.2905, 'We won 3 to 1!'); shot(1, 'grandpa', 260, 103.8462, 1.2851, 'Kopi with Uncle Lim'); shot(2, 'lena', 1_300, 103.8463, 1.2852);
+shot(3, 'dad', 1_460, 103.8558, 1.2868, 'Look at that sky'); shot(4, 'lena', 4_400, 103.8478, 1.2874, 'Happy birthday, Dad!');
+for (const who of ['lena', 'dad', 'grandpa']) keep({ id: `${line(80)}:${who}`, kind: 'react', by: who, at: 0, data: { e: '❤️' } });
+// and a pretend fridge door
+const noted = (n: number, by: string, minutes: number, data: Note) => keep({ id: line(70 + n), kind: 'note', by, at: Date.now() - minutes * 60_000, data });
+noted(0, 'dad', 6_000, { paper: 'purple', text: 'Wifi: ask Dad 😅' });
+noted(1, 'grandpa', 3_000, { paper: 'green', text: 'Kopi at the park 8am Sunday?' });
+noted(2, 'aiden', 1_500, { paper: 'blue', ink: [{ c: 2, p: [260, 250, 260, 400, 262, 520, 280, 590, 340, 610, 480, 612, 640, 612, 700, 606, 722, 570, 700, 530, 620, 500, 540, 450, 480, 380, 450, 300, 446, 250, 350, 248, 260, 250] }, { c: 2, p: [250, 680, 720, 680] }, { c: 2, p: [310, 682, 310, 730] }, { c: 2, p: [440, 682, 440, 730] }, { c: 2, p: [560, 682, 560, 730] }, { c: 2, p: [670, 682, 670, 730] }, { c: 2, p: [452, 320, 530, 296] }, { c: 2, p: [480, 385, 556, 356] }] });
+noted(3, 'lena', 400, { paper: 'pink', text: 'Love you all ♥' });
+noted(4, 'lena', 60, { paper: 'yellow', text: 'Shopping', list: [{ k: 'milk', t: 'milk' }, { k: 'bread', t: 'bread' }, { k: 'kaya', t: 'kaya!!' }] });
+keep({ id: `${line(74)}:bread`, kind: 'tick', by: 'dad', at: 0, data: { on: true } });
+let talks = 100;
+function chat(said: { since: number } | { older: number } | { put: Put[] }, answer: (m: ThingsMessage) => void) {
+  const all = [...kept.values()];
+  if ('since' in said) return answer({ things: said.since > rev ? all : all.filter((t) => t.rev > said.since), ...(said.since > rev || !said.since ? { fresh: true as const } : {}), rev, end: true });
+  if ('older' in said) return answer({ older: [], end: true });
+  const now = said.put.map((p) => keep({ ...p, by: p.kind === 'plan' || p.kind === 'note' ? kept.get(p.id)?.by ?? 'trial' : 'trial', at: kept.get(p.id)?.at ?? Date.now() } as Omit<Thing, 'rev'>));
+  for (const f of heard) f({ things: now, rev });
+  answer({ ok: said.put.map((p) => p.id), no: [] });
+  if (!now.some((t) => t.kind === 'msg' && t.data)) return;
+  const tell = (x: Thing) => { for (const f of heard) f({ things: [x], rev }); };
+  setTimeout(() => tell(keep({ id: 'seen:dad', kind: 'seen', by: 'dad', at: 0, data: { rev } })), 2_500);
+  setTimeout(() => tell(keep({ id: line(++talks), kind: 'msg', by: 'dad', at: Date.now(), data: { text: ['Got it 👍', 'On my way', 'Sounds good!'][talks % 3]! } })), 6_000);
+}
+
+export async function trialSocket(on: { open(): void; message(text: string): void; close(code: number): void }) {
+  if (!(await Network.getNetworkStateAsync()).isConnected) throw new Error('offline');
   const all = () => on.message(JSON.stringify({ all: family.map(seen) } satisfies RoomMessage));
-  told.add(all);
+  const hears = (m: ThingsMessage) => on.message(JSON.stringify(m));
   const walk = setInterval(() => { step++; on.message(JSON.stringify({ one: seen(family[2]!) } satisfies RoomMessage)); }, 5_000);
+  const close = () => { told.delete(all); heard.delete(hears); clearInterval(walk); net.remove(); };
+  const net = Network.addNetworkStateListener((n) => { if (!n.isConnected) { close(); on.close(1006); } });
+  told.add(all); heard.add(hears);
   setTimeout(() => { on.open(); all(); }, 100);
   const send = (text: string) => {
+    if (/^\{"(since|older|put)"/.test(text)) return chat(JSON.parse(text), hears);
     if (!text.startsWith('{"ride"')) return;
     const { ride } = JSON.parse(text) as { ride: Ride | null };
     mine = ride ? { ...ride, at: Date.now() } : undefined;
     all();
   };
-  return { send, close: () => { told.delete(all); clearInterval(walk); } };
+  return { send, close };
 }
 
 // Grandpa chose a photo of the beach
@@ -220,6 +280,7 @@ let index: { of: string; packs: Map<string, { pack: string; offset: number; byte
 // Our server's path -> where the same bytes are on GitHub
 export async function trialUrl(path: string, signal: AbortSignal): Promise<{ url: string; headers?: Record<string, string> } | { json: unknown } | { bytes: Uint8Array }> {
   if (path.startsWith('/photos/')) return { bytes: Uint8Array.from(atob(BEACH), (x) => x.charCodeAt(0)) };
+  if (path.includes('/moments/')) return { bytes: Uint8Array.from(atob(SHOTS[shotOf[Number(path.split('/')[4]!.slice(24, 36)) - 80]!] ?? BEACH), (x) => x.charCodeAt(0)) };
   if (path.startsWith('/bus/')) return { json: planned.file() };
   const [, what, cc = '', version, file = ''] = path.split('/');
   const name = `${what === 'roads' ? 'roads-' : ''}${cc.toLowerCase()}`;

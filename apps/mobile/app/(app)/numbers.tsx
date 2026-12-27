@@ -6,8 +6,9 @@ import { byCode, groupOf } from '../../src/maps/countries';
 import { numbers } from '../../src/sos/numbers';
 import { dial, Ic, PATHS, PersonLine } from '../../src/sos/parts';
 import { useWhere } from '../../src/sos/store';
+import { Place } from '../../src/parts';
 import { useTheme } from '../../src/theme';
-import { Body, Button, Card, Screen, TextButton, Title } from '../../src/ui';
+import { Body, Button, Card } from '../../src/ui';
 
 export default function Numbers() {
   const { c, fonts } = useTheme();
@@ -17,12 +18,8 @@ export default function Numbers() {
   const homeName = home && (groupOf(home)?.name ?? byCode.get(home)?.name);
   const alone = lines.filter((l) => !l.text).length === 1;
   return (
-    <Screen>
-      <View style={{ alignSelf: 'flex-start' }}><TextButton plain title="Back" onPress={() => (router.canGoBack() ? router.back() : router.replace('/home'))} /></View>
-      <View style={{ gap: 8 }}>
-        <Title>{at?.abroad ? `You are in ${at.name}` : 'Emergency numbers'}</Title>
-        <Body mute>{!at ? 'Choose your home country first. Its numbers are shown here.' : at.abroad ? 'Zia shows the numbers that work where you are.' : home ? `Your home country is ${at.name}.` : `You are in ${at.name}.`}</Body>
-      </View>
+    <Place title="Emergency numbers" note={at?.abroad ? `You are in ${at.name}` : at?.name}>
+      {(!at || at.abroad) && <Body mute>{at ? 'Zia shows the numbers that work where you are.' : 'Choose your home country first. Its numbers are shown here.'}</Body>}
       {!at && <Button title="Choose your country" onPress={() => router.push('/maps/start')} />}
       {at && !lines.length && <Card><Body>Zia has no checked emergency number for {at.name} yet. Please look it up now and save it in your phone. On a mobile phone, 112 reaches help in many countries.</Body></Card>}
       {lines.length > 0 && (
@@ -38,7 +35,7 @@ export default function Numbers() {
           </View>
         </Card>
       )}
-      {at && home && <Body mute>{at.abroad ? `Your ${homeName} numbers come back when you are home.` : 'These follow the home country you chose when you set up Zia. Change it under 3D map, Manage.'}</Body>}
-    </Screen>
+      {at && home && <Body mute>{at.abroad ? `Your ${homeName} numbers come back when you are home.` : 'These follow the home country you chose when you set up Zia. Change it under Maps on this phone.'}</Body>}
+    </Place>
   );
 }

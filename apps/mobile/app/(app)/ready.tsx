@@ -9,17 +9,18 @@ import { Face } from '../../src/family/Face';
 import { nameOf } from '../../src/family/say';
 import { family, useFamily } from '../../src/family/store';
 import { useSession } from '../../src/session';
+import { Line, Lines, Place } from '../../src/parts';
 import { Big, Ic, PATHS, PersonLine, st } from '../../src/sos/parts';
 import { askToRing, canPush, mayRing } from '../../src/sos/push';
 import { answered, relatives, ringing } from '../../src/sos/sos';
 import { practise, reply, useOwn } from '../../src/sos/store';
 import { useTheme } from '../../src/theme';
-import { Body, Button, Card, Chevron, ErrorText, Field, Row, Screen, TextButton, Title } from '../../src/ui';
+import { Body, Button, Card, Chevron, ErrorText, Field, TextButton } from '../../src/ui';
 
 const PLEASE = 'Please open Zia and turn on notifications. Then your phone rings when someone in our family needs help.';
 
 export default function Ready() {
-  const { c, scheme } = useTheme();
+  const { c } = useTheme();
   const f = useFamily();
   const { me } = useSession();
   const { mine: real } = useOwn();
@@ -40,8 +41,8 @@ export default function Ready() {
   const practice = self.find((p) => p.sos?.practice && p.sos.ended === null)?.sos;
   const silent = others.filter((p) => ringing(p).tone === 'bad');
   const muted = self.length > 0 && self.every((p) => p.alarmsOff);
-  const colour = { good: c.accent, half: '#E08A1E', bad: c.sos, none: c.line };
-  const ink = { good: undefined, half: scheme === 'dark' ? c.glow : '#8A4B00', bad: c.dangerText, none: undefined };
+  const colour = { good: c.accent, half: c.glow, bad: c.sos, none: c.line };
+  const ink = { good: undefined, half: c.glowText, bad: c.dangerText, none: undefined };
   const dot = (tone: keyof typeof colour) => <View style={{ width: 12, height: 12, borderRadius: 6, backgroundColor: colour[tone] }} />;
 
   async function go(what: () => Promise<unknown>) {
@@ -51,7 +52,7 @@ export default function Ready() {
   const turnOn = () => void go(async () => { if (rings?.ask) await askToRing(); else await Linking.openSettings(); look(); });
 
   return (
-    <Screen footer={others.length > 0 && !writing && (
+    <Place title={practice ? 'Practice is on' : 'Would the alarm ring?'} note={practice ? 'Ask everyone to tap the notice' : others.length ? 'What each phone last said' : f.ready ? 'Nobody else is in your family yet' : 'One moment'} footer={others.length > 0 && !writing && (
       <View style={{ flex: 1, gap: 10 }}>
         <View style={st.two}>
           {practice ? <Big disabled={busy} title="End the practice" onPress={() => void go(() => reply(practice.id, 'end'))} /> : <>
@@ -62,11 +63,6 @@ export default function Ready() {
         <Body mute>{practice ? 'It ends by itself after 10 minutes.' : 'Every phone shows “Practice”.'}</Body>
       </View>
     )}>
-      <View style={{ alignSelf: 'flex-start' }}><TextButton plain title="Back" onPress={() => (router.canGoBack() ? router.back() : router.replace('/home'))} /></View>
-      <View accessibilityLiveRegion="polite" style={{ gap: 8 }}>
-        <Title>{practice ? 'Practice is on' : 'Would the alarm ring?'}</Title>
-        <Body mute>{practice ? 'Ask everyone to tap the notice.' : others.length ? 'What each phone last said.' : f.ready ? 'Nobody else is in your family yet.' : 'One moment.'}</Body>
-      </View>
       <ErrorText>{error ?? (!f.ready && f.error ? 'Can’t reach Zia. Check your connection.' : null)}</ErrorText>
       {(others.length > 0 || rings?.on === false) && (
         <Card>
@@ -83,8 +79,8 @@ export default function Ready() {
         </Card>
       )}
       {!practice && <Number number={me.number} onWriting={setWriting} />}
-      {!practice && <Row title="Emergency numbers" note="Work without internet" onPress={() => router.push('/numbers')} end={<Chevron />} />}
-    </Screen>
+      {!practice && <Lines><Line icon={PATHS.call} title="Emergency numbers" note="Work without internet" end={<Chevron />} onPress={() => router.push('/numbers')} /></Lines>}
+    </Place>
   );
 }
 

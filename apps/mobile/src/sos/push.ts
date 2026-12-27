@@ -19,6 +19,11 @@ async function channels() {
     audioAttributes: { usage: Usage.ALARM, contentType: Kind.SONIFICATION, flags: { enforceAudibility: false, requestHardwareAudioVideoSynchronization: false } },
     vibrationPattern: [0, 800, 300, 800, 300, 800], enableVibrate: true, bypassDnd: true, lockscreenVisibility: Seen.PUBLIC,
   });
+  await Notifications.setNotificationChannelAsync('chat', { name: 'Messages', description: 'Someone in your family wrote', importance: Level.HIGH, lockscreenVisibility: Seen.PUBLIC }); // it says who, never what
+  await Notifications.setNotificationChannelAsync('moments', { name: 'New photos', description: 'Someone in your family added a moment', importance: Level.DEFAULT, lockscreenVisibility: Seen.PUBLIC });
+  await Notifications.setNotificationChannelAsync('notes', { name: 'Notes', description: 'Someone in your family put a note on the fridge door', importance: Level.DEFAULT, lockscreenVisibility: Seen.PUBLIC });
+  await Notifications.setNotificationChannelAsync('plans', { name: 'Changed plans', description: 'Someone in your family planned something', importance: Level.DEFAULT, lockscreenVisibility: Seen.PUBLIC });
+  await Notifications.setNotificationChannelAsync('reminders', { name: 'Reminders', description: 'A plan is coming up', importance: Level.HIGH, lockscreenVisibility: Seen.PRIVATE }); // it says what: the phone's own setting decides who may read it
   await Notifications.setNotificationChannelAsync('sos-over', { name: 'An SOS is over', importance: Level.HIGH, lockscreenVisibility: Seen.PUBLIC });
 }
 
@@ -53,20 +58,26 @@ async function register() {
 export function startPush() {
   if (!canPush) return () => undefined;
   said = undefined;
-  // while Zia is in front it still rings for an SOS; its other notices stay quiet then
-  Notifications.setNotificationHandler({ handleNotification: async (n) => { const sos = !!n.request.content.data?.sos; return { shouldShowBanner: sos, shouldShowList: sos, shouldPlaySound: sos, shouldSetBadge: false }; } });
+  // while Zia is in front it still rings for an SOS and for a reminder; its other notices stay quiet then
+  Notifications.setNotificationHandler({ handleNotification: async (n) => { const { sos, plan } = n.request.content.data ?? {}, on = !!sos || !!plan; return { shouldShowBanner: on, shouldShowList: on, shouldPlaySound: on, shouldSetBadge: false }; } });
   const go = () => void channels().then(register).catch((e) => console.warn('push:', (e as Error).message));
   go();
   const sub = AppState.addEventListener('change', (s) => { if (s === 'active') go(); }); // it may have been turned off in the phone's settings
   const moved = Notifications.addPushTokenListener(() => { said = undefined; go(); });
   return () => { sub.remove(); moved.remove(); };
 }
-// An alarm that was tapped, now or to open Zia: whose it is. A practice leads nowhere: its strip is over every screen.
-export function onAlarm(f: (person: string) => void) {
+// An alarm that was tapped, now or to open Zia: whose it is. A practice leads nowhere: its strip is over every screen
+export const onAlarm = (f: (person: string) => void) => onTap('sos', (d) => { if (!d.practice && typeof d.person === 'string') f(d.person); });
+export const onMessage = (f: (person: string) => void) => onTap('chat', (d) => { if (typeof d.person === 'string') f(d.person); }); // who wrote
+export const onMoments = (f: (person: string) => void) => onTap('moments', (d) => { if (typeof d.person === 'string') f(d.person); }); // who added a photo
+export const onNotes = (f: (person: string) => void) => onTap('notes', (d) => { if (typeof d.person === 'string') f(d.person); }); // who put it up
+export const onPlans = (f: (person: string) => void) => onTap('plans', (d) => { if (typeof d.person === 'string') f(d.person); }); // who changed them
+export const onReminder = (f: (plan: string, space: string, day: string) => void) => onTap('plan', (d) => f(String(d.plan), String(d.space), String(d.day)));
+function onTap(what: 'sos' | 'chat' | 'moments' | 'notes' | 'plans' | 'plan', f: (data: Record<string, unknown>) => void) {
   if (!canPush) return () => undefined;
-  const heard = (r: Notifications.NotificationResponse | null) => { const p = r?.notification.request.content.data; if (typeof p?.sos === 'string' && !p.practice && typeof p.person === 'string') f(p.person); };
+  const heard = (r: Notifications.NotificationResponse | null) => { const p = r?.notification.request.content.data; if (p?.[what]) f(p); };
   const first = Notifications.getLastNotificationResponse();
-  if (first?.notification.request.content.data?.sos) { Notifications.clearLastNotificationResponse(); setTimeout(() => heard(first), 0); } // once the screens are there
+  if (first?.notification.request.content.data?.[what]) { Notifications.clearLastNotificationResponse(); setTimeout(() => heard(first), 0); } // once the screens are there
   const sub = Notifications.addNotificationResponseReceivedListener(heard);
   return () => sub.remove();
 }

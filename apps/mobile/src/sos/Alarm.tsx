@@ -112,7 +112,7 @@ export function AlarmPage({ alarm }: { alarm: Alarm<Person> }) {
       <SosTop alarm={alarm} />
       <View style={{ gap: 12 }}>
         <SosSheet alarm={alarm} people={f.people[alarm.space] ?? []} me={f.me} from={f.here} guardian={role === 'owner' || role === 'guardian'} />
-        <View style={{ alignItems: 'center' }}><TextButton plain title="Back" onPress={() => router.replace('/home')} /></View>
+        <View style={{ alignItems: 'center' }}><TextButton plain title="Back" onPress={() => router.dismissTo('/map')} /></View>
       </View>
     </View>
   );
@@ -137,8 +137,8 @@ export function SosBar() {
   const [thanks, setThanks] = useState<string | null>(null); // answered here, before the room has said so
   const slow = !!mine?.ending && !!trouble;
   const [title, note, go] = slow ? ['Your family has not heard yet', 'Zia keeps trying to tell them that you are safe.', () => void own.go()]
-    : alarm && path !== '/map' && path !== '/sos' ? [`${nameOf(alarm.person)} needs help`, 'Tap to see where', () => router.navigate(`/map?space=${alarm.space}&sos=${alarm.person.id}`)]
-    : mine && !mine.ending && !['/sos', '/map', '/home'].includes(path) ? ['Your SOS is on', 'Tap to see who is coming', () => router.navigate('/sos')]
+    : alarm && path !== '/map' && path !== '/sos' ? [`${nameOf(alarm.person)} needs help`, 'Tap to see where', () => router.dismissTo(`/map?space=${alarm.space}&sos=${alarm.person.id}`)]
+    : mine && !mine.ending && !['/sos', '/map'].includes(path) ? ['Your SOS is on', 'Tap to see who is coming', () => router.navigate('/sos')]
     : practice && practice.sos.id !== thanks ? [`Practice SOS from ${nameOf(practice.person)}`, 'Nobody needs help. Tap if it rang.', () => { setThanks(practice.sos.id); void reply(practice.sos.id, 'seen').catch(() => setThanks(null)); }] : [];
   const calm = title?.startsWith('Practice');
   if (!title) return null;

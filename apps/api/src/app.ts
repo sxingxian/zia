@@ -9,7 +9,8 @@ import { hmac, newEmailCode, newInviteCode, newNikoCode, newSessionToken as newT
 import type { Mailer } from './email';
 import { limiter, type BusSource } from './bus';
 import type { AskFeed } from './feeds';
-import { KeyMissing } from './keys';
+import { KeyMissing, open, seal } from './keys';
+import type { Bought, Shop } from './plus';
 import { PLAN_FILE, type Plans } from './plans';
 import { ROAD_AREAS, ROAD_FILE, type Roads } from './roads';
 import { plainJpeg } from './jpeg';
@@ -26,11 +27,36 @@ export type Rooms = {
   end(space: string, session: string): Promise<void>;
   sos(space: string, user: string, act: s.SosAct): Promise<boolean>; // false: it does not count in this family
   pastSos(space: string): Promise<s.PastSos[]>;
-  message(space: string, user: string, id: string): Promise<{ by: string; at: number; text: string } | null>; // one they can read
+  message(space: string, user: string, id: string): Promise<{ by: string; at: number; text: string; picture: Uint8Array | null; drawing: string | null } | null>; // a message or a moment that they can read
+  keepPicture(space: string, user: string, id: string, small: Uint8Array, big: Uint8Array): Promise<'ok' | 'no' | 'slow' | 'full'>;
+  picture(space: string, user: string, id: string, size: 'small' | 'big'): Promise<Uint8Array | null>;
   live(space: string): Promise<s.Live[]>; // everyone's latest, by the same rules as on the map
 };
-export type Deps = { db: Db; mail: Mailer; pepper: string; maps?: Maps; rooms?: Rooms; bus?: Partial<Record<string, BusSource>>; feed?: AskFeed; plans?: Plans; roads?: Roads; switches?: () => Promise<s.BusSwitches> };
+export type Deps = { db: Db; mail: Mailer; pepper: string; maps?: Maps; rooms?: Rooms; bus?: Partial<Record<string, BusSource>>; feed?: AskFeed; plans?: Plans; roads?: Roads; switches?: () => Promise<s.BusSwitches>; shop?: Shop; secret?: string };
 type Env = { Variables: { deps: Deps; userId: string; tokenHash: string } };
+
+type PlusRow = { state: 'pending' | 'on' | 'unpaid' | 'ended'; until: number | null; renews: boolean; age: number; iv: string; sealed: string };
+const MY_PLUS = `select state, floor(extract(epoch from until) * 1000)::float8 as until, renews, extract(epoch from now() - checked_at)::float8 * 1000 as age, encode(iv, 'hex') as iv, encode(sealed, 'hex') as sealed from app.my_plus()`;
+// Google is told that we have a purchase only after it is saved: otherwise it could be paid for and lost
+async function savePlus(db: Db, shop: Shop, secret: string, userId: string, token: string, b: Bought) {
+  const [{ iv, sealed }, hash] = [await seal(secret, 'purchase', token), hex(await sha256(token))];
+  const save = (told: boolean) => db.run(userId, "select app.save_plus(decode($1, 'hex'), decode($2, 'hex'), decode($3, 'hex'), $4, $5, $6, $7)", [hash, iv, sealed, b.state, b.until, b.renews, told]);
+  await save(b.told);
+  if (b.told || b.state === 'pending' || b.state === 'ended') return;
+  try { await shop.tell(token); await save(true); } catch (e) { console.error('plus:', (e as Error).message); } // the clock below tries again
+}
+async function askAgain(db: Db, shop: Shop, secret: string, p: { userId: string; until: number | null; iv: string; sealed: string }) {
+  const token = await open(secret, 'purchase', p.iv, p.sealed), b = await shop.look(token);
+  if (!b && (p.until ?? 0) > Date.now()) throw new Error('google does not know a paid purchase'); // more likely our fault than theirs
+  await savePlus(db, shop, secret, p.userId, token, b ?? { state: 'ended', until: null, renews: false, told: true, account: null });
+}
+// By the clock (index.ts): renewed, paid late, given back
+export async function plusByClock({ db, shop, secret }: Deps) {
+  if (!shop || !secret || !(await shop.ready())) return;
+  for (const p of await db.run<{ userId: string; until: number | null; iv: string; sealed: string }>(null, `select user_id as "userId", floor(extract(epoch from until) * 1000)::float8 as until, encode(iv, 'hex') as iv, encode(sealed, 'hex') as sealed from app.plus_due(20)`)) {
+    await askAgain(db, shop, secret, p).catch((e) => console.error('plus:', (e as Error).message));
+  }
+}
 
 export const SESSION_COOKIE = '__Host-zia_session';
 const MAX_AGE = 30 * 24 * 3600;
@@ -48,6 +74,8 @@ const DB_ERRORS: Record<string, [ApiError['status'], string]> = {
   pause_locked: [403, 'A guardian keeps your location on. Ask them if you need a break.'],
   forbidden: [403, 'You cannot do that in this space.'],
   plan_required: [402, 'Owning another space needs Zia Plus.'],
+  too_many_spaces: [409, 'You have 10 spaces of your own already.'],
+  not_yours: [409, 'This Zia Plus belongs to another account.'],
   too_many_invites: [409, 'This space already has 10 open invites.'],
   rate_limited: [429, 'Too many tries. Wait a while and try again.'],
   heir_needed: [409, 'Your families have changed. Please choose again who takes over.'],
@@ -57,6 +85,7 @@ const DB_ERRORS: Record<string, [ApiError['status'], string]> = {
 function checkCode(status?: string) {
   if (status === 'expired') throw new ApiError(400, 'expired', 'That code has expired. Ask for a new one.');
   if (status === 'locked') throw new ApiError(429, 'locked', 'Too many wrong codes. Ask for a new one.');
+  if (status === 'closed') throw new ApiError(403, 'closed', 'This account was closed. Write to us if you think that is a mistake.');
   if (status !== 'ok') throw new ApiError(400, 'wrong_code', 'That code is not right.');
 }
 
@@ -114,8 +143,8 @@ export function createApp(getDeps: (env: unknown) => Deps) {
 
   app.use(secureHeaders({ contentSecurityPolicy: { defaultSrc: ["'none'"], frameAncestors: ["'none'"] } }));
   const limit = (maxSize: number) => bodyLimit({ maxSize, onError: (c) => c.json({ error: { code: 'too_large', message: 'Request too large.' } }, 413) });
-  const [small, forPhoto] = [limit(16 * 1024), limit(56 * 1024)];
-  app.use((c, next) => (c.req.path === '/api/v1/me/photo' ? forPhoto : small)(c, next));
+  const [small, forPhoto, forMoment] = [limit(16 * 1024), limit(56 * 1024), limit(900 * 1024)];
+  app.use((c, next) => (c.req.path === '/api/v1/me/photo' ? forPhoto : /^\/api\/v1\/spaces\/[^/]+\/moments\/[^/]+$/.test(c.req.path) ? forMoment : small)(c, next));
   app.use(async (c, next) => {
     c.set('deps', getDeps(c.env));
     c.header('cache-control', 'no-store');
@@ -410,13 +439,24 @@ export function createApp(getDeps: (env: unknown) => Deps) {
 
   app.post('/spaces', async (c) => {
     const { name } = await body(c, s.createSpace);
-    const [r] = await run<{ id: string }>(c, 'select app.create_space($1) as id', [name]);
+    const make = () => run<{ id: string }>(c, 'select app.create_space($1) as id', [name]);
+    const [r] = await make().catch(async (e: Error) => {
+      if (e.message !== 'plan_required') throw e;
+      await refreshPlus(c); // perhaps it was renewed a moment ago
+      return make();
+    });
     return c.json({ id: r!.id, name: name, role: 'owner', members: 1, home: null } satisfies s.Space, 201);
   });
 
   const spaceId = (c: Context) => {
     const r = uuid.safeParse(c.req.param('id'));
     if (!r.success) throw new ApiError(404, 'not_found', 'No such space.');
+    return r.data;
+  };
+
+  const momentId = (c: Context) => {
+    const r = uuid.safeParse(c.req.param('moment'));
+    if (!r.success) throw new ApiError(404, 'not_found', 'This photo is not there any more.');
     return r.data;
   };
 
@@ -449,6 +489,33 @@ export function createApp(getDeps: (env: unknown) => Deps) {
     ]);
     // the plain code is shown once and never stored
     return c.json({ code, expiresAt: r!.expires_at }, 201);
+  });
+
+  // ---------- Zia Plus (plus.ts, 0017_plus.sql) ----------
+  const buys = limiter(10);
+  const refreshPlus = async (c: Context<Env>) => {
+    const { db, shop, secret } = c.get('deps'), userId = c.get('userId');
+    const [p] = await run<PlusRow>(c, MY_PLUS);
+    if (!p || p.state === 'ended' || !shop || !secret || p.age < 60_000) return p;
+    try { await askAgain(db, shop, secret, { userId, ...p }); } catch (e) { console.error('plus:', (e as Error).message); return p; } // what was known still counts
+    return (await run<PlusRow>(c, MY_PLUS))[0];
+  };
+  const plusOf = async (c: Context<Env>): Promise<s.Plus> => {
+    const [p, account, ready] = await Promise.all([refreshPlus(c), accountOf(c), c.get('deps').shop?.ready() ?? false]);
+    return { state: p?.state ?? 'none', until: p?.until ?? null, renews: p?.renews ?? false, account, ready };
+  };
+  // Google passes this on with a purchase. It says nothing about the person, also not to Google
+  const accountOf = async (c: Context<Env>) => hex(await hmac(c.get('deps').pepper, `play:${c.get('userId')}`));
+  app.get('/me/plus', async (c) => c.json(await plusOf(c)));
+  app.post('/me/plus', async (c) => {
+    const { token } = await body(c, s.plusToken), { shop, secret, db } = c.get('deps');
+    if (!buys(c.get('userId'))) throw new ApiError(429, 'rate_limited', 'Too many tries. Wait a while and try again.');
+    if (!shop || !secret) throw new ApiError(503, 'shop_off', 'We cannot check purchases right now. Yours is safe, and Zia tries again by itself.');
+    const b = await shop.look(token).catch((e: Error) => { console.error('plus:', e.message); throw new ApiError(503, 'shop_off', 'We cannot check purchases right now. Yours is safe, and Zia tries again by itself.'); });
+    if (!b) throw new ApiError(404, 'not_found', 'Google Play does not know this purchase.');
+    if (b.account !== (await accountOf(c))) throw new ApiError(409, 'not_yours', DB_ERRORS.not_yours![1]);
+    await savePlus(db, shop, secret, c.get('userId'), token, b);
+    return c.json(await plusOf(c));
   });
 
   // Superior Niko, from the account page: make a code, see whether it is linked, end it
@@ -525,14 +592,40 @@ export function createApp(getDeps: (env: unknown) => Deps) {
     return c.json(await rooms(c).pastSos(id));
   });
 
-  // Someone reports a message. Its text comes from the room, so nobody can put words into another's mouth
+  // The picture of a moment. It is here before the moment, which comes over the live line like everything else a family
+  // writes, and it is kept in the family's room only. Sending it twice counts once.
+  app.put('/spaces/:id/moments/:moment', async (c) => {
+    const id = spaceId(c), moment = momentId(c), { small, big } = await body(c, s.momentPicture);
+    const plain = (text: string, side: number, most: number) => {
+      let b: Uint8Array | null = null;
+      try { b = plainJpeg(Uint8Array.from(atob(text), (x) => x.charCodeAt(0)), (w, h) => w > 0 && h > 0 && w <= side && h <= side); } catch { /* not base64 after all */ }
+      if (!b || b.length > most) throw new ApiError(400, 'bad_photo', 'This photo can’t be used. Try another one.');
+      return b;
+    };
+    const two = [plain(small, s.MOMENT.small, s.MOMENT.smallBytes), plain(big, s.MOMENT.big, s.MOMENT.bigBytes)] as const;
+    await syncRoom(c, id); // checks membership
+    const answer = await rooms(c).keepPicture(id, c.get('userId'), moment, ...two);
+    if (answer === 'full') throw new ApiError(409, 'full', 'There is no room for more photos. Delete some old ones first.');
+    if (answer === 'slow') throw new ApiError(429, 'rate_limited', 'Too many tries. Wait a while and try again.');
+    if (answer === 'no') throw new ApiError(403, 'forbidden', 'You cannot do that in this space.');
+    return c.json({ ok: true }, 201);
+  });
+  app.get('/spaces/:id/moments/:moment', async (c) => {
+    const picture = await rooms(c).picture(spaceId(c), c.get('userId'), momentId(c), c.req.query('size') === 'small' ? 'small' : 'big'); // the room knows who is in it
+    if (!picture) throw new ApiError(404, 'not_found', 'This photo is not there any more.');
+    c.header('content-type', 'image/jpeg');
+    c.header('cache-control', 'private, no-store'); // the phone keeps its own copy, and forgets it when it is deleted
+    return c.body(picture as Uint8Array<ArrayBuffer>);
+  });
+
+  // Someone reports a message, a moment or a note. Its text comes from the room, so nobody can put words into another's mouth
   app.post('/spaces/:id/reports', async (c) => {
     const id = spaceId(c);
     const { message } = await body(c, s.reportMessage);
     await syncRoom(c, id); // checks membership
     const m = await rooms(c).message(id, c.get('userId'), message);
     if (!m) throw new ApiError(404, 'not_found', 'This message is not there any more.');
-    await run(c, 'select app.report_message($1, $2, $3, $4, $5)', [id, message, m.by, m.text, m.at]);
+    await run(c, `select app.report_message($1, $2, $3, $4, $5, decode($6, 'hex'), $7)`, [id, message, m.by, m.text, m.at, m.picture && hex(m.picture), m.drawing]);
     return c.json({ ok: true }, 201);
   });
 
