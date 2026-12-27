@@ -10,6 +10,7 @@
 # with ONLY=sos it sends an SOS, without internet first, and answers a pretend one;
 # with ONLY=sharing it sends an invitation with its picture, starts an event and shares a trip;
 # with ONLY=over it is installed over an older app with an old map, which must become the new one;
+# with ONLY=year it makes the film of the year;
 # with ONLY=malaysia or hongkong it finds a place there and drives to it.
 # Keeps screenshots and the log. Fails if the app crashed or the map did not open.
 set -euo pipefail
@@ -438,6 +439,22 @@ if [ "$ONLY" = sos ]; then
   adb shell am start -a android.intent.action.VIEW -d 'zia://press' "$app" > /dev/null; sees 'Do you need help.*'; shot
   adb logcat -d > emulator/log.txt
   clean emulator/log.txt '|ReactNativeJS.*(map:|map tile|sos:|push:)'
+  exit
+fi
+if [ "$ONLY" = year ]; then # the film of the year, with 2 pictures a second: 30 would take hours here
+  adb shell am start -a android.intent.action.VIEW -d "'zia://family'" "$app" > /dev/null; tap 'Invite someone'; tap 'Next$'; sees 'A 3D picture of a town.*'; sleep 5; shot; tap 'Done$' # the other picture of the map, without its stops too
+  tap 'Moments$'; sees 'Your 20[0-9]*, from above.*'; shot
+  adb shell am start -a android.intent.action.VIEW -d "'zia://moments/year?space=trial&fps=2'" "$app" > /dev/null
+  sees 'Your year in 30 seconds'; sleep 5; shot
+  tap 'Make the film$'; sleep 90; shot; sleep 60; shot
+  for _ in $(seq 60); do [ -z "$(where 'Your 20[0-9]* is ready|The film couldn.t be made.*')" ] || break; alive; sleep 10; done
+  sees 'Your 20[0-9]* is ready'; sleep 5; shot
+  tap 'Save$'; sees 'Saved with your videos.'; shot
+  film=$(mktemp -d); adb pull /sdcard/Movies/Zia "$film"; mv "$film"/Zia/*.mp4 emulator/film.mp4; ls -l emulator/film.mp4 # the page takes files, no folders
+  tap 'Send$'; for _ in $(seq 20); do ! adb shell dumpsys activity activities | grep -qE 'ResumedActivity.*Chooser' || break; sleep 2; done; adb shell dumpsys activity activities | grep -E 'ResumedActivity.*Chooser'; sleep 4; shot; adb shell input keyevent 4
+  adb shell pidof "$app"
+  adb logcat -d > emulator/log.txt
+  clean emulator/log.txt '|ReactNativeJS.*(map:|map tile|year:)'
   exit
 fi
 if [ "$ONLY" = sharing ]; then

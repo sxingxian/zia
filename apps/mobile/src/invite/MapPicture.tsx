@@ -28,7 +28,7 @@ export function MapPicture({ cc, place, name, onMade }: { cc: string; place: Pla
       const { mobile } = await net();
       const nothing = () => undefined;
       scene = await startScene(context, {
-        read: (a) => maps.read(a.sha256), unpack, clock: (at) => afternoon(at.lon, Date.now()),
+        read: (a) => maps.read(a.sha256), unpack, bare: true, clock: (at) => afternoon(at.lon, Date.now()),
         onView: (v) => { if (!mobile) for (const p of v.parts) if (p.missing.length) void maps.look(p.cc, p.missing); }, // never on mobile data, only for a picture
         closed: () => false, owns: () => true, onLeave: nothing, onLand: nothing, onEdge: nothing, onDark: nothing, onGlobe: nothing, onMoved: nothing, onPlaced: nothing,
       });
