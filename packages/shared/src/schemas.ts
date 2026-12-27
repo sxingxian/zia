@@ -22,7 +22,17 @@ export const acceptInvite = z.object({ code: inviteCode });
 // for each family you own: who takes over, or null to delete it
 export const deleteMe = z.object({ code: emailCode, families: z.record(z.uuid(), z.uuid().nullable()).default({}) });
 
-export type Space = { id: string; name: string; role: 'owner' | 'guardian' | 'adult' | 'child'; members: number; home: LonLat | null };
+export type Space = { id: string; name: string; role: 'owner' | 'guardian' | 'adult' | 'child'; members: number; home: LonLat | null; // home: of an event, where it is
+  ends: number | null; place: string | null }; // ms: an event, which is over then and deleted EVENT_KEEP_MS later. null: a family
+
+// ---------- events (0020_events.sql): spaces that end by themselves ----------
+export const EVENT_KEEP_MS = 7 * 24 * 3_600_000; // how long everything can still be read
+export const EVENT_LONGEST = 8 * 24 * 3_600_000;
+export const EVENT_PEOPLE = 50;
+export const createEvent = z.object({ name: spaceName, ends: z.number().int().positive(), place: z.object({ name: z.string().trim().min(1).max(80), lon: z.number().min(-180).max(180), lat: z.number().min(-85).max(85) }).nullable().default(null) });
+export const endEvent = z.object({ ends: z.number().int().positive().nullable() }); // null: now
+export type EventCode = { code: string; ends: number };
+export type InviteLook = { name: string; ends: number | null; role: Space['role']; inside: boolean }; // what a code leads to
 export type Me = { id: string; email: string; displayName: string | null; avatar: string | null; number: string | null };
 export type ApiError = { error: { code: string; message: string } };
 
@@ -69,7 +79,7 @@ export type Fix = z.infer<typeof fix>;
 export type Place = Fix & { at: number };
 export type Rule = { id: string; sharing: boolean; pausedUntil: number | null };
 // `phones`: where alarms go. Only the server and the room know them; the room never passes them on
-export type Rules = { rev: number; people: (Rule & { name: string | null; role: Space['role']; phones: string[]; quiet?: boolean })[] }; // quiet: no SOS rings for them
+export type Rules = { rev: number; people: (Rule & { name: string | null; role: Space['role']; phones: string[]; quiet?: boolean })[]; ends?: number }; // ends: an event. quiet: no SOS rings for them
 export type Live = Rule & { place: Place | null; ride?: Riding; sos?: Sos };
 export type RoomMessage = { all: Live[] } | { one: Live };
 export const PASS_MS = 14 * 24 * 3_600_000; // a sharing pass: lets a phone say where its owner is, and on which bus, while Zia is closed, and nothing else

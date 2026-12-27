@@ -1,17 +1,18 @@
 import { useState } from 'react';
-import { Share, Text, View } from 'react-native';
+import { View } from 'react-native';
 import { Redirect, router, useLocalSearchParams } from 'expo-router';
 import type { Space } from '@zia/shared';
 import { api } from '../../../src/api';
 import { guards, useFamily } from '../../../src/family/store';
+import { Send } from '../../../src/invite/Send';
 import { Line, Lines } from '../../../src/parts';
 import { useTheme } from '../../../src/theme';
-import { Body, Button, Card, ErrorText, Label, Screen, Tick, Title } from '../../../src/ui';
+import { Button, ErrorText, Label, Screen, Tick, Title } from '../../../src/ui';
 
 const ROLES: [Space['role'], string, string][] = [['adult', 'Adult', 'Shares, chats and sees the map'], ['child', 'Child', 'A guardian decides about sharing and chat'], ['guardian', 'Guardian', 'Also looks after the children here']];
 
 export default function Invite() {
-  const { c, fonts, radius } = useTheme();
+  const { c, radius } = useTheme();
   const { space: id } = useLocalSearchParams<{ space: string }>();
   const space = useFamily().spaces.find((s) => s.id === id);
   const [role, setRole] = useState<Space['role']>('adult');
@@ -24,18 +25,10 @@ export default function Invite() {
     setBusy(true); setError(null);
     try { setCode((await api<{ code: string }>(`/spaces/${id}/invites`, { body: { role } })).code); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   }
-  const said = code && `${code.slice(0, 4)}-${code.slice(4)}`;
   const who = ROLES.find(([r]) => r === role)![1].toLowerCase();
-  if (said) return (
-    <Screen footer={<><Button ghost grow={1} title="Done" onPress={done} /><Button grow={1.6} title="Send the code" onPress={() => void Share.share({ message: `Join ${space.name} on Zia with this code: ${said}. It works once, for 7 days.` }).catch(() => undefined)} /></>}>
-      <Label>{space.name}</Label>
-      <Title>Here is the code</Title>
-      <Card><Text selectable accessibilityLabel={said.split('').join(' ')} style={{ color: c.ink, fontFamily: fonts.heavy, fontSize: 32, letterSpacing: 2, textAlign: 'center', paddingVertical: 14 }}>{said}</Text></Card>
-      <Body mute>{`For one ${who}, for 7 days. Send it only to them: whoever has it can join.`}</Body>
-    </Screen>
-  );
+  if (code) return <Send space={space} code={code} who={who} onDone={done} />;
   return (
-    <Screen footer={<><Button ghost grow={1} title="Cancel" onPress={done} /><Button grow={1.6} busy={busy} title="Make a code" onPress={() => void make()} /></>}>
+    <Screen footer={<><Button ghost grow={1} title="Cancel" onPress={done} /><Button grow={1.6} busy={busy} title="Next" onPress={() => void make()} /></>}>
       <Label>{space.name}</Label>
       <Title>Who are you inviting?</Title>
       <View accessibilityRole="radiogroup">

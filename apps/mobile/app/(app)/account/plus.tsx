@@ -42,7 +42,7 @@ export default function ZiaPlus() {
     try { await what(); } catch (e) { setError(e instanceof HttpError ? e.message : 'Google Play did not answer. Please try again.'); } finally { setBusy(false); }
   }
   const manage = () => void go(async () => { await shop.manage(); await load(); });
-  const own = spaces.filter((s) => s.role === 'owner');
+  const own = spaces.filter((s) => s.role === 'owner' && !s.ends);
   const ink = at?.at === 'unpaid' ? c.glowText : c.accentText;
 
   return (

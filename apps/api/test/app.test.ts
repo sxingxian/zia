@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { PGlite } from '@electric-sql/pglite';
 import { freshDb } from '../../../db/test/helpers';
-import { createApp, plusByClock, type Deps } from '../src/app';
+import { clearEvents, createApp, plusByClock, type Deps } from '../src/app';
 import type { Bought } from '../src/plus';
 import type { Db } from '../src/db';
 import { PHOTO_PATTERN, type Live, type Place, type Rules, type SosAct } from '@zia/shared';
@@ -16,6 +16,7 @@ let passes: { space: string; user: string; session: string; pass: string; until:
 let places: Record<string, Place | null>; let ride: Live['ride']; // what the room knows
 let shots: { space: string; user: string; id: string; small: Uint8Array; big: Uint8Array }[];
 let helped: { space: string; user: string; act: SosAct }[]; let sosDown: number; // SOS messages to the room
+let cleared: string[]; // rooms that were emptied
 let asked: number; // queries to the database
 
 const testDb = (pg: PGlite): Db => ({
@@ -37,7 +38,7 @@ beforeEach(async () => {
   roomDown = 0;
   passes = [];
   helped = []; sosDown = 0; shots = [];
-  said = null;
+  said = null; cleared = [];
   places = {}; ride = undefined;
   const db = testDb(pg);
   known = {}; told = []; shopDown = false;
@@ -55,6 +56,7 @@ beforeEach(async () => {
       live: async () => room.at(-1)!.people.map((p) => ({ ...p, place: p.sharing && !p.pausedUntil ? places[p.id] ?? null : null, ...(ride && places[p.id] && { ride }) })),
       sos: async (space, user, act) => { if (sosDown-- > 0) throw new Error('down'); helped.push({ space, user, act }); return act.do === 'start' ? !act.practice : false; },
       pastSos: async () => [],
+      clear: async (space) => void cleared.push(space),
       message: async (_, user, id) => (said && said.id === id && said.by !== user ? { by: said.by, at: 5_000, text: said.text, picture: null, drawing: null } : null),
       keepPicture: async (space, user, id, small, big) => { shots.push({ space, user, id, small, big }); return 'ok'; },
       picture: async (space, user, id) => (shots.some((x) => x.space === space && x.id === id) && room.at(-1)?.people.some((p) => p.id === user) ? new Uint8Array([1, 2]) : null),
@@ -156,7 +158,7 @@ describe('spaces and invites', () => {
     expect(members.json.map((m: any) => m.role).sort()).toEqual(['child', 'owner']);
     expect(JSON.stringify(members.json)).not.toContain('@');
     expect((await call('/spaces', { token: kid })).json).toEqual([
-      { id: space.json.id, name: 'Tan family', role: 'child', members: 2, home: null },
+      { id: space.json.id, name: 'Tan family', role: 'child', members: 2, home: null, ends: null, place: null },
     ]);
   });
 
@@ -661,5 +663,63 @@ describe('reporting a message', () => {
     expect(shots).toHaveLength(1);
     expect((await call(at, { token: other })).status).toBe(404);
     expect((await call(at)).status).toBe(401);
+  });
+});
+
+describe('events', () => {
+  const day = 24 * 3_600_000;
+  const start = async (token: string, more = {}) => call('/events', { token, body: { name: 'Wedding', ends: Date.now() + day, place: { name: 'Fort Canning', lon: 103.846, lat: 1.294 }, ...more } });
+  it('are started, joined by the shown code, and ended', async () => {
+    const mum = await signIn('mum@x.co'), gran = await signIn('gran@x.co');
+    const e = await start(mum);
+    expect(e.status).toBe(201);
+    expect((await call('/spaces', { token: mum })).json).toEqual([{ ...e.json, ends: expect.any(Number) }]);
+    expect(e.json).toMatchObject({ role: 'owner', place: 'Fort Canning', home: { lon: 103.846, lat: 1.294 } });
+    const code = (await call(`/spaces/${e.json.id}/code`, { token: mum })).json;
+    expect(code.code).toMatch(/^[0-9A-Z]{10}$/);
+    expect((await call(`/spaces/${e.json.id}/code`, { token: mum })).json).toEqual(code); // the same again
+    expect((await call('/invites/look', { token: gran, body: { code: code.code } })).json).toMatchObject({ name: 'Wedding', role: 'adult', inside: false, ends: code.ends });
+    expect((await call(`/spaces/${e.json.id}/code`, { token: gran })).status).toBe(403);
+    expect((await call('/invites/accept', { token: gran, body: { code: code.code } })).status).toBe(200);
+    expect((await call('/spaces', { token: gran })).json).toMatchObject([{ id: e.json.id, role: 'adult', members: 2 }]);
+    const next = (await call(`/spaces/${e.json.id}/code`, { token: mum, body: {} })).json;
+    expect(next.code).not.toBe(code.code);
+    expect((await call('/invites/look', { token: gran, body: { code: code.code } })).status).toBe(404);
+    expect((await call(`/spaces/${e.json.id}/end`, { token: gran, body: { ends: null } })).status).toBe(403);
+    expect((await call(`/spaces/${e.json.id}/end`, { token: mum, body: { ends: null } })).status).toBe(200);
+    expect(room.at(-1)!.ends).toBeLessThanOrEqual(Date.now() + 1_000);
+    expect((await call(`/spaces/${e.json.id}/code`, { token: mum })).json.error.code).toBe('event_over');
+  });
+  it('take no nonsense', async () => {
+    const t = await signIn('mum@x.co');
+    expect((await start(t, { ends: Date.now() + 9 * day })).json.error.code).toBe('bad_end');
+    for (const bad of [{ name: '' }, { ends: 'soon' }, { place: { name: 'x', lon: 200, lat: 0 } }]) expect((await start(t, bad)).status).toBe(400);
+  });
+  it('hear nothing of an SOS', async () => {
+    const t = await signIn('mum@x.co');
+    await start(t);
+    const sos = { do: 'start', id: '4b0c8d1e-8f59-4f0a-9d8c-1f2e3d4c5b6a', place: null };
+    expect((await call('/sos', { token: t, body: sos })).status).toBe(409);
+    const family = (await call('/spaces', { token: t, body: { name: 'Home' } })).json.id;
+    expect((await call('/sos', { token: t, body: sos })).status).toBe(200);
+    expect(helped.map((h) => h.space)).toEqual([family]);
+  });
+  it('show nobody’s phone number, and not whether it would ring', async () => {
+    const t = await signIn('mum@x.co'), gran = await signIn('gran@x.co'), id = (await start(t)).json.id;
+    const { code } = (await call(`/spaces/${id}/code`, { token: t })).json;
+    await call('/invites/accept', { token: gran, body: { code } });
+    const family = (await call('/spaces', { token: t, body: { name: 'Home' } })).json.id;
+    await call('/me', { token: t, method: 'PATCH', body: { number: '+6591234567' } });
+    await call('/me/phone', { token: t, method: 'PUT', body: { address: 'ExponentPushToken[abcdefghij_0123456789]', alarm: 'loud' } });
+    const guests = (await call(`/spaces/${id}/members`, { token: gran })).json;
+    expect(guests.map((m: { number: unknown; alarm: unknown }) => [m.number, m.alarm])).toEqual([[null, null], [null, null]]);
+    expect((await call(`/spaces/${family}/members`, { token: t })).json[0]).toMatchObject({ number: '+6591234567', alarm: 'loud' });
+  });
+  it('are cleared away a week later, room and all', async () => {
+    const t = await signIn('mum@x.co'), id = (await start(t)).json.id;
+    await clearEvents(deps); expect(cleared).toEqual([]);
+    await pg.query(`update app.spaces set ends_at = now() - interval '8 days' where id = $1`, [id]);
+    await clearEvents(deps); expect(cleared).toEqual([id]);
+    expect((await call('/spaces', { token: t })).json).toEqual([]);
   });
 });

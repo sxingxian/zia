@@ -19,6 +19,14 @@
     "android": {
       "package": "studio.midnightpoetry.zia",
       "edgeToEdgeEnabled": true,
+      "intentFilters": [
+        {
+          "action": "VIEW",
+          "autoVerify": true,
+          "data": [{ "scheme": "https", "host": "ziaapp.midnightpoetry.studio", "path": "/join" }],
+          "category": ["BROWSABLE", "DEFAULT"]
+        }
+      ],
       "permissions": ["android.permission.VIBRATE", "android.permission.SCHEDULE_EXACT_ALARM"],
       "blockedPermissions": ["android.permission.READ_EXTERNAL_STORAGE", "android.permission.WRITE_EXTERNAL_STORAGE"],
       "adaptiveIcon": {

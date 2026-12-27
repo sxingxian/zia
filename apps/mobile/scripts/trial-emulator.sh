@@ -8,6 +8,7 @@
 # with ONLY=moments it looks at photos, adds one without internet, and puts it on the map;
 # with ONLY=notes it draws a note and ticks a list, also without internet, and gets Zia Plus;
 # with ONLY=sos it sends an SOS, without internet first, and answers a pretend one;
+# with ONLY=sharing it sends an invitation with its picture, starts an event and shares a trip;
 # with ONLY=over it is installed over an older app with an old map, which must become the new one;
 # with ONLY=malaysia or hongkong it finds a place there and drives to it.
 # Keeps screenshots and the log. Fails if the app crashed or the map did not open.
@@ -387,6 +388,33 @@ if [ "$ONLY" = sos ]; then
   adb shell am start -a android.intent.action.VIEW -d 'zia://press' "$app" > /dev/null; sees 'Do you need help.*'; shot
   adb logcat -d > emulator/log.txt
   clean emulator/log.txt '|ReactNativeJS.*(map:|map tile|sos:|push:)'
+  exit
+fi
+if [ "$ONLY" = sharing ]; then
+  page() { adb shell am start -a android.intent.action.VIEW -d "'zia://$1'" "$app" > /dev/null; }
+  chooser() { for _ in $(seq 20); do ! adb shell dumpsys activity activities | grep -qE 'ResumedActivity.*(Chooser|Resolver)' || { echo 'the chooser is open'; sleep 6; shot; adb shell input keyevent 4; sleep 3; return; }; sleep 2; done; echo 'no chooser'; return 1; }
+  # an invitation, with its picture
+  page family; tap 'Invite someone'; tap 'Next$'; sees 'A 3D picture of a town.*'; sleep 5; shot
+  tap 'Send$'; chooser
+  tap 'Our city'; sleep 5; sees 'A 3D picture of a town.*'; shot
+  tap 'No picture'; tap 'Send$'; chooser; tap 'Done$'
+  # an event with a place
+  page events/new; tap 'Name$' last; type_in p a r t y; adb shell input keyevent 4; tap 'Choose a place'; sleep 30; shot
+  tap 'Put it here'; sees 'Start the event'; shot; tap 'Start the event'; sees 'QR code to join'; shot
+  tap 'Share the link'; chooser; tap 'Next$'; sleep 5; shot
+  tap 'Turn on location'; sees 'Keep sharing when Zia is closed'; shot; tap 'Not now$'; sleep 5
+  page map; sleep 45; shot
+  # and a trip
+  page 'map?space=trial'; tap 'Grandpa, '; sleep 40; tap 'Directions$'; sleep 5; tap 'Get them, '
+  for _ in 1 2 3 4; do
+    if tap 'Walk, [0-9]'; then break; fi
+    if [ -n "$(where 'Try again')" ]; then tap 'Try again'; fi
+  done
+  tap 'Start$'; tap 'Share my trip.*'; sleep 5; shot; tap 'Share the link'; chooser; sleep 5; shot
+  tap 'Stop.*'; sees 'Share my trip.*'; shot
+  adb shell pidof "$app"
+  adb logcat -d > emulator/log.txt
+  clean emulator/log.txt '|ReactNativeJS.*(map:|map tile|way:|invite:|trip:)'
   exit
 fi
 tap 'Grandpa, ' # the pretend family: fly to him, with his card open. He has a photo

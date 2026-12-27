@@ -15,9 +15,10 @@ type Row = { id: string; person: string; practice: number; at: number; ended: nu
 type Who = { id: string; name: string | null; role: string; phones: string };
 
 export class SosDesk {
-  constructor(private sql: SqlStorage, private token?: string) {
+  constructor(private sql: SqlStorage, private token?: string) { this.tables(); }
+  tables() {
     // ring: how many alarms went out. ring_at: when the next notification is due, an alarm or the news that it is over
-    sql.exec(`create table if not exists who (id text primary key, name text, role text not null, phones text not null);
+    this.sql.exec(`create table if not exists who (id text primary key, name text, role text not null, phones text not null);
       create table if not exists sos_quiet (id text primary key);
       create table if not exists sos (id text primary key, person text not null, practice int not null, at int not null, ended int, ended_by text, ring int not null, ring_at int);
       create table if not exists sos_answers (sos text not null, person text not null, state text not null, at int not null, primary key (sos, person));`);
