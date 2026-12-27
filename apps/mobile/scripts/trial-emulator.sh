@@ -141,6 +141,7 @@ sleep 2; shot
 adb shell input keyevent 4
 tap 'Allow$' # the notice
 sleep 60; shot
+tap 'Not now' # whether this phone rings for an SOS: the question covers the family
 if [ -n "$abroad" ]; then
   tap 'Find a place'; sleep 5; shot
   tap 'Get them, '
