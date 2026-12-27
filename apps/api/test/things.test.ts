@@ -560,6 +560,24 @@ describe('photos in the chat', () => {
     expect(await give(r, 'mum', id, asked(a), 'the large photo')).toBe(true);
     expect(await g).toEqual({ size: 15 });
   });
+  it('files go the same way, piece by piece, and as large as the plan allows', async () => {
+    const r = await family(mum, gran), a = await phone(r, 'mum'), g = await phone(r, 'gran'), id = randomUUID();
+    const file = (name: string, bytes: number, n = Math.ceil(bytes / 4_000_000)) => ({ text: '', file: { name, bytes, prints: Array.from({ length: n }, (_, i) => print(`piece ${i}`)) } });
+    const refused = async (data: unknown) => { const x = randomUUID(); a.put('msg', x, data); await until(() => a.no.some((n) => n.id === x)); };
+    await refused(file('game.apk', 10)); await refused(file('photo.jpg', 10)); await refused(file('../form.pdf', 10)); await refused(file('form.pdf', 10, 2)); await refused(file('film.mp4', 20_000_001));
+    a.put('msg', id, file('Trip form.pdf', 5_000_000));
+    await until(() => g.things.has(id));
+    expect(await ask(r, 'picture', 'gran', id, 'big')).toBeNull();
+    expect(await ask(r, 'picture', 'gran', id, 'p2')).toBeNull();
+    const two = ask(r, 'picture', 'gran', id, 'p1');
+    await until(() => a.wants.length);
+    expect(asked(a)).toMatchObject({ id, size: 'p1' });
+    a.say({ have: asked(a).ask });
+    expect(await give(r, 'mum', id, asked(a), 'piece 1')).toBe(true);
+    expect(await two).toEqual({ size: 7 });
+    expect(await ask(r, 'message', 'gran', id)).toMatchObject({ text: 'File: Trip form.pdf', picture: null, print: null });
+    expect([...cloud.keys()].some((k) => k.includes(id))).toBe(false);
+  });
   it('need words or a photo, and say which photo', async () => {
     const r = await family(mum), a = await phone(r, 'mum');
     a.put('msg', randomUUID(), { text: ' ' });

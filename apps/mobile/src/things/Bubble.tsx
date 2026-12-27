@@ -4,6 +4,8 @@ import { avatarOf } from '../family/avatars';
 import { Face } from '../family/Face';
 import { clock } from '../family/say';
 import { isHere, useChatPicture } from '../moments/store';
+import { PaperIn } from '../papers/Paper';
+import { kindOf, mb, titleOf } from '../papers/papers';
 import { P } from '../paths';
 import { Ic } from '../sos/parts';
 import { useTheme } from '../theme';
@@ -31,7 +33,7 @@ export function Said({ m, mine, who, space }: { m: Message; mine: boolean; who: 
   const { c, fonts } = useTheme();
   const ink = mine ? c.accentInk : c.ink;
   return (
-    <View style={{ backgroundColor: mine ? c.accent : c.card, borderWidth: 1, borderColor: mine ? c.accent : c.line, borderRadius: 18, borderBottomRightRadius: mine ? 6 : 18, borderBottomLeftRadius: mine ? 18 : 6, paddingHorizontal: m.pic ? 4 : 14, paddingVertical: m.pic ? 4 : 9, gap: 6, opacity: m.state === 'waiting' ? 0.65 : 1 }}>
+    <View style={{ backgroundColor: mine ? c.accent : c.card, borderWidth: 1, borderColor: mine ? c.accent : c.line, borderRadius: 18, borderBottomRightRadius: mine ? 6 : 18, borderBottomLeftRadius: mine ? 18 : 6, paddingHorizontal: m.pic ? 4 : m.file ? 12 : 14, paddingVertical: m.pic ? 4 : m.file ? 12 : 9, gap: 6, opacity: m.state === 'waiting' ? 0.65 : 1 }}>
       {m.re && (
         <View style={{ borderLeftWidth: 3, borderColor: mine ? c.accentInk : c.accent, paddingLeft: 9, opacity: 0.85, ...(m.pic && { marginLeft: 10, marginTop: 6 }) }}>
           {m.re.by ? <><Text style={{ color: ink, fontFamily: fonts.bold, fontSize: 13 }}>{who(m.re.by).name}</Text><Text numberOfLines={2} style={{ color: ink, fontFamily: fonts.regular, fontSize: 13, lineHeight: 18 }}>{m.re.text}</Text></>
@@ -39,6 +41,7 @@ export function Said({ m, mine, who, space }: { m: Message; mine: boolean; who: 
         </View>
       )}
       {m.pic && <Photo m={m} ink={ink} from={mine ? null : who(m.by).name} />}
+      {m.file && <PaperIn m={m} f={m.file} mine={mine} from={who(m.by).name} />}
       {!!m.text && <View style={m.pic && { paddingHorizontal: 10, paddingBottom: 5 }}><Words text={m.text} color={ink} link={mine ? c.accentInk : c.accentText} /></View>}
     </View>
   );
@@ -64,8 +67,8 @@ export const Bubble = memo(function Bubble({ space, line, mine, who, seen, of, o
       {!mine && <View style={{ width: FACE, alignSelf: 'flex-end', marginBottom: line.foot ? 20 : 0 }}>{line.face && <Face id={avatarOf(by)} size={FACE} />}</View>}
       <View style={{ maxWidth: '80%', alignItems: mine ? 'flex-end' : 'flex-start' }}>
         {line.name && <Text numberOfLines={1} style={{ ...small, fontFamily: fonts.semibold, fontSize: 13, paddingLeft: 4, paddingBottom: 3 }}>{by.name}</Text>}
-        <Pressable accessibilityRole="button" accessibilityLabel={`${mine ? 'You' : by.name}: ${m.pic ? `Photo. ${m.text}` : m.text}. ${foot}${marks.length ? `. Reactions: ${marks.join(', ')}` : ''}`} accessibilityHint="Hold for choices" delayLongPress={280} onLongPress={() => onHold(m)}
-          accessibilityActions={[{ name: 'longpress', label: 'Choices' }]} onAccessibilityAction={() => onHold(m)} onPress={failed ? onAgain : m.pic ? () => { if (isHere(m.id)) onOpen(m); } : undefined}
+        <Pressable accessibilityRole="button" accessibilityLabel={`${mine ? 'You' : by.name}: ${m.pic ? `Photo. ${m.text}` : m.file ? `File ${titleOf(m.file.name)}, ${kindOf(m.file.name)}, ${mb(m.file.bytes)}` : m.text}. ${foot}${marks.length ? `. Reactions: ${marks.join(', ')}` : ''}`} accessibilityHint="Hold for choices" delayLongPress={280} onLongPress={() => onHold(m)}
+          accessibilityActions={[{ name: 'longpress', label: 'Choices' }]} onAccessibilityAction={() => onHold(m)} onPress={failed ? onAgain : m.pic ? () => { if (isHere(m.id)) onOpen(m); } : m.file ? () => onOpen(m) : undefined}
           style={({ pressed }) => ({ opacity: pressed ? 0.8 : 1 })}>
           <Said space={space} m={m} mine={mine} who={who} />
         </Pressable>

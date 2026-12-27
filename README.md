@@ -57,6 +57,6 @@ For the API locally, copy `apps/api/.dev.vars.example` to `apps/api/.dev.vars`, 
 6. Open the portal and add the keys for Resend (needed for sign-in) and [LTA DataMall](https://datamall.lta.gov.sg) (bus times in Singapore). London’s bus times need a free key from [TfL](https://api-portal.tfl.gov.uk). Its page “Bus times” turns them off and on for a country, a state or a city; the places are in `packages/shared/src/places.ts`.
 7. For Zia Plus: make the subscription `zia_plus` in Google Play Console with one monthly plan, give a Google Cloud service account the right to view orders and manage subscriptions there, and paste its key on the portal's Keys page. Until then the app says that Zia Plus can’t be bought right now.
 
-For links to open in the Android app instead of the browser, put the fingerprint of the Play signing key in `/.well-known/assetlinks.json` of the app's address (Play Console shows the finished file under App integrity). Until then they open the website, where one can join too.
+For links to open in the Android app instead of the browser, and for fingerprint sign-in, put the fingerprint of the Play signing key (Play Console, App integrity) on the portal's Keys page. The server makes `/.well-known/assetlinks.json` from it. Until then links open the website, where one can join too.
 
 Email is sent with Resend (free tier: 3,000 emails a month). Verify the `midnightpoetry.studio` domain in Resend first.

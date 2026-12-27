@@ -4,6 +4,7 @@ import * as Crypto from 'expo-crypto';
 import { idOf, MESSAGE_KEEP_MS, type Want } from '@zia/shared';
 import { family, useFamily } from '../family/store';
 import { files } from '../moments/files';
+import { papers } from '../papers/disk';
 import { chatOf, mayChat, type Chat } from './chat';
 import { shelf } from './disk';
 import { Things, type Shelf } from './things';
@@ -13,10 +14,10 @@ export const things = new Things({
   send: (space, text) => family.sayTo(space, text),
   now: Date.now,
   keep: (space) => { const s = family.get().spaces.find((x) => x.id === space); return MESSAGE_KEEP_MS[!s || s.plus || (s.keep ?? 0) > Date.now() ? 'plus' : 'free']; },
-  gone: (id) => void files.forget(id).catch(() => undefined),
+  gone: (id) => { papers.forget(id); void files.forget(id).catch(() => undefined); },
   later: (ms, f) => { const t = setTimeout(f, ms); return () => clearTimeout(t); },
 });
-// Photos of the chat, which phones hand to each other (moments/store.ts)
+// Photos and files of the chat, which phones hand to each other (moments/store.ts)
 export const post = { want: (_space: string, _w: Want) => {}, back: (_space: string) => {}, say: (space: string, m: { have: string } | { lack: string }) => family.sayTo(space, JSON.stringify(m)) };
 family.rider = {
   opened: (space) => { void things.opened(space); post.back(space); },

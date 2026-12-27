@@ -32,6 +32,7 @@ import { drawn as drawnWay, rideOf } from '../roads/rides';
 import { heading, point } from '../roads/way';
 import { SosSheet, SosTop } from '../sos/Alarm';
 import { SosButton } from '../sos/SosButton';
+import { useBar } from '../TabBar';
 import { arrange, SOS_ROOM } from './arrange';
 import { useAlarms } from '../sos/store';
 import { AlarmAsk, useAlarmAsk } from '../sos/AlarmAsk';
@@ -277,8 +278,8 @@ export default function FamilyMap() {
   // where the person shares that they are; nothing new once they pause
   const met = people.find((p) => p.id === t.goal?.person)?.place;
   useEffect(() => { if (met) trip.follow(met); }, [met?.lon, met?.lat, t.goal?.person]);
-  const typing = useKeyboard();
-  const below = typing + 12; // the bottom bar stands below the map, and makes room for the keyboard
+  const typing = useKeyboard(), bar = useBar();
+  const below = bar || typing + 12; // on the bottom bar, or on the keyboard while someone types
   const covered = sheet && sheet + below; // by the card at the bottom
   const stand = arrange(covered, t.going ? 0 : tools, f.ready && !families(f.spaces).length ? 0 : SOS_ROOM, size.current.height - inset.top - 76);
   const hidden = stand === 'hidden', beside = stand !== 'above';
@@ -701,7 +702,7 @@ export default function FamilyMap() {
           : !manifest ? <Opening name={country?.name} />
           : space && !seeking && !want && !t.goal ? <Below country={under} onOpen={(code) => void land(code, s.countries[code]!.places[0]!)} />
           : seeking ? <FindPlace key={again} start={sought} area={seeking} from={f.here ?? people.find((p) => p.id === f.me)?.place ?? null} home={group?.home ? { ...group.home, name: group.ends ? group.place ?? group.name : 'Home', of: group.name } : undefined} people={people.filter((p) => p.id !== f.me)} now={now}
-              room={size.current.height - inset.top - Math.max(inset.bottom, typing) - 290} onGo={goTo} onClose={() => setSeeking(null)} />
+              room={size.current.height - inset.top - Math.max(below, typing) - 290} onGo={goTo} onClose={() => setSeeking(null)} />
           : want ? <GetRoads area={want.area} onClose={() => { void roads.stop(); setWant(null); }} />
           : t.there ? <There person={chosen} home={!!group?.home && !group.ends && t.goal?.name !== 'Home'} onHome={() => goTo({ ...group!.home!, name: 'Home' })} onClose={endTrip} />
           : t.going ? <OnTheWay person={chosen} now={now} room={size.current.height * 0.35} onEnd={endTrip} />
