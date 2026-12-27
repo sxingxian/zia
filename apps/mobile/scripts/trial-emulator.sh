@@ -77,6 +77,9 @@ tap() {
   echo "never saw: $1"; return 1
 }
 
+# They may arrive just before the touch lands
+leave() { tap 'End$|Done$'; sleep 5; [ -z "$(where 'Done$')" ] || tap 'Done$'; }
+
 # Letter by letter, once the keyboard is up: Android drops keys that a busy app does not take within seconds
 type_in() { sleep 20; for k in "$@"; do adb shell input text "$k"; sleep 4; done; }
 
@@ -239,7 +242,7 @@ if [ -n "$abroad" ]; then
   tap "$goal"; adb emu geo fix $abroad; tap 'Drive, [0-9].*'; sleep 30; shot
   tap 'Steps'; sleep 5; shot
   tap 'Hide steps'; tap 'Start$'; sleep 60; shot
-  tap 'End$'; tap 'Find a place'
+  leave; tap 'Find a place'
   # shellcheck disable=SC2086
   type_in $far; sleep 20; shot
   tap "$station"; tap 'M?T.* and bus, [0-9].*'; sleep 30; shot # by train
@@ -479,7 +482,7 @@ if [ "${ONLY:-}" = directions ]; then
   tap 'Hide steps'
   tap 'Start$'; sleep 45; shot
   sleep 60; shot
-  tap 'End$'; tap 'Find a place'
+  leave; tap 'Find a place'
   type_in l i b r a r y; sleep 10; shot # above the keyboard
   tap '.*Library.*'; tap 'Save to your places'; sleep 30; shot
   tap 'Back'; tap 'Find a place'; type_in u e %s s q; sleep 10; shot
@@ -491,7 +494,7 @@ if [ "${ONLY:-}" = directions ]; then
   for _ in 1 2 3 4 5 6 7 8; do if tap 'I.m on the train'; then break; fi; done # once the pretend walk is at the station
   sleep 30; shot
   tap 'I.m at .*'; sleep 30; shot # changing trains, or out in the street
-  tap 'End$'
+  leave
   for _ in 1 2 3 4 5 6 7 8 9; do if [ -n "$(where 'Earth$')" ]; then break; fi; tap 'Zoom out'; done # a place can be looked for from the globe too
   sleep 30; shot
   tap 'Find a place'; type_in l i b r a r y; sleep 10; shot

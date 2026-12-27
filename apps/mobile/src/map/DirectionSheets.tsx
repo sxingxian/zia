@@ -75,7 +75,7 @@ function Head({ face, title, note, end }: { face: ReactNode; title: string; note
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
       {face}
       <View style={{ flex: 1, gap: 2 }} accessibilityLiveRegion="polite">
-        <Text accessibilityRole="header" style={{ color: c.ink, fontFamily: fonts.bold, fontSize: 19 }}>{title}</Text>
+        <Text accessibilityRole="header" numberOfLines={2} style={{ color: c.ink, fontFamily: fonts.bold, fontSize: 19 }}>{title}</Text>
         <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 14, lineHeight: 20 }}>{note}</Text>
       </View>
       {end}
