@@ -110,7 +110,16 @@ clean emulator/ridelog.txt ''
 exit
 fi
 
+# the SOS button is held, not tapped
+hold() { for _ in $(seq 20); do at=$(where 'SOS$'); [ -z "$at" ] || break; sleep 2; done; echo "hold at $at for $1 ms"; adb shell input swipe $at $at "$1"; }
+sees() { for _ in $(seq 30); do [ -z "$(where "$1")" ] || { echo "saw: $1"; return; }; sleep 2; done; echo "never saw: $1"; return 1; }
+
 adb shell monkey -p "$app" -c android.intent.category.LAUNCHER 1 > /dev/null
+if [ "$ONLY" = sos ]; then # a short touch, before the map: while it loads, `input` holds the finger down for seconds
+  hold 300; shot; sleep 5
+  adb logcat -d -s ReactNativeJS | grep 'trial: button let go'
+  if adb logcat -d -s ReactNativeJS | grep -q "'trial: sos', 'start'"; then echo 'a short touch sent it'; exit 1; fi
+fi
 tap 'Choose your home country|Change home country'
 tap 'Country, state or city' # the hint in the search box
 abroad='' home=Singapore first='City centre first'
@@ -162,10 +171,6 @@ if [ -n "$abroad" ]; then
   exit
 fi
 if [ "$ONLY" = sos ]; then
-  # the button is held, not tapped
-  hold() { for _ in $(seq 20); do at=$(where 'SOS$'); [ -z "$at" ] || break; sleep 2; done; echo "hold at $at for $1 ms"; adb shell input swipe $at $at "$1"; }
-  sees() { for _ in $(seq 30); do [ -z "$(where "$1")" ] || { echo "saw: $1"; return; }; sleep 2; done; echo "never saw: $1"; return 1; }
-  hold 300; sleep 20; if [ -n "$(where 'I.m safe|Stop the SOS')" ]; then echo 'a short press sent it'; exit 1; fi
   adb shell cmd connectivity airplane-mode enable; sleep 5
   hold 1800; sees 'Not sent yet.*'; shot
   adb shell cmd connectivity airplane-mode disable
