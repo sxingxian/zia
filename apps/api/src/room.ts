@@ -5,6 +5,7 @@ import { DurableObject } from 'cloudflare:workers';
 import { CLOSED, fix, RIDE_DONE_MS, RIDE_MS, RIDE_QUIET_MS, rideSaid, SEND_GAP_MS, sosSaid, STALE_MS, type Fix, type Live, type Place, type Ride, type Riding, type RoomMessage, type Rules, type Said, type SosAct, type Told } from '@zia/shared';
 import type { Rooms } from './app';
 import { SosDesk } from './sos';
+import { Things, type Phone } from './things';
 
 const LIFE_MS = 30 * 60_000; // then connect again, which checks the session and the membership afresh
 const MAX_SOCKETS = 5; // per person
@@ -13,7 +14,7 @@ const RIDE_GAP_MS = 250;
 const USER = 'x-zia-user'; // set by the Worker below, never by a phone
 
 type Row = { id: string; sharing: number; paused_until: number | null; place: string | null; ride: string | null; ride_until: number | null };
-type Tag = { user: string; until: number; n: number }; // n: counts up with each connection of this person
+type Tag = { user: string; until: number; n: number; things?: true }; // n: counts up with each connection of this person. things: it asked for them
 
 export const durableRooms = (ns: DurableObjectNamespace<FamilyRoom>): Rooms => ({
   sync: async (space, rules) => { await ns.get(ns.idFromName(space)).sync(rules); },
@@ -26,17 +27,21 @@ export const durableRooms = (ns: DurableObjectNamespace<FamilyRoom>): Rooms => (
   live: async (space) => ns.get(ns.idFromName(space)).live(),
   sos: async (space, user, act) => ns.get(ns.idFromName(space)).act(user, act),
   pastSos: async (space) => ns.get(ns.idFromName(space)).pastSos(),
+  message: async (space, user, id) => ns.get(ns.idFromName(space)).message(user, id),
   end: async (space, session) => { await ns.get(ns.idFromName(space)).end(session); },
 });
 
 export class FamilyRoom extends DurableObject {
   private sql = this.ctx.storage.sql;
   private sos: SosDesk;
+  private things: Things;
   private rode = new Map<string, number>(); // when each person last sent a ride
 
   constructor(ctx: DurableObjectState, env: unknown) {
     super(ctx, env as never);
-    this.sos = new SosDesk(this.sql, (env as { EXPO_ACCESS_TOKEN?: string }).EXPO_ACCESS_TOKEN);
+    const token = (env as { EXPO_ACCESS_TOKEN?: string }).EXPO_ACCESS_TOKEN;
+    this.sos = new SosDesk(this.sql, token);
+    this.things = new Things(this.sql, token);
     this.tables();
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong')); // answered without waking up
   }
@@ -69,7 +74,9 @@ export class FamilyRoom extends DurableObject {
       }
     }
     this.sos.know(people);
+    const left = this.things.know(people);
     this.tell({ all: this.all() });
+    if (left) for (const p of this.phones()) this.things.catchUp(p, 0);
   }
 
   override async fetch(req: Request) {
@@ -90,16 +97,31 @@ export class FamilyRoom extends DurableObject {
     const { user, until } = ws.deserializeAttachment() as Tag;
     const now = Date.now();
     if (now > until) return this.shut(ws, CLOSED.again);
-    if (typeof raw !== 'string' || raw.length > 500) return;
+    if (typeof raw !== 'string' || raw.length > (raw.startsWith('{"put"') ? 100_000 : 500)) return;
     let json: unknown;
     try { json = JSON.parse(raw); } catch { return; }
     const rides = rideSaid.safeParse(json);
     if (rides.success) return this.ride(user, rides.data.ride);
+    if (await this.hearThings(ws, user, json)) return;
     const help = sosSaid.safeParse(json);
     if (help.success) return void (await this.act(user, help.data.sos));
     const said = fix.safeParse(json);
     if (said.success) await this.put(user, said.data);
   }
+
+  // --- messages and more (things.ts) ---
+
+  private phone(ws: WebSocket): Phone { return { user: (ws.deserializeAttachment() as Tag).user, send: (m) => { try { ws.send(JSON.stringify(m)); } catch { /* closing */ } } }; }
+  private phones() { return this.ctx.getWebSockets().filter((ws) => { const t = ws.deserializeAttachment() as Tag; return t.things && Date.now() <= t.until; }).map((ws) => this.phone(ws)); }
+  private async hearThings(ws: WebSocket, user: string, json: unknown) {
+    if (!this.rows().some((r) => r.id === user)) return false;
+    // an older app never asks, and would not know what to do with them
+    if (typeof json === 'object' && json && 'since' in json) ws.serializeAttachment({ ...(ws.deserializeAttachment() as Tag), things: true } satisfies Tag);
+    if (!this.things.hear(json, this.phone(ws), () => this.phones())) return false;
+    await this.wakeBy(this.things.due());
+    return true;
+  }
+  message(user: string, id: string) { return this.rows().some((r) => r.id === user) ? this.things.message(user, id) : null; }
 
   // --- SOS (sos.ts) ---
 
@@ -184,10 +206,11 @@ export class FamilyRoom extends DurableObject {
 
   // Alarms go out. Places older than a day and rides that are over are deleted, whether or not anyone looks
   override async alarm() {
-    await this.sos.ring();
+    await Promise.all([this.sos.ring(), this.things.ring()]);
     const now = Date.now();
+    this.things.tidy(now);
     for (const person of this.sos.tidy(now)) this.afterSos(person);
-    let next = this.sos.next();
+    let next = Math.min(this.sos.next(), this.things.due());
     this.sql.exec('delete from rides where ride_until <= ?', now);
     for (const { id, place, ride_until } of this.rows()) {
       if (ride_until) next = Math.min(next, ride_until);
