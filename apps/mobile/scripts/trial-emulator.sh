@@ -185,7 +185,7 @@ if [ "$ONLY" = chat ]; then
   [ -z "$(where 'Waiting to be sent')" ] || { echo 'it was not sent'; exit 1; }
   sees 'You: later.*'; shot
   at=$(where 'Lena: Dinner.*'); adb shell input swipe $at $at 1500; sees 'Who has seen it'; shot; adb shell input keyevent 4
-  tap 'Chat settings'; sees 'Quiet for 1 hour'; shot; tap 'Done$'
+  tap 'Chat settings'; sees 'Quiet for 1 hour'; shot; tap 'Back'
   tap 'Family$'; sees 'Invite someone'; shot; tap 'Home$'; sleep 90; shot; tap 'Family$'; tap 'Home$'; sleep 30; shot # the map draws again
   adb shell pidof "$app"
   adb logcat -d > emulator/log.txt

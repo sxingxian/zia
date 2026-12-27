@@ -1,6 +1,7 @@
 // Pieces that the family's screens share, so that they all look the same
 import { Children, type ReactNode } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { Pressable, ScrollView, Text, View } from 'react-native';
+import { router, type Href } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SosButton } from './sos/SosButton';
 import { Ic } from './sos/parts';
@@ -15,7 +16,7 @@ export function Head({ title, note, onTitle, up, dot, end, label, onBack }: { ti
   const words = (
     <>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-        <Text accessibilityRole="header" numberOfLines={1} style={{ color: c.ink, fontFamily: fonts.heavy, fontSize: 24, lineHeight: 30, letterSpacing: -0.5, flexShrink: 1 }}>{title}</Text>
+        <Text accessibilityRole="header" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} style={{ color: c.ink, fontFamily: fonts.heavy, fontSize: 24, lineHeight: 30, letterSpacing: -0.5, flexShrink: 1 }}>{title}</Text>
         {onTitle && <Ic path={up ? 'M6 15l6-6 6 6' : 'M6 9l6 6 6-6'} color={c.mute} size={20} width={2.4} />}
         {dot && <View style={{ width: 9, height: 9, borderRadius: 5, backgroundColor: c.accent }} />}
       </View>
@@ -32,6 +33,20 @@ export function Head({ title, note, onTitle, up, dot, end, label, onBack }: { ti
         </View>
         <View pointerEvents="box-none" style={{ position: 'absolute', left: 0, right: 0, top: 0 }}><SosButton size={HEAD} /></View>
       </View>
+    </View>
+  );
+}
+
+// A screen that one looks at and leaves again: the way back at the top, and SOS. Where something is decided, the choices
+// stand at the bottom instead (Screen in ui.tsx).
+export function Place({ title, note, back = '/map', footer, children }: { title: string; note?: string; back?: Href; footer?: ReactNode; children: ReactNode }) {
+  const { c } = useTheme();
+  const bottom = useSafeAreaInsets().bottom;
+  return (
+    <View style={{ flex: 1, backgroundColor: c.bg }}>
+      <Head title={title} note={note} onBack={() => (router.canGoBack() ? router.back() : router.dismissTo(back))} />
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 20, paddingTop: 8, paddingBottom: footer ? 20 : bottom + 24, gap: 14, width: '100%', maxWidth: 560, alignSelf: 'center' }}>{children}</ScrollView>
+      {footer && <View style={{ flexDirection: 'row', gap: 10, paddingHorizontal: 20, paddingTop: 12, paddingBottom: bottom + 16, width: '100%', maxWidth: 560, alignSelf: 'center' }}>{footer}</View>}
     </View>
   );
 }

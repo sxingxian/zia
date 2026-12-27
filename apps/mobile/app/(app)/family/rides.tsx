@@ -7,8 +7,9 @@ import { guarded, noticing, useNoticed } from '../../../src/bus/noticing';
 import { useClosed } from '../../../src/family/closedStore';
 import { list, nameOf } from '../../../src/family/say';
 import { family, useFamily } from '../../../src/family/store';
+import { Above, Place } from '../../../src/parts';
 import { useTheme } from '../../../src/theme';
-import { Body, Button, Card, ErrorText, Label, Row, Screen, TextButton, Title, Toggle } from '../../../src/ui';
+import { Body, Card, ErrorText, Row, TextButton, Toggle } from '../../../src/ui';
 
 // What Zia does when it notices a bus ride. One's own choices stay on this phone; a guardian's go through the server.
 export default function Rides() {
@@ -47,9 +48,7 @@ export default function Rides() {
   }
 
   return (
-    <Screen footer={<Button ghost grow={1} title="Done" onPress={() => (router.canGoBack() ? router.back() : router.dismissTo('/map'))} />}>
-      <Label>{space.name}</Label>
-      <Title>Bus rides</Title>
+    <Place title="Bus rides" note={space.name}>
       {kept && <Row title="Your bus rides are shared" note="A guardian set this. Zia tells you each time, and asks you when it is not sure." />}
       <Card>
         {!kept && <>
@@ -63,8 +62,8 @@ export default function Rides() {
         </>}
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 44 }}>
           <View style={{ flex: 1 }}>
-            <Text style={{ color: c.ink, fontFamily: fonts.semibold, fontSize: 15 }}>Tell me when others arrive</Text>
-            <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 13 }}>{told.length ? list(told.map(nameOf)) : 'Nobody chosen'}</Text>
+            <Text style={{ color: c.ink, fontFamily: fonts.bold, fontSize: 16, lineHeight: 22 }}>Tell me when others arrive</Text>
+            <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 14, lineHeight: 19 }}>{told.length ? list(told.map(nameOf)) : 'Nobody chosen'}</Text>
           </View>
           {!!others.length && <TextButton title={changing ? 'Close' : 'Change'} label={changing ? 'Close the list' : 'Change who'} onPress={() => setChanging(!changing)} />}
         </View>
@@ -72,8 +71,8 @@ export default function Rides() {
           onChange={(on) => noticing.choose({ tell: on ? [...choices.tell, p.id] : choices.tell.filter((x) => x !== p.id) })} />)}
       </Card>
       {children.map((p) => (
-        <View key={p.id} style={{ gap: 10 }}>
-          <Label>{`${nameOf(p)}, child`}</Label>
+        <View key={p.id} style={{ gap: 14 }}>
+          <Above>{`${nameOf(p)}, child`}</Above>
           <Card>
             <Toggle label={`Share ${nameOf(p)}’s bus rides`} note={p.shareRides ? `Set by a guardian. ${nameOf(p)} sees that it is on.` : `Off: ${nameOf(p)} decides on their own phone.`} value={p.shareRides} onChange={(on) => void share(p.id, on)} />
           </Card>
@@ -81,6 +80,6 @@ export default function Rides() {
       ))}
       <ErrorText>{error}</ErrorText>
       <Body mute>Your phone works out the bus by itself{BACKGROUND ? '' : ', while Zia is open'}. Zia keeps no list of your rides. Pausing your location also stops ride sharing.</Body>
-    </Screen>
+    </Place>
   );
 }

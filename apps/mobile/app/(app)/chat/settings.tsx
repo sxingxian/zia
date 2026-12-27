@@ -1,17 +1,17 @@
 import { useEffect, useState } from 'react';
 import { AppState, Linking, View } from 'react-native';
-import { Redirect, router, useLocalSearchParams } from 'expo-router';
+import { Redirect, useLocalSearchParams } from 'expo-router';
 import { ALWAYS } from '@zia/shared';
 import { avatarOf } from '../../../src/family/avatars';
 import { Face } from '../../../src/family/Face';
 import { clock, nameOf } from '../../../src/family/say';
 import { guards, useFamily, useNow } from '../../../src/family/store';
-import { Above, Line, Lines } from '../../../src/parts';
+import { Above, Line, Lines, Place } from '../../../src/parts';
 import { P } from '../../../src/paths';
 import { askToRing, canPush, mayRing } from '../../../src/sos/push';
 import { mayChat } from '../../../src/things/chat';
 import { chat, useChat } from '../../../src/things/store';
-import { Button, Label, Screen, Switcher, TextButton, Title } from '../../../src/ui';
+import { Button, Switcher, TextButton } from '../../../src/ui';
 
 const HOUR = 3_600_000;
 const morning = (now: number) => { const d = new Date(now); d.setHours(8, 0, 0, 0); return d.getTime() > now ? d.getTime() : d.setDate(d.getDate() + 1); };
@@ -35,10 +35,7 @@ export default function ChatSettings() {
   const hidden = people.filter((p) => all.hidden.includes(p.id));
   const off = all.quiet >= ALWAYS, quiet = !off && all.quiet > now;
   return (
-    <Screen footer={<Button ghost grow={1} title="Done" onPress={() => (router.canGoBack() ? router.back() : router.dismissTo('/chat'))} />}>
-      <Label>{space.name}</Label>
-      <Title>Chat settings</Title>
-
+    <Place title="Chat settings" note={space.name} back="/chat">
       <Above>For you</Above>
       <Lines>
         <Line icon={P.bell} title="Tell me about messages" note={quiet ? `Quiet until ${clock(all.quiet)}` : 'SOS alarms always come through'} end={<Switcher label="Tell me about messages" value={!off && !quiet} onChange={(on) => chat.quiet(id, on ? 0 : ALWAYS)} />} />
@@ -57,6 +54,6 @@ export default function ChatSettings() {
         <Line icon={P.clock} title="Kept for one year" note="Then messages are deleted for good" />
         <Line icon={P.shield} title={`Only ${space.name} can read here`} note="No ads. We only see what is reported." />
       </Lines>
-    </Screen>
+    </Place>
   );
 }

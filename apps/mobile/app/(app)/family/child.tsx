@@ -5,8 +5,9 @@ import { avatarOf } from '../../../src/family/avatars';
 import { Face } from '../../../src/family/Face';
 import { clock, nameOf, paused } from '../../../src/family/say';
 import { family, useFamily, useNow } from '../../../src/family/store';
+import { Above, Place } from '../../../src/parts';
 import { useTheme } from '../../../src/theme';
-import { Button, Card, ErrorText, Label, Row, Screen, TextButton, Title, Toggle } from '../../../src/ui';
+import { Card, ErrorText, Row, TextButton, Toggle } from '../../../src/ui';
 
 // A guardian looks after a child's sharing. The server checks all of it again.
 export default function Child() {
@@ -33,9 +34,7 @@ export default function Child() {
     : ['Your location is on', 'You can pause it for up to 8 hours.'];
 
   return (
-    <Screen footer={<Button ghost grow={1} title="Done" onPress={() => (router.canGoBack() ? router.back() : router.dismissTo('/map'))} />}>
-      <Label>{space.name}</Label>
-      <Title>{`${name}’s sharing`}</Title>
+    <Place title={`${name}’s sharing`} note={space.name}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
         <Face id={avatarOf(child)} size={64} />
         <Text style={{ color: c.mute, fontFamily: fonts.medium, fontSize: 15 }}>Child</Text>
@@ -46,9 +45,9 @@ export default function Child() {
       </Card>
       {child.sharing && <Row title={until ? `Paused until ${clock(until)}` : 'Give a break'} note={until ? undefined : 'Pause for 1 hour. It starts again by itself.'}
         end={<TextButton title={until ? 'Share again' : 'Pause'} onPress={() => { if (!busy) void go(family.pause(id, user, until ? 0 : 1)); }} />} />}
-      <Label>{`${name}’s phone shows`}</Label>
+      <Above>{`${name}’s phone shows`}</Above>
       <Row title={phone[0]!} note={phone[1]} />
       <ErrorText>{error}</ErrorText>
-    </Screen>
+    </Place>
   );
 }

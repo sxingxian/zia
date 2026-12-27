@@ -109,7 +109,7 @@ export function Row({ title, note, end, onPress, checked, inside: bare }: { titl
     <>
       <View style={{ flex: 1, gap: 2 }}>
         <Text style={{ color: c.ink, fontFamily: fonts.bold, fontSize: 16 }}>{title}</Text>
-        {!!note && <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 13, lineHeight: 18 }}>{note}</Text>}
+        {!!note && <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 14, lineHeight: 19 }}>{note}</Text>}
       </View>
       {tick ? (
         <View style={{ width: 26, height: 26, borderRadius: 8, borderWidth: 2, borderColor: checked ? c.accent : c.mute, backgroundColor: checked ? c.accent : 'transparent', alignItems: 'center', justifyContent: 'center' }}>
@@ -146,8 +146,8 @@ export function Toggle({ label, note, value, onChange }: { label: string; note?:
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 44 }}>
       <View style={{ flex: 1 }}>
-        <Text style={{ color: c.ink, fontFamily: fonts.semibold, fontSize: 15 }}>{label}</Text>
-        {!!note && <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 13 }}>{note}</Text>}
+        <Text style={{ color: c.ink, fontFamily: fonts.bold, fontSize: 16, lineHeight: 22 }}>{label}</Text>
+        {!!note && <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 14, lineHeight: 19 }}>{note}</Text>}
       </View>
       <Switcher label={label} value={value} onChange={onChange} />
     </View>
