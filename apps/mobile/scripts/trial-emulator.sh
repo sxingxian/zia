@@ -150,9 +150,9 @@ adb shell "chown -R $owner /data/data/$app/cache/maps /data/data/$app/files/maps
 echo "before: $(ask "c['version']"), and the newest is $newest"
 adb install -r apk/*.apk # as a person does it
 page map
-[ -z "$(where 'Keep sharing$')" ] || tap 'Keep sharing$'
 for _ in $(seq 40); do
   [ "$(ask "c['version']")" != "$newest" ] || break
+  [ -z "$(where 'Keep sharing$')" ] || tap 'Keep sharing$' # the question comes before the map, once Zia has started
   [ -z "$(where 'Show it$')" ] || { shot; tap 'Show it$'; } # it came while the map was open
   sleep 5
 done
