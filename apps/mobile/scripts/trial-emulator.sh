@@ -393,7 +393,6 @@ fi
 if [ "$ONLY" = sharing ]; then
   page() { adb shell am start -a android.intent.action.VIEW -d "'zia://$1'" "$app" > /dev/null; }
   chooser() { for _ in $(seq 20); do ! adb shell dumpsys activity activities | grep -qE 'ResumedActivity.*(Chooser|Resolver)' || { echo 'the chooser is open'; sleep 6; shot; adb shell input keyevent 4; sleep 3; return; }; sleep 2; done; echo 'no chooser'; return 1; }
-  tap 'Not now$' # the alarm for an SOS has a walk of its own
   # an invitation, with its picture
   page family; tap 'Invite someone'; tap 'Next$'; sees 'A 3D picture of a town.*'; sleep 5; shot
   tap 'Send$'; chooser
