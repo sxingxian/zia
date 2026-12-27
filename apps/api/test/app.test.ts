@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { PGlite } from '@electric-sql/pglite';
 import { freshDb } from '../../../db/test/helpers';
-import { createApp } from '../src/app';
+import { createApp, plusByClock, type Deps } from '../src/app';
+import type { Bought } from '../src/plus';
 import type { Db } from '../src/db';
 import { PHOTO_PATTERN, type Live, type Place, type Rules, type SosAct } from '@zia/shared';
 import { PHOTO, TOO_TALL } from './photo.fixtures';
@@ -28,6 +29,7 @@ const testDb = (pg: PGlite): Db => ({
 
 let said: { id: string; by: string; text: string } | null = null; // a message in the room
 
+let deps: Deps, known: Record<string, Bought>, told: string[], shopDown = false;
 beforeEach(async () => {
   pg = await freshDb();
   sent = {};
@@ -38,7 +40,9 @@ beforeEach(async () => {
   said = null;
   places = {}; ride = undefined;
   const db = testDb(pg);
-  app = createApp(() => ({ db: { run: (...a) => { asked++; return db.run(...a); } }, pepper: 'p'.repeat(32), mail: async (to, code, why) => void (sent[why === 'delete' ? `delete ${to}` : to] = code),
+  known = {}; told = []; shopDown = false;
+  const down = () => { if (shopDown) throw new Error('down'); };
+  deps = { db: { run: (...a) => { asked++; return db.run(...a); } }, pepper: 'p'.repeat(32), mail: async (to, code, why) => void (sent[why === 'delete' ? `delete ${to}` : to] = code),
     rooms: {
       sync: async (_, rules) => { if (roomDown-- > 0) throw new Error('down'); room.push(rules); },
       connect: async (space, user) => Response.json({ space, user }),
@@ -56,7 +60,10 @@ beforeEach(async () => {
       picture: async (space, user, id) => (shots.some((x) => x.space === space && x.id === id) && room.at(-1)?.people.some((p) => p.id === user) ? new Uint8Array([1, 2]) : null),
       end: async (_, session) => { if (roomDown-- > 0) throw new Error('down'); passes = passes.filter((p) => p.session !== session); },
     },
-  }));
+    secret: 'ab'.repeat(32),
+    shop: { ready: async () => true, look: async (t) => { down(); return known[t] ?? null; }, tell: async (t) => { down(); told.push(t); known[t]!.told = true; } },
+  };
+  app = createApp(() => deps);
 });
 
 type Opts = { token?: string; body?: unknown; method?: string; csrf?: boolean; native?: boolean };
@@ -180,6 +187,74 @@ describe('spaces and invites', () => {
     const r = await call('/spaces', { token: a, body: { name: 'Two' } });
     expect(r.status).toBe(402);
     expect(r.json.error.code).toBe('plan_required');
+  });
+
+  describe('Zia Plus', () => {
+    const TOKEN = 'purchase-token.of-google-play_1', soon = () => new Date(Date.now() + 86_400_000).toISOString();
+    const own = async (t: string, name: string) => (await call('/spaces', { token: t, body: { name } })).status;
+    const buy = async (t: string, more: Partial<Bought> = {}, token = TOKEN) => {
+      const { account } = (await call('/me/plus', { token: t })).json;
+      known[token] = { state: 'on', until: soon(), renews: true, told: false, account, ...more };
+      return call('/me/plus', { token: t, body: { token } });
+    };
+    const age = () => pg.query(`update app.plus set checked_at = now() - interval '2 hours'`);
+
+    it('opens up to ten spaces, and Google hears that we have it', async () => {
+      const a = await signIn('a@x.co');
+      await own(a, 'One');
+      expect((await call('/me/plus', { token: a })).json).toMatchObject({ state: 'none', until: null, ready: true, account: expect.stringMatching(/^[0-9a-f]{64}$/) });
+      expect((await buy(a)).json).toMatchObject({ state: 'on', renews: true });
+      expect(told).toEqual([TOKEN]);
+      expect((await pg.query<any>('select told, sealed from app.plus')).rows[0].told).toBe(true);
+      for (let i = 2; i <= 10; i++) expect(await own(a, `${i}`)).toBe(201);
+      expect((await call('/spaces', { token: a, body: { name: '11' } })).json.error.code).toBe('too_many_spaces');
+    });
+    it('is nobody else’s, and not for a made-up purchase', async () => {
+      const [a, b] = [await signIn('a@x.co'), await signIn('b@x.co')];
+      await buy(a);
+      expect((await call('/me/plus', { token: b, body: { token: TOKEN } })).json.error.code).toBe('not_yours');
+      expect((await call('/me/plus', { token: b, body: { token: 'made-up-but-long-enough' } })).status).toBe(404);
+      expect((await call('/me/plus', { token: b, body: { token: '../../x' } })).status).toBe(400);
+      expect((await call('/me/plus', { token: b })).json.state).toBe('none');
+      shopDown = true;
+      expect((await call('/me/plus', { token: b, body: { token: TOKEN } })).json.error.code).toBe('shop_off');
+    });
+    it('counts from the payment on, and ends without taking anything away', async () => {
+      const a = await signIn('a@x.co');
+      await own(a, 'One');
+      expect((await buy(a, { state: 'pending', until: null })).json.state).toBe('pending');
+      expect(told).toEqual([]);
+      expect(await own(a, 'Two')).toBe(402);
+      known[TOKEN] = { ...known[TOKEN]!, state: 'on', until: soon() };
+      await age();
+      await plusByClock(deps);
+      expect(told).toEqual([TOKEN]);
+      expect(await own(a, 'Two')).toBe(201);
+      known[TOKEN] = { ...known[TOKEN]!, state: 'ended', until: new Date(0).toISOString() };
+      await age();
+      expect((await call('/me/plus', { token: a })).json.state).toBe('ended');
+      expect(await own(a, 'Three')).toBe(402);
+      expect((await call('/spaces', { token: a })).json).toHaveLength(2);
+    });
+    it('is asked for again when it ran out, and stays when Google does not answer', async () => {
+      const a = await signIn('a@x.co');
+      await own(a, 'One');
+      await buy(a);
+      await pg.query(`update app.plus set until = now() - interval '1 minute', checked_at = now() - interval '2 hours'`);
+      expect(await own(a, 'Two')).toBe(201); // Google says it was renewed
+      await age();
+      shopDown = true;
+      expect((await call('/me/plus', { token: a })).json).toMatchObject({ state: 'on' });
+      shopDown = false;
+      delete known[TOKEN]; // it is paid, so this is a fault of ours
+      expect((await call('/me/plus', { token: a })).json).toMatchObject({ state: 'on' });
+      expect(await own(a, 'Three')).toBe(201);
+    });
+    it('is not ended by an older purchase that comes late', async () => {
+      const a = await signIn('a@x.co');
+      await buy(a);
+      expect((await buy(a, { state: 'ended' }, 'an-older-purchase-token')).json.state).toBe('on');
+    });
   });
 
   it('answers a wrong invite code with 404', async () => {
@@ -472,7 +547,6 @@ describe('SOS', () => {
     const t = await signIn('kid@x.co');
     expect((await call('/sos', { token: t, body: start })).json.error.code).toBe('no_family');
     const a = await family(t, 'A');
-    await pg.query(`update app.spaces set plan = 'plus'`);
     const mum = await signIn('mum@x.co'), b = await family(mum, 'B');
     const { code } = (await call(`/spaces/${b}/invites`, { token: mum, body: { role: 'child' } })).json;
     await call('/invites/accept', { token: t, body: { code } });

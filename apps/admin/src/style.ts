@@ -62,7 +62,9 @@ legend{font-weight:600;font-size:13.5px}
 .dialog{background:var(--card);border-radius:26px;padding:28px;width:100%;max-width:480px}
 .dialog h1{font-size:23px}
 label{display:block;font-weight:600;font-size:13.5px;margin:18px 0 8px}
-input{width:100%;font:400 16px/24px "Plus Jakarta Sans",system-ui,sans-serif;color:var(--ink);background:var(--bg);border:1.5px solid var(--accent);border-radius:14px;padding:13px 16px}
+input,textarea{width:100%;font:400 16px/24px "Plus Jakarta Sans",system-ui,sans-serif;color:var(--ink);background:var(--bg);border:1.5px solid var(--accent);border-radius:14px;padding:13px 16px}
+textarea{display:block;resize:vertical}
+.secret{-webkit-text-security:disc}
 .two{display:flex;gap:10px;margin-top:22px}
 .two>*{flex:1}
 h2 .pill{vertical-align:2px;margin-left:4px}
@@ -148,6 +150,6 @@ details img,.paper{display:block;width:100%;max-width:420px;border-radius:14px}
   .over{position:static;background:none;padding:0;display:block}
   .dialog{background:none;padding:18px;max-width:none}
   .dialog .box:not(.refused){background:var(--card)}
-  .dialog input{background:var(--card)}
+  .dialog input,.dialog textarea{background:var(--card)}
 }
 `;

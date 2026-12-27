@@ -220,7 +220,7 @@ export class Things {
     const end = rows.length <= n, some = rows.slice(0, n).reverse();
     return { rows: some, first: some[0]?.rev ?? Number.MAX_SAFE_INTEGER, end };
   }
-  // An admin of Zia removes something that was reported (0017). For the family it is as if its author had deleted it.
+  // An admin of Zia removes something that was reported (0018). For the family it is as if its author had deleted it.
   remove(id: string, all: () => Phone[]) {
     const r = this.rows('id = ?', id)[0];
     if (!r?.data || !(SAID.includes(r.kind) || r.kind === 'note')) return;

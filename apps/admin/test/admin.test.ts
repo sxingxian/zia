@@ -75,7 +75,7 @@ describe('families', () => {
 
   it('counts, and lists the newest spaces', async () => {
     const t = await text('/admin');
-    for (const says of ['of 1, in the last 7 days', '2 new this week', '0% of all spaces', 'Nothing waits', 'The &lt;Tans&gt;', 'within the hour']) expect(t).toContain(says);
+    for (const says of ['of 1, in the last 7 days', '2 new this week', '0% of all people', 'Nothing waits', 'The &lt;Tans&gt;', 'within the hour']) expect(t).toContain(says);
     expect(t.match(/class="hear">\w+day/g)).toHaveLength(14);
     expect(t).not.toContain('@x.co');
   });
@@ -195,6 +195,16 @@ describe('keys', () => {
     }
     expect(tried).toHaveLength(2);
     expect(await rows()).toEqual([]);
+  });
+  it('takes the key file of Google Play, and keeps only what it needs of it', async () => {
+    const pem = `-----BEGIN PRIVATE KEY-----\n${'A'.repeat(1_600)}\n-----END PRIVATE KEY-----\n`;
+    const file = { type: 'service_account', project_id: 'x', private_key_id: 'ab12cd34ef', private_key: pem, client_email: 'p@x-1.iam.gserviceaccount.com', client_x509_cert_url: 'https://x' };
+    expect(await (await post(KEY, { name: 'play' })).text()).toContain('doesn’t look like a key file');
+    expect(await (await get('/admin/keys/play')).text()).toContain('<textarea');
+    expect((await post(JSON.stringify(file, null, 2), { name: 'play' })).headers.get('location')).toBe('/admin/keys?saved=play');
+    const [k] = await rows();
+    expect(k.ends).toBe('34ef');
+    expect(JSON.parse(await open(SECRET, 'play', k.iv, k.sealed))).toEqual({ client_email: file.client_email, private_key: pem, private_key_id: file.private_key_id });
   });
   it('knows only the services there are', async () => {
     expect((await post(KEY, { name: 'constructor' })).status).toBe(404);

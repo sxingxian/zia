@@ -8,6 +8,7 @@ import { secureHeaders } from 'hono/secure-headers';
 import { BUS_OFF_WHY, BUS_PLACES, everyPlace, type BusOffWhy, type BusPlace } from '@zia/shared';
 import type { Db } from '@zia/api/src/db';
 import { KEY_NAMES, seal, type KeyName, type tryKey } from '@zia/api/src/keys';
+import { playKey } from '@zia/api/src/plus';
 import { familyPages } from './family';
 import { css } from './style';
 
@@ -26,6 +27,7 @@ const SERVICES: Record<KeyName, { title: string; from: string; why: string; hint
   lta: { title: 'Singapore bus times', from: 'LTA DataMall', why: 'Bus times stay off without it.', hint: 'Request an account key for free. LTA sends it by email.', url: 'https://datamall.lta.gov.sg' },
   tfl: { title: 'London bus times', from: 'Transport for London', why: 'Bus times in London stay off without it.', hint: 'Register for free, subscribe to the product with 500 requests a minute, and copy its key.', url: 'https://api-portal.tfl.gov.uk' },
   resend: { title: 'Sign-in emails', from: 'Resend', why: 'Nobody can sign in to the app without it.', hint: 'Make a key with “Sending access” only. It is all Zia needs.', url: 'https://resend.com/api-keys' },
+  play: { title: 'Zia Plus', from: 'Google Play', why: 'Nobody can buy Zia Plus without it.', hint: 'Make a service account in Google Cloud, let it see orders and manage subscriptions in Play Console, and paste its whole key file (JSON).', url: 'https://play.google.com/console/users-and-permissions' },
   github: { title: 'Map update checks', from: 'GitHub', why: 'Only raises the hourly limit.', hint: 'Make a fine-grained token for public repositories, with no other permissions.', url: 'https://github.com/settings/personal-access-tokens', optional: true },
 };
 const DONE: Record<string, string> = { key_added: 'key added', key_replaced: 'key replaced', key_works: 'key works again', key_refused: 'key stopped working', bus_on: 'bus times turned on', bus_off: 'bus times turned off', report_kept: 'nothing was wrong', report_removed: 'removed from the family', account_closed: 'removed, and the account closed', account_opened: 'opened again' };
@@ -58,7 +60,7 @@ export function createAdmin(getDeps: (env: unknown) => Deps, files: Record<strin
     await next();
   });
   app.use(csrf());
-  app.use(bodyLimit({ maxSize: 4 * 1024 }));
+  app.use(bodyLimit({ maxSize: 12 * 1024 })); // the key file of Google Play is the longest
   app.use(async (c, next) => { c.set('deps', getDeps(c.env)); await next(); });
 
   app.get('/style.css', (c) => c.body(css, 200, { 'content-type': 'text/css; charset=utf-8', 'cache-control': 'private, max-age=300' }));
@@ -97,7 +99,7 @@ export function createAdmin(getDeps: (env: unknown) => Deps, files: Record<strin
     const s = SERVICES[name];
     return html`<div class="over"><form class="dialog" method="post" action="/admin/keys/${name}" autocomplete="off">
 <h1>${s.title}</h1><p class="sub">${s.hint}</p><p><a href="${s.url}" target="_blank" rel="noopener noreferrer">Get a key from ${s.from}</a></p>
-<label for="key">Key</label><input id="key" name="key" type="password" required minlength="8" maxlength="300" autocomplete="off" autocapitalize="off" spellcheck="false" autofocus aria-describedby="says">
+<label for="key">Key</label>${name === 'play' ? html`<textarea id="key" name="key" class="secret" rows="4" required maxlength="6000" autocomplete="off" autocapitalize="off" spellcheck="false" autofocus aria-describedby="says"></textarea>` : html`<input id="key" name="key" type="password" required minlength="8" maxlength="300" autocomplete="off" autocapitalize="off" spellcheck="false" autofocus aria-describedby="says">`}
 ${problem ? html`<div class="box refused" id="says" role="alert"><b>${problem[0]}</b>${problem[1]}</div>` : html`<div class="box" id="says">Zia first tries the key with ${s.from}, and saves it only if it works. A first key is in use within a minute, a new one in place of an old one within an hour.</div>`}
 <div class="two"><a class="button" href="/admin/keys">Cancel</a><button class="button main">${problem ? 'Try again' : 'Test and save'}</button></div></form></div>`;
   };
@@ -161,17 +163,19 @@ ${BUS_PLACES.map((p) => html`<ul class="card">${row(p, 0)}</ul>`)}`;
     if (!isName(name)) return c.notFound();
     const { db, secret, tryKey } = c.get('deps');
     const sent = (await c.req.parseBody()).key;
-    const key = typeof sent === 'string' ? sent.trim() : '';
+    const file = name === 'play' && typeof sent === 'string' ? playKey(sent) : null;
+    const key = file ? JSON.stringify(file) : typeof sent === 'string' ? sent.trim() : '';
     const again = async (status: 422 | 503, title: string, text: string) =>
       c.html(page(c.get('email'), title, 'keys', await keysPage(db), form(name, [title, text])), status);
 
-    if (!/^[\x21-\x7e]{8,300}$/.test(key)) return again(422, 'This doesn’t look like a key', 'Nothing was saved. Copy the key again, without spaces or line breaks in it.');
+    if (name === 'play' && !file) return again(422, 'This doesn’t look like a key file', 'Nothing was saved. Open the JSON file from Google Cloud and copy all of it.');
+    if (!file && !/^[\x21-\x7e]{8,300}$/.test(key)) return again(422, 'This doesn’t look like a key', 'Nothing was saved. Copy the key again, without spaces or line breaks in it.');
     const from = SERVICES[name].from;
     const found = await tryKey(name, key);
     if (found === 'refused') return again(422, `${from} didn’t accept this key`, 'Nothing was saved. Check that you copied all of it, or wait a few minutes if it is new.');
     if (found === 'down') return again(503, `${from} isn’t answering`, 'Nothing was saved, because the key could not be tested. Try again in a few minutes.');
     const { iv, sealed } = await seal(secret, name, key);
-    await db.run(null, "select app.save_service_key($1, decode($2, 'hex'), decode($3, 'hex'), $4, $5)", [name, iv, sealed, key.slice(-4), c.get('email')]);
+    await db.run(null, "select app.save_service_key($1, decode($2, 'hex'), decode($3, 'hex'), $4, $5)", [name, iv, sealed, (file?.private_key_id ?? key).slice(-4), c.get('email')]);
     return c.redirect(`/admin/keys?saved=${name}`, 303);
   });
 

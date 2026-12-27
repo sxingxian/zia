@@ -1,12 +1,12 @@
 // Overview, Spaces and Reports: counts, account names, and what families reported. Never a place, a chat or a photo
-// that nobody reported; the database gives this portal no way to ask for them (0017_admin_pages.sql).
+// that nobody reported; the database gives this portal no way to ask for them (0018_admin_pages.sql).
 import type { Hono } from 'hono';
 import { html } from 'hono/html';
 import type { Db } from '@zia/api/src/db';
 import { ago, day, type Env, type Html, type Page } from './app';
 
 type Counts = { spaces: number; active: number; new_spaces: number; people: number; new_people: number; plus: number; reports: number };
-type SpaceRow = { id: string; name: string; owner: string | null; people: number; plan: 'free' | 'plus'; started: string | Date; seen: string | Date | null };
+type SpaceRow = { id: string; name: string; owner: string | null; people: number; plus: boolean; started: string | Date; seen: string | Date | null };
 type Report = { message: string; space_id: string; space: string; name: string | null; child: boolean; by: string | null; times: number; text: string; said_at: string | Date; at: string | Date; photo: boolean; drawing: string | null };
 type Closed = { id: string; name: string | null; email: string; at: string | Date };
 type Room = { space: string; rules: unknown; person: string };
@@ -23,7 +23,7 @@ const DONE: Record<What, string> = { keep: 'The report is closed', remove: 'Remo
 
 export function familyPages(app: Hono<Env>, page: Page) {
   const table = (list: SpaceRow[]) => html`<table><thead><tr><th scope="col">Space</th><th scope="col">Owner</th><th scope="col">People</th><th scope="col">Plan</th><th scope="col">Last active</th></tr></thead>
-<tbody>${list.map((s) => html`<tr><th scope="row">${s.name}</th><td>${called(s.owner)}</td><td><span class="only">People: </span>${s.people}</td><td><span class="pill ${s.plan === 'plus' ? 'works' : 'optional'}">${s.plan === 'plus' ? 'Plus' : 'Free'}</span></td><td>${s.seen ? ago(s.seen) : 'A while ago'}</td></tr>`)}</tbody></table>`;
+<tbody>${list.map((s) => html`<tr><th scope="row">${s.name}</th><td>${called(s.owner)}</td><td><span class="only">People: </span>${s.people}</td><td><span class="pill ${s.plus ? 'works' : 'optional'}">${s.plus ? 'Plus' : 'Free'}</span></td><td>${s.seen ? ago(s.seen) : 'A while ago'}</td></tr>`)}</tbody></table>`;
   const spaces = (db: Db, find: string, skip: number, limit: number) => db.run<SpaceRow>(null, 'select * from app.admin_spaces($1, $2, $3)', [find, skip, limit]);
   const search = (find = '') => html`<form class="find" action="/admin/spaces" role="search"><input type="search" name="q" value="${find}" maxlength="100" autocomplete="off" placeholder="Space, owner or email" aria-label="Find a space by its name, its owner or a member’s email address"><button class="button">Find</button></form>`;
 
@@ -33,7 +33,7 @@ export function familyPages(app: Hono<Env>, page: Page) {
     const most = Math.max(1, ...days.map((d) => d.n));
     const tile = (title: string, value: number, note: string, look = '') => html`<li><span>${title}</span><b>${num.format(value)}</b><small class="${look}">${note}</small></li>`;
     return c.html(page(c.get('email'), 'Overview', 'overview', html`<div class="top"><h1>Overview</h1>${search()}</div>
-<ul class="tiles">${tile('Active spaces', n!.active, `of ${num.format(n!.spaces)}, in the last 7 days`)}${tile('People', n!.people, `${num.format(n!.new_people)} new this week`)}${tile('Zia Plus spaces', n!.plus, n!.spaces ? `${Math.round((100 * n!.plus) / n!.spaces)}% of all spaces` : 'None yet')}
+<ul class="tiles">${tile('Active spaces', n!.active, `of ${num.format(n!.spaces)}, in the last 7 days`)}${tile('People', n!.people, `${num.format(n!.new_people)} new this week`)}${tile('People with Zia Plus', n!.plus, n!.people ? `${Math.round((100 * n!.plus) / n!.people)}% of all people` : 'None yet')}
 <li><a href="/admin/reports"><span>Open reports</span><b>${num.format(n!.reports)}</b><small class="${n!.reports ? 'waits' : ''}">${n!.reports ? 'Waiting for you' : 'Nothing waits'}</small></a></li></ul>
 <section class="card pad"><h2>New spaces, last 14 days</h2>
 <ol class="bars">${days.map((d) => html`<li><span class="hear">${weekday.format(new Date(`${d.day}T00:00Z`))}: ${d.n}</span><span aria-hidden="true">${d.n || ''}</span><svg viewBox="0 0 10 100" preserveAspectRatio="none" aria-hidden="true"><rect width="10" y="${100 - Math.max(1, (100 * d.n) / most)}" height="${Math.max(1, (100 * d.n) / most)}"/></svg><small aria-hidden="true">${Number(d.day.slice(8))}</small></li>`)}</ol></section>

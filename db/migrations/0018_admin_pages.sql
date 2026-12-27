@@ -1,4 +1,4 @@
--- Zia 0017: what the admin portal shows and decides besides keys and bus times: counts, the list of spaces, and
+-- Zia 0018: what the admin portal shows and decides besides keys and bus times: counts, the list of spaces, and
 -- reports. Admins never get a place, a chat, a note or a photo from here, only what a family reported itself. The
 -- messages are in the live room of each family, so removing one is asked of that room (apps/admin/src/index.ts).
 
@@ -36,7 +36,7 @@ language sql stable security definer set search_path = app, pg_temp as $$
          (select count(*) from app.spaces where created_at > now() - interval '7 days')::int,
          (select count(*) from app.users)::int,
          (select count(*) from app.users where created_at > now() - interval '7 days')::int,
-         (select count(*) from app.spaces where plan = 'plus')::int,
+         (select count(*) from app.plus p where app.has_plus(p.user_id))::int,
          (select count(distinct message) from app.reports where done_at is null)::int
 $$;
 
@@ -50,10 +50,10 @@ language sql stable security definer set search_path = app, pg_temp as $$
 $$;
 
 -- Newest first. Words are looked for in names; an email address only finds its own person, so nobody can list them.
-create function app.admin_spaces(p_find text, p_skip int, p_limit int) returns table (id uuid, name text, owner text, people int, plan text, started timestamptz, seen timestamptz)
+create function app.admin_spaces(p_find text, p_skip int, p_limit int) returns table (id uuid, name text, owner text, people int, plus boolean, started timestamptz, seen timestamptz)
 language sql stable security definer set search_path = app, pg_temp as $$
   select s.id, s.name, u.display_name,
-         (select count(*) from app.space_members m where m.space_id = s.id)::int, s.plan, s.created_at,
+         (select count(*) from app.space_members m where m.space_id = s.id)::int, app.has_plus(s.owner_id), s.created_at,
          (select max(x.last_seen_at) from app.space_members m join app.sessions x on x.user_id = m.user_id where m.space_id = s.id)
     from app.spaces s join app.users u on u.id = s.owner_id
    where coalesce(btrim(p_find), '') = '' or strpos(lower(s.name), lower(btrim(p_find))) > 0 or strpos(lower(u.display_name), lower(btrim(p_find))) > 0
