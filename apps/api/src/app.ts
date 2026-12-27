@@ -24,6 +24,9 @@ export type Rooms = {
   grant(space: string, user: string, session: string, pass: string, until: number): Promise<boolean>;
   report(space: string, pass: string, said: s.Said): Promise<s.Told | null>;
   end(space: string, session: string): Promise<void>;
+  sos(space: string, user: string, act: s.SosAct): Promise<boolean>; // false: it does not count in this family
+  pastSos(space: string): Promise<s.PastSos[]>;
+  message(space: string, user: string, id: string): Promise<{ by: string; at: number; text: string } | null>; // one they can read
   live(space: string): Promise<s.Live[]>; // everyone's latest, by the same rules as on the map
 };
 export type Deps = { db: Db; mail: Mailer; pepper: string; maps?: Maps; rooms?: Rooms; bus?: Partial<Record<string, BusSource>>; feed?: AskFeed; plans?: Plans; roads?: Roads; switches?: () => Promise<s.BusSwitches> };
@@ -321,7 +324,8 @@ export function createApp(getDeps: (env: unknown) => Deps) {
     const mine = r ? await run<{ id: string }>(c, 'select space_id as id from app.space_members where user_id = app.uid()') : [];
     await db.run(null, `select app.auth_sign_out(decode($1, 'hex'))`, [c.get('tokenHash')]);
     // The sharing passes of this phone end with it. The phone forgets them too, so a room that is down keeps nobody signed in.
-    const end = (id: string) => r!.end(id, c.get('tokenHash'));
+    // So does the address its alarms went to, which the rules no longer have.
+    const end = async (id: string) => { await r!.end(id, c.get('tokenHash')); await syncRoom(c, id); };
     await Promise.all(mine.map(({ id }) => end(id).catch(() => end(id)).catch((e) => console.error('room:', (e as Error).message))));
     deleteCookie(c, SESSION_COOKIE, { path: '/', secure: true });
     return c.json({ ok: true });
@@ -490,6 +494,52 @@ export function createApp(getDeps: (env: unknown) => Deps) {
     const id = spaceId(c);
     await run(c, 'select app.start_sharing($1)', [id]);
     await syncRoom(c, id);
+    return c.json({ ok: true });
+  });
+
+  // ---------- SOS (rules: sos.ts) ----------
+  // The same message goes to every family of the caller, because a phone may not know them all yet. It is sent over the
+  // live connections too (room.ts), so it may come twice. What matters is that one of them gets through.
+  app.post('/sos', async (c) => {
+    const act = await body(c, s.sosAct);
+    const mine = await run<{ id: string; r: s.Rules }>(c, 'select space_id as id, app.room_rules(space_id) as r from app.space_members where user_id = app.uid()');
+    const live = rooms(c), user = c.get('userId');
+    const got = await Promise.all(mine.map(async ({ id, r }) => {
+      const tell = async () => { await live.sync(id, r); return live.sos(id, user, act); };
+      return tell().catch(tell).catch((e) => { console.error('room:', (e as Error).message); return null; });
+    }));
+    const [sent, missed] = [got.filter((x) => x).length, got.filter((x) => x === null).length];
+    if (!sent) {
+      if (missed) throw new ApiError(503, 'sos_failed', 'This did not get through. Zia tries again; a phone call may be quicker.');
+      if (!mine.length) throw new ApiError(409, 'no_family', 'You are not in a family yet, so nobody was told.');
+      if (act.do === 'start') throw new ApiError(429, 'rate_limited', DB_ERRORS.rate_limited![1]); // practice only: a real one always counts
+      throw new ApiError(404, 'sos_over', 'This SOS is over, or it is not yours to change.');
+    }
+    return c.json({ sent, missed });
+  });
+
+  app.get('/spaces/:id/sos', async (c) => {
+    const id = spaceId(c);
+    await syncRoom(c, id); // checks membership
+    return c.json(await rooms(c).pastSos(id));
+  });
+
+  // Someone reports a message. Its text comes from the room, so nobody can put words into another's mouth
+  app.post('/spaces/:id/reports', async (c) => {
+    const id = spaceId(c);
+    const { message } = await body(c, s.reportMessage);
+    await syncRoom(c, id); // checks membership
+    const m = await rooms(c).message(id, c.get('userId'), message);
+    if (!m) throw new ApiError(404, 'not_found', 'This message is not there any more.');
+    await run(c, 'select app.report_message($1, $2, $3, $4, $5)', [id, message, m.by, m.text, m.at]);
+    return c.json({ ok: true }, 201);
+  });
+
+  // Where alarms for this phone go, said again each time Zia opens
+  app.put('/me/phone', async (c) => {
+    const { address } = await body(c, s.phoneAddress);
+    const mine = await run<{ space: string; rules: s.Rules }>(c, `select * from app.set_phone(decode($1, 'hex'), $2)`, [c.get('tokenHash'), address]);
+    await Promise.all(mine.map(({ space, rules }) => syncRoom(c, space, rules)));
     return c.json({ ok: true });
   });
 

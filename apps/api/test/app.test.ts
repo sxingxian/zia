@@ -3,7 +3,7 @@ import type { PGlite } from '@electric-sql/pglite';
 import { freshDb } from '../../../db/test/helpers';
 import { createApp } from '../src/app';
 import type { Db } from '../src/db';
-import { PHOTO_PATTERN, type Live, type Place, type Rules } from '@zia/shared';
+import { PHOTO_PATTERN, type Live, type Place, type Rules, type SosAct } from '@zia/shared';
 import { PHOTO, TOO_TALL } from './photo.fixtures';
 
 let pg: PGlite;
@@ -13,6 +13,7 @@ let room: Rules[]; // what the live room was told
 let roomDown: number; // how many calls to it fail
 let passes: { space: string; user: string; session: string; pass: string; until: number }[];
 let places: Record<string, Place | null>; let ride: Live['ride']; // what the room knows
+let helped: { space: string; user: string; act: SosAct }[]; let sosDown: number; // SOS messages to the room
 let asked: number; // queries to the database
 
 const testDb = (pg: PGlite): Db => ({
@@ -24,12 +25,16 @@ const testDb = (pg: PGlite): Db => ({
     }),
 });
 
+let said: { id: string; by: string; text: string } | null = null; // a message in the room
+
 beforeEach(async () => {
   pg = await freshDb();
   sent = {};
   room = [];
   roomDown = 0;
   passes = [];
+  helped = []; sosDown = 0;
+  said = null;
   places = {}; ride = undefined;
   const db = testDb(pg);
   app = createApp(() => ({ db: { run: (...a) => { asked++; return db.run(...a); } }, pepper: 'p'.repeat(32), mail: async (to, code, why) => void (sent[why === 'delete' ? `delete ${to}` : to] = code),
@@ -43,6 +48,9 @@ beforeEach(async () => {
       },
       report: async (space, pass) => (passes.some((p) => p.space === space && p.pass === pass) ? { pausedUntil: null } : null),
       live: async () => room.at(-1)!.people.map((p) => ({ ...p, place: p.sharing && !p.pausedUntil ? places[p.id] ?? null : null, ...(ride && places[p.id] && { ride }) })),
+      sos: async (space, user, act) => { if (sosDown-- > 0) throw new Error('down'); helped.push({ space, user, act }); return act.do === 'start' ? !act.practice : false; },
+      pastSos: async () => [],
+      message: async (_, user, id) => (said && said.id === id && said.by !== user ? { by: said.by, at: 5_000, text: said.text } : null),
       end: async (_, session) => { if (roomDown-- > 0) throw new Error('down'); passes = passes.filter((p) => p.session !== session); },
     },
   }));
@@ -194,7 +202,7 @@ describe('live location', () => {
     const { mum, kid, id, ids } = await family();
     expect(room.at(-1)!.people).toHaveLength(2); // the newcomer
     await call(`/spaces/${id}/sharing`, { token: kid, body: {} });
-    expect(room.at(-1)!.people.find((p) => p.id === ids.child)).toEqual({ id: ids.child, sharing: true, pausedUntil: null });
+    expect(room.at(-1)!.people.find((p) => p.id === ids.child)).toMatchObject({ id: ids.child, sharing: true, pausedUntil: null });
     expect((await call(`/spaces/${id}/members/${ids.child}/pause`, { token: kid, body: { hours: 1 } })).status).toBe(200);
     const until = room.at(-1)!.people.find((p) => p.id === ids.child)!.pausedUntil!;
     expect(Math.abs(until - Date.now() - 3600e3)).toBeLessThan(60_000);
@@ -438,5 +446,83 @@ describe('Superior Niko', () => {
     expect((await where(t, 'nora')).status).toBe(200); // a new hour for this link
     await pg.query('update app.niko_links set asked = 120');
     expect((await where(t, 'nora')).status).toBe(429);
+  });
+});
+
+describe('SOS', () => {
+  const id = '0b9f4a52-7d3e-4c55-9a53-0d1c6a3f9e11', place = { lon: 103.85, lat: 1.29, acc: 9, moving: false, battery: 40 };
+  const start = { do: 'start', id, place };
+  const family = async (t: string, name: string) => (await call('/spaces', { token: t, body: { name } })).json.id as string;
+
+  it('goes to every family of the sender, with one request', async () => {
+    const t = await signIn('kid@x.co');
+    expect((await call('/sos', { token: t, body: start })).json.error.code).toBe('no_family');
+    const a = await family(t, 'A');
+    await pg.query(`update app.spaces set plan = 'plus'`);
+    const mum = await signIn('mum@x.co'), b = await family(mum, 'B');
+    const { code } = (await call(`/spaces/${b}/invites`, { token: mum, body: { role: 'child' } })).json;
+    await call('/invites/accept', { token: t, body: { code } });
+    expect(await call('/sos', { token: t, body: start })).toMatchObject({ status: 200, json: { sent: 2, missed: 0 } });
+    expect(helped.map((h) => h.space).sort()).toEqual([a, b].sort());
+    expect(new Set(helped.map((h) => h.user)).size).toBe(1);
+    expect(helped[0]!.act).toEqual({ ...start, practice: false });
+  });
+
+  it('tries again, and says so when nobody was told', async () => {
+    const t = await signIn('kid@x.co');
+    await family(t, 'A');
+    sosDown = 1;
+    expect((await call('/sos', { token: t, body: start })).json).toEqual({ sent: 1, missed: 0 });
+    sosDown = 2;
+    expect(await call('/sos', { token: t, body: start })).toMatchObject({ status: 503, json: { error: { code: 'sos_failed' } } });
+    expect((await call('/sos', { token: t, body: { do: 'end', id } })).json.error.code).toBe('sos_over');
+    expect((await call('/sos', { token: t, body: { ...start, practice: true } })).status).toBe(429);
+  });
+
+  it('needs a sign-in, our own page and a real message', async () => {
+    const t = await signIn('kid@x.co');
+    expect((await call('/sos', { body: start })).status).toBe(401);
+    expect((await call('/sos', { token: t, csrf: false, body: start })).status).toBe(403);
+    for (const bad of [{}, { ...start, id: 'x' }, { ...start, place: { lon: 1 } }, { do: 'cancel', id }]) expect((await call('/sos', { token: t, body: bad })).status).toBe(400);
+    const other = await signIn('else@x.co'), theirs = await family(other, 'Theirs');
+    expect((await call(`/spaces/${theirs}/sos`, { token: t })).status).toBe(403);
+    expect((await call(`/spaces/${theirs}/sos`, { token: other })).json).toEqual([]);
+  });
+
+  it('knows where alarms go, until the phone signs out', async () => {
+    const t = await signIn('mum@x.co');
+    await family(t, 'A');
+    const address = 'ExponentPushToken[abcdefghij_0123456789]';
+    const phones = () => room.at(-1)!.people[0]!.phones;
+    expect((await call('/me/phone', { token: t, method: 'PUT', body: { address } })).status).toBe(200);
+    expect(phones()).toEqual([address]);
+    expect((await call('/me/phone', { token: t, method: 'PUT', body: { address: 'https://evil.example' } })).status).toBe(400);
+    const members = await call(`/spaces/${(await call('/spaces', { token: t })).json[0].id}/members`, { token: t });
+    expect(JSON.stringify(members.json)).not.toContain('PushToken');
+    await call('/me/phone', { token: t, method: 'PUT', body: { address: null } });
+    expect(phones()).toEqual([]);
+    await call('/me/phone', { token: t, method: 'PUT', body: { address } });
+    await call('/auth/sign-out', { token: t, body: {} });
+    expect(phones()).toEqual([]);
+  });
+});
+
+describe('reporting a message', () => {
+  it('copies what was said, once, and only for someone who can read it', async () => {
+    const [mum, gran, other] = [await signIn('mum@x.co'), await signIn('gran@x.co'), await signIn('else@x.co')];
+    const space = (await call('/spaces', { token: mum, body: { name: 'Tans' } })).json.id;
+    const { code } = (await call(`/spaces/${space}/invites`, { token: mum, body: { role: 'adult' } })).json;
+    await call('/invites/accept', { token: gran, body: { code } });
+    const me = async (token: string) => (await call('/me', { token })).json.id as string;
+    said = { id: '6f0d6d0e-3e2b-4d53-9e0a-0e9b6f6d2a11', by: await me(mum), text: 'not nice' };
+    const report = (token: string, message = said!.id) => call(`/spaces/${space}/reports`, { token, body: { message } });
+    expect((await report(gran)).status).toBe(201);
+    expect((await report(gran)).status).toBe(201);
+    expect((await report(mum)).status).toBe(404); // their own
+    expect((await report(gran, '6f0d6d0e-3e2b-4d53-9e0a-0e9b6f6d2a12')).status).toBe(404);
+    expect((await report(other)).status).toBe(403);
+    expect((await report(gran, 'x')).status).toBe(400);
+    const { rows } = await pg.query<any>('select text, about, by_user from app.reports');
+    expect(rows).toEqual([{ text: 'not nice', about: await me(mum), by_user: await me(gran) }]);
   });
 });

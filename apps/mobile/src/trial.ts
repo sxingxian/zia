@@ -1,6 +1,7 @@
 // Trial builds (EXPO_PUBLIC_MAP_TRIAL=1) work before our own server exists: nobody signs in, the family is made up, and the
 // maps come straight from the public releases of zia-maps. Every other build never runs this and only talks to our server.
-import { PASS_MS, type BusLine, type BusRoute, type BusStop, type BusTimes, type Live, type LonLat, type Me, type Member, type Pass, type Place, type Ride, type Riding, type RoomMessage, type Space, type Told } from '@zia/shared';
+import { PASS_MS, type BusLine, type BusRoute, type BusStop, type BusTimes, type Live, type LonLat, type Me, type Member, type Pass, type Place, type Ride, type Riding, type RoomMessage, type Sos, type SosAct, type Space, type Told } from '@zia/shared';
+import * as Network from 'expo-network';
 import { onRoad, road } from './bus/timetable';
 import { newer } from './maps/pack';
 
@@ -121,10 +122,40 @@ const places: Record<string, () => Place> = {
 };
 const seen = (m: Member): Live => {
   const pausedUntil = (m.pausedUntil ?? 0) > Date.now() ? m.pausedUntil : null;
+  const sos = alarmsOn[m.id];
+  if (sos && sos.ended === null) return { id: m.id, sharing: true, pausedUntil, place: places[m.id]!(), sos };
   const ride = pausedUntil ? undefined : m.id === 'lena' ? lena().ride : m.id === 'trial' ? mine : undefined;
-  return { id: m.id, sharing: true, pausedUntil, place: pausedUntil ? null : places[m.id]!(), ...(ride && { ride }) };
+  return { id: m.id, sharing: true, pausedUntil, place: pausedUntil ? null : places[m.id]!(), ...(ride && { ride }), ...(sos && { sos }) };
 };
 const told = new Set<() => void>();
+
+// A pretend SOS. Yours is heard after a moment, seen by Lena and answered by Grandpa. Half a minute after you say that you
+// are safe, Lena sends one, so that the other side can be tried on the same phone: it rings, and she is safe four minutes later.
+const alarmsOn: Record<string, Sos> = {};
+const allTold = () => { for (const f of told) f(); };
+export const trialRing: { now?: (title: string, body: string, sos: string, person: string, over?: boolean) => unknown } = {};
+function change(id: string, p: Partial<Sos>) { const s = alarmsOn[id]; if (s) { alarmsOn[id] = { ...s, ...p }; allTold(); } }
+function trialSos(act: SosAct) {
+  const own = alarmsOn.trial, hers = alarmsOn.lena;
+  const answer = (who: string, state: 'seen' | 'coming') => { const s = alarmsOn.trial; if (s?.id === act.id && !s.ended) change('trial', { answers: { ...s.answers, [who]: { state, at: Date.now() } } }); };
+  if (act.do === 'start') {
+    if (own?.id === act.id) return;
+    const at = Date.now();
+    alarmsOn.trial = { id: act.id, practice: false, at, ended: null, by: null, answers: Object.fromEntries(['aiden', 'lena', 'grandpa', 'dad'].map((p) => [p, { state: p === 'dad' ? 'none' : 'sent', at }])) };
+    setTimeout(() => answer('lena', 'seen'), 6_000);
+    setTimeout(() => answer('grandpa', 'coming'), 12_000);
+  } else if (own?.id === act.id && act.do === 'end') {
+    change('trial', { ended: Date.now(), by: 'trial' });
+    setTimeout(() => {
+      const id = `trial-${Date.now()}`, at = Date.now();
+      alarmsOn.lena = { id, practice: false, at, ended: null, by: null, answers: Object.fromEntries(['aiden', 'grandpa', 'dad', 'trial'].map((p) => [p, { state: p === 'grandpa' ? 'seen' : 'sent', at }])) };
+      allTold();
+      void trialRing.now?.('SOS from Lena', 'Open Zia to see where Lena is.', id, 'lena');
+      setTimeout(() => { change('lena', { ended: Date.now(), by: 'lena' }); void trialRing.now?.('Lena is safe', 'Lena ended the SOS.', id, 'lena', true); }, 240_000);
+    }, 30_000);
+  } else if (hers?.id === act.id && act.do !== 'end') change('lena', { answers: { ...hers.answers, trial: { state: act.do as 'seen' | 'coming', at: Date.now() } } });
+  allTold();
+}
 
 export function trialApi<T>(path: string, body?: unknown): T {
   if (path === '/bus/SG/plan') return { version: '0', areas: [{ name: 'trains', file: 'trains.json' }] } as T; // the roads are in the routes already; the trains are the real ones
@@ -132,9 +163,15 @@ export function trialApi<T>(path: string, body?: unknown): T {
   if (path === '/bus/MY/plan') return planned as T;
   if (path.startsWith('/bus/')) return buses(path) as T;
   if (path === '/spaces/trial/pass') return { pass: 'trial', until: Date.now() + PASS_MS } satisfies Pass as T;
+  if (path === '/sos') return Network.getNetworkStateAsync().then((n) => { // so that flight mode shows what happens without internet
+    if (!n.isConnected) throw Object.assign(new Error('Can’t reach Zia. Check your connection.'), { status: 0, code: 'offline' });
+    console.log('trial: sos', (body as SosAct).do, 'place' in (body as SosAct) && !!(body as { place: unknown }).place);
+    trialSos(body as SosAct);
+    return { sent: 1, missed: 0 };
+  }) as T;
   if (path === '/here') { // the emulator test looks for this line (scripts/trial-emulator.sh)
     console.log('trial: sent while closed', JSON.stringify(body));
-    return { pausedUntil: seen(family[0]!).pausedUntil } satisfies Told as T;
+    return { pausedUntil: seen(family[0]!).pausedUntil, ...(alarmsOn.trial?.ended === null && { sos: true as const }) } satisfies Told as T;
   }
   const [, , , , id, what] = path.split('/');
   const m = family.find((p) => p.id === id);

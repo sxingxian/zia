@@ -121,6 +121,9 @@ export class Closed {
     });
   }
 
+  // Another service took the notice away with it (sos/store.ts): the next arrange puts it back
+  again() { this.showing = ''; }
+
   // Signed out
   forget() {
     return this.turn(async () => { this.last = this.owed = undefined; await this.stop(); await this.write(null); });

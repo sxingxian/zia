@@ -39,6 +39,10 @@ export const closed = new Closed({
   now: Date.now,
 });
 
+let nudge = () => {};
+// Android gives Zia one service for both, so when the SOS lets go of it this one has to ask for it again
+export const closedAgain = () => { closed.again(); nudge(); };
+
 // Keeps it in line with the family's rules while Zia is open. Returns how to stop that; the sharing goes on.
 export function startClosed(me: string, family: Family, rides: { get(): Rides | null | undefined; subscribe(f: () => void): () => void }) {
   if (!BACKGROUND) return () => undefined;
@@ -55,10 +59,11 @@ export function startClosed(me: string, family: Family, rides: { get(): Rides | 
     const soon = () => { clearTimeout(retry); retry = setTimeout(() => go(true), 60_000); };
     closed.arrange(me, shared, rides.get()).then((ok) => { if (!ok) soon(); }).catch((e) => { console.warn('closed:', (e as Error).message); soon(); });
   };
+  nudge = () => go(true);
   go();
   const offs = [family.subscribe(go), closed.subscribe(go), rides.subscribe(go)];
   const sub = AppState.addEventListener('change', (s) => { if (s === 'active') go(true); }); // back from the phone's settings
-  return () => { clearTimeout(retry); sub.remove(); for (const off of offs) off(); };
+  return () => { nudge = () => {}; clearTimeout(retry); sub.remove(); for (const off of offs) off(); };
 }
 
 // The phone's own questions, after ours. False: it is set to less than "all the time".

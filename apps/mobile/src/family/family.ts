@@ -2,7 +2,7 @@
 // (network, position, clock) comes in through Deps, so it is tested without a phone (test/family.test.ts).
 //
 // Places are only shared while Zia is open: `start` when the app comes to the front, `stop` when it leaves.
-import { CLOSED, type Fix, type Live, type Look, type LonLat, type Member, type Place, type Ride, type Riding, type RoomMessage, type Rule, type Space } from '@zia/shared';
+import { CLOSED, type Fix, type Live, type Look, type LonLat, type Member, type Place, type Ride, type Riding, type RoomMessage, type Rule, type Sos, type Space } from '@zia/shared';
 
 export type Here = LonLat & { acc: number; speed: number | null };
 export type Socket = { send(text: string): void; close(): void };
@@ -15,7 +15,7 @@ export type Deps = {
   now(): number;
   later(ms: number, f: () => void): () => void; // returns how to cancel
 };
-export type Person = Member & { place: Place | null; ride?: Riding };
+export type Person = Member & { place: Place | null; ride?: Riding; sos?: Sos };
 export type Snapshot = {
   me: string | null; ready: boolean; error: boolean;
   spaces: Space[]; people: Record<string, Person[]>;
@@ -103,7 +103,7 @@ export class Family {
   // The room knows the rules a moment before the list does
   private merge(space: string, m: Person): Person {
     const l = this.live[space]?.[m.id];
-    return l ? { ...m, sharing: l.sharing, pausedUntil: l.pausedUntil, place: l.place, ride: l.ride } : m;
+    return l ? { ...m, sharing: l.sharing, pausedUntil: l.pausedUntil, place: l.place, ride: l.ride, sos: l.sos } : m;
   }
 
   // --- the live line ---
@@ -144,6 +144,7 @@ export class Family {
   private hear(space: string, text: string) {
     if (text === 'pong') return;
     const m = JSON.parse(text) as RoomMessage;
+    const was = !!this.helping(space);
     this.live[space] = 'all' in m ? Object.fromEntries(m.all.map((p) => [p.id, p])) : { ...this.live[space], [m.one.id]: m.one };
     const known = this.s.people[space] ?? [];
     const heard = Object.keys(this.live[space]!);
@@ -153,6 +154,7 @@ export class Family {
     }
     this.set({ people: { ...this.s.people, [space]: known.map((p) => this.merge(space, p)) } });
     void this.look(); // a pause may have begun or ended
+    if (!was && this.helping(space)) void this.send(true); // from now on the room takes places, whatever the rules say
   }
 
   // --- this phone's place ---
@@ -169,8 +171,15 @@ export class Family {
     if (!l?.open || !(this.riding ? this.sharingIn().some((s) => s.id === space) : over)) return;
     l.socket?.send(JSON.stringify({ ride: this.riding }));
   }
+  // This person's own SOS is on: the family sees where they are, also during a pause (agreed rule)
+  private helping(space: string) { const s = this.mine(space)?.sos; return s && s.ended === null && !s.practice; }
+  private sos = false;
+  // Know where this phone is, even before anyone may see it: for the SOS itself and for a text message without internet
+  need(on: boolean) { if (on !== this.sos) { this.sos = on; void this.look(); } }
+  // Said over every line that is open
+  say(text: string) { for (const l of this.lines.values()) if (l.open) l.socket?.send(text); }
   private sharingIn() {
-    return this.s.spaces.filter((s) => { const m = this.mine(s.id); return m?.sharing && (m.pausedUntil ?? 0) <= this.d.now(); });
+    return this.s.spaces.filter((s) => { const m = this.mine(s.id); return this.helping(s.id) || (m?.sharing && (m.pausedUntil ?? 0) <= this.d.now()); });
   }
 
   // Follow the position only while someone may see it
@@ -179,7 +188,7 @@ export class Family {
     this.wake = undefined;
     const ends = this.s.spaces.map((s) => this.mine(s.id)?.pausedUntil ?? 0).filter((t) => t > this.d.now());
     if (ends.length) this.wake = this.d.later(Math.min(...ends) - this.d.now() + 500, () => void this.look());
-    const want = this.going && this.sharingIn().length > 0;
+    const want = this.going && (this.sos || this.sharingIn().length > 0);
     if (!want) { this.unwatch?.(); this.unwatch = undefined; this.watching = false; return; }
     if (this.watching) return;
     this.watching = true;

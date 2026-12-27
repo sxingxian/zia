@@ -24,6 +24,11 @@ async function traces(id: string, email: string) {
   return found;
 }
 
+const phoneOf = async (id: string) => {
+  const t = (await all('select token_hash t from app.sessions where user_id = $1', [id]))[0].t;
+  await asUser(db, id, 'select * from app.set_phone($1, $2)', [t, `ExponentPushToken[${id}]`]);
+};
+
 beforeEach(async () => {
   db = await freshDb();
   [mum, dad, kid, gran] = await Promise.all(['mum', 'dad', 'kid', 'gran'].map(async (n) => (await signIn(db, `${n}@x.co`)).id)) as [string, string, string, string];
@@ -41,6 +46,10 @@ describe('deleting an account', () => {
     await asUser(db, mum, `select app.set_photo('\\xffd8'::bytea)`);
     await asUser(db, mum, 'select app.accept_invite($1)', [h('nonsense')]);
     await asUser(db, mum, 'select app.niko_code($1)', [h('niko')]);
+    await phoneOf(mum);
+    const report = 'select app.report_message($1, gen_random_uuid(), $2, $3, 5000)';
+    await asUser(db, mum, report, [space, gran, 'x']);
+    await asUser(db, gran, report, [space, mum, 'x']);
     expect(await ask(mum)).toEqual([{ status: 'sent', email: 'mum@x.co' }]);
     expect((await traces(mum, 'mum@x.co')).length).toBeGreaterThan(8); // the search does find things
     const before = Number((await all('select rules_rev r from app.spaces'))[0].r);
