@@ -119,8 +119,8 @@ export default function FamilyMap() {
   onPhone.current = s.countries;
 
   const front = useIsFocused();
-  const [seen, setSeen] = useState(front);
-  useEffect(() => { if (front) setSeen(true); }, [front]);
+  const [begun, setBegun] = useState(front); // has been in front once: until then nothing is drawn, so a phone never draws this behind the globe of the first download
+  if (front && !begun) setBegun(true);
   // --- the family ---
   const f = useFamily();
   const now = useNow();
@@ -155,7 +155,7 @@ export default function FamilyMap() {
   useEffect(() => {
     let gone = false;
     let wait: ReturnType<typeof setTimeout>;
-    if (!laid || !seen) return; // a tab has no size at first, and behind the download of the map nobody sees it
+    if (!laid || !begun) return; // a tab has no size at first
     const context = canvas.current?.getContext('webgpu');
     if (!context) return setFailed('This phone can’t draw the 3D map. Everything else in Zia works.');
     const began = startScene(context, {
@@ -180,7 +180,7 @@ export default function FamilyMap() {
       (e) => { console.warn('map:', e); if (!gone) setFailed('The 3D map couldn’t start on this phone. Everything else in Zia works.'); },
     );
     return () => { gone = true; clearTimeout(wait); live.current?.stop(); live.current = null; };
-  }, [laid, seen]);
+  }, [laid, begun]);
   const news = Object.entries(useUnread()).some(([id, n]) => n && id !== group?.id); // in another family
   useEffect(() => scene?.rest(!front), [scene, front]);
 
