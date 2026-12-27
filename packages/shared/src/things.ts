@@ -48,7 +48,7 @@ export type No = { id: string; why: 'slow' | 'full' | 'no' };
 export type ThingsMessage =
   | { things: Thing[]; fresh?: true; rev?: number; end?: boolean } // fresh: forget what you had. rev: you now have everything up to here. end: whether there are no older messages
   | { older: Thing[]; end: boolean }
-  | { no: No[] };
+  | { ok: string[]; no: No[] }; // what became of each `put`, after the things themselves
 
 export const MESSAGE_KEEP_MS = 365 * 24 * 3_600_000;
 export const ALWAYS = 1e14; // quiet until turned on again

@@ -101,24 +101,27 @@ export class Things {
   }
 
   private take(puts: Put[], me: Phone, all: () => Phone[]) {
-    const now = Date.now(), no: No[] = [], done: Row[] = [], again: Row[] = [];
+    const now = Date.now(), no: No[] = [], ok: string[] = [], done: Row[] = [], again: Row[] = [];
     for (const raw of puts.slice(0, PUTS)) {
       const data = raw.data === null ? null : KINDS[raw.kind].safeParse(raw.data);
       if (data && !data.success) { no.push({ id: raw.id, why: 'no' }); continue; }
       const p = { ...raw, data: data && data.data } as Put, is = this.rows('id = ?', p.id)[0], text = p.data && JSON.stringify(p.data);
       if (is && is.kind !== p.kind) { no.push({ id: p.id, why: 'no' }); continue; }
-      if (is && is.by === me.user && (is.data === text || (is.gone && p.kind === 'msg'))) { again.push(is); continue; } // it came before
-      if (!is && !text) { again.push({ id: p.id, kind: p.kind, by: me.user, at: now, rev: 0, data: null, gone: now }); continue; } // nothing there to delete
-      if (p.kind === 'seen' && is?.data && p.data && (JSON.parse(is.data) as { rev: number }).rev >= p.data.rev) { again.push(is); continue; }
+      if (is && is.by === me.user && (is.data === text || (is.gone && p.kind === 'msg'))) { again.push(is); ok.push(p.id); continue; } // it came before
+      if (!is && !text) { again.push({ id: p.id, kind: p.kind, by: me.user, at: now, rev: 0, data: null, gone: now }); ok.push(p.id); continue; } // nothing there to delete
+      if (p.kind === 'seen' && is?.data && p.data && (JSON.parse(is.data) as { rev: number }).rev >= p.data.rev) { again.push(is); ok.push(p.id); continue; }
       if (!this.may(me.user, p, is)) { no.push({ id: p.id, why: 'no' }); continue; }
       const why = this.limit(me.user, now, text === null);
       if (why) { no.push({ id: p.id, why }); continue; }
       done.push(this.write(p, me.user, text, is, now));
+      ok.push(p.id);
     }
     if (again.length) me.send({ things: again.map(shown) });
-    if (no.length) me.send({ no });
-    if (!done.length) return;
-    const phones = all(), chats = done.filter((r) => r.kind === 'chat').map((r) => r.id.slice(5));
+    if (done.length) this.spread(done, all());
+    me.send({ ok, no });
+  }
+  private spread(done: Row[], phones: Phone[]) {
+    const chats = done.filter((r) => r.kind === 'chat').map((r) => r.id.slice(5));
     for (const phone of phones) {
       if (chats.includes(phone.user)) { this.catchUp(phone, 0); continue; } // the chat opened or closed for them
       const sees = this.sees(phone.user), mine = done.filter(sees);

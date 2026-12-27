@@ -58,10 +58,10 @@ const until = async (ok: () => unknown) => { for (let i = 0; i < 150 && !ok(); i
 async function phone(room: string, user: string, since: number | null = 0) {
   const res = await mf.dispatchFetch(`http://x${room}?as=${user}`, { headers: { upgrade: 'websocket' } });
   const ws = res.webSocket!;
-  const s = { things: new Map<string, Thing>(), rev: 0, end: undefined as boolean | undefined, fresh: 0, got: 0, no: [] as No[], older: [] as Thing[], olderEnd: false };
+  const s = { things: new Map<string, Thing>(), rev: 0, end: undefined as boolean | undefined, fresh: 0, got: 0, no: [] as No[], ok: [] as string[], older: [] as Thing[], olderEnd: false };
   ws.addEventListener('message', (e) => {
     const m = JSON.parse(String(e.data)) as ThingsMessage;
-    if ('no' in m) s.no.push(...m.no);
+    if ('no' in m) { s.no.push(...m.no); s.ok.push(...m.ok); }
     if ('older' in m) { s.older = m.older; s.olderEnd = m.end; }
     if (!('things' in m)) return;
     s.got++;
@@ -92,6 +92,7 @@ describe('messages', () => {
     await wait(150);
     expect(b.got).toBe(got);
     expect(a.texts()).toEqual(['Dinner at 7?']);
+    expect(a.ok).toEqual([id, id]); // so the phone stops sending it
     b.put('msg', id, { text: 'I am Mum' });
     await until(() => b.no.length);
     expect(b.no).toEqual([{ id, why: 'no' }]);
