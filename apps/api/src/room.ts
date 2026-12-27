@@ -4,7 +4,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import { CLOSED, fix, RIDE_DONE_MS, RIDE_MS, RIDE_QUIET_MS, rideSaid, SEND_GAP_MS, sosSaid, STALE_MS, thingsSaid, type Fix, type Live, type Place, type Ride, type Riding, type RoomMessage, type Rules, type Said, type SosAct, type Told } from '@zia/shared';
 import type { Rooms } from './app';
-import { photoBucket, type Bucket } from './bucket';
+import { photoBucket, type Bucket, type Used } from './bucket';
 import { neonDb } from './db';
 import { keyring } from './keys';
 import { Post } from './post';
@@ -49,11 +49,14 @@ const binOf = (bucket: Bucket, room: string): Bin => {
 type Keys = { DATABASE_URL: string; KEYS_SECRET: string; ENVIRONMENT: string; PHOTOS_KEY?: string; EXPO_ACCESS_TOKEN?: string };
 export const bucketOf = (env: Keys, key = keyring(neonDb(env.DATABASE_URL), env.KEYS_SECRET, env.ENVIRONMENT === 'development' ? { photos: env.PHOTOS_KEY } : {})) => photoBucket(key('photos'), env.KEYS_SECRET);
 
+export type Stored = Used & { at: number };
+
 export class FamilyRoom extends DurableObject {
   private sql = this.ctx.storage.sql;
   private sos: SosDesk;
   private things: Things;
   private post = new Post();
+  private counting?: Promise<void>;
   private rode = new Map<string, number>(); // when each person last sent a ride
 
   constructor(ctx: DurableObjectState, env: unknown) {
@@ -181,6 +184,16 @@ export class FamilyRoom extends DurableObject {
   async removeThing(id: string) {
     this.things.remove(id, () => this.phones());
     await this.wakeBy(this.things.due());
+  }
+  // How full the bucket for moments is, which only this Worker has the key for. Asked of a room that is no family's
+  // ('storage'), counted at most once a day and meanwhile answered with what is known. Null: not counted yet
+  async stored(): Promise<Stored | null> {
+    const known = await this.ctx.storage.get<Stored>('stored');
+    if (known && Date.now() - known.at < 86_400_000) return known;
+    this.counting ??= bucketOf(this.env as Keys).used().then((u) => this.ctx.storage.put('stored', { ...u, at: Date.now() } satisfies Stored))
+      .catch((e: Error) => console.error('stored:', e.name, e.message)).finally(() => { this.counting = undefined; });
+    this.ctx.waitUntil(this.counting);
+    return known ?? null;
   }
   // A closed account: its phones go now, and the passes of its closed phones are worth nothing
   signOut(user: string) {

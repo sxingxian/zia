@@ -4,9 +4,11 @@
 import { AwsClient } from 'aws4fetch';
 import { KeyRefused, type WithKey } from './keys';
 
-export type Bucket = { put(name: string, data: Uint8Array): Promise<void>; get(name: string): Promise<Uint8Array | null>; drop(folder: string): Promise<void> };
+export type Bucket = { put(name: string, data: Uint8Array): Promise<void>; get(name: string): Promise<Uint8Array | null>; drop(folder: string): Promise<void>; used(): Promise<Used> };
+export type Used = { bytes: number; more: boolean }; // more: it holds more than was counted
 const NEEDS = ['listFiles', 'readFiles', 'writeFiles', 'deleteFiles'];
 const WAIT = 60_000;
+const PAGES = 40; // of 1,000 photos each: Cloudflare's free plan lets one request ask 50 times
 type Way = { at: string; ask: AwsClient };
 
 // `keyID:applicationKey`, of a key that opens one bucket only: so a mistake cannot reach anything else there
@@ -54,6 +56,17 @@ export function photoBucket(withKey: WithKey, secret: string, f: typeof fetch = 
     async get(name) {
       const b = await say(`/${name}`, {}, async (res) => (res.ok ? new Uint8Array(await res.arrayBuffer()) : null));
       return b && new Uint8Array(await crypto.subtle.decrypt(params(b.slice(0, 12), name), await lock(), b.subarray(12)));
+    },
+    async used() {
+      let bytes = 0, from = '';
+      for (let i = 0; i < PAGES; i++) {
+        const text = await say(`?versions${from}`, {}, (res) => { if (!res.ok) throw new Error('Backblaze: 404'); return res.text(); });
+        for (const [, n] of text.matchAll(/<Size>(\d+)<\/Size>/g)) bytes += Number(n);
+        const [name, version] = ['NextKeyMarker', 'NextVersionIdMarker'].map((x) => new RegExp(`<${x}>([^<]+)</${x}>`).exec(text)?.[1]);
+        if (!text.includes('<IsTruncated>true</IsTruncated>') || !name) return { bytes, more: false };
+        from = `&key-marker=${encodeURIComponent(name)}${version ? `&version-id-marker=${encodeURIComponent(version)}` : ''}`;
+      }
+      return { bytes, more: true };
     },
     // All of one photo. A bucket there keeps what was deleted by name, so each version is deleted by its number
     async drop(folder) {

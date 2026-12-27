@@ -25,7 +25,7 @@ beforeEach(async () => {
 type Who = { email?: string } | null | undefined;
 const ctx = (who: Who) => ({ waitUntil() {}, passThroughOnException() {}, props: {}, ...(who === null ? {} : { access: { aud: 'a', getIdentity: async () => who } }) }) as never;
 const admin = { email: 'admin@example.com' };
-const rooms = { remove: async (space: string, id: string) => void did.push(`remove ${space} ${id}`), signOut: async (space: string, person: string) => void did.push(`out ${space} ${person}`) };
+const rooms = { remove: async (space: string, id: string) => void did.push(`remove ${space} ${id}`), signOut: async (space: string, person: string) => void did.push(`out ${space} ${person}`), stored: async (): Promise<{ bytes: number; more: boolean; at: number } | null> => null };
 const get = (path: string, who: Who = admin) => app.request(SITE + path, {}, {}, ctx(who));
 const post = (key: string, o: { who?: Who; origin?: string; name?: string } = {}) => app.request(`${SITE}/admin/keys/${o.name ?? 'lta'}`, {
   method: 'POST', headers: { origin: o.origin ?? SITE, 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ key }),
@@ -113,6 +113,19 @@ describe('families', () => {
     await send(`/admin/closed/${kid}`);
     expect(await text('/admin/reports')).not.toContain('kid@x.co');
     expect(await text('/admin/history')).toMatch(/An account: opened again[^]*A report: removed, and the account closed/);
+  });
+  it('shows how full the storage for moments is, and opens without that too', async () => {
+    const { stored } = rooms;
+    expect(await text('/admin')).toContain('Not counted yet');
+    rooms.stored = async () => ({ bytes: 3.21e9, more: false, at: 0 });
+    expect(await text('/admin')).toMatch(/3\.2 GB<[^]*of 10 GB free/);
+    rooms.stored = async () => ({ bytes: 9e9, more: false, at: 0 });
+    expect(await text('/admin')).toContain('Nearly at the free 10 GB');
+    rooms.stored = async () => ({ bytes: 25e9, more: true, at: 0 });
+    expect(await text('/admin')).toMatch(/Over 25\.0 GB<[^]*Backblaze bills what is over 10 GB/);
+    rooms.stored = async () => { throw new Error('down'); };
+    expect(await text('/admin')).toContain('Not counted yet');
+    rooms.stored = stored;
   });
   it('decides nothing for others, without a choice, or when a room does not answer', async () => {
     await report();

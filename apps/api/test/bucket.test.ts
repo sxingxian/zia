@@ -25,6 +25,14 @@ describe('the bucket for moments', () => {
     cloud.set('room/two/big', cloud.get(NAME)!);
     await expect(make(cloud).get('room/two/big')).rejects.toThrow();
   });
+  it('says how full it is, with every version', async () => {
+    const cloud: Cloud = new Map(), b = make(cloud);
+    expect(await b.used()).toEqual({ bytes: 0, more: false });
+    for (const n of [NAME, NAME, 'room/one/full', 'room/two/big', 'other/one/big']) await b.put(n, words);
+    expect(await b.used()).toEqual({ bytes: 5 * (words.length + 28), more: false });
+    for (let i = 0; i < 80; i++) await b.put(`room/${i}/big`, words);
+    expect((await b.used()).more).toBe(true);
+  });
   it('deletes every version of one photo, and only of that one', async () => {
     const cloud: Cloud = new Map(), b = make(cloud);
     for (const n of [NAME, NAME, 'room/one/full', 'room/one2/big', 'other/one/big']) await b.put(n, words);

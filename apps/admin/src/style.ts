@@ -77,7 +77,7 @@ h2 .pill{vertical-align:2px;margin-left:4px}
 .pad>h2{margin:0}
 .flat{padding-top:8px;padding-bottom:8px}
 .card.pad>*+*{border:0}
-.tiles{list-style:none;padding:0;margin-top:20px;display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
+.tiles{list-style:none;padding:0;margin-top:20px;display:grid;grid-template-columns:repeat(5,1fr);gap:14px}
 .tiles li{background:var(--card);border:1px solid var(--line);border-radius:20px}
 .tiles span,.tiles b,.tiles small{display:block}
 .tiles li:not(:has(a)),.tiles a{padding:18px 20px}
@@ -109,7 +109,7 @@ details img,.paper{display:block;width:100%;max-width:420px;border-radius:14px}
 .empty{text-align:center;padding:44px 22px}
 .choice small{display:block;font-size:13px;color:var(--mute);line-height:1.4}
 .choice:has(small){align-items:flex-start;padding:11px 0}
-@media (max-width:1000px){.tiles{grid-template-columns:1fr 1fr}}
+@media (max-width:1000px){.tiles{grid-template-columns:1fr 1fr}.tiles li:last-child:nth-child(odd){grid-column:1/-1}}
 @media (max-width:760px){
   body{display:block}
   .side{width:auto;border:0;background:none;padding:22px 18px 0}

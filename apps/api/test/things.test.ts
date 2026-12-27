@@ -450,6 +450,17 @@ describe('moments', () => {
   });
 });
 
+it('how full the bucket is, is counted once a day', async () => {
+  const stored = () => ask('storage', 'stored') as Promise<{ bytes: number; at: number } | null>;
+  cloud.set('x/y/big', [{ version: 'v', data: new Uint8Array(1_234) }]);
+  expect(await stored()).toBeNull();
+  let first: { bytes: number; at: number } | null = null;
+  for (let i = 0; i < 100 && !(first = await stored()); i++) await wait(20);
+  expect(first!.bytes).toBeGreaterThanOrEqual(1_234);
+  cloud.delete('x/y/big');
+  expect(await stored()).toEqual(first);
+});
+
 describe('photos in the chat', () => {
   const HOUR = 3_600_000, b64 = (s: string) => ({ b64: btoa(s) }), print = (s: string) => createHash('sha256').update(s).digest('hex');
   const pic = (big: string, full?: string) => ({ w: 1600, h: 1200, print: print(big), ...(full && { full: print(full) }) });
