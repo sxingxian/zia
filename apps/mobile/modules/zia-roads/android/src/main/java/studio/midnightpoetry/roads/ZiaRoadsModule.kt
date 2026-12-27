@@ -18,6 +18,11 @@ class ZiaRoadsModule : Module() {
       open(config).routeRaw(question)
     }
 
+    // what each stretch of a way is: its kind of road, its lanes, its side of the traffic
+    AsyncFunction("trace") { config: String, question: String ->
+      open(config).traceAttributesRaw(question)
+    }
+
     // the names of places in one packed file
     AsyncFunction("names") { path: String ->
       GZIPInputStream(File(path).inputStream()).bufferedReader().use { it.readText() }

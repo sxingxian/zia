@@ -10,7 +10,7 @@ import { avatarOf, isPhoto } from '../family/avatars';
 import { letGo, whenFreed } from '../family/service';
 import { family } from '../family/store';
 import { countryAt } from '../maps/countries';
-import { busLeft } from '../roads/bybus';
+import { rideOf, timeLeft } from '../roads/rides';
 import { trip } from '../roads/store';
 import { part } from '../roads/way';
 import { TRIAL } from '../trial';
@@ -51,7 +51,7 @@ whenFreed(TRIP_TASK, () => { if (share.get().on) void follow().catch(() => undef
 function ahead(): Ahead | undefined {
   const { goal, along, leg } = trip.get(), way = trip.way, now = Date.now();
   if (!goal || !way) return undefined;
-  const { seconds } = busLeft(way, along, leg, bus.get().times[way.bus?.stops[0]!.code ?? '']?.lines, now);
+  const r = leg % 2 ? undefined : rideOf(way, leg), { seconds } = timeLeft(way, along, leg, r && !r.train ? bus.get().times[r.stops[0]!.code]?.lines : undefined, now);
   return { way: part(way, along, way.metres).slice(1), eta: now + seconds * 1000, ...(goal.person && { hide: around(goal, goal.person) }) };
 }
 export const moved = (f: Fix) => share.at(f, share.routed ? ahead() : undefined);

@@ -185,7 +185,11 @@ export type BusStop = LonLat & { code: string; name: string; road: string };
 export type BusTime = { at: number; live: boolean; load: 'seats' | 'standing' | 'full' | null; place: LonLat | null };
 export type BusLine = { no: string; to: string; says?: string; times: BusTime[] }; // says: the place on the front of the bus, which may lie before the last stop; to: code of the last stop; from our server for Hong Kong, London and Taipei: its name of the line
 export type BusTimes = Record<string, BusLine[]>; // by stop
-export type BusRoute = { no: string; dir: number; stops: string[]; road?: string }; // stop codes in driving order; a page may begin or end inside one. road: an encoded polyline
+// stop codes in driving order; a page may begin or end inside one. road: an encoded polyline. every: usual minutes between two of
+// them, in the morning peak, by day, in the evening peak and at night, 0 where nobody says; hours: the first and last at its
+// first stop, minutes of the day, on weekdays, Saturdays and Sundays, null when it does not run
+export type TrainAlert = { at: number | null; says: string; parts: { line: string; stations: string[] }[] }; // disrupted now; says: in the operator's words; line: its id in trains.json; stations: their codes
+export type BusRoute = { no: string; dir: number; stops: string[]; road?: string; every?: number[]; hours?: ([number, number] | null)[] };
 
 // The bus someone says they are on. Only codes and times: names come from the list of stops, so no text of one
 // phone is shown on another. The room (room.ts) keeps it while it lasts, and there is never a list of rides.

@@ -162,6 +162,7 @@ export class Maps {
     }
     this.broken = false;
     this.ready = true;
+    this.s.checked = 0; // each time Zia starts, a new version of it above all
     await this.save();
     await this.show();
     if (this.s.paused) this.setStatus('paused');
@@ -175,7 +176,7 @@ export class Maps {
     await this.begin();
   }
 
-  // Ask once an hour at most, on any connection: it is a few bytes for each country. A failed check is not worth telling anyone about.
+  // Ask when Zia starts, and after that once an hour at most, on any connection: it is a few bytes for each country. A failed check is not worth telling anyone about.
   private async update() {
     if (this.d.now() - this.s.checked < HOUR || !(await this.d.net()).online) return;
     try {

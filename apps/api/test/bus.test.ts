@@ -35,11 +35,18 @@ describe('LTA', () => {
     const asked: string[] = [];
     const call = (ServiceNo: string, Direction: number, BusStopCode: string) => ({ ServiceNo, Direction, BusStopCode, StopSequence: 1, Distance: 0 });
     const lta = ltaSource((ask) => ask('k'), straight, async (u) => {
+      if (String(u).includes('BusServices')) return new Response('no', { status: 500 }); // the lines help without it
       asked.push(String(u).split('?')[1]!);
       return Response.json({ value: asked.length === 1 ? [call('14', 1, '00001'), call('14', 1, '00002')] : [call('14', 1, '00003'), call('14', 2, '00003')] });
     });
     expect(await lta.routes(3)).toEqual([{ no: '14', dir: 1, stops: ['00001', '00002', '00003'] }, { no: '14', dir: 2, stops: ['00003'] }]);
     expect(asked).toEqual(['$skip=3000', '$skip=3500']);
+  });
+  it('says how often a line runs, and from when to when', async () => {
+    const lta = ltaSource((ask) => ask('k'), straight, async (u) => Response.json({ value: String(u).includes('BusServices')
+      ? [{ ServiceNo: '14', Direction: 1, AM_Peak_Freq: '05-08', AM_Offpeak_Freq: '10-13', PM_Peak_Freq: '7', PM_Offpeak_Freq: '-' }]
+      : String(u).includes('$skip=0') ? [{ ServiceNo: '14', Direction: 1, BusStopCode: '00001', WD_FirstBus: '0530', WD_LastBus: '2400', SAT_FirstBus: '0600', SAT_LastBus: '2330', SUN_FirstBus: '-', SUN_LastBus: '-' }] : [] }));
+    expect(await lta.routes(0)).toEqual([{ no: '14', dir: 1, stops: ['00001'], every: [7, 12, 7, 0], hours: [[330, 0], [360, 1410], null] }]);
   });
   it('says nothing about the stop or the key when it fails', async () => {
     const lta = ltaSource((ask) => ask('secret'), straight, async () => new Response('no', { status: 500 }));
@@ -92,6 +99,18 @@ describe('Hong Kong', () => {
   });
   it('does not name the stop when it fails', async () => {
     await expect(hkSource(straight, async () => new Response('', { status: 429 })).lines('C001027')).rejects.toThrow(/^hk C 429$/);
+  });
+});
+
+describe('trains in Singapore', () => {
+  const says = (value: unknown) => ltaSource((ask) => ask('secret'), straight, async () => Response.json({ value })).trains();
+  it('says nothing while all is well', async () => expect(await says({ Status: 1, AffectedSegments: [], Message: [] })).toBeNull());
+  it('puts the stations of a disruption by line', async () => {
+    const told = { Content: ' No service. ', CreatedDate: '2026-12-28 07:52:10' };
+    expect(await says({ Status: 2, AffectedSegments: [{ Line: 'NEL', Direction: 'Both', Stations: 'NE17, NE16' }, { Line: 'SLRT', Stations: 'STC,SW1' }, { Line: 'X' }], Message: [told] })).toEqual({
+      at: Date.UTC(2026, 11, 27, 23, 52, 10), says: 'No service.', parts: [{ line: 'NEL', stations: ['NE17', 'NE16'] }, { line: 'SKLRT', stations: ['NE16', 'SW1'] }],
+    });
+    expect(await says([{ Status: 2 }])).toEqual({ at: null, says: '', parts: [] });
   });
 });
 
