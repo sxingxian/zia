@@ -56,8 +56,8 @@ export default function KeepSharing() {
           </View>
         ))}
       </Card>
-      {say(IPHONE ? 'Closing Zia by swiping it away stops sharing on iPhone until you open it again. Your family sees the time of your last place.'
-        : 'With the second option, your family sees you only while Zia is open.')}
+      {say(IPHONE ? 'Closing Zia by swiping it away stops sharing on iPhone until you open it again. Others see the time of your last place.'
+        : `With the second option, ${space.ends ? 'people here see' : 'your family sees'} you only while Zia is open.`)}
       <ErrorText>{error}</ErrorText>
     </Screen>
   );
@@ -66,7 +66,7 @@ export default function KeepSharing() {
       <Label>{space.name}</Label>
       <Title>Keep sharing when Zia is closed</Title>
       <Beacon id={avatarOf(me)} size={128} />
-      {say(<>Zia collects your <Text style={{ color: c.ink, fontFamily: fonts.bold }}>location even when the app is closed</Text>, so your family can see you on their map.</>)}
+      {say(<>Zia collects your <Text style={{ color: c.ink, fontFamily: fonts.bold }}>location even when the app is closed</Text>, so {space.ends ? 'everyone at the event can see you on the map until it ends' : 'your family can see you on their map'}.</>)}
       <Points me={me} people={f.people[id]!} ends={space.ends} />
       <TextButton title="Privacy policy" onPress={() => void Linking.openURL(PRIVACY)} />
       <ErrorText>{error}</ErrorText>

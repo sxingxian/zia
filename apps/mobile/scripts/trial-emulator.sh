@@ -352,7 +352,7 @@ if [ "$ONLY" = sharing ]; then
   page events/new; tap 'Name$' last; type_in p a r t y; adb shell input keyevent 4; tap 'Choose a place'; sleep 30; shot
   tap 'Put it here'; sees 'Start the event'; shot; tap 'Start the event'; sees 'QR code to join'; shot
   tap 'Share the link'; chooser; tap 'Next$'; sleep 5; shot
-  [ -z "$(where 'Turn on location')" ] || tap 'Turn on location'
+  tap 'Turn on location'; sees 'Keep sharing when Zia is closed'; shot; tap 'Not now$'; sleep 5
   page map; sleep 45; shot
   # and a trip
   page 'map?space=trial'; tap 'Grandpa, '; sleep 40; tap 'Directions$'; sleep 5; tap 'Get them, '
