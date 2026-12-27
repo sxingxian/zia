@@ -1,13 +1,13 @@
 // One press, held for a second, and the family is told. Letting go sooner does nothing. While an SOS is on, a tap opens it.
 import { useEffect, useRef, useState } from 'react';
-import { Animated, Easing, Platform, Pressable, Text, Vibration, View } from 'react-native';
+import { Animated, Platform, Pressable, Text, Vibration, View, type GestureResponderEvent } from 'react-native';
 import { router } from 'expo-router';
 import Svg, { Circle } from 'react-native-svg';
 import { useFamily } from '../family/store';
 import { useTheme } from '../theme';
+import { Hold } from './sos';
 import { own, useOwn } from './store';
 
-export const HOLD = 1_000;
 const SIZE = 76, BIG = 140, R = 62, ROUND = 2 * Math.PI * R;
 const Ring = Animated.createAnimatedComponent(Circle);
 
@@ -18,7 +18,7 @@ export function SosButton() {
   const [held] = useState(() => new Animated.Value(0));
   const [holding, setHolding] = useState(false);
   const [short, setShort] = useState(false); // let go too soon
-  const done = useRef(false);
+  const now = useRef<{ hold: Hold; frame: number } | null>(null); // the press that is going on
   const on = !!mine && !mine.ending;
   useEffect(() => { if (!short) return; const t = setTimeout(() => setShort(false), 3_000); return () => clearTimeout(t); }, [short]);
   // a browser fetches each screen when it is first opened, which would be too late without internet
@@ -26,25 +26,37 @@ export function SosButton() {
   // nobody to tell: known only once the list of families has come
   if (!on && f.ready && !f.spaces.length) return null;
 
-  function press() {
-    if (on) return;
-    done.current = false;
+  useEffect(() => () => { if (now.current) cancelAnimationFrame(now.current.frame); now.current = null; }, []);
+
+  function press(e: GestureResponderEvent) {
+    if (on || now.current) return;
+    const mine = { hold: new Hold(e.nativeEvent.timestamp), frame: 0 };
+    now.current = mine;
     setShort(false); setHolding(true);
     held.setValue(0);
-    Animated.timing(held, { toValue: 1, duration: HOLD, easing: Easing.linear, useNativeDriver: false }).start(({ finished }) => {
-      if (!finished) return;
-      done.current = true;
-      setHolding(false);
-      Vibration.vibrate(120); // it is felt, not heard
-      void own.start();
-      router.push('/sos');
-    });
+    const step = (at: number) => {
+      if (now.current !== mine) return;
+      const part = mine.hold.step(at);
+      held.setValue(part);
+      if (part >= 1) send(); else mine.frame = requestAnimationFrame(step);
+    };
+    mine.frame = requestAnimationFrame(step);
   }
-  function release() {
-    if (!holding) return;
-    held.stopAnimation();
+  function release(e: GestureResponderEvent) {
+    if (!now.current) return;
+    if (now.current.hold.enough(e.nativeEvent.timestamp)) { send(); return; }
+    stop(); setShort(true);
+  }
+  function stop() {
+    if (now.current) cancelAnimationFrame(now.current.frame);
+    now.current = null;
     setHolding(false);
-    if (!done.current) setShort(true);
+  }
+  function send() {
+    stop();
+    Vibration.vibrate(120); // it is felt, not heard
+    void own.start();
+    router.push('/sos');
   }
   const note = holding ? ['Keep holding', 'Let go now and nothing is sent.'] : short ? ['Nothing was sent', 'Hold it for one second to send an SOS.'] : null;
   return (

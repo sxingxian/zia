@@ -209,3 +209,20 @@ export function message(at: { lon: number; lat: number } | null, time: string) {
   const [lat, lon] = [at.lat.toFixed(5), at.lon.toFixed(5)];
   return `I need help. I am here: ${lat}, ${lon} (${time})\nhttps://maps.google.com/?q=${lat},${lon}`;
 }
+
+// How long the button has been held. A phone busy with the map can stop for seconds and learn only then that the finger has
+// left, so a gap counts as a moment, not as holding; the times of the touches themselves decide when it is let go.
+export const HOLD = 1_000;
+export class Hold {
+  private last: number | null = null;
+  private sum = 0;
+  constructor(private down: number) {}
+  /** Every picture drawn while it is held: 0 to 1, and 1 is enough */
+  step(now: number) {
+    if (this.last !== null) this.sum += Math.min(100, Math.max(0, now - this.last));
+    this.last = now;
+    return Math.min(1, this.sum / HOLD);
+  }
+  /** Let go: was it a whole second? */
+  enough(up: number) { return up - this.down >= HOLD; }
+}

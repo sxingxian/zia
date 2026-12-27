@@ -165,7 +165,7 @@ if [ "$ONLY" = sos ]; then
   # the button is held, not tapped
   hold() { for _ in $(seq 20); do at=$(where 'SOS$'); [ -z "$at" ] || break; sleep 2; done; echo "hold at $at for $1 ms"; adb shell input swipe $at $at "$1"; }
   sees() { for _ in $(seq 30); do [ -z "$(where "$1")" ] || { echo "saw: $1"; return; }; sleep 2; done; echo "never saw: $1"; return 1; }
-  hold 300; sleep 3; if [ -n "$(where 'I.m safe|Stop the SOS')" ]; then echo 'a short press sent it'; exit 1; fi
+  hold 300; sleep 20; if [ -n "$(where 'I.m safe|Stop the SOS')" ]; then echo 'a short press sent it'; exit 1; fi
   adb shell cmd connectivity airplane-mode enable; sleep 5
   hold 1800; sees 'Not sent yet.*'; shot
   adb shell cmd connectivity airplane-mode disable

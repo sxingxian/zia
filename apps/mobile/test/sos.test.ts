@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import type { Fix, Sos, SosAct } from '@zia/shared';
 import { countries } from '../src/maps/countries.ts';
 import { numbers, quick, where } from '../src/sos/numbers.ts';
-import { alarms, answered, message, Own, type Mine, type OwnDeps } from '../src/sos/sos.ts';
+import { alarms, answered, Hold, message, Own, type Mine, type OwnDeps } from '../src/sos/sos.ts';
 
 let t: number;
 let timers: { at: number; f: () => void }[];
@@ -215,5 +215,26 @@ describe('emergency numbers', () => {
   it('has only whole numbers for countries Zia has a map of', () => {
     for (const c of countries) for (const l of numbers(c.code)) expect(l.number).toMatch(/^\d{2,5}$/);
     expect(new Set(countries.filter((c) => numbers(c.code).length).map((c) => c.code.slice(0, 2))).size).toBe(91);
+  });
+});
+
+describe('holding the button', () => {
+  it('takes a second of held pictures', () => {
+    const h = new Hold(0);
+    let at = 0;
+    while (h.step(at) < 1) at += 16;
+    expect(at).toBeGreaterThanOrEqual(1_000);
+    expect(at).toBeLessThan(1_040);
+  });
+  it('does not take a phone that stood still for holding', () => {
+    const h = new Hold(5_000);
+    h.step(100);
+    expect(h.step(4_100)).toBeLessThan(0.2);
+    expect(h.enough(5_300)).toBe(false); // the finger had left after 0.3 s
+  });
+  it('knows a whole second even when the phone was too busy to draw it', () => {
+    const h = new Hold(5_000);
+    h.step(100);
+    expect(h.enough(6_050)).toBe(true);
   });
 });
