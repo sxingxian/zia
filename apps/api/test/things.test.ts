@@ -425,3 +425,42 @@ describe('moments', () => {
     expect(await send(r, 'mum', randomUUID(), 10, 1_800)).toBe('full');
   });
 });
+
+describe('notes on the fridge door', () => {
+  const list = { paper: 'yellow', text: 'Shopping', list: [{ k: 'milk', t: 'milk' }, { k: 'bread', t: 'bread' }] };
+  it('are changed by who wrote them, and ticked by anyone', async () => {
+    const r = await family(mum, gran), a = await phone(r, 'mum'), g = await phone(r, 'gran'), id = randomUUID();
+    a.put('note', id, list);
+    await until(() => g.things.has(id));
+    g.put('tick', idOf.tick(id, 'milk'), { on: true });
+    a.put('tick', idOf.tick(id, 'bread'), { on: true }); // at the same time: both count
+    await until(() => a.things.has(idOf.tick(id, 'milk')) && g.things.has(idOf.tick(id, 'bread')));
+    g.put('tick', idOf.tick(id, 'gold'), { on: true });
+    await until(() => g.no.length === 1);
+    g.put('note', id, { ...list, text: 'Mine' });
+    await until(() => g.no.length === 2);
+    expect(await ask(r, 'message', 'gran', id)).toMatchObject({ by: 'mum', text: 'Shopping\n- milk\n- bread', drawing: null });
+    const at = g.things.get(id)!.at;
+    a.put('note', id, { ...list, text: 'Shop' });
+    await until(() => (g.things.get(id)?.data as { text: string }).text === 'Shop');
+    expect(g.things.get(id)!.at).toBe(at); // it keeps its place on the door
+    a.put('note', id, null);
+    await until(() => !g.things.has(id));
+    const n = await phone(r, 'gran');
+    expect([...n.things.keys()].some((k) => k.startsWith(id))).toBe(false);
+  });
+  it('can be drawn, are never empty, and wait for a guardian’s yes', async () => {
+    const r = await family(mum, kid), a = await phone(r, 'mum'), k = await phone(r, 'kid'), id = randomUUID();
+    const ink = [{ c: 2, p: [0, 0, 500, 1000] }];
+    for (const bad of [{ paper: 'blue' }, { paper: 'blue', ink: [{ c: 1, p: [1, 2, 3] }] }, { paper: 'blue', ink, text: 'both' }, { paper: 'blue', ink: [{ c: 1, p: [0, 1001] }] }]) a.put('note', randomUUID(), bad as never);
+    await until(() => a.no.length === 4);
+    a.put('note', id, { paper: 'blue', ink });
+    await until(() => a.things.has(id));
+    expect(k.things.has(id)).toBe(false);
+    k.put('note', randomUUID(), { paper: 'blue', ink });
+    await until(() => k.no.length);
+    a.put('chat', 'chat:kid', { on: true });
+    await until(() => k.things.has(id));
+    expect(await ask(r, 'message', 'kid', id)).toMatchObject({ text: '', drawing: JSON.stringify(ink) });
+  });
+});

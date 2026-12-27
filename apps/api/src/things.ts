@@ -2,7 +2,7 @@
 // the database so that a message arrives at once and also while the database sleeps, and so that no family's words lie
 // beside another's. Every change gets the next number (rev); a phone that was away asks for what came after its last.
 // What each person may read or change is decided here, on every message. Nothing here is ever logged.
-import { idOf, isOver, KINDS, MESSAGE_KEEP_MS, PLAN_KEEP_MS, PUTS, remindAt, thingsSaid, timesOf, type Kind, type No, type Plan, type Put, type Thing, type ThingsMessage } from '@zia/shared';
+import { idOf, isOver, KINDS, MESSAGE_KEEP_MS, NOTE, PLAN_KEEP_MS, PUTS, remindAt, thingsSaid, timesOf, type Kind, type No, type Note, type Plan, type Put, type Thing, type ThingsMessage } from '@zia/shared';
 import { push } from './push';
 
 const DAY = 24 * 3_600_000;
@@ -13,15 +13,15 @@ const BURST = 60, REFILL = 4; // changes of one person: at once, and then in a s
 const PER_DAY = 10_000; // changes of one family. The free plan has 100,000 written rows a day for everyone
 const BYTES = 400e6; // of one family. The free plan ends at 1 GB, and then nothing can be written, not even an SOS
 const PING_GAP = 60_000; // between two notifications for one person
-const CHAT: readonly Kind[] = ['msg', 'react', 'seen', 'moment']; // for a child only once a guardian allows it
+const CHAT: readonly Kind[] = ['msg', 'react', 'seen', 'moment', 'note', 'tick']; // for a child only once a guardian allows it
 const SAID: readonly Kind[] = ['msg', 'moment']; // someone who joins later does not get what was there before
-const ONCE: readonly Kind[] = ['msg', 'plan', 'moment']; // each has an id of its own, and stays deleted
+const ONCE: readonly Kind[] = ['msg', 'plan', 'moment', 'note']; // each has an id of its own, and stays deleted
 const OWN: readonly Kind[] = ['quiet', 'hide']; // seen by nobody else
 
 type Row = { id: string; kind: Kind; by: string; at: number; rev: number; data: string | null; gone: number | null };
 type Who = { id: string; name: string | null; role: string; phones: string }; // the table is kept by sos.ts
 const PICTURES = 300e6; // bytes of one family, so that messages always have room
-const NEWS = { plan: 'New plan', changed: 'Changed the plans', moment: 'New photo' } as const; // said about who did it, never what
+const NEWS = { plan: 'New plan', changed: 'Changed the plans', moment: 'New photo', note: 'New note' } as const; // said about who did it, never what
 type News = keyof typeof NEWS;
 type Send = (m: ThingsMessage) => void;
 export type Phone = { user: string; send: Send };
@@ -54,7 +54,7 @@ export class Things {
     for (const id of known) {
       if (here.has(id)) continue;
       left = true;
-      for (const { id: message } of this.rows(`by = ? and kind in ('msg', 'moment')`, id)) this.sql.exec('delete from things where id > ? and id < ?', `${message}:`, `${message};`); // the answers to them
+      for (const { id: message } of this.rows(`by = ? and kind in ('msg', 'moment', 'note')`, id)) this.sql.exec('delete from things where id > ? and id < ?', `${message}:`, `${message};`); // the answers to them, and their ticks
       this.sql.exec(`update things set by = substr(id, 6) where kind = 'chat' and by = ?`, id); // what a guardian allowed stays allowed
       this.partOf(id);
       this.sql.exec('delete from things where by = ?1 or id = ?2 or id in (select id from things where kind = ?3 and substr(id, -length(?1)) = ?1)', id, idOf.chat(id), 'hide');
@@ -101,6 +101,11 @@ export class Things {
       case 'msg': return this.mayChat(user) && /^[0-9a-f-]{36}$/.test(p.id) && (p.data ? !is : !is || is.by === user || guardian(user));
       case 'plan': return /^[0-9a-f-]{36}$/.test(p.id) && !is?.gone && (!is || is.by === user || this.who(user)?.role !== 'child');
       case 'moment': return this.mayChat(user) && /^[0-9a-f-]{36}$/.test(p.id) && !is?.gone && (p.data ? (is ? is.by === user : !!this.picture(p.id, user)) : !is || is.by === user || guardian(user));
+      case 'note': return this.mayChat(user) && /^[0-9a-f-]{36}$/.test(p.id) && !is?.gone && (p.data ? !is || is.by === user : !is || is.by === user || guardian(user));
+      case 'tick': { // anyone may tick a line that is there
+        const note = this.rows(`id = ? and kind = 'note' and data is not null`, p.id.slice(0, 36))[0];
+        return this.mayChat(user) && !!p.data && !!note && !!(JSON.parse(note.data!) as Note).list?.some((x) => p.id === idOf.tick(note.id, x.k));
+      }
       case 'react': {
         const message = this.rows('id = ?', p.id.slice(0, 36))[0];
         return this.mayChat(user) && p.id === idOf.react(p.id.slice(0, 36), user) && !!message && SAID.includes(message.kind) && message.data !== null && this.sees(user)(message);
@@ -139,7 +144,7 @@ export class Things {
       if (!is && !text) { again.push({ id: p.id, kind: p.kind, by: me.user, at: now, rev: 0, data: null, gone: now }); ok.push(p.id); continue; } // nothing there to delete
       if (p.kind === 'seen' && is?.data && p.data && (JSON.parse(is.data) as { rev: number }).rev >= p.data.rev) { again.push(is); ok.push(p.id); continue; }
       if (!this.may(me.user, p, is)) { no.push({ id: p.id, why: 'no' }); continue; }
-      const why = this.limit(me.user, now, text === null);
+      const why = this.limit(me.user, now, text === null) ?? (p.kind === 'note' && text && !is && this.rows(`kind = 'note' and data is not null`).length >= NOTE.each ? 'full' : null);
       if (why) { no.push({ id: p.id, why }); continue; }
       done.push(this.write(p, me.user, text, is, now));
       ok.push(p.id);
@@ -158,12 +163,16 @@ export class Things {
   }
 
   private write(p: Put, user: string, text: string | null, is: Row | undefined, now: number): Row {
-    const row: Row = { id: p.id, kind: p.kind, by: is?.by ?? user, at: SAID.includes(p.kind) && is ? is.at : now, rev: this.next(), data: text, gone: text === null ? now : null };
+    const row: Row = { id: p.id, kind: p.kind, by: is?.by ?? user, at: (SAID.includes(p.kind) || p.kind === 'note') && is ? is.at : now, rev: this.next(), data: text, gone: text === null ? now : null };
     this.sql.exec('insert or replace into things values (?, ?, ?, ?, ?, ?, ?)', row.id, row.kind, row.by, row.at, row.rev, row.data, row.gone);
     if (p.kind === 'msg') { if (text) this.ping(user, now); else this.sql.exec('delete from things where id > ? and id < ?', `${p.id}:`, `${p.id};`); }
     if (p.kind === 'moment') {
       if (!text) { this.sql.exec('delete from things where id > ? and id < ?', `${p.id}:`, `${p.id};`); this.sql.exec('delete from pictures where id = ?', p.id); }
       else if (!is) for (const w of this.awake(user, now)) this.news(w.id, 'moments', user, 'moment', now);
+    }
+    if (p.kind === 'note') {
+      if (!text) this.sql.exec('delete from things where id > ? and id < ?', `${p.id}:`, `${p.id};`);
+      else if (!is) for (const w of this.awake(user, now)) this.news(w.id, 'notes', user, 'note', now);
     }
     if (p.kind === 'plan') this.tell(user, is?.data ?? null, text, now);
     if (p.kind === 'seen') this.sql.exec('delete from pings where person = ?', user);
@@ -214,8 +223,9 @@ export class Things {
   // A message someone reports: only one they can read themselves, and not their own
   message(user: string, id: string) {
     const r = this.rows('id = ?', id)[0];
-    if (!r?.data || !SAID.includes(r.kind) || r.by === user || !this.sees(user)(r)) return null;
-    return { by: r.by, at: r.at, text: (JSON.parse(r.data) as { text?: string }).text ?? '', picture: this.blob(id, 'big') };
+    if (!r?.data || !(SAID.includes(r.kind) || r.kind === 'note') || r.by === user || !this.sees(user)(r)) return null;
+    const d = JSON.parse(r.data) as Partial<Note>;
+    return { by: r.by, at: r.at, text: [d.text, ...(d.list ?? []).map((x) => `- ${x.t}`)].filter(Boolean).join('\n'), picture: this.blob(id, 'big'), drawing: d.ink ? JSON.stringify(d.ink) : null };
   }
 
   // --- the pictures of moments: here before the moment itself, so that nobody sees one without it ---
@@ -261,8 +271,8 @@ export class Things {
       this.news(w.id, 'plans', by, what, now);
     }
   }
-  private news(person: string, topic: 'plans' | 'moments', by: string, what: News, now: number) {
-    this.sql.exec(`insert into news values (?1, ?2, ?3, ?4, ?5) on conflict (person, topic) do update set what = case when topic = 'moments' or (by = ?3 and what = ?4) then what else 'changed' end, by = ?3`, person, topic, by, what, now + PING_GAP / 4);
+  private news(person: string, topic: 'plans' | 'moments' | 'notes', by: string, what: News, now: number) {
+    this.sql.exec(`insert into news values (?1, ?2, ?3, ?4, ?5) on conflict (person, topic) do update set what = case when topic <> 'plans' or (by = ?3 and what = ?4) then what else 'changed' end, by = ?3`, person, topic, by, what, now + PING_GAP / 4);
   }
   private async ringNews(now: number) {
     const due = this.sql.exec<{ person: string; topic: string; by: string; what: News }>('delete from news where due <= ? returning person, topic, by, what', now).toArray();

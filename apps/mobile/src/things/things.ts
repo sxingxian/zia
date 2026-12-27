@@ -1,7 +1,7 @@
 // This phone's copy of what each family keeps together (packages/shared/src/things.ts). What someone writes is on the
 // screen at once and waits here until our server has it: without internet, through a restart, however long that takes.
 // Everything it touches comes in through Deps, so it is tested without a phone (test/things.test.ts).
-import { MESSAGE_KEEP_MS, PUTS, type DataOf, type Kind, type No, type Put, type Thing, type ThingsMessage } from '@zia/shared';
+import { MESSAGE_KEEP_MS, PUTS, PUT_LETTERS, type DataOf, type Kind, type No, type Put, type Thing, type ThingsMessage } from '@zia/shared';
 
 export type Waiting = Put & { at: number; failed?: true; held?: true }; // failed: our server does not take it. held: its photo has to go first
 export type Deps = {
@@ -130,7 +130,7 @@ export class Things {
       if (!w) continue;
       if (why === 'no') {
         // a message stays, so that nothing someone wrote disappears without a word; anything else goes back to what it was
-        if ((w.kind === 'msg' || w.kind === 'moment') && w.data) { s.flying.delete(w); s.out = s.out.map((x) => (x === w ? { ...w, failed: true } : x)); } else drop(w);
+        if ((w.kind === 'msg' || w.kind === 'moment' || w.kind === 'note') && w.data) { s.flying.delete(w); s.out = s.out.map((x) => (x === w ? { ...w, failed: true } : x)); } else drop(w);
       } else { s.flying.delete(w); wait = Math.max(wait, why === 'slow' ? SLOW : FULL); }
     }
     this.saveOut(space, s);
@@ -140,6 +140,7 @@ export class Things {
   private flush(space: string, s: State) {
     if (!s.caught || s.flying.size || this.all.get(space) !== s) return; // one batch after the other keeps the order
     const batch = s.out.filter((w) => !w.failed && !w.held).slice(0, PUTS);
+    for (let n = 0, i = 0; i < batch.length; i++) if ((n += JSON.stringify(batch[i]).length) > PUT_LETTERS && i) batch.length = i; // drawings are long
     if (!batch.length) return;
     for (const w of batch) s.flying.add(w);
     if (!this.d.send(space, JSON.stringify({ put: batch.map(({ id, kind, data }) => ({ id, kind, data })) }))) s.flying.clear();

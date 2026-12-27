@@ -51,7 +51,7 @@ beforeEach(async () => {
       live: async () => room.at(-1)!.people.map((p) => ({ ...p, place: p.sharing && !p.pausedUntil ? places[p.id] ?? null : null, ...(ride && places[p.id] && { ride }) })),
       sos: async (space, user, act) => { if (sosDown-- > 0) throw new Error('down'); helped.push({ space, user, act }); return act.do === 'start' ? !act.practice : false; },
       pastSos: async () => [],
-      message: async (_, user, id) => (said && said.id === id && said.by !== user ? { by: said.by, at: 5_000, text: said.text, picture: null } : null),
+      message: async (_, user, id) => (said && said.id === id && said.by !== user ? { by: said.by, at: 5_000, text: said.text, picture: null, drawing: null } : null),
       keepPicture: async (space, user, id, small, big) => { shots.push({ space, user, id, small, big }); return 'ok'; },
       picture: async (space, user, id) => (shots.some((x) => x.space === space && x.id === id) && room.at(-1)?.people.some((p) => p.id === user) ? new Uint8Array([1, 2]) : null),
       end: async (_, session) => { if (roomDown-- > 0) throw new Error('down'); passes = passes.filter((p) => p.session !== session); },

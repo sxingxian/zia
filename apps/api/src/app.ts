@@ -26,7 +26,7 @@ export type Rooms = {
   end(space: string, session: string): Promise<void>;
   sos(space: string, user: string, act: s.SosAct): Promise<boolean>; // false: it does not count in this family
   pastSos(space: string): Promise<s.PastSos[]>;
-  message(space: string, user: string, id: string): Promise<{ by: string; at: number; text: string; picture: Uint8Array | null } | null>; // a message or a moment that they can read
+  message(space: string, user: string, id: string): Promise<{ by: string; at: number; text: string; picture: Uint8Array | null; drawing: string | null } | null>; // a message or a moment that they can read
   keepPicture(space: string, user: string, id: string, small: Uint8Array, big: Uint8Array): Promise<'ok' | 'no' | 'slow' | 'full'>;
   picture(space: string, user: string, id: string, size: 'small' | 'big'): Promise<Uint8Array | null>;
   live(space: string): Promise<s.Live[]>; // everyone's latest, by the same rules as on the map
@@ -557,14 +557,14 @@ export function createApp(getDeps: (env: unknown) => Deps) {
     return c.body(picture as Uint8Array<ArrayBuffer>);
   });
 
-  // Someone reports a message or a moment. Its text comes from the room, so nobody can put words into another's mouth
+  // Someone reports a message, a moment or a note. Its text comes from the room, so nobody can put words into another's mouth
   app.post('/spaces/:id/reports', async (c) => {
     const id = spaceId(c);
     const { message } = await body(c, s.reportMessage);
     await syncRoom(c, id); // checks membership
     const m = await rooms(c).message(id, c.get('userId'), message);
     if (!m) throw new ApiError(404, 'not_found', 'This message is not there any more.');
-    await run(c, `select app.report_message($1, $2, $3, $4, $5, decode($6, 'hex'))`, [id, message, m.by, m.text, m.at, m.picture && hex(m.picture)]);
+    await run(c, `select app.report_message($1, $2, $3, $4, $5, decode($6, 'hex'), $7)`, [id, message, m.by, m.text, m.at, m.picture && hex(m.picture), m.drawing]);
     return c.json({ ok: true }, 201);
   });
 

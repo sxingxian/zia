@@ -4,7 +4,7 @@ import { asUser, freshDb, h, signIn } from './helpers';
 
 let db: PGlite, mum: string, gran: string, other: string, space: string;
 const M = '6f0d6d0e-3e2b-4d53-9e0a-0e9b6f6d2a11';
-const report = (who: string, about: string, message: string | null = M, text = 'hello', picture: Uint8Array | null = null) => asUser(db, who, 'select app.report_message($1, coalesce($2, gen_random_uuid()), $3, $4, 5000, $5)', [space, message, about, text, picture]);
+const report = (who: string, about: string, message: string | null = M, text = 'hello', picture: Uint8Array | null = null, drawing: string | null = null) => asUser(db, who, 'select app.report_message($1, coalesce($2, gen_random_uuid()), $3, $4, 5000, $5, $6)', [space, message, about, text, picture, drawing]);
 
 beforeEach(async () => {
   db = await freshDb();
@@ -30,6 +30,7 @@ describe('reports', () => {
   it('can be about a photo, with or without words', async () => {
     await report(gran, mum, M, '', new Uint8Array([1, 2, 3]));
     expect((await db.query<any>('select length(picture) n, text from app.reports')).rows).toEqual([{ n: 3, text: '' }]);
+    await report(gran, mum, null, '', null, '[]'); // or a drawing
     await expect(report(gran, mum, null, '')).rejects.toThrow(/reports_text_check/);
   });
   it('go after 90 days', async () => {
