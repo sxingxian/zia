@@ -13,13 +13,13 @@
 # Keeps screenshots and the log. Fails if the app crashed or the map did not open.
 set -euo pipefail
 app=studio.midnightpoetry.zia.trial
-mkdir -p emulator
+mkdir -p emulator; rm -f emulator/died
 ONLY=${ONLY:-}
 # an emulator that hangs never answers adb, and the walk would wait for it until the job's own limit
 adb() { timeout 300 adb "$@"; }
 n=0
 shot() { n=$((n + 1)); adb exec-out screencap -p > "emulator/$ONLY$n.png"; [ -s "emulator/$ONLY$n.png" ] || rm "emulator/$ONLY$n.png"; } # GitHub takes no empty file
-finish() { shot || true; adb logcat -d >> "emulator/${ONLY}log.txt" || true; }
+finish() { [ "$(timeout 20 adb get-state 2> /dev/null)" = device ] || { echo died > emulator/died; exit 3; }; shot || true; adb logcat -d >> "emulator/${ONLY}log.txt" || true; }
 trap finish EXIT
 
 # The emulator's graphics can take the emulator down. Then there is nothing to wait for
