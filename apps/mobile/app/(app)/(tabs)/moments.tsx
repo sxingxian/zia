@@ -17,6 +17,7 @@ import { P } from '../../../src/paths';
 import { dayNamed } from '../../../src/plans/plans';
 import { here } from '../../../src/plans/store';
 import { Ic } from '../../../src/sos/parts';
+import { useBar } from '../../../src/TabBar';
 import { useTheme } from '../../../src/theme';
 import { mayChat } from '../../../src/things/chat';
 import { SafeFirst, useSafe } from '../../../src/things/SafeFirst';
@@ -27,7 +28,7 @@ const GAP = 6, SIDE = 16;
 type Row = { day: string } | { shots: Shot[]; key: string };
 
 export default function MomentsTab() {
-  const { c } = useTheme();
+  const { c } = useTheme(), bar = useBar();
   const f = useFamily(), space = useSpace(), all = useMoments(space?.id), chat = useChat(space?.id), safe = useSafe(f.me), late = useLate(space?.id), over = useOver(space), today = dayAt(useNow(), here());
   const { width } = useWindowDimensions();
   const [adding, setAdding] = useState(false);
@@ -42,9 +43,9 @@ export default function MomentsTab() {
   return (
     <View style={{ flex: 1, backgroundColor: c.bg }}>
       <Head title="Moments" note={over ? `Until ${goneOn(space)}, then deleted` : space.name} end={!over && <Round main size={HEAD} path={P.plus} label="Add a moment" onPress={() => setAdding(true)} />} />
-      <FlatList data={rows} keyExtractor={(r) => ('day' in r ? r.day : r.key)} contentContainerStyle={{ paddingHorizontal: SIDE, paddingBottom: 24, width: '100%', maxWidth: 640, alignSelf: 'center', flexGrow: 1 }}
+      <FlatList data={rows} keyExtractor={(r) => ('day' in r ? r.day : r.key)} contentContainerStyle={{ paddingHorizontal: SIDE, paddingBottom: bar + 10, width: '100%', maxWidth: 640, alignSelf: 'center', flexGrow: 1 }}
         ListHeaderComponent={late ? <View style={{ paddingTop: 4 }}><Banner icon={P.off}>No internet. New moments go out by themselves when it is back.</Banner></View> : <></>}
-        ListEmptyComponent={all.ready ? <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 14, padding: 32 }}><Body mute>{over ? 'No photos' : space.ends ? 'Photos of the day, where they happened' : 'Photos of your family, where they happened'}</Body>{!over && <Button small title="  Add the first  " onPress={() => setAdding(true)} />}</View> : <></>}
+        ListEmptyComponent={all.ready ? <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 14, padding: 32 }}><Body mute mid>{over ? 'No photos' : space.ends ? 'Photos of the day, where they happened' : 'Photos of your family, where they happened'}</Body>{!over && <Button small title="  Add the first  " onPress={() => setAdding(true)} />}</View> : <></>}
         renderItem={({ item }) => ('day' in item ? <View style={{ paddingTop: 16, paddingBottom: 12 }}><Above>{dayNamed(item.day, today)}</Above></View>
           : <View style={{ flexDirection: 'row', gap: GAP, marginBottom: GAP }}>{item.shots.map((s) => <Tile key={s.id} space={space.id} s={s} side={side} avatar={avatarOf(who(s.by) ?? { id: s.by, avatar: null })} name={s.by === f.me ? 'You' : who(s.by) ? nameOf(who(s.by)!) : 'Someone'} />)}</View>)} />
       {adding && <AddPhoto title="Add a moment" choose={(from) => choose(space.id, from, f.here ?? who(f.me ?? '')?.place ?? null)} onDone={() => router.push('/moments/new')} onClose={() => setAdding(false)} />}

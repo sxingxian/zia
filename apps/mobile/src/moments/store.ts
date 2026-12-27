@@ -3,9 +3,12 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import * as Crypto from 'expo-crypto';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import * as ImagePicker from 'expo-image-picker';
-import { MESSAGE_KEEP_MS, MOMENT, MOMENTS, type LonLat, type Me, type Want } from '@zia/shared';
+import { MESSAGE_KEEP_MS, MOMENT, MOMENTS, partOf, type LonLat, type Me, type Want } from '@zia/shared';
 import { api, download, HttpError, socket, tokenStore, upload } from '../api';
 import { useFamily, family } from '../family/store';
+import { papers } from '../papers/disk';
+import { bring as bringPaper, calls, keep as keepPapers } from '../papers/store';
+import { printOf } from '../print';
 import { post, things, useShelf } from '../things/store';
 import { shelf } from '../things/disk';
 import { files, type Size } from './files';
@@ -25,7 +28,6 @@ const coming = new Map<string, Promise<string | null>>(), missed = new Map<strin
 const queue: (() => void)[] = []; let busy = 0; const AT_ONCE = 4;
 const turn = async <T,>(f: () => Promise<T>) => { if (busy >= AT_ONCE) await new Promise<void>((go) => queue.push(go)); busy++; try { return await f(); } finally { busy--; queue.shift()?.(); } };
 const watching = new Set<() => void>(), tell = () => { for (const f of watching) f(); };
-const printOf = async (b: Uint8Array) => Array.from(new Uint8Array(await Crypto.digest(Crypto.CryptoDigestAlgorithm.SHA256, b as Uint8Array<ArrayBuffer>)), (x) => x.toString(16).padStart(2, '0')).join('');
 export function picture(space: string, id: string, size: Size, chat?: Chat): Promise<string | null> {
   const has = files.find(id, size);
   if (has) return Promise.resolve(has);
@@ -61,11 +63,13 @@ export function useChatPicture(id: string) {
   return is === 'coming' || is === 'waits' ? { uri: null, waits: is === 'waits' } : { uri: is, waits: false };
 }
 export const isHere = (id: string) => !!files.find(id, 'big');
-const give = (space: string, w: Want, body: Blob) => upload(`/spaces/${space}/pictures/${w.id}?ask=${encodeURIComponent(w.ask)}`, body);
+// What another phone asks for: a photo, or a piece of a file
+function handed(space: string, id: string, size: Want['size']) { const n = partOf(size); return n !== null ? papers.handed(space, id, n) : files.handed(space, id, size as Size); }
+const give = (space: string, w: Want, body: Blob | Uint8Array) => upload(`/spaces/${space}/pictures/${w.id}?ask=${encodeURIComponent(w.ask)}`, body);
 // The same while Zia is closed (tasks.ts)
 export const handOnClosed = (space: string) => handOn(space, {
   me: async () => { const [text, token] = await Promise.all([shelf.load('me'), tokenStore.get()]); return text && token ? (JSON.parse(text) as Me).id : null; },
-  open: files.start, body: files.handed, give,
+  open: (me) => { files.start(me); papers.start(me); }, body: handed, give,
   line: (s, on) => socket(`/spaces/${s}/live`, on),
   wait: (ms, f) => { const t = setTimeout(f, ms); return () => clearTimeout(t); },
 });
@@ -76,6 +80,7 @@ const spaceOf = (id: string) => family.get().spaces.find((x) => x.id === id);
 const SLOW = 15_000, SLOWEST = 15 * 60_000, TRIES = 20; // photos that nobody has now: then the rest can wait a little
 export function startMoments(me: string) {
   files.start(me);
+  papers.start(me);
   let pause = AGAIN, bring: ReturnType<typeof setTimeout> | undefined;
   let going = false, wait: ReturnType<typeof setTimeout> | undefined, over = false, swept = '';
   async function go() {
@@ -108,9 +113,9 @@ export function startMoments(me: string) {
       }
       const all = spaces.map((s) => things.get(s.id));
       if (ready && all.every((x) => x.ready)) {
-        const rooms = new Map<string, Room>(spaces.map((s, i) => [s.id, { ids: new Set([...all[i]!.things.values()].filter((t) => t.kind === 'moment' || (t.kind === 'msg' && t.data?.pic)).map((t) => t.id)), all: all[i]!.end, people: people[s.id]?.map((p) => p.id) ?? null, old: Date.now() - MESSAGE_KEEP_MS[s.plus || (s.keep ?? 0) > Date.now() ? 'plus' : 'free'] }]));
+        const rooms = new Map<string, Room>(spaces.map((s, i) => [s.id, { ids: new Set([...all[i]!.things.values()].filter((t) => t.kind === 'moment' || (t.kind === 'msg' && (t.data?.pic || t.data?.file))).map((t) => t.id)), all: all[i]!.end, people: people[s.id]?.map((p) => p.id) ?? null, old: Date.now() - MESSAGE_KEEP_MS[s.plus || (s.keep ?? 0) > Date.now() ? 'plus' : 'free'] }]));
         const ids = new Set([...rooms.values()].flatMap((r) => [...r.ids])), now = JSON.stringify([...rooms].map(([id, r]) => [id, r.all, r.people, [...r.ids].sort()]));
-        if (now !== swept) { swept = now; for (const d of [draft.now, letter.now]) if (d) ids.add(d.id); await files.keep(ids, (k) => stays(k, rooms)); }
+        if (now !== swept) { swept = now; for (const d of [draft.now, letter.now]) if (d) ids.add(d.id); keepPapers((k) => stays(k, rooms)); /* at once: one that is sent meanwhile is not in these rooms */ await files.keep(ids, (k) => stays(k, rooms)); }
       }
     } catch (e) { console.warn('moments:', (e as Error).message); } finally { going = false; }
   }
@@ -133,6 +138,14 @@ export function startMoments(me: string) {
           if (!(await picture(s.id, m.id, size, m))) { asked.add(`${m.id}.${size}`); tries++; }
         }
       }
+      // files after all photos, as they may be large
+      for (const s of spaces) {
+        const all = [...things.get(s.id).things.values()].flatMap((t) => (t.kind === 'msg' && t.data?.file ? [{ id: t.id, at: t.at, by: t.by, file: t.data.file }] : [])).sort((a, b) => b.at - a.at);
+        for (const m of all) {
+          if (over || more || !open[s.id] || tries >= TRIES) break;
+          if (!asked.has(m.id) && !(await bringPaper(s.id, m.id, m.by, m.file, () => over || more))) { asked.add(m.id); tries++; }
+        }
+      }
     } while (more && !over);
     bringing = false;
     if (over || !asked.size || bring) return; // it is set already: this runs at every step of anyone in the family
@@ -142,18 +155,19 @@ export function startMoments(me: string) {
   }
   // And this phone hands on what it has
   post.want = (space, { ask, id, size }) => {
-    const body = things.get(space).things.has(id) ? files.handed(space, id, size) : null;
+    const body = things.get(space).things.has(id) ? handed(space, id, size) : null;
     if (!post.say(space, body ? { have: ask } : { lack: ask }) || !body) return;
     void give(space, { ask, id, size }, body).catch(() => undefined); // whoever waits asks again
   };
   post.back = () => { missed.clear(); asked.clear(); clearTimeout(bring); bring = undefined; pause = AGAIN; soon(); };
+  calls.again = (id) => { asked.delete(id); soon(); };
   const soon = () => { clearTimeout(wait); wait = setTimeout(() => { void go(); void fetchAll(); }, 300); };
   soon();
   const off = [things.subscribe(soon), family.subscribe(soon)]; // also when a message has arrived, after which its full size goes
   return () => { over = true; clearTimeout(wait); clearTimeout(bring); for (const f of off) f(); };
 }
 // chatToo: this person signs out. When only the session has ended, their photos of the chat wait for them
-export async function forgetMoments(chatToo: boolean) { draft.set(null); letter.now = null; missed.clear(); await files.clear(chatToo).catch(() => undefined); }
+export async function forgetMoments(chatToo: boolean) { draft.set(null); letter.now = null; missed.clear(); if (chatToo) papers.clear(); await files.clear(chatToo).catch(() => undefined); }
 
 // --- the one that is being made ---
 

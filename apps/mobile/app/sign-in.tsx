@@ -1,10 +1,12 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Linking, Platform, Text, type TextInputInstance } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { email as emailSchema, emailCode } from '@zia/shared';
 import { api, HttpError } from '../src/api';
 import { PRIVACY, TERMS } from '../src/links';
 import { invited } from '../src/events/store';
+import { enter, offer, question, says, type Asked } from '../src/passkeys/passkeys';
+import { P } from '../src/paths';
 import { useSession } from '../src/session';
 import { useTheme } from '../src/theme';
 import { Body, Button, ErrorText, Field, HomeMark, Screen, Title } from '../src/ui';
@@ -17,6 +19,8 @@ export default function SignIn() {
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [asked, setAsked] = useState<Asked | null>(null); // this phone and our server can do without the email
+  useEffect(() => void question().then(setAsked), []);
   const codeRef = useRef<TextInputInstance>(null);
 
   async function send() {
@@ -38,11 +42,19 @@ export default function SignIn() {
     try {
       const r = await api<{ token?: string }>('/auth/verify', { body: { email, code, device: Platform.OS } });
       await signedIn(r.token);
-      router.replace(to === 'delete' ? '/account/delete' : invited.get() ? '/family/join' : '/map');
+      router.replace(to === 'delete' ? '/account/delete' : invited.get() ? '/family/join' : (await offer()) ? '/touch' : '/map');
     } catch (e) {
       setError(e instanceof HttpError ? e.message : 'Something went wrong.');
       setBusy(false);
     }
+  }
+
+  async function touch() {
+    setBusy(true); setError(null);
+    try {
+      await signedIn(await enter(asked!));
+      router.replace(to === 'delete' ? '/account/delete' : invited.get() ? '/family/join' : '/map');
+    } catch (e) { setError(says(e)); setBusy(false); void question().then(setAsked); }
   }
 
   return (
@@ -61,6 +73,7 @@ export default function SignIn() {
             placeholder="you@family.com" onSubmitEditing={send} returnKeyType="send" />
           <ErrorText>{error}</ErrorText>
           <Button title="Send my code" onPress={send} busy={busy} />
+          {asked && <Button ghost icon={P.finger} title="Fingerprint or face" disabled={busy} onPress={() => void touch()} />}
           <Agree />
         </>
       ) : (

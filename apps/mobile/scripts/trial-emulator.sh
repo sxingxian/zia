@@ -20,7 +20,13 @@ ONLY=${ONLY:-}
 adb() { timeout 300 adb "$@"; }
 n=0
 shot() { n=$((n + 1)); adb exec-out screencap -p > "emulator/$ONLY$n.png"; [ -s "emulator/$ONLY$n.png" ] || rm "emulator/$ONLY$n.png"; } # GitHub takes no empty file
-finish() { [ "$(timeout 20 adb get-state 2> /dev/null)" = device ] || { echo died > emulator/died; exit 3; }; shot || true; adb logcat -d >> "emulator/${ONLY}log.txt" || true; }
+finish() {
+  local was=$?
+  [ "$(timeout 20 adb get-state 2> /dev/null)" = device ] || { echo died > emulator/died; exit 3; }
+  shot || true; adb logcat -d >> "emulator/${ONLY}log.txt" || true
+  # another run may write over the pictures, so a walk that failed also says here what the app said last
+  if [ "$was" != 0 ]; then adb logcat -d -b main,crash -s ReactNativeJS AndroidRuntime DEBUG libc ActivityManager:W | grep -v 'AndroidRuntime: \(>>>\|Using\|Leaving\|Calling\|Shutting\)' | tail -80 | cut -c1-300 || true; fi
+}
 trap finish EXIT
 
 # The emulator's graphics can take the emulator down. Then there is nothing to wait for
@@ -258,7 +264,7 @@ if [ "$ONLY" = chat ]; then
   adb push "emulator/${ONLY}1.png" /sdcard/Pictures/walk.png > /dev/null
   adb shell content call --method scan_volume --uri content://media --arg external_primary > /dev/null; sleep 5
   adb shell cmd connectivity airplane-mode enable; sees 'No internet.*'
-  tap 'Send a photo'; tap 'Choose from this phone'; sleep 8; tap '.*[Pp]hoto taken.*|.*taken on.*'; sleep 8
+  tap 'Send a photo or a file'; tap 'Choose a photo'; sleep 8; tap '.*[Pp]hoto taken.*|.*taken on.*'; sleep 8
   [ -n "$(where 'To The Tans')" ] || tap 'Done.*|Add.*|Select.*'
   sees 'To The Tans'; shot; tap 'Send$'; sees 'You: Photo.*'; sees 'Waiting to be sent'; shot
   adb shell cmd connectivity airplane-mode disable
@@ -266,6 +272,10 @@ if [ "$ONLY" = chat ]; then
   [ -z "$(where 'Waiting to be sent')" ] || { echo 'the photo was not sent'; exit 1; }
   for _ in $(seq 10); do ! adb logcat -d -s ReactNativeJS | grep 'trial: photo handed on' || break; sleep 2; done
   adb logcat -d -s ReactNativeJS | grep 'trial: photo handed on'; shot
+  # a file from Android's own file picker
+  printf '%%PDF-1.4\n%%walk\n' > emulator/walk.pdf; adb push emulator/walk.pdf /sdcard/Download/walk.pdf > /dev/null; rm emulator/walk.pdf
+  adb shell content call --method scan_volume --uri content://media --arg external_primary > /dev/null; sleep 5
+  tap 'Send a photo or a file'; tap 'Choose a file'; sleep 8; shot; tap 'walk.pdf'; sees 'Send to The Tans.'; shot; tap 'Send$'; sees 'You: File walk,.*'; shot
   tap 'Chat settings'; sees 'Quiet for 1 hour'; shot; tap 'Back'
   # photos of the chat are kept here: not asked for again after a restart
   given() { adb logcat -d -s ReactNativeJS | grep -c 'trial: photo given big'; }
