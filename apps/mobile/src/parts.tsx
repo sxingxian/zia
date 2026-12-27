@@ -92,8 +92,8 @@ export function Above({ children }: { children: string }) {
 
 // Something is not as it should be, and Zia takes care of it
 export function Banner({ icon, children }: { icon: string; children: string }) {
-  const { c, fonts, radius, scheme } = useTheme();
-  const ink = scheme === 'dark' ? c.glow : '#8A4B00';
+  const { c, fonts, radius } = useTheme();
+  const ink = c.glowText;
   return (
     <View accessibilityLiveRegion="polite" style={{ flexDirection: 'row', alignItems: 'center', gap: 12, borderWidth: 1, borderColor: c.line, backgroundColor: c.card, borderRadius: radius.md, paddingVertical: 11, paddingHorizontal: 14 }}>
       <Ic path={icon} color={ink} size={20} />

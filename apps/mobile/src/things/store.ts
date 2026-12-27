@@ -1,11 +1,11 @@
 // The app's one Things, on the live line of each family
-import { useMemo, useSyncExternalStore } from 'react';
+import { useSyncExternalStore } from 'react';
 import * as Crypto from 'expo-crypto';
 import { idOf } from '@zia/shared';
 import { family, useFamily } from '../family/store';
-import { chatOf, mayChat } from './chat';
+import { chatOf, mayChat, type Chat } from './chat';
 import { shelf } from './disk';
-import { Things } from './things';
+import { Things, type Shelf } from './things';
 
 export const things = new Things({
   load: shelf.load, save: shelf.save,
@@ -27,7 +27,14 @@ export async function forgetThings() { things.forget(); await shelf.clear().catc
 export const useShelf = (space: string | undefined) => useSyncExternalStore(things.subscribe, () => things.get(space ?? ''), () => things.get(space ?? ''));
 export function useChat(space: string | undefined) {
   const all = useShelf(space), { me } = useFamily();
-  return useMemo(() => chatOf(all, me), [all, me]);
+  return chatFor(all, me);
+}
+// Made once for each state of a shelf: the numbers on the bottom bar are asked for at every step of anyone in the family
+const made = new WeakMap<Shelf, { me: string | null; chat: Chat }>();
+function chatFor(all: Shelf, me: string | null) {
+  let m = made.get(all);
+  if (!m || m.me !== me) made.set(all, (m = { me, chat: chatOf(all, me) }));
+  return m.chat;
 }
 
 export const chat = {
@@ -46,7 +53,7 @@ export const chat = {
 let counted: Record<string, number> = {};
 function count() {
   const { me, spaces } = family.get();
-  const next = Object.fromEntries(spaces.map((s) => { const all = chatOf(things.get(s.id), me); return [s.id, mayChat(s.role, all, me) ? all.unread : 0]; }));
+  const next = Object.fromEntries(spaces.map((s) => { const all = chatFor(things.get(s.id), me); return [s.id, mayChat(s.role, all, me) ? all.unread : 0]; }));
   if (JSON.stringify(next) !== JSON.stringify(counted)) counted = next;
   return counted;
 }

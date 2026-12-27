@@ -20,7 +20,7 @@ import { Body, Button, ErrorText, TextButton, Tick, Title } from '../../../src/u
 
 // More than one space of one's own. The price and the end are always Google's own words, never ours.
 export default function ZiaPlus() {
-  const { c, fonts, scheme, radius } = useTheme();
+  const { c, fonts, radius } = useTheme();
   const { spaces } = useFamily();
   const [plus, setPlus] = useState<Plus | null>(null);
   const [price, setPrice] = useState<{ price: string; offer: string } | null>(); // null: the store sells it to nobody here
@@ -39,11 +39,11 @@ export default function ZiaPlus() {
 
   async function go(what: () => Promise<void>) {
     setBusy(true); setError(null);
-    try { await what(); } catch (e) { setError(e instanceof HttpError ? e.message : 'Google Play did not answer. Nothing was paid.'); } finally { setBusy(false); }
+    try { await what(); } catch (e) { setError(e instanceof HttpError ? e.message : 'Google Play did not answer. Please try again.'); } finally { setBusy(false); }
   }
   const manage = () => void go(async () => { await shop.manage(); await load(); });
   const own = spaces.filter((s) => s.role === 'owner');
-  const ink = at?.at === 'unpaid' ? (scheme === 'dark' ? c.glow : '#8A4B00') : c.accentText;
+  const ink = at?.at === 'unpaid' ? c.glowText : c.accentText;
 
   return (
     <View style={{ flex: 1, backgroundColor: c.bg }}>

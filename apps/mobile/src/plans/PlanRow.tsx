@@ -26,8 +26,8 @@ export function Faces({ who, people, size = 32 }: { who: string[]; people: Perso
 }
 
 export function PlanRow({ e, day, zone, people, me, onPress }: { e: Entry; day: string; zone: string; people: Person[]; me: string | null; onPress: () => void }) {
-  const { c, fonts, scheme } = useTheme();
-  const amber = scheme === 'dark' ? c.glow : '#8A4B00', note = noteOf(e, day, zone);
+  const { c, fonts } = useTheme();
+  const amber = c.glowText, note = noteOf(e, day, zone);
   const starts = e.p.from ? new Date(e.start).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : 'All day';
   return (
     <Pressable accessibilityRole="button" onPress={onPress} accessibilityLabel={[e.p.title, e.p.from ? hours(e.p) : 'All day', note, whoSays(e.p.who, people, me), e.waiting && 'Waiting for internet'].filter(Boolean).join(', ')}

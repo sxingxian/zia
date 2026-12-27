@@ -7,6 +7,7 @@ import { shelf } from '../things/disk';
 import { shop } from './shop';
 
 const WAITS = 'plus.out'; // on the phone while a purchase may not have reached our server
+let buying = false;
 export const read = () => api<Plus>('/me/plus');
 const tell = (token: string) => api<Plus>('/me/plus', { body: { token } });
 
@@ -17,9 +18,12 @@ async function told(token: string) {
 }
 export async function buy(offer: string, account: string): Promise<Plus | null> {
   await shelf.save(WAITS, '1');
-  const token = await shop.buy(offer, account).catch(async (e: unknown) => { await shelf.save(WAITS, null); throw e; });
-  if (token === null) { await shelf.save(WAITS, null); return null; }
-  return told(token);
+  buying = true; // so that the look below does not end the wait while Google Play is in front
+  try {
+    const token = await shop.buy(offer, account).catch(async (e: unknown) => { await shelf.save(WAITS, null); throw e; });
+    if (token === null) { await shelf.save(WAITS, null); return null; }
+    return await told(token);
+  } finally { buying = false; }
 }
 // What this phone's Google account has bought before, for a new phone or a purchase that got stuck. Null: nothing
 export async function restore(): Promise<Plus | null> {
@@ -35,7 +39,7 @@ export function startPlus() {
   if (!shop.here) return undefined;
   let busy = false;
   const go = async () => {
-    if (busy || AppState.currentState !== 'active') return;
+    if (busy || buying || AppState.currentState !== 'active') return;
     busy = true;
     try { if (await shelf.load(WAITS)) { if (!(await restore())) await shelf.save(WAITS, null); } } catch (e) {
       if (e instanceof HttpError && e.code === 'not_yours') await shelf.save(WAITS, null).catch(() => undefined);
