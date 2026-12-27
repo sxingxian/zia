@@ -536,7 +536,7 @@ describe('photos in the chat', () => {
     expect(await ask(r, 'message', 'gran', id, proofOf({ text: '', pic: pic('the photo') }))).toMatchObject({ by: 'mum', picture: null, print: print('open the photo') });
     g.put('msg', id, null); // not hers
     const m = await phone(r, 'mum'); m.put('msg', id, null);
-    await until(() => !g.things.has(id));
+    await until(() => m.ok.includes(id)); // a new phone, so it never had the message itself
     expect(await ask(r, 'picture', 'gran', id, 'big')).toBeNull();
   });
   it('wake the closed phone of whoever sent it, which hands it on and hears of nothing else', async () => {
