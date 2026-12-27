@@ -138,7 +138,7 @@ export const put = z.object({ id: z.string().min(1).max(90), kind: z.enum(Object
 export type Put = { [K in Kind]: { id: string; kind: K; data: DataOf<K> | null } }[Kind];
 export const PUTS = 20, PUT_LETTERS = 90_000; // at once
 export const thingsSaid = z.union([
-  z.object({ since: z.number().int().min(0), phone: phoneName.optional() }), // what is new since then; 0: this phone has nothing. phone: it can lock and open
+  z.object({ since: z.number().int().min(0), afresh: z.literal(true).optional(), phone: phoneName.optional() }), // what is new since then; 0: this phone has nothing. afresh: it has only the messages up to there. phone: it can lock and open
   z.object({ put: z.array(put).min(1).max(PUTS), turn: z.number().int().min(0).optional() }), // turn: the last change of the lock that this phone knew when it locked them
   z.object({ door: z.literal(true) }), // it wants to come in: what does it need for that?
   z.object({ lock: z.object({ s: base64(1, 90_000), info: base64(1, 90_000), turn: z.number().int().min(0), v: z.number().int().min(0), tidy: z.boolean() }) }), // it comes in, or takes out those who may not read any more (tidy)
@@ -146,7 +146,7 @@ export const thingsSaid = z.union([
   z.object({ lack: z.string().max(40) }), // or it is not on this phone
   z.object({ awake: z.literal(true) }), // a closed phone that was woken to hand photos on, and wants to hear of nothing else
 ]);
-export type ThingsSaid = { since: number; phone?: string } | { put: (Omit<Put, 'data'> & { data: unknown })[]; turn?: number } | { door: true } | { lock: { s: string; info: string; turn: number; v: number; tidy: boolean } } | { have: string } | { lack: string } | { awake: true };
+export type ThingsSaid = { since: number; afresh?: true; phone?: string } | { put: (Omit<Put, 'data'> & { data: unknown })[]; turn?: number } | { door: true } | { lock: { s: string; info: string; turn: number; v: number; tidy: boolean } } | { have: string } | { lack: string } | { awake: true };
 export type Part = `p${number}`; // a piece of a file, counted from 0
 export type Want = { ask: string; id: string; size: 'big' | 'full' | Part };
 export const partOf = (size: unknown) => { const m = /^p(\d{1,2})$/.exec(String(size)); return m ? Number(m[1]) : null; };

@@ -18,6 +18,7 @@ import { P } from '../paths';
 import { useTheme } from '../theme';
 import { Body, Button, ErrorText, Tick, Title, Toggle } from '../ui';
 import { Said, type Who } from './Bubble';
+import { lock } from './lock';
 import { myReaction, seenBy, type Chat, type Message } from './chat';
 import { chat } from './store';
 
@@ -82,7 +83,7 @@ export function Report({ space, m, name, what = 'message', onClose }: { space: s
   async function go() {
     setBusy(true); setError(null);
     // our server does not have the photos of the chat
-    try { await api(`/spaces/${space}/reports`, { body: { message: m.id, ...(m.pic ? { picture: (await files.base64(m.id, 'big')) ?? undefined } : null) } }); if (hide) chat.hide(space, m.by, true); setDone(true); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+    try { const proof = what === 'note' || !('state' in m) ? null : await lock?.({ do: 'proof', space, id: m.id }); await api(`/spaces/${space}/reports`, { body: { message: m.id, ...(proof ? { proof } : null), ...(m.pic ? { picture: (await files.base64(m.id, 'big')) ?? undefined } : null) } }); if (hide) chat.hide(space, m.by, true); setDone(true); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   }
   if (done) return (
     <Over onClose={onClose}>

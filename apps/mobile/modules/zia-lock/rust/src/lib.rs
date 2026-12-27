@@ -82,11 +82,13 @@ enum Ask {
     Phones { space: String },
     /// Messages from before that moment go, and all from people who are not in the family any more. Without both: everything
     Drop { space: String, #[serde(default)] before: Option<i64>, #[serde(default)] people: Option<Vec<String>> },
+    /// This person signs out: nothing of theirs stays
+    Forget {},
     /// Locks a photo or a piece of a file for the way to another phone. The same one always comes out the same, so that any
     /// phone that has it can hand it on. `n`: which one of this key, never the same for two different ones
-    Pack { from: String, to: String, key: String, n: u32, #[serde(default)] at: u64, #[serde(default)] most: Option<u64> },
-    /// The way back, at the end of `to` or as a new file. It fails when it is not the very same
-    Unpack { from: String, to: String, key: String, n: u32, #[serde(default)] add: bool },
+    Pack { from: String, #[serde(default)] to: Option<String>, key: String, n: u32, #[serde(default)] at: u64, #[serde(default)] most: Option<u64> },
+    /// The way back, into `to` from there on. It fails when it is not the very same
+    Unpack { from: String, to: String, key: String, n: u32, #[serde(default)] at: u64 },
 }
 
 pub fn promise(k: &[u8], id: &str, kind: &str, by: &str, data: &str) -> Vec<u8> {
@@ -235,19 +237,23 @@ impl Work<'_> {
                 }
                 Ok(json!({}))
             }
+            Ask::Forget {} => { self.wipe()?; Ok(json!({})) }
             Ask::Pack { from, to, key, n, at, most } => {
                 let mut b = Vec::new();
                 let mut f = File::open(from)?;
                 f.seek(SeekFrom::Start(at))?;
                 f.take(most.unwrap_or(u64::MAX)).read_to_end(&mut b)?;
                 cipher(&key)?.encrypt_in_place(&nonce(n).into(), b"", &mut b).map_err(|_| Fault("too long".into()))?;
-                fs::write(to, &b)?;
+                if let Some(to) = to { fs::write(to, &b)?; } // without: only its print
                 Ok(json!({ "print": Sha256::digest(&b).iter().map(|x| format!("{x:02x}")).collect::<String>() }))
             }
-            Ask::Unpack { from, to, key, n, add } => {
+            Ask::Unpack { from, to, key, n, at } => {
                 let mut b = fs::read(from)?;
                 cipher(&key)?.decrypt_in_place(&nonce(n).into(), b"", &mut b).map_err(|_| Fault("another one".into()))?;
-                fs::OpenOptions::new().create(true).write(true).append(add).truncate(!add).open(to)?.write_all(&b)?;
+                let mut f = fs::OpenOptions::new().create(true).write(true).truncate(false).open(to)?;
+                f.set_len(at)?; // half a piece may lie there, from when Zia was closed
+                f.seek(SeekFrom::Start(at))?;
+                f.write_all(&b)?;
                 Ok(json!({ "bytes": b.len() }))
             }
         }
@@ -258,9 +264,7 @@ impl Work<'_> {
     fn set_me(&self, user: &str) -> Or<Value> {
         if user.is_empty() || user.contains(' ') { return fault("no name") }
         if self.db.query_row("select user from me", [], |r| r.get::<_, String>(0)).optional()?.as_deref() != Some(user) {
-            let spaces: Vec<String> = self.db.prepare("select space from groups")?.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
-            for t in ["said", "mine", "me"] { self.db.execute(&format!("delete from {t}"), [])?; }
-            for s in spaces { self.forget_group(&s)?; }
+            self.wipe()?;
             let pair = SignatureKeyPair::new(SUITE.signature_algorithm())?;
             pair.store(self.kit.storage())?;
             let name: [u8; 16] = self.kit.rand().random_array()?;
@@ -268,6 +272,13 @@ impl Work<'_> {
             self.db.execute("insert into me values (1, ?, ?, ?)", params![user, phone, pair.to_public_vec()])?;
         }
         Ok(json!({ "phone": self.me()?.phone }))
+    }
+    fn wipe(&self) -> Or<()> {
+        let spaces: Vec<String> = self.db.prepare("select space from groups")?.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
+        for s in spaces { self.forget_group(&s)?; }
+        if let Ok(me) = self.me() { SignatureKeyPair::delete(self.kit.storage(), me.signer.public(), SUITE.signature_algorithm())?; }
+        for t in ["said", "mine", "me"] { self.db.execute(&format!("delete from {t}"), [])?; }
+        Ok(())
     }
     fn me(&self) -> Or<Me> {
         let Some((user, phone, key)) = self.db.query_row("select user, phone, key from me", [], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, Vec<u8>>(2)?))).optional()? else { return fault("nobody") };

@@ -36,7 +36,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         await forgetSos();
         await cancelRings();
         await forgetMoments(false);
-        await forgetThings();
+        await forgetThings(false);
         setMe(null);
       } else setMe((m) => (m === undefined ? null : m));
     }
@@ -60,7 +60,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     await tokenStore.clear();
     await cancelRings();
     await forgetMoments(true);
-    await forgetThings();
+    await forgetThings(true);
     setMe(null);
     forgetPhotos();
     await forgetRoads().catch((e) => console.warn('roads:', e));

@@ -8,7 +8,9 @@ import { api, download, HttpError, socket, tokenStore, upload } from '../api';
 import { useFamily, family } from '../family/store';
 import { papers } from '../papers/disk';
 import { bring as bringPaper, calls, keep as keepPapers } from '../papers/store';
-import { printOf } from '../print';
+import { newKey, printOf } from '../print';
+import { keyOf } from '../things/lock';
+import type { OnWay } from '../things/pack';
 import { post, things, useShelf } from '../things/store';
 import { shelf } from '../things/disk';
 import { files, type Size } from './files';
@@ -22,7 +24,7 @@ export function useMoments(space: string | undefined) {
 
 // --- pictures: from this phone, or once from elsewhere: of moments from our server, of the chat from another phone ---
 
-type Chat = { by: string; print: string; full?: string }; // the message a photo is in. Without: it is a moment
+type Chat = { by: string; print: string; full?: string; key: string }; // the message a photo is in. Without: it is a moment
 const MOST = { small: MOMENT.smallBytes, big: MOMENT.bigBytes, full: MOMENT.fullBytes };
 const coming = new Map<string, Promise<string | null>>(), missed = new Map<string, number>(), AGAIN = 30_000;
 const queue: (() => void)[] = []; let busy = 0; const AT_ONCE = 4;
@@ -36,9 +38,8 @@ export function picture(space: string, id: string, size: Size, chat?: Chat): Pro
   let p = coming.get(key);
   if (!p) {
     p = turn(async () => {
-      const b = await download(`/spaces/${space}/pictures/${id}?size=${size}`, new AbortController().signal, MOST[size]);
-      if (chat && (await printOf(b)) !== (size === 'full' ? chat.full : chat.print)) throw new Error('another photo');
-      return files.write(id, size, b, chat ? { space, by: chat.by } : 'copy');
+      const b = await download(`/spaces/${space}/pictures/${id}?size=${size}`, new AbortController().signal, MOST[size] + (chat ? 16 : 0));
+      return chat ? files.unlock(id, size, b, chat.key, (size === 'full' ? chat.full : chat.print)!, { space, by: chat.by }) : files.write(id, size, b, 'copy');
     }).catch(() => { missed.set(key, Date.now()); return null; }).finally(() => { coming.delete(key); tell(); });
     coming.set(key, p);
     tell();
@@ -64,8 +65,11 @@ export function useChatPicture(id: string) {
 }
 export const isHere = (id: string) => !!files.find(id, 'big');
 // What another phone asks for: a photo, or a piece of a file
-function handed(space: string, id: string, size: Want['size']) { const n = partOf(size); return n !== null ? papers.handed(space, id, n) : files.handed(space, id, size as Size); }
-const give = (space: string, w: Want, body: Blob | Uint8Array) => upload(`/spaces/${space}/pictures/${w.id}?ask=${encodeURIComponent(w.ask)}`, body);
+async function handed(space: string, id: string, size: Want['size']): Promise<OnWay | null> {
+  const n = partOf(size), key = await keyOf(space, id).catch(() => null);
+  return !key ? null : (n !== null ? papers.locked(space, id, n, key) : files.locked(space, id, size as Size, key));
+}
+const give = (space: string, w: Want, body: Blob) => upload(`/spaces/${space}/pictures/${w.id}?ask=${encodeURIComponent(w.ask)}`, body);
 // The same while Zia is closed (tasks.ts)
 export const handOnClosed = (space: string) => handOn(space, {
   me: async () => { const [text, token] = await Promise.all([shelf.load('me'), tokenStore.get()]); return text && token ? (JSON.parse(text) as Me).id : null; },
@@ -154,10 +158,10 @@ export function startMoments(me: string) {
     if (all) pause = Math.min(SLOWEST, pause * 2);
   }
   // And this phone hands on what it has
-  post.want = (space, { ask, id, size }) => {
-    const body = things.get(space).things.has(id) ? handed(space, id, size) : null;
-    if (!post.say(space, body ? { have: ask } : { lack: ask }) || !body) return;
-    void give(space, { ask, id, size }, body).catch(() => undefined); // whoever waits asks again
+  post.want = async (space, { ask, id, size }) => {
+    const it = await handed(space, id, size).catch(() => null);
+    if (post.say(space, it ? { have: ask } : { lack: ask }) && it) await give(space, { ask, id, size }, it.body).catch(() => undefined); // whoever waits asks again
+    it?.done();
   };
   post.back = () => { missed.clear(); asked.clear(); clearTimeout(bring); bring = undefined; pause = AGAIN; soon(); };
   calls.again = (id) => { asked.delete(id); soon(); };
@@ -171,7 +175,7 @@ export async function forgetMoments(chatToo: boolean) { draft.set(null); letter.
 
 // --- the one that is being made ---
 
-export type Letter = { id: string; space: string; w: number; h: number; print: string; full?: string };
+export type Letter = { id: string; space: string; w: number; h: number; print: string; full?: string; key: string; p: { big: string; full?: string } }; // p: what they are known by on the way
 export const letter = { now: null as Letter | null }; // for the chat, before it goes out
 
 export type Draft = { id: string; w: number; h: number; taken: number; text: string; at: LonLat | null; where: 'here' | 'photo' | 'map' | 'none'; placing: boolean };
@@ -225,16 +229,17 @@ export async function choose(space: string, from: 'camera' | 'photos', here: Lon
   return true;
 }
 export async function chooseForChat(space: string, from: 'camera' | 'photos'): Promise<boolean> {
-  const me = family.get().me, s = spaceOf(space), m = me && await make(from, s?.plus && s.full ? { pixels: Infinity, bytes: MOMENT.fullBytes } : null);
+  const me = family.get().me, s = spaceOf(space), m = me && await make(from, s?.plus && s.full ? { pixels: Infinity, bytes: MOMENT.fullBytes - 16 } : null);
   if (!m) return false;
   const [big, full] = [await files.bytes(m.id, 'big'), m.full && (await files.bytes(m.id, 'full'))];
-  letter.now = { id: m.id, space, w: m.w, h: m.h, print: await printOf(big!), ...(full && { full: await printOf(full) }) };
+  const key = newKey(), p = { big: await files.printLocked(m.id, 'big', key), ...(full && { full: await files.printLocked(m.id, 'full', key) }) };
+  letter.now = { id: m.id, space, w: m.w, h: m.h, print: await printOf(big!), ...(full && { full: await printOf(full) }), key, p };
   return true;
 }
 // The photo stays here, and the others ask for it when they see the message
 export function sendLetter(l: Letter, text: string, re?: string) {
   void files.sent(l.id, ['big', 'full'], { space: l.space, by: family.get().me! });
-  things.put(l.space, 'msg', l.id, { text: text.trim(), pic: { w: l.w, h: l.h, print: l.print, ...(l.full && { full: l.full }) }, ...(re && { re }) });
+  things.put(l.space, 'msg', l.id, { text: text.trim(), pic: { w: l.w, h: l.h, print: l.print, key: l.key, ...(l.full && { full: l.full }) }, ...(re && { re }) }, false, l.p);
   letter.now = null;
 }
 export function share(space: string, d: Draft) {

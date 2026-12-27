@@ -19,6 +19,12 @@ export const Day = memo(function Day({ name }: { name: string }) {
   return <Text accessibilityRole="header" style={{ color: c.mute, fontFamily: fonts.semibold, fontSize: 13, textAlign: 'center', paddingTop: 14, paddingBottom: 6 }}>{name}</Text>;
 });
 
+// What happened, between the messages
+export const Note = memo(function Note({ children }: { children: React.ReactNode }) {
+  const { c, fonts } = useTheme();
+  return <Text style={{ color: c.mute, fontFamily: fonts.medium, fontSize: 13, lineHeight: 18, textAlign: 'center', paddingHorizontal: 24, paddingVertical: 8 }}>{children}</Text>;
+});
+
 export function Words({ text, color, link }: { text: string; color: string; link: string }) {
   const { fonts } = useTheme();
   return (

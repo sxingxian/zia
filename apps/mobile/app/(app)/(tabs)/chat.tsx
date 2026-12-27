@@ -13,10 +13,11 @@ import { choosePaper, tap, type Chosen } from '../../../src/papers/store';
 import type { Paper, Why } from '../../../src/papers/papers';
 import { Banner, Head, Round } from '../../../src/parts';
 import { P } from '../../../src/paths';
-import { Bubble, Day, type Who } from '../../../src/things/Bubble';
+import { Bubble, Day, Note, type Who } from '../../../src/things/Bubble';
 import { dayName, inShort, lines, mayChat, seenBy, type Message } from '../../../src/things/chat';
 import { MessageMenu } from '../../../src/things/MessageMenu';
 import { SafeFirst, useSafe } from '../../../src/things/SafeFirst';
+import { lock } from '../../../src/things/lock';
 import { chat, useChat } from '../../../src/things/store';
 import { LATER } from '../../../src/things/things';
 import { useTheme } from '../../../src/theme';
@@ -28,6 +29,14 @@ export default function ChatTab() {
   if (!space) return <Page title="Chat"><View style={{ padding: 20, gap: 14 }}><NoLine /></View></Page>;
   const people = f.people[space.id] ?? [], me = people.find((p) => p.id === f.me);
   const may = mayChat(space.role, all, f.me);
+  if (!lock) return (
+    <Page title="Chat" note={space.name}>
+      <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32, gap: 8 }}>
+        <Text accessibilityRole="header" style={{ color: c.ink, fontSize: 20, fontFamily: 'PlusJakartaSans_700Bold', textAlign: 'center' }}>The chat is on your phone</Text>
+        <Body mute>It is locked, so that only phones of the family can open it.</Body>
+      </View>
+    </Page>
+  );
   if (!may) return (
     <Page title="Chat" note={space.name}>
       <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32, gap: 8 }}>
@@ -61,7 +70,7 @@ function Talk({ space, name }: { space: string; name: string }) {
   const chooseFile = () => { setAdding(false); setSending(null); void choosePaper(plus).then((c) => c && setSending(c), () => undefined); };
   const box = useRef<TextInputInstance>(null), list = useRef<FlatList>(null);
   const who = useCallback((id: string): Who => { const p = members.find((m) => m.id === id); return { id, name: p ? nameOf(p) : 'Someone who left', avatar: p?.avatar ?? null }; }, [members]);
-  const rows = useMemo(() => lines(all.messages, f.me).reverse(), [all.messages, f.me]);
+  const rows = useMemo(() => lines(all.messages, f.me, all.moved).reverse(), [all.messages, all.moved, f.me]);
   const others = useMemo(() => members.filter((p) => p.id !== f.me && (p.role !== 'child' || all.children[p.id])).map((p) => p.id), [members, all.children, f.me]);
 
   // everything on the screen counts as seen while someone looks at it
@@ -80,7 +89,7 @@ function Talk({ space, name }: { space: string; name: string }) {
     write(''); setRe(null);
     list.current?.scrollToOffset({ offset: 0, animated: true });
   }
-  const last = all.messages.at(-1);
+  const last = all.last;
   const day = Date.now();
 
   return (
@@ -92,10 +101,11 @@ function Talk({ space, name }: { space: string; name: string }) {
           {all.ready && <><Text style={{ color: c.ink, fontFamily: fonts.bold, fontSize: 20 }}>Say hello</Text><Body mute>Only {name} can read here.</Body></>}
         </View>
       ) : (
-        <FlatList ref={list} inverted data={rows} keyExtractor={(l) => ('day' in l ? l.day : l.m.id)} style={{ flex: 1 }} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive"
+        <FlatList ref={list} inverted data={rows} keyExtractor={(l) => ('day' in l ? l.day : 'note' in l ? l.note : l.m.id)} style={{ flex: 1 }} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive"
           contentContainerStyle={{ paddingHorizontal: 16, paddingVertical: 8, width: '100%', maxWidth: 560, alignSelf: 'center' }} onEndReached={() => chat.older(space)} onEndReachedThreshold={1}
           maintainVisibleContentPosition={{ minIndexForVisible: 0, autoscrollToTopThreshold: 120 }}
           renderItem={({ item }) => ('day' in item ? <Day name={dayName(item.day, day)} />
+            : 'note' in item ? <Note>{item.shut ? `${item.shut === 1 ? 'A message' : `${item.shut} messages`} from before this phone was in the chat` : `${who(item.by!).name} uses a new phone`}</Note>
             : <Bubble space={space} line={item} mine={item.m.by === f.me} who={who} seen={item.m === last && item.m.by === f.me && item.m.state === 'sent' ? seenBy(item.m, all, others).length : 0} of={others.length} onHold={setHeld} onAgain={() => chat.again(space, item.m.id)} onOpen={look} />)} />
       )}
       <View style={{ paddingHorizontal: 16, paddingTop: 6, paddingBottom: 10, gap: 8, width: '100%', maxWidth: 560, alignSelf: 'center' }}>

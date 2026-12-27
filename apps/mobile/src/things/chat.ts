@@ -4,7 +4,8 @@ import { LATER, type Shelf } from './things.ts';
 
 export type Message = {
   id: string; by: string; at: number; rev: number; text: string;
-  pic: { w: number; h: number; print: string; full?: string } | null;
+  shut?: true; // it was sent while this phone was not in the lock
+  pic: { w: number; h: number; print: string; full?: string; key: string } | null;
   file: Papers | null;
   re: { id: string; by: string | null; text: string } | null; // by null: it is not here any more
   reactions: { e: string; by: string[] }[];
@@ -15,6 +16,7 @@ export const inShort = (m: { text: string; pic?: unknown; file?: Papers | null }
 export type Chat = {
   ready: boolean; end: boolean; loading: boolean;
   messages: Message[]; // oldest first
+  moved: { id: string; by: string; at: number; rev: number }[]; // someone reads on another phone since then
   unread: number; last: Message | null;
   seen: Record<string, number>; // by person: everything up to this rev
   quiet: number; // until then
@@ -23,7 +25,7 @@ export type Chat = {
 };
 
 export function chatOf(shelf: Shelf, me: string | null): Chat {
-  const messages: Message[] = [], reacts: Extract<Thing, { kind: 'react' }>[] = [], seen: Record<string, number> = {}, hidden: string[] = [], children: Record<string, boolean> = {};
+  const messages: Message[] = [], moved: Chat['moved'] = [], reacts: Extract<Thing, { kind: 'react' }>[] = [], seen: Record<string, number> = {}, hidden: string[] = [], children: Record<string, boolean> = {};
   let quiet = 0;
   const waits = new Map(shelf.waiting.map((w) => [w.id, w.failed === 'full' ? 'full' : w.failed ? 'failed' : 'waiting'] as const));
   for (const t of shelf.things.values()) {
@@ -41,6 +43,8 @@ export function chatOf(shelf: Shelf, me: string | null): Chat {
     if (same) same.by.push(r.by); else list.push({ e: r.data!.e, by: [r.by] });
   }
   for (const t of shelf.things.values()) {
+    if (t.kind === 'phone' && t.by !== me && !hidden.includes(t.by)) moved.push({ id: t.id, by: t.by, at: t.at, rev: t.rev });
+    if (t.kind === 'shut' && !hidden.includes(t.by)) messages.push({ id: t.id, by: t.by, at: t.at, rev: t.rev, text: '', pic: null, file: null, re: null, reactions: [], state: 'sent', shut: true });
     if (t.kind !== 'msg' || !t.data || hidden.includes(t.by)) continue;
     const to = t.data.re ? shelf.things.get(t.data.re) : undefined;
     const known = to?.kind === 'msg' && to.data && !hidden.includes(to.by) ? to : undefined;
@@ -52,8 +56,8 @@ export function chatOf(shelf: Shelf, me: string | null): Chat {
   messages.sort((a, b) => a.rev - b.rev || a.at - b.at);
   const mine = me ? seen[me] ?? 0 : 0;
   return {
-    ready: shelf.ready, end: shelf.end, loading: shelf.loading, messages, seen, quiet, hidden, children,
-    unread: messages.filter((m) => m.by !== me && m.rev > mine).length, last: messages.at(-1) ?? null,
+    ready: shelf.ready, end: shelf.end, loading: shelf.loading, messages, moved: moved.sort((a, b) => a.rev - b.rev), seen, quiet, hidden, children,
+    unread: messages.filter((m) => m.by !== me && m.rev > mine && !m.shut).length, last: messages.findLast((m) => !m.shut) ?? null,
   };
 }
 
@@ -63,20 +67,24 @@ export const seenBy = (m: Message, chat: Chat, people: string[]) => people.filte
 export const myReaction = (m: Message, me: string | null) => m.reactions.find((r) => !!me && r.by.includes(me))?.e ?? null;
 export { idOf };
 
-export type Line = { day: string } | { m: Message; name: boolean; face: boolean; foot: boolean };
+export type Line = { day: string } | { note: string; shut?: number; by?: string } | { m: Message; name: boolean; face: boolean; foot: boolean };
 const GAP = 5 * 60_000;
 // Messages of one person close together stand together: the name above the first, the face and the time by the last
-export function lines(messages: Message[], me: string | null): Line[] {
-  const out: Line[] = [];
+// Between them, in one line: messages that this phone cannot open, and who reads on another phone now
+export function lines(messages: Message[], me: string | null, moved: Chat['moved'] = []): Line[] {
+  const out: Line[] = [], left = [...moved];
   const dayOf = (t: number) => new Date(t).toDateString();
   messages.forEach((m, i) => {
     const before = messages[i - 1], after = messages[i + 1];
     const starts = !before || dayOf(before.at) !== dayOf(m.at);
+    while (left[0] && left[0].rev < m.rev) out.push({ note: left[0].id, by: left.shift()!.by });
     if (starts) out.push({ day: dayOf(m.at) });
-    const joined = (a: Message | undefined, b: Message | undefined) => !!a && !!b && a.by === b.by && dayOf(a.at) === dayOf(b.at) && Math.abs(b.at - a.at) < GAP;
+    if (m.shut) { const l = out.at(-1); if (l && 'shut' in l && l.shut) l.shut++; else out.push({ note: m.id, shut: 1 }); return; }
+    const joined = (a: Message | undefined, b: Message | undefined) => !!a && !!b && !a.shut && !b.shut && a.by === b.by && dayOf(a.at) === dayOf(b.at) && Math.abs(b.at - a.at) < GAP;
     const last = !joined(m, after);
     out.push({ m, name: m.by !== me && !joined(before, m), face: m.by !== me && last, foot: last || m.state !== 'sent' });
   });
+  for (const p of left) out.push({ note: p.id, by: p.by });
   return out;
 }
 export function dayName(day: string, now: number) {

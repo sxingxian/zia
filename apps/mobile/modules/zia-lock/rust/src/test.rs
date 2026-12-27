@@ -208,9 +208,14 @@ fn a_photo_travels_locked() {
     assert_ne!(one, two);
     assert!(!fs::read(at("1")).unwrap().windows(4).any(|w| w == b"0123"));
     p.ask(json!({ "do": "unpack", "from": at("1"), "to": at("b"), "key": key, "n": 2 }));
-    assert_eq!(p.ask(json!({ "do": "unpack", "from": at("2"), "to": at("b"), "key": key, "n": 3, "add": true }))["bytes"], 4);
+    assert_eq!(p.ask(json!({ "do": "unpack", "from": at("2"), "to": at("b"), "key": key, "n": 3, "at": 6 }))["bytes"], 4);
     assert_eq!(fs::read(at("b")).unwrap(), b"0123456789");
     assert!(p.try_ask(json!({ "do": "unpack", "from": at("2"), "to": at("b"), "key": key, "n": 2 }))["fault"].is_string()); // another piece
     assert_eq!(fs::read(at("b")).unwrap(), b"0123456789"); // and nothing is lost by it
+    assert_eq!(p.ask(json!({ "do": "pack", "from": at("a"), "key": key, "n": 2, "most": 6 }))["print"], one); // only its print
+    let name = p.ask(json!({ "do": "me", "user": "mum" }))["phone"].clone();
+    p.ask(json!({ "do": "forget" }));
+    assert_eq!(p.try_ask(json!({ "do": "seal", "space": S, "id": "a", "kind": "msg", "data": "{}" }))["fault"], "nobody");
+    assert_ne!(p.ask(json!({ "do": "me", "user": "mum" }))["phone"], name);
     fs::remove_dir_all(&dir).unwrap();
 }

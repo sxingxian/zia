@@ -155,7 +155,7 @@ export class Things {
     if (!said.success) return false;
     if ('since' in said.data) {
       if (me.phone && this.mayChat(me.user)) this.door.seen(me.user, me.phone, me.session);
-      this.catchUp(me, said.data.since);
+      this.catchUp(me, said.data.since, said.data.afresh);
     } else if ('put' in said.data) this.take(said.data.put as Put[], said.data.turn, me, all);
     else if ('door' in said.data) { if (this.mayChat(me.user)) me.send({ door: this.door.forIn() }); }
     else if ('lock' in said.data) this.lock(said.data.lock, me, all);
