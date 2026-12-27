@@ -16,6 +16,7 @@ import { MessageMenu } from '../../../src/things/MessageMenu';
 import { SafeFirst, useSafe } from '../../../src/things/SafeFirst';
 import { chat, useChat } from '../../../src/things/store';
 import { LATER } from '../../../src/things/things';
+import { useBar } from '../../../src/TabBar';
 import { useTheme } from '../../../src/theme';
 import { Body } from '../../../src/ui';
 
@@ -45,7 +46,7 @@ function Page({ title, note, end, children }: { title: string; note?: string; en
 const drafts = new Map<string, string>(); // what was being written, while Zia is open
 
 function Talk({ space, name }: { space: string; name: string }) {
-  const { c, fonts } = useTheme();
+  const { c, fonts } = useTheme(), bar = useBar();
   const f = useFamily(), all = useChat(space), keyboard = useKeyboard(), front = useIsFocused();
   const members = f.people[space] ?? [];
   const [text, setText] = useState(() => drafts.get(space) ?? '');
@@ -78,7 +79,7 @@ function Talk({ space, name }: { space: string; name: string }) {
   const day = Date.now();
 
   return (
-    <View style={{ flex: 1, backgroundColor: c.bg, paddingBottom: keyboard }}>
+    <View style={{ flex: 1, backgroundColor: c.bg, paddingBottom: keyboard || bar }}>
       <Head title="Chat" note={`${name}, ${howMany(members.length)}`} end={<><Round path={P.sticky} label="Fridge door" size={48} onPress={() => router.push('/notes')} /><Round path={P.tune} label="Chat settings" size={48} onPress={() => router.push(`/chat/settings?space=${space}`)} /></>} />
       {late && <View style={{ paddingHorizontal: 16, paddingBottom: 6, width: '100%', maxWidth: 560, alignSelf: 'center' }}><Banner icon={P.off}>No internet. Messages go out by themselves when it is back.</Banner></View>}
       {!all.messages.length ? (

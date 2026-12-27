@@ -10,13 +10,14 @@ import { Days } from '../../../src/plans/Days';
 import { PlanRow } from '../../../src/plans/PlanRow';
 import { byDay, dayNamed, dayOnly, monthName, monthOf, weekOf } from '../../../src/plans/plans';
 import { here, usePlans } from '../../../src/plans/store';
+import { useBar } from '../../../src/TabBar';
 import { useTheme } from '../../../src/theme';
 import { Body, Button } from '../../../src/ui';
 
 const AHEAD = 30, FAR = 400, MOST = 20; // days to look ahead, further if nothing comes in them, and plans to show
 
 export default function PlansTab() {
-  const { c } = useTheme();
+  const { c } = useTheme(), bar = useBar();
   const space = useSpace(), f = useFamily(), plans = usePlans(space?.id), late = useLate(space?.id);
   const { day: asked, n } = useLocalSearchParams<{ day?: string; n?: string }>();
   const zone = here(), today = dayAt(useNow(), zone);
@@ -38,7 +39,7 @@ export default function PlansTab() {
   return (
     <View style={{ flex: 1, backgroundColor: c.bg }}>
       <Head title={monthName(at, today)} note={space.name} onTitle={() => { setAt(chosen); setOpen(!open); }} up={open} label={`${monthName(at, today)}. ${open ? 'Show the week' : 'Show the month'}`} end={<Round main size={HEAD} path={P.plus} label="New plan" onPress={add} />} />
-      <ScrollView ref={page} contentContainerStyle={{ paddingBottom: 24, width: '100%', maxWidth: 560, alignSelf: 'center' }}>
+      <ScrollView ref={page} contentContainerStyle={{ paddingBottom: bar + 10, width: '100%', maxWidth: 560, alignSelf: 'center' }}>
         <View style={{ paddingHorizontal: 12 }}><Days at={at} chosen={chosen} today={today} open={open} count={(d) => shown.get(d)?.length ?? 0} onChoose={(d) => { setChosen(d); setAt(d); }} onTurn={(d) => { const to = open && d.slice(0, 7) === today.slice(0, 7) ? today : d; setAt(to); setChosen(to); }} /></View>
         <View style={{ paddingHorizontal: 20, paddingTop: 12, gap: 14 }}>
           {late && <Banner icon={P.off}>No internet. New plans go out by themselves when it is back.</Banner>}
