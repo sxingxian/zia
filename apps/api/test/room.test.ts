@@ -26,7 +26,7 @@ beforeAll(async () => {
           return rooms.connect(space, url.searchParams.get('as'), req);
         } };`,
     },
-    bundle: true, write: false, format: 'esm', external: ['cloudflare:workers'],
+    bundle: true, write: false, format: 'esm', external: ['cloudflare:workers', 'node:*'],
     plugins: [{ name: 'faster', setup: (b) => b.onLoad({ filter: /src\/sos\.ts$/ }, async ({ path }) => {
       const code = (await readFile(path, 'utf8')).replace('[0, 30_000, 60_000, 120_000, 300_000]', '[0, 400, 800]').replace('PRACTICE_MS = 10 * 60_000', 'PRACTICE_MS = 700').replace('? 10_000 :', '? 100 :');
       if (!/\[0, 400, 800\][^]*PRACTICE_MS = 700[^]*\? 100 :/.test(code)) throw new Error('sos.ts has other times now');
@@ -34,7 +34,7 @@ beforeAll(async () => {
     }) }],
   });
   mf = new Miniflare(convertV4MiniflareOptions({
-    modules: true, script: out.outputFiles[0]!.text, compatibilityDate: '2026-12-01',
+    modules: true, script: out.outputFiles[0]!.text, compatibilityDate: '2026-12-01', compatibilityFlags: ['nodejs_compat'], bindings: { DATABASE_URL: 'postgres://u:p@h.neon.tech/x', KEYS_SECRET: '7'.repeat(64) },
     outboundService: async (req: Request) => {
       if (expoDown) return new Response('down', { status: 503 });
       if (req.url !== 'https://exp.host/--/api/v2/push/send') throw new Error(`asked ${req.url}`);

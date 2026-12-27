@@ -210,10 +210,10 @@ if [ "$ONLY" = chat ]; then
   adb shell cmd connectivity airplane-mode disable
   for _ in $(seq 40); do [ -n "$(where 'Waiting to be sent')" ] || break; sleep 3; done
   [ -z "$(where 'Waiting to be sent')" ] || { echo 'the photo was not sent'; exit 1; }
-  adb logcat -d -s ReactNativeJS | grep 'trial: photo sent'; shot
+  for _ in $(seq 10); do ! adb logcat -d -s ReactNativeJS | grep 'trial: photo handed on' || break; sleep 2; done
+  adb logcat -d -s ReactNativeJS | grep 'trial: photo handed on'; shot
   tap 'Chat settings'; sees 'Quiet for 1 hour'; shot; tap 'Back'
-  # photos of the chat are kept here: told once, and not asked for again after a restart
-  adb logcat -d -s ReactNativeJS | grep 'trial: photos kept.*000000000085'
+  # photos of the chat are kept here: not asked for again after a restart
   given() { adb logcat -d -s ReactNativeJS | grep -c 'trial: photo given big'; }
   [ "$(given)" = 1 ] || { echo "asked for $(given) times"; exit 1; }
   adb shell am force-stop "$app"; page chat; sees 'Dad: Photo.*'; sleep 8; shot

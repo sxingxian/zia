@@ -3,7 +3,7 @@ import { Image, Linking, Pressable, Text, View } from 'react-native';
 import { avatarOf } from '../family/avatars';
 import { Face } from '../family/Face';
 import { clock } from '../family/say';
-import { isGone, useChatPicture } from '../moments/store';
+import { isHere, useChatPicture } from '../moments/store';
 import { P } from '../paths';
 import { Ic } from '../sos/parts';
 import { useTheme } from '../theme';
@@ -38,20 +38,19 @@ export function Said({ m, mine, who, space }: { m: Message; mine: boolean; who: 
             : <Text style={{ color: ink, fontFamily: fonts.regular, fontSize: 13 }}>An earlier message</Text>}
         </View>
       )}
-      {m.pic && <Photo space={space} m={m} ink={ink} />}
+      {m.pic && <Photo m={m} ink={ink} from={mine ? null : who(m.by).name} />}
       {!!m.text && <View style={m.pic && { paddingHorizontal: 10, paddingBottom: 5 }}><Words text={m.text} color={ink} link={mine ? c.accentInk : c.accentText} /></View>}
     </View>
   );
 }
 
-// As wide as a bubble may be, and not taller than half a screen. The small one stands in until the other is here
+// As wide as a bubble may be, and not taller than half a screen
 const WIDE = 244;
-export const NOT_HERE = 'This photo is not on this phone';
-function Photo({ space, m, ink }: { space: string; m: Message; ink: string }) {
+function Photo({ m, ink, from }: { m: Message; ink: string; from: string | null }) {
   const { c, fonts } = useTheme();
-  const { uri, sharp, gone } = useChatPicture(space, m), { w, h } = m.pic!;
-  if (gone) return <View style={{ width: WIDE, maxWidth: '100%', flexDirection: 'row', alignItems: 'center', gap: 9, paddingHorizontal: 10, paddingVertical: 8 }}><Ic path={P.photo} color={ink} size={20} /><Text style={{ flex: 1, color: ink, fontFamily: fonts.medium, fontSize: 15, lineHeight: 20 }}>{NOT_HERE}</Text></View>;
-  return <View style={{ width: WIDE, maxWidth: '100%', aspectRatio: Math.max(0.75, Math.min(1.9, w / h)), borderRadius: 14, overflow: 'hidden', backgroundColor: c.line }}>{uri && <Image source={{ uri }} resizeMode="cover" fadeDuration={150} blurRadius={sharp ? 0 : 6} style={{ width: '100%', height: '100%' }} />}</View>;
+  const { uri, waits } = useChatPicture(m.id), { w, h } = m.pic!;
+  if (waits) return <View style={{ width: WIDE, maxWidth: '100%', flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 10, paddingVertical: 10 }}><Ic path={P.photo} color={ink} size={22} /><Text style={{ flex: 1, color: ink, fontFamily: fonts.medium, fontSize: 15, lineHeight: 20 }}>{from ? `Waiting for ${from}’s phone` : 'Waiting for a phone that has it'}</Text></View>;
+  return <View style={{ width: WIDE, maxWidth: '100%', aspectRatio: Math.max(0.75, Math.min(1.9, w / h)), borderRadius: 14, overflow: 'hidden', backgroundColor: c.line }}>{uri && <Image source={{ uri }} resizeMode="cover" fadeDuration={150} style={{ width: '100%', height: '100%' }} />}</View>;
 }
 
 export const Bubble = memo(function Bubble({ space, line, mine, who, seen, of, onHold, onAgain, onOpen }: { space: string; line: Extract<Line, { m: Message }>; mine: boolean; who: (id: string) => Who; seen: number; of: number; onHold: (m: Message) => void; onAgain: () => void; onOpen: (m: Message) => void }) {
@@ -66,7 +65,7 @@ export const Bubble = memo(function Bubble({ space, line, mine, who, seen, of, o
       <View style={{ maxWidth: '80%', alignItems: mine ? 'flex-end' : 'flex-start' }}>
         {line.name && <Text numberOfLines={1} style={{ ...small, fontFamily: fonts.semibold, fontSize: 13, paddingLeft: 4, paddingBottom: 3 }}>{by.name}</Text>}
         <Pressable accessibilityRole="button" accessibilityLabel={`${mine ? 'You' : by.name}: ${m.pic ? `Photo. ${m.text}` : m.text}. ${foot}${marks.length ? `. Reactions: ${marks.join(', ')}` : ''}`} accessibilityHint="Hold for choices" delayLongPress={280} onLongPress={() => onHold(m)}
-          accessibilityActions={[{ name: 'longpress', label: 'Choices' }]} onAccessibilityAction={() => onHold(m)} onPress={failed ? onAgain : m.pic ? () => { if (!isGone(m.id)) onOpen(m); } : undefined}
+          accessibilityActions={[{ name: 'longpress', label: 'Choices' }]} onAccessibilityAction={() => onHold(m)} onPress={failed ? onAgain : m.pic ? () => { if (isHere(m.id)) onOpen(m); } : undefined}
           style={({ pressed }) => ({ opacity: pressed ? 0.8 : 1 })}>
           <Said space={space} m={m} mine={mine} who={who} />
         </Pressable>

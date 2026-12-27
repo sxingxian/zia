@@ -1,5 +1,5 @@
-// The photos on this phone, in three places. One that still waits to be sent is nowhere else. One of the chat is kept
-// here and by nobody else: our server only passes it on. Both are where the system never clears. Copies of moments are
+// The photos on this phone, in three places. One that still waits to be sent is nowhere else. Those of the chat are only
+// on the phones of the family, which hand them to each other. Both are where the system never clears. Copies of moments are
 // in the cache, which the phone may empty: our server has them.
 import { Directory, File, Paths } from 'expo-file-system';
 import type { Kept } from './moments';
@@ -35,7 +35,7 @@ export const files = {
   find: (id: string, size: Size): string | null => found(id, size)?.uri ?? null,
   async write(id: string, size: Size, data: Uint8Array, to: Place) {
     const f = place(to, id, size), half = new File(f.parentDirectory, `${f.name}.part`);
-    half.write(data); // whole, or not there at all: our server forgets a photo of the chat once it is here
+    half.write(data); // whole, or not there at all
     move(half, to, id, size);
     return f.uri;
   },
@@ -43,10 +43,11 @@ export const files = {
   async adopt(id: string, size: Size, uri: string) { const f = new File(uri), n = f.size; move(f, 'waits', id, size); return n; },
   // Larger ones that our server does not have yet
   unsent: () => all(waits).filter((f) => f.name.endsWith('.full.jpg')).map((f) => f.name.slice(0, 36)),
-  body(id: string): Blob | null { const f = file(waits, id, 'full'); return f.exists ? (f as unknown as Blob) : null; },
+  body: (id: string, size: Size): Blob | null => found(id, size) as unknown as Blob | null,
+  bytes: async (id: string, size: Size) => found(id, size)?.bytes() ?? null,
   async drop(id: string, size: Size) { const f = file(waits, id, size); if (f.exists) f.delete(); },
   async base64(id: string, size: Size) { return found(id, size)?.base64() ?? null; },
-  // It is with our server now
+  // It is with our server now, or on its way to the others
   async sent(id: string, sizes: readonly Size[], from?: From) { for (const size of sizes) { const f = file(waits, id, size); if (f.exists) move(f, from && size !== 'small' ? from : 'copy', id, size); } },
   // Photos that were deleted, or are from a family this person has left, go from here too
   async keep(ids: Set<string>, stays: (k: Kept) => boolean) {

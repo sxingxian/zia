@@ -40,7 +40,7 @@ export default function Account() {
       </Lines>
       {ask && (
         <Over onClose={() => setAsk(false)}>
-          <View style={{ gap: 4 }}><Title>Sign out?</Title><Body mute>Photos from your chats are only on your phones. They go from this one.</Body></View>
+          <View style={{ gap: 4 }}><Title>Sign out?</Title><Body mute>Photos from your chats go from this phone. They come back only from another phone that has them.</Body></View>
           <View style={{ flexDirection: 'row', gap: 10 }}><Button ghost grow={1} title="Stay" onPress={() => setAsk(false)} /><Button danger grow={1.4} title="Sign out" onPress={out} /></View>
         </Over>
       )}

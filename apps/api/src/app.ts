@@ -4,6 +4,7 @@ import { secureHeaders } from 'hono/secure-headers';
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import { z } from 'zod';
 import * as s from '@zia/shared';
+import type { Bucket } from './bucket';
 import { hex, type Db } from './db';
 import { hmac, newEmailCode, newInviteCode, newNikoCode, newSessionToken as newToken, printOf, sha256 } from './crypto';
 import type { Mailer } from './email';
@@ -28,15 +29,15 @@ export type Rooms = {
   sos(space: string, user: string, act: s.SosAct): Promise<boolean>; // false: it does not count in this family
   pastSos(space: string): Promise<s.PastSos[]>;
   message(space: string, user: string, id: string): Promise<{ by: string; at: number; text: string; picture: Uint8Array | null; print: string | null; drawing: string | null } | null>; // a message or a moment that they can read
-  keepPicture(space: string, user: string, id: string, small: Uint8Array, big: Uint8Array, chat?: boolean, full?: boolean): Promise<'ok' | 'no' | 'slow' | 'full'>;
-  got(space: string, user: string, ids: string[]): Promise<void>; // photos of the chat that this person's phone has kept
+  keepPicture(space: string, user: string, id: string, small: Uint8Array, big: Uint8Array): Promise<'ok' | 'no' | 'slow' | 'full'>;
+  give(space: string, user: string, id: string, ask: string, photo: Uint8Array): Promise<boolean>; // a photo of the chat, from a phone that was asked for it (post.ts)
   picture(space: string, user: string, id: string, size: 'small' | 'big' | 'full'): Promise<Uint8Array | { name: string } | 'later' | null>; // name: where it is in `photos`
   mayFull(space: string, user: string, id: string): Promise<{ put: string; pixels: number; bytes: number } | 'ok' | 'no' | 'full'>;
   keptFull(space: string, user: string, id: string, bytes: number): Promise<void>;
   asked(space: string, by: string, whom: string): Promise<void>; // to take the space over: a notification
   live(space: string): Promise<s.Live[]>; // everyone's latest, by the same rules as on the map
 };
-export type Deps = { db: Db; mail: Mailer; pepper: string; maps?: Maps; rooms?: Rooms; photos?: Pick<R2Bucket, 'put' | 'get'>; bus?: Partial<Record<string, BusSource>>; feed?: AskFeed; plans?: Plans; roads?: Roads; switches?: () => Promise<s.BusSwitches>; shop?: Shop; secret?: string };
+export type Deps = { db: Db; mail: Mailer; pepper: string; maps?: Maps; rooms?: Rooms; photos?: Pick<Bucket, 'put' | 'get'>; bus?: Partial<Record<string, BusSource>>; feed?: AskFeed; plans?: Plans; roads?: Roads; switches?: () => Promise<s.BusSwitches>; shop?: Shop; secret?: string };
 type Env = { Variables: { deps: Deps; userId: string; tokenHash: string } };
 
 type PlusRow = { state: 'pending' | 'on' | 'unpaid' | 'ended'; until: number | null; renews: boolean; age: number; iv: string; sealed: string };
@@ -152,7 +153,7 @@ export function createApp(getDeps: (env: unknown) => Deps) {
   app.use(secureHeaders({ contentSecurityPolicy: { defaultSrc: ["'none'"], frameAncestors: ["'none'"] } }));
   const limit = (maxSize: number) => bodyLimit({ maxSize, onError: (c) => c.json({ error: { code: 'too_large', message: 'Request too large.' } }, 413) });
   const [small, forPhoto, forPicture, forFull] = [limit(16 * 1024), limit(56 * 1024), limit(900 * 1024), limit(s.MOMENT.fullBytes)];
-  app.use((c, next) => (c.req.path === '/api/v1/me/photo' ? forPhoto : /^\/api\/v1\/spaces\/[^/]+\/pictures\/[^/]+$/.test(c.req.path) ? (c.req.query('size') === 'full' ? forFull : forPicture) : /^\/api\/v1\/spaces\/[^/]+\/reports$/.test(c.req.path) ? forPicture : small)(c, next));
+  app.use((c, next) => (c.req.path === '/api/v1/me/photo' ? forPhoto : /^\/api\/v1\/spaces\/[^/]+\/pictures\/[^/]+$/.test(c.req.path) ? (c.req.query('size') === 'full' || c.req.query('ask') ? forFull : forPicture) : /^\/api\/v1\/spaces\/[^/]+\/reports$/.test(c.req.path) ? forPicture : small)(c, next));
   app.use(async (c, next) => {
     c.set('deps', getDeps(c.env));
     c.header('cache-control', 'no-store');
@@ -622,8 +623,8 @@ export function createApp(getDeps: (env: unknown) => Deps) {
     return c.json(await rooms(c).pastSos(id));
   });
 
-  // The photo of a moment or a message. It is here before the thing itself, which comes over the live line like everything
-  // else a family writes. The family's room decides who sends and who opens one. Sending it twice counts once.
+  // The photo of a moment. It is here before the moment itself, which comes over the live line like everything else a
+  // family writes. The family's room decides who sends and who opens one. Sending it twice counts once.
   const pictures = (c: Context<Env>) => { const p = c.get('deps').photos; if (!p) throw new ApiError(503, 'live_off', 'Photos are not set up on this server yet.'); return p; };
   const plain = (b: Uint8Array | null, side: number, most: number, pixels = Infinity) => {
     const p = b && plainJpeg(b, (w, h) => w > 0 && h > 0 && w <= side && h <= side && w * h <= pixels);
@@ -638,6 +639,12 @@ export function createApp(getDeps: (env: unknown) => Deps) {
   };
   app.put('/spaces/:id/pictures/:picture', async (c) => {
     const id = spaceId(c), picture = pictureId(c), user = c.get('userId');
+    const ask = c.req.query('ask');
+    if (ask) { // of the chat: someone is waiting for it now. It is passed on and never kept
+      const b = new Uint8Array(await c.req.arrayBuffer());
+      if (b.length > s.MOMENT.fullBytes || !(await rooms(c).give(id, user, picture, ask, b))) throw new ApiError(409, 'too_late', 'Nobody waits for this photo any more.');
+      return c.json({ ok: true }, 201);
+    }
     if (c.req.query('size') === 'full') { // a larger one, after the others. The room knows how large
       await syncRoom(c, id); // checks membership
       const may = await rooms(c).mayFull(id, user, picture);
@@ -648,24 +655,18 @@ export function createApp(getDeps: (env: unknown) => Deps) {
       await rooms(c).keptFull(id, user, picture, b.length);
       return c.json({ ok: true }, 201);
     }
-    const { small, big, chat, full } = await body(c, s.momentPicture);
+    const { small, big } = await body(c, s.momentPicture);
     const two = [plain(read(small), s.MOMENT.small, s.MOMENT.smallBytes), plain(read(big), s.MOMENT.big, s.MOMENT.bigBytes)] as const;
     await syncRoom(c, id); // checks membership
-    const answer = await rooms(c).keepPicture(id, user, picture, ...two, chat, full);
+    const answer = await rooms(c).keepPicture(id, user, picture, ...two);
     if (answer !== 'ok') throw NOT_KEPT[answer]();
     return c.json({ ok: true }, 201);
-  });
-  // This phone has kept these photos of the chat, so they no longer have to wait here for its owner
-  app.post('/spaces/:id/pictures/got', async (c) => {
-    const { ids } = await body(c, s.gotPictures);
-    await rooms(c).got(spaceId(c), c.get('userId'), ids); // it only ever counts for oneself
-    return c.json({ ok: true });
   });
   app.get('/spaces/:id/pictures/:picture', async (c) => {
     const size = c.req.query('size');
     const found = await rooms(c).picture(spaceId(c), c.get('userId'), pictureId(c), size === 'small' || size === 'full' ? size : 'big'); // the room knows who is in it
-    if (found === 'later') throw new ApiError(409, 'not_yet', 'This photo is still on its way.');
-    const data = found && 'name' in found ? (await pictures(c).get(found.name))?.body : (found as Uint8Array<ArrayBuffer> | null);
+    if (found === 'later') throw new ApiError(409, 'not_yet', 'This photo comes when a phone that has it is online.');
+    const data = (found && 'name' in found ? await pictures(c).get(found.name) : found) as Uint8Array<ArrayBuffer> | null;
     if (!data) throw new ApiError(404, 'not_found', 'This photo is not there any more.');
     c.header('content-type', 'image/jpeg');
     c.header('cache-control', 'private, no-store'); // the phone keeps its own copy, and forgets it when it is deleted

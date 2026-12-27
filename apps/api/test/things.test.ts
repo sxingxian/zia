@@ -4,44 +4,46 @@ import { readFile } from 'node:fs/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { build } from 'esbuild';
 import { convertV4MiniflareOptions, Miniflare } from 'miniflare';
+import { backblaze, type Cloud } from './backblaze';
 import { idOf, type No, type Rules, type Thing, type ThingsMessage } from '@zia/shared';
 
 type Push = { to: string; title: string; body: string; channelId: string };
 let pushed: Push[] = [];
 let mf: Miniflare;
+const cloud: Cloud = new Map();
 const here = new URL('.', import.meta.url).pathname;
 
 beforeAll(async () => {
   const out = await build({
     stdin: {
       resolveDir: here,
-      contents: `import { durableRooms } from '../src/room';
+      contents: `import { bucketOf, durableRooms } from '../src/room';
         import { FamilyRoom as Real } from '../src/room';
         export class FamilyRoom extends Real { async clock(now) { this.things.tidy(now); await this.things.sweep(); } }
         export default { async fetch(req, env) {
           const bytes = (x) => (x?.b64 ? Uint8Array.from(atob(x.b64), (c) => c.charCodeAt(0)) : x);
-          if (req.method === 'DELETE') return Response.json((await env.PHOTOS.list()).objects.map((o) => o.key.split('/').slice(1).join('/')).filter((k) => k.startsWith(new URL(req.url).pathname.slice(1))));
           const rooms = durableRooms(env.ROOMS), url = new URL(req.url), space = url.pathname;
-          if (req.method === 'PUT') { const [what, ...args] = await req.json(); let r = rooms[what] ? await rooms[what](space, ...args.map(bytes)) : await env.ROOMS.get(env.ROOMS.idFromName(space))[what](...args); if (r?.put) { await env.PHOTOS.put(r.put, 'x'); r = { put: r.put.split('/').slice(1).join('/') }; } if (r?.name) r = new Uint8Array(await (await env.PHOTOS.get(r.name)).arrayBuffer()); return Response.json(r instanceof Uint8Array ? { size: r.length } : r?.picture ? { ...r, picture: r.picture.length } : r ?? null); }
+          if (req.method === 'PUT') { const [what, ...args] = await req.json(); let r = rooms[what] ? await rooms[what](space, ...args.map(bytes)) : await env.ROOMS.get(env.ROOMS.idFromName(space))[what](...args); if (r?.put) { await bucketOf(env).put(r.put, new Uint8Array(1)); r = { put: r.put.split('/').slice(1).join('/') }; } if (r?.name) r = await bucketOf(env).get(r.name); return Response.json(r instanceof Uint8Array ? { size: r.length } : r?.picture ? { ...r, picture: r.picture.length } : r ?? null); }
           if (req.method === 'POST') { await rooms.sync(space, await req.json()); return new Response('ok'); }
           return rooms.connect(space, url.searchParams.get('as'), req);
         } };`,
     },
-    bundle: true, write: false, format: 'esm', external: ['cloudflare:workers'],
+    bundle: true, write: false, format: 'esm', external: ['cloudflare:workers', 'node:*'],
     plugins: [{ name: 'faster', setup: (b) => b.onLoad({ filter: /api\/src\/things\.ts$/ }, async ({ path }) => {
-      const code = (await readFile(path, 'utf8')).replace('PING_GAP = 60_000', 'PING_GAP = 600').replace('FIRST = 100', 'FIRST = 5').replace('PAGE = 100', 'PAGE = 4').replace('BURST = 60', 'BURST = 30').replace('REFILL = 4', 'REFILL = 50').replace('free: 1e9, plus: 5e9', 'free: 2_000, plus: 5_000').replaceAll('MOMENT.fullBytes', '1_500').replace('PICTURES_DAY = 500', 'PICTURES_DAY = 6').replace('at > now) return at;', 'at > now) return now + 400;'); // a reminder comes at once
+      const code = (await readFile(path, 'utf8')).replace('PING_GAP = 60_000', 'PING_GAP = 600').replace('FIRST = 100', 'FIRST = 5').replace('PAGE = 100', 'PAGE = 4').replace('BURST = 60', 'BURST = 30').replace('REFILL = 4', 'REFILL = 50').replace('free: 1e9, plus: 5e9', 'free: 2_000, plus: 5_000').replace('PICTURES_DAY = 500', 'PICTURES_DAY = 6').replace('at > now) return at;', 'at > now) return now + 400;'); // a reminder comes at once
       if (!['PING_GAP = 600;', 'FIRST = 5;', 'PAGE = 4;', 'BURST = 30, REFILL = 50;', 'return now + 400;', 'free: 2_000, plus: 5_000', 'PICTURES_DAY = 6;'].every((x) => code.includes(x))) throw new Error('things.ts has other numbers now');
       return { contents: code, loader: 'ts' };
     }) }],
   });
   mf = new Miniflare(convertV4MiniflareOptions({
-    modules: true, script: out.outputFiles[0]!.text, compatibilityDate: '2026-12-01',
+    modules: true, script: out.outputFiles[0]!.text, compatibilityDate: '2026-12-01', compatibilityFlags: ['nodejs_compat'],
+    bindings: { ENVIRONMENT: 'development', DATABASE_URL: 'postgres://u:p@h.neon.tech/x', KEYS_SECRET: '7'.repeat(64), PHOTOS_KEY: 'id:key' },
     outboundService: async (req: Request) => {
+      if (req.url.includes('backblaze')) return backblaze(req, cloud);
       const all = (await req.json()) as Push[];
       pushed.push(...all);
       return Response.json({ data: all.map(() => ({ status: 'ok', id: 'x' })) });
     },
-    r2Buckets: ['PHOTOS'],
     durableObjects: { ROOMS: { className: 'FamilyRoom', useSQLite: true } },
   }));
   await mf.ready;
@@ -54,7 +56,7 @@ const person = (id: string, more: Partial<P> = {}): P => ({ id, name: id[0]!.toU
 const mum = person('mum', { role: 'owner' }), dad = person('dad', { role: 'guardian' }), gran = person('gran'), kid = person('kid', { role: 'child' });
 const sync = (room: string, rev: number, people: P[], plan?: Rules['plan']) =>
   mf.dispatchFetch(`http://x${room}`, { method: 'POST', body: JSON.stringify({ rev, plan, people: people.map((p) => ({ sharing: true, pausedUntil: null, phones: [], ...p })) }) });
-const bucket = async (id: string) => (await mf.dispatchFetch(`http://x/${id}`, { method: 'DELETE' })).json();
+const bucket = (id: string) => [...cloud.keys()].map((k) => k.split('/').slice(1).join('/')).filter((k) => k.startsWith(id));
 const ask = async (room: string, ...call: unknown[]) => (await mf.dispatchFetch(`http://x${room}`, { method: 'PUT', body: JSON.stringify(call) })).json();
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const until = async (ok: () => unknown) => { for (let i = 0; i < 150 && !ok(); i++) await wait(20); expect(ok()).toBeTruthy(); };
@@ -63,10 +65,12 @@ const until = async (ok: () => unknown) => { for (let i = 0; i < 150 && !ok(); i
 async function phone(room: string, user: string, since: number | null = 0) {
   const res = await mf.dispatchFetch(`http://x${room}?as=${user}`, { headers: { upgrade: 'websocket' } });
   const ws = res.webSocket!;
-  const s = { things: new Map<string, Thing>(), rev: 0, end: undefined as boolean | undefined, fresh: 0, got: 0, no: [] as No[], ok: [] as string[], older: [] as Thing[], olderEnd: false, closed: 0 };
+  const s = { things: new Map<string, Thing>(), rev: 0, end: undefined as boolean | undefined, fresh: 0, got: 0, no: [] as No[], ok: [] as string[], older: [] as Thing[], olderEnd: false, closed: 0, wants: [] as { ask: string; id: string; size: string }[], back: false };
   ws.addEventListener('close', (e) => { s.closed = e.code; });
   ws.addEventListener('message', (e) => {
     const m = JSON.parse(String(e.data)) as ThingsMessage;
+    if ('want' in m) s.wants.push(m.want);
+    if ('back' in m) s.back = true;
     if ('no' in m) { s.no.push(...m.no); s.ok.push(...m.ok); }
     if ('older' in m) { s.older = m.older; s.olderEnd = m.end; }
     if (!('things' in m)) return;
@@ -439,7 +443,6 @@ describe('moments', () => {
     await sync(r, 2, [mum, gran], { plus: now + HOUR, keep: now + 2 * HOUR, full: false });
     await ask(r, 'keptFull', 'mum', id, 1_500);
     expect(await ask(r, 'mayFull', 'mum', id)).toBe('ok'); // it came before
-    await ask(r, 'got', 'gran', [id]); // means nothing for a moment
     await sync(r, 3, [mum, gran], { plus: null, keep: null, full: false });
     await ask(r, 'clock', now + 400 * 24 * HOUR);
     expect(await ask(r, 'picture', 'gran', id, 'big')).toEqual({ size: 300 });
@@ -448,87 +451,88 @@ describe('moments', () => {
 });
 
 describe('photos in the chat', () => {
-  const pic = (n: number) => ({ b64: btoa('x'.repeat(n)) }), P = { w: 1600, h: 1200 }, HOUR = 3_600_000;
-  const send = (r: string, who: string, id: string, big = 300, full = false) => ask(r, 'keepPicture', who, id, pic(10), pic(big), true, full);
-  const soon = async (id: string, is: string[]) => { for (let i = 0; i < 100 && JSON.stringify(await bucket(id)) !== JSON.stringify(is); i++) await wait(20); expect(await bucket(id)).toEqual(is); };
-  it('come with words or without, after the photo itself, and go for good', async () => {
-    const r = await family(mum, gran), a = await phone(r, 'mum'), g = await phone(r, 'gran'), id = randomUUID();
-    a.put('msg', id, { text: '', pic: P });
-    await until(() => a.no.length); // no photo there
-    a.put('msg', randomUUID(), { text: ' ' });
-    await until(() => a.no.length === 2); // neither words nor a photo
-    await send(r, 'mum', id);
-    a.put('moment', id, { at: null, taken: 1, w: 1, h: 1 }); // sent for the chat, so it is not one that stays
-    await until(() => a.no.length === 3);
-    a.put('msg', id, { text: '', pic: P });
+  const HOUR = 3_600_000, b64 = (s: string) => ({ b64: btoa(s) }), print = (s: string) => createHash('sha256').update(s).digest('hex');
+  const pic = (big: string, full?: string) => ({ w: 1600, h: 1200, print: print(big), ...(full && { full: print(full) }) });
+  type Ph = Awaited<ReturnType<typeof phone>>;
+  const asked = (p: Ph) => p.wants.at(-1)!;
+  const give = (r: string, who: string, id: string, w: { ask: string }, s: string) => ask(r, 'give', who, id, w.ask, b64(s));
+  it('go from the phone that has one to the others, and are written down nowhere', async () => {
+    const r = await family(mum, gran, dad), a = await phone(r, 'mum'), g = await phone(r, 'gran'), id = randomUUID();
+    a.put('msg', id, { text: '', pic: pic('the photo') });
     await until(() => g.things.has(id));
-    expect(g.things.get(id)!.data).toEqual({ text: '', pic: P });
-    expect(await ask(r, 'picture', 'gran', id, 'big')).toEqual({ size: 300 });
-    expect(await ask(r, 'message', 'gran', id)).toMatchObject({ text: '', picture: 300, print: null });
-    const words = a.write('just words');
-    await until(() => g.things.has(words));
-    expect(await ask(r, 'picture', 'gran', words, 'big')).toBeNull();
-    expect(await bucket(id)).toEqual([`${id}/big`]);
-    a.put('msg', id, null);
-    await soon(id, []); // out of the bucket too
+    const [one, two] = [ask(r, 'picture', 'gran', id, 'big'), ask(r, 'picture', 'dad', id, 'big')]; // two who wait get it from one
+    await until(() => a.wants.length);
+    expect(asked(a)).toMatchObject({ id, size: 'big' });
+    a.say({ have: asked(a).ask });
+    expect(await give(r, 'mum', id, asked(a), 'the photo')).toBe(true);
+    expect(await one).toEqual({ size: 9 });
+    expect(await two).toEqual({ size: 9 });
+    expect(a.wants).toHaveLength(1);
+    expect(g.wants).toHaveLength(0);
+    expect(cloud.size && [...cloud.keys()].some((k) => k.includes(id))).toBe(false);
+    expect(await give(r, 'mum', id, asked(a), 'the photo')).toBe(false); // nobody waits any more
   });
-  it('are forgotten here once every phone has them, and can still be reported', async () => {
-    const r = await family(mum, gran, dad, kid), a = await phone(r, 'mum'), id = randomUUID();
-    await send(r, 'mum', id); a.put('msg', id, { text: '', pic: P });
+  it('come from anyone who has them, and only the very same ones', async () => {
+    const r = await family(mum, gran, dad), a = await phone(r, 'mum'), g = await phone(r, 'gran'), id = randomUUID();
+    a.put('msg', id, { text: 'x', pic: pic('the photo') });
+    await until(() => g.things.has(id));
+    const d = ask(r, 'picture', 'dad', id, 'big');
+    await until(() => a.wants.length);
+    expect(await give(r, 'dad', id, asked(a), 'the photo')).toBe(false); // was not asked
+    a.say({ lack: asked(a).ask }); // a new phone of Mum
+    await until(() => g.wants.length);
+    expect(await give(r, 'gran', id, asked(g), 'another one')).toBe(false);
+    expect(await d).toBe('later'); // nobody else is there
+    const again = ask(r, 'picture', 'dad', id, 'big');
+    await until(() => a.wants.length === 2);
+    a.say({ lack: asked(a).ask });
+    await until(() => g.wants.length === 2);
+    g.say({ have: asked(g).ask });
+    expect(await give(r, 'gran', id, asked(g), 'the photo')).toBe(true);
+    expect(await again).toEqual({ size: 9 });
+  });
+  it('are for those who read the chat, and wait while nobody has them', async () => {
+    const r = await family(mum, gran, kid), a = await phone(r, 'mum'), k = await phone(r, 'kid'), id = randomUUID();
+    a.put('msg', id, { text: '', pic: pic('the photo') });
     await until(() => a.things.has(id));
-    await ask(r, 'got', 'gran', [id, randomUUID()]);
-    await ask(r, 'got', 'gran', [id]); // twice is once
-    await ask(r, 'got', 'kid', [id]); // reads no chat, so nobody waits for them
-    expect(await ask(r, 'picture', 'dad', id, 'big')).toEqual({ size: 300 });
-    await ask(r, 'got', 'dad', [id]);
-    await soon(id, []);
-    for (const size of ['small', 'big', 'full']) expect(await ask(r, 'picture', 'dad', id, size)).toBeNull();
-    expect(await ask(r, 'message', 'gran', id)).toMatchObject({ by: 'mum', picture: null, print: createHash('sha256').update('x'.repeat(300)).digest('hex') });
-    expect(await ask(r, 'message', 'kid', id)).toBeNull();
-    expect((await phone(r, 'gran', 0)).things.has(id)).toBe(true); // the message stays
-  });
-  it('do not wait for someone who left, nor longer than 30 days', async () => {
-    const r = await family(mum, gran, dad), a = await phone(r, 'mum'), [one, two] = [randomUUID(), randomUUID()], DAY = 24 * HOUR;
-    await send(r, 'mum', one); a.put('msg', one, { text: '', pic: P });
-    await until(() => a.things.has(one));
-    await ask(r, 'got', 'gran', [one]);
-    await sync(r, 2, [mum, gran]);
-    await soon(one, []);
-    await send(r, 'mum', two); a.put('msg', two, { text: '', pic: P });
-    await until(() => a.things.has(two));
-    await ask(r, 'clock', Date.now() + 29 * DAY);
-    expect(await bucket(two)).toEqual([`${two}/big`]);
-    await ask(r, 'clock', Date.now() + 31 * DAY);
-    expect(await bucket(two)).toEqual([]);
-    expect((await phone(r, 'gran', 0)).things.has(two)).toBe(true);
+    expect(await ask(r, 'picture', 'kid', id, 'big')).toBeNull();
+    expect(await ask(r, 'picture', 'stranger', id, 'big')).toBeNull();
+    a.close(); await wait(100);
+    expect(await ask(r, 'picture', 'gran', id, 'big')).toBe('later');
+    expect(k.wants).toHaveLength(0); // a child who may not read it is not asked either
+    const g = await phone(r, 'gran');
+    await phone(r, 'mum');
+    await until(() => g.back); // so that Gran's phone asks again
+    expect(await ask(r, 'message', 'gran', id)).toMatchObject({ by: 'mum', picture: null, print: print('the photo') });
+    g.put('msg', id, null); // not hers
+    const m = await phone(r, 'mum'); m.put('msg', id, null);
+    await until(() => !g.things.has(id));
+    expect(await ask(r, 'picture', 'gran', id, 'big')).toBeNull();
   });
   it('are in full size only while the owner has Zia Plus and allows it', async () => {
-    const r = await family(mum, gran), a = await phone(r, 'mum'), [id, free, off] = [randomUUID(), randomUUID(), randomUUID()], now = Date.now();
-    const may = (x: string) => ask(r, 'mayFull', 'mum', x);
-    const share = async (x: string) => { await send(r, 'mum', x, 300, true); a.put('msg', x, { text: '', pic: { ...P, full: true } }); await until(() => a.things.has(x)); };
-    expect(await may(id)).toBe('no');
-    await share(free);
-    expect(await may(free)).toBe('no');
-    expect(await ask(r, 'picture', 'gran', free, 'full')).toBeNull(); // nothing to wait for
+    const r = await family(mum, gran), a = await phone(r, 'mum'), id = randomUUID(), now = Date.now();
+    a.put('msg', id, { text: '', pic: pic('the photo', 'the large photo') });
+    await until(() => a.things.has(id));
+    expect(await ask(r, 'picture', 'gran', id, 'full')).toBeNull();
     await sync(r, 2, [mum, gran], { plus: now + HOUR, keep: now + 2 * HOUR, full: false });
-    await share(off);
-    expect(await may(off)).toBe('no'); // the owner does not want them
+    expect(await ask(r, 'picture', 'gran', id, 'full')).toBeNull();
     await sync(r, 3, [mum, gran], { plus: now + HOUR, keep: now + 2 * HOUR, full: true });
-    await share(id);
-    expect(await ask(r, 'picture', 'gran', id, 'full')).toBe('later');
-    expect(await ask(r, 'mayFull', 'gran', id)).toBe('no'); // it is Mum's
-    expect(await may(id)).toMatchObject({ put: `${id}/full` });
-    await ask(r, 'keptFull', 'mum', id, 1_400);
-    expect(await may(id)).toBe('ok');
-    expect(await ask(r, 'picture', 'gran', id, 'full')).toEqual({ size: 1 });
-    expect(await ask(r, 'picture', 'stranger', id, 'full')).toBeNull();
-    await ask(r, 'got', 'gran', [id]);
-    await soon(id, []);
-    expect(await may(id)).toBe('no');
+    const g = ask(r, 'picture', 'gran', id, 'full');
+    await until(() => a.wants.length);
+    expect(asked(a).size).toBe('full');
+    a.say({ have: asked(a).ask });
+    expect(await give(r, 'mum', id, asked(a), 'the large photo')).toBe(true);
+    expect(await g).toEqual({ size: 15 });
+  });
+  it('need words or a photo, and say which photo', async () => {
+    const r = await family(mum), a = await phone(r, 'mum');
+    a.put('msg', randomUUID(), { text: ' ' });
+    a.put('msg', randomUUID(), { text: '', pic: { w: 1, h: 1 } });
+    await until(() => a.no.length === 2);
   });
   it('and the words with them stay for 6 months, or 2 years with Zia Plus', async () => {
     const DAY = 24 * HOUR, now = Date.now(), r = await family(mum, gran), a = await phone(r, 'mum'), id = randomUUID();
-    await send(r, 'mum', id); a.put('msg', id, { text: 'First goal!', pic: P });
+    a.put('msg', id, { text: 'First goal!', pic: pic('the photo') });
     await until(() => a.things.has(id));
     const there = async () => { const p = await phone(r, 'gran', 0); const has = p.things.has(id); p.close(); return has; };
     const far = now + 10_000 * DAY;
@@ -537,7 +541,6 @@ describe('photos in the chat', () => {
     expect(await there()).toBe(true);
     await ask(r, 'clock', now + 732 * DAY);
     expect(await there()).toBe(false);
-    await soon(id, []);
     const free = await family(mum, gran), b = await phone(free, 'mum'), one = b.write('hello');
     await until(() => b.things.has(one));
     await ask(free, 'clock', now + 182 * DAY);

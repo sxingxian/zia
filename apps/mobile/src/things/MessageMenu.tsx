@@ -61,7 +61,7 @@ export function MessageMenu({ space, m, all, who, others, onReply, onClose }: { 
         )}
         <Lines>
           {sent && <Line icon={P.reply} title="Reply" onPress={onReply} />}
-          {m.pic && Platform.OS !== 'web' && <Line icon={P.share} title="Save or send" onPress={() => { onClose(); void best(space, m.id, { by: m.by, at: m.at, full: m.pic?.full }).then(pass); }} />}
+          {m.pic && Platform.OS !== 'web' && <Line icon={P.share} title="Save or send" onPress={() => { onClose(); void best(space, m.id, { by: m.by, ...m.pic! }).then(pass); }} />}
           {!!m.text && <Line icon={P.copy} title="Copy" onPress={() => { void Clipboard.setStringAsync(m.text).catch(() => undefined); onClose(); }} />}
           {sent && <Line icon={P.eye} title="Who has seen it" onPress={() => setPage('seen')} />}
           {mine ? <Line danger icon={P.bin} title="Delete" onPress={() => { if (sent) setPage('delete'); else { chat.remove(space, m.id); onClose(); } }} /> : <Line danger icon={P.flag} title="Report" onPress={() => setPage('report')} />}

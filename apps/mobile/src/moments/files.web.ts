@@ -1,4 +1,4 @@
-// A browser may be anyone's, so photos are only in its memory. It never tells our server that it keeps one
+// A browser may be anyone's, so photos are only in its memory
 import type { Kept } from './moments';
 export type Size = 'small' | 'big' | 'full';
 export type From = { space: string; by: string };
@@ -15,7 +15,8 @@ export const files = {
   },
   async adopt(id: string, size: Size, uri: string) { const data = new Uint8Array(await (await fetch(uri)).arrayBuffer()); await files.write(id, size, data, 'waits'); waits.add(id); return data.length; },
   unsent: () => [...waits],
-  body: (id: string): Blob | null => { const h = held.get(`${id}.full`); return h ? new Blob([h.data as Uint8Array<ArrayBuffer>]) : null; },
+  bytes: async (id: string, size: Size) => held.get(`${id}.${size}`)?.data ?? null,
+  body: (id: string, size: Size): Blob | null => { const h = held.get(`${id}.${size}`); return h ? new Blob([h.data as Uint8Array<ArrayBuffer>]) : null; },
   async drop(id: string, size: Size) { waits.delete(id); drop(`${id}.${size}`); },
   async base64(id: string, size: Size) { const h = held.get(`${id}.${size}`); return h ? btoa(Array.from(h.data, (x) => String.fromCharCode(x)).join('')) : null; },
   async sent(id: string, sizes: readonly Size[], _from?: From) { if (sizes.includes('full')) waits.delete(id); },

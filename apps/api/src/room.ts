@@ -2,8 +2,12 @@
 // The rules come from the database (0004_live_location.sql) through `sync`; this room enforces them on every
 // message, because a phone can say anything. Nothing here is ever logged.
 import { DurableObject } from 'cloudflare:workers';
-import { CLOSED, fix, RIDE_DONE_MS, RIDE_MS, RIDE_QUIET_MS, rideSaid, SEND_GAP_MS, sosSaid, STALE_MS, type Fix, type Live, type Place, type Ride, type Riding, type RoomMessage, type Rules, type Said, type SosAct, type Told } from '@zia/shared';
+import { CLOSED, fix, RIDE_DONE_MS, RIDE_MS, RIDE_QUIET_MS, rideSaid, SEND_GAP_MS, sosSaid, STALE_MS, thingsSaid, type Fix, type Live, type Place, type Ride, type Riding, type RoomMessage, type Rules, type Said, type SosAct, type Told } from '@zia/shared';
 import type { Rooms } from './app';
+import { photoBucket, type Bucket } from './bucket';
+import { neonDb } from './db';
+import { keyring } from './keys';
+import { Post } from './post';
 import { SosDesk } from './sos';
 import { Things, type Bin, type Phone } from './things';
 
@@ -29,7 +33,7 @@ export const durableRooms = (ns: DurableObjectNamespace<FamilyRoom>): Rooms => (
   pastSos: async (space) => ns.get(ns.idFromName(space)).pastSos(),
   message: async (space, user, id) => ns.get(ns.idFromName(space)).message(user, id),
   keepPicture: async (space, user, ...photo) => ns.get(ns.idFromName(space)).keepPicture(user, ...photo),
-  got: async (space, user, ids) => { await ns.get(ns.idFromName(space)).got(user, ids); },
+  give: async (space, user, id, ask, photo) => ns.get(ns.idFromName(space)).give(user, id, ask, photo),
   mayFull: async (space, user, id) => ns.get(ns.idFromName(space)).mayFull(user, id),
   keptFull: async (space, user, id, bytes) => { await ns.get(ns.idFromName(space)).keptFull(user, id, bytes); },
   asked: async (space, by, whom) => { await ns.get(ns.idFromName(space)).asked(by, whom); },
@@ -38,22 +42,25 @@ export const durableRooms = (ns: DurableObjectNamespace<FamilyRoom>): Rooms => (
 });
 
 // A family's own part of the bucket
-const binOf = (bucket: R2Bucket, room: string): Bin => {
+const binOf = (bucket: Bucket, room: string): Bin => {
   const name = (of: string) => `${room}/${of}`;
-  return { name, put: (of, data) => bucket.put(name(of), data), get: async (of) => { const o = await bucket.get(name(of)); return o && new Uint8Array(await o.arrayBuffer()); }, drop: (of) => bucket.delete(of.map(name)) };
+  return { name, put: (of, data) => bucket.put(name(of), data), get: (of) => bucket.get(name(of)), drop: (id) => bucket.drop(name(id)) };
 };
+type Keys = { DATABASE_URL: string; KEYS_SECRET: string; ENVIRONMENT: string; PHOTOS_KEY?: string; EXPO_ACCESS_TOKEN?: string };
+export const bucketOf = (env: Keys, key = keyring(neonDb(env.DATABASE_URL), env.KEYS_SECRET, env.ENVIRONMENT === 'development' ? { photos: env.PHOTOS_KEY } : {})) => photoBucket(key('photos'), env.KEYS_SECRET);
 
 export class FamilyRoom extends DurableObject {
   private sql = this.ctx.storage.sql;
   private sos: SosDesk;
   private things: Things;
+  private post = new Post();
   private rode = new Map<string, number>(); // when each person last sent a ride
 
   constructor(ctx: DurableObjectState, env: unknown) {
     super(ctx, env as never);
-    const token = (env as { EXPO_ACCESS_TOKEN?: string }).EXPO_ACCESS_TOKEN;
+    const token = (env as Keys).EXPO_ACCESS_TOKEN;
     this.sos = new SosDesk(this.sql, token);
-    this.things = new Things(this.sql, binOf((env as { PHOTOS: R2Bucket }).PHOTOS, ctx.id.toString()), token);
+    this.things = new Things(this.sql, binOf(bucketOf(env as Keys), ctx.id.toString()), token);
     this.tables();
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong')); // answered without waking up
   }
@@ -130,24 +137,34 @@ export class FamilyRoom extends DurableObject {
     if (!this.rows().some((r) => r.id === user)) return false;
     // an older app never asks, and would not know what to do with them
     if (typeof json === 'object' && json && 'since' in json) ws.serializeAttachment({ ...(ws.deserializeAttachment() as Tag), things: true } satisfies Tag);
+    if (typeof json === 'object' && json && ('have' in json || 'lack' in json)) {
+      const said = thingsSaid.safeParse(json);
+      if (said.success && ('have' in said.data || 'lack' in said.data)) this.post.says(user, said.data);
+      return true;
+    }
     if (!this.things.hear(json, this.phone(ws), () => this.phones())) return false;
+    if (typeof json === 'object' && json && 'since' in json) for (const other of this.ctx.getWebSockets()) if (other !== ws && (other.deserializeAttachment() as Tag).things) this.phone(other).send({ back: true });
     await this.wakeBy(this.things.due());
     return true;
   }
-  async keepPicture(user: string, id: string, small: Uint8Array, big: Uint8Array, chat?: boolean, full?: boolean) {
+  async keepPicture(user: string, id: string, small: Uint8Array, big: Uint8Array) {
     if (!this.rows().some((r) => r.id === user)) return 'no' as const;
-    const answer = await this.things.keepPicture(user, id, small, big, chat, full);
+    const answer = await this.things.keepPicture(user, id, small, big);
     await this.wakeBy(this.things.due());
     return answer;
   }
-  picture(user: string, id: string, size: 'small' | 'big' | 'full') { return this.rows().some((r) => r.id === user) ? this.things.pictureFor(user, id, size) : null; }
+  // 'later': it is a photo of the chat, and no phone that is there now has it
+  async picture(user: string, id: string, size: 'small' | 'big' | 'full') {
+    if (!this.rows().some((r) => r.id === user)) return null;
+    const chat = size !== 'small' && this.things.chatPhoto(user, id, size);
+    if (!chat) return this.things.pictureFor(user, id, size);
+    const phones = this.phones().filter((p) => chat.readers.includes(p.user));
+    return (await this.post.get(id, size, chat.print, [...phones.filter((p) => p.user === chat.by), ...phones.filter((p) => p.user !== chat.by)])) ?? 'later' as const;
+  }
+  give(user: string, id: string, ask: string, photo: Uint8Array) { return this.rows().some((r) => r.id === user) && this.post.give(user, id, ask, photo); }
   mayFull(user: string, id: string) { return this.rows().some((r) => r.id === user) ? this.things.mayFull(user, id) : 'no' as const; }
   async keptFull(user: string, id: string, bytes: number) {
     this.things.keptFull(user, id, bytes);
-    await this.wakeBy(this.things.due());
-  }
-  async got(user: string, ids: string[]) {
-    this.things.got(user, ids);
     await this.wakeBy(this.things.due());
   }
   asked(by: string, whom: string) { return this.things.asked(by, whom); }

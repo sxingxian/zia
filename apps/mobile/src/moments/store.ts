@@ -1,13 +1,12 @@
 // The family's photos in the app: getting them, sending them, and the one that is being made
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
-import { Platform } from 'react-native';
 import * as Crypto from 'expo-crypto';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import * as ImagePicker from 'expo-image-picker';
-import { MESSAGE_KEEP_MS, MOMENT, MOMENTS, PASS_ON_MS, type LonLat } from '@zia/shared';
+import { MESSAGE_KEEP_MS, MOMENT, MOMENTS, type LonLat } from '@zia/shared';
 import { api, download, HttpError, upload } from '../api';
 import { useFamily, family } from '../family/store';
-import { things, useShelf } from '../things/store';
+import { post, things, useShelf } from '../things/store';
 import { files, type Size } from './files';
 import { fit, momentsOf, said, stays, within, type Room } from './moments';
 
@@ -16,55 +15,58 @@ export function useMoments(space: string | undefined) {
   return useMemo(() => momentsOf(all, me), [all, me]);
 }
 
-// --- pictures: from this phone, or once from our server. Those of the chat are there only until everyone has them ---
+// --- pictures: from this phone, or once from elsewhere: of moments from our server, of the chat from another phone ---
 
-type Chat = { by: string; at: number; full?: boolean }; // the message a photo is in. Without: it is a moment
-const gone = new Set<string>(); // what our server does not have any more
+type Chat = { by: string; print: string; full?: string }; // the message a photo is in. Without: it is a moment
 const MOST = { small: MOMENT.smallBytes, big: MOMENT.bigBytes, full: MOMENT.fullBytes };
-const coming = new Map<string, Promise<string | null>>(), missed = new Map<string, number>(), AGAIN = 30_000, DAY = 86_400_000;
+const coming = new Map<string, Promise<string | null>>(), missed = new Map<string, number>(), AGAIN = 30_000;
 const queue: (() => void)[] = []; let busy = 0; const AT_ONCE = 4;
 const turn = async <T,>(f: () => Promise<T>) => { if (busy >= AT_ONCE) await new Promise<void>((go) => queue.push(go)); busy++; try { return await f(); } finally { busy--; queue.shift()?.(); } };
+const watching = new Set<() => void>(), tell = () => { for (const f of watching) f(); };
+const printOf = async (b: Uint8Array) => Array.from(new Uint8Array(await Crypto.digest(Crypto.CryptoDigestAlgorithm.SHA256, b as Uint8Array<ArrayBuffer>)), (x) => x.toString(16).padStart(2, '0')).join('');
 export function picture(space: string, id: string, size: Size, chat?: Chat): Promise<string | null> {
   const has = files.find(id, size);
   if (has) return Promise.resolve(has);
   const key = `${id}.${size}`;
-  if (chat && Date.now() - chat.at > PASS_ON_MS + DAY) gone.add(key);
-  if (gone.has(key) || Date.now() - (missed.get(key) ?? 0) < AGAIN) return Promise.resolve(null);
+  if (Date.now() - (missed.get(key) ?? 0) < AGAIN) return Promise.resolve(null);
   let p = coming.get(key);
   if (!p) {
-    p = turn(() => download(`/spaces/${space}/pictures/${id}?size=${size}`, new AbortController().signal, MOST[size]).then((b) => files.write(id, size, b, chat && size !== 'small' ? { space, by: chat.by } : 'copy')))
-      .catch((e: unknown) => { if (chat && e instanceof HttpError && e.status === 404) gone.add(key); else missed.set(key, Date.now()); return null; }).finally(() => coming.delete(key));
+    p = turn(async () => {
+      const b = await download(`/spaces/${space}/pictures/${id}?size=${size}`, new AbortController().signal, MOST[size]);
+      if (chat && (await printOf(b)) !== (size === 'full' ? chat.full : chat.print)) throw new Error('another photo');
+      return files.write(id, size, b, chat ? { space, by: chat.by } : 'copy');
+    }).catch(() => { missed.set(key, Date.now()); return null; }).finally(() => { coming.delete(key); tell(); });
     coming.set(key, p);
+    tell();
   }
   return p;
 }
 // The best there is
 export const best = async (space: string, id: string, chat?: Chat) => ((!chat || chat.full) && (await picture(space, id, 'full', chat))) || picture(space, id, 'big', chat);
-export function usePicture(space: string, id: string, size: Size, chat?: Chat, want = true) {
+export function usePicture(space: string, id: string, size: Size) {
   const [uri, set] = useState(() => files.find(id, size)), [n, again] = useState(0);
   useEffect(() => {
-    if (!want) return;
     let over = false, wait: ReturnType<typeof setTimeout> | undefined;
-    void picture(space, id, size, chat).then((u) => { if (over) return; set(u); if (u) return; if (gone.has(`${id}.${size}`)) again(-1); else if (size !== 'full') wait = setTimeout(() => again((x) => x + 1), AGAIN + 500); });
+    void picture(space, id, size).then((u) => { if (over) return; set(u); if (!u) wait = setTimeout(() => again((x) => x + 1), AGAIN + 500); });
     return () => { over = true; clearTimeout(wait); };
-  }, [space, id, size, n, want]);
+  }, [space, id, size, n]);
   return uri;
 }
-// A photo of the chat. Gone: it is neither on this phone nor on its way
-export function useChatPicture(space: string, m: { id: string; by: string; at: number; pic: { full?: true } | null }, close = false) {
-  const chat = { by: m.by, at: m.at, full: m.pic?.full };
-  const big = usePicture(space, m.id, 'big', chat), small = usePicture(space, m.id, 'small', chat, !big), full = usePicture(space, m.id, 'full', chat, close && !!chat.full);
-  return { uri: full ?? big ?? small, sharp: !!(full ?? big), gone: !full && !big && !small && gone.has(`${m.id}.big`) };
+// A photo of the chat, which comes by itself (startMoments). Null: 'coming' now, or it 'waits' for a phone that has it
+const now = (id: string) => files.find(id, 'full') ?? files.find(id, 'big') ?? (coming.has(`${id}.big`) ? 'coming' : 'waits');
+export function useChatPicture(id: string) {
+  const is = useSyncExternalStore((f) => { watching.add(f); return () => void watching.delete(f); }, () => now(id), () => now(id));
+  return is === 'coming' || is === 'waits' ? { uri: null, waits: is === 'waits' } : { uri: is, waits: false };
 }
-export const isGone = (id: string) => gone.has(`${id}.big`) && !files.find(id, 'big');
+export const isHere = (id: string) => !!files.find(id, 'big');
 const spaceOf = (id: string) => family.get().spaces.find((x) => x.id === id);
 
-// --- sending: the photo first, then the moment or message itself, which waits with everything else (things/things.ts) ---
+// --- sending: the photo first, then the moment itself, which waits with everything else (things/things.ts) ---
 
-const SLOW = 15_000, SLOWEST = 15 * 60_000;
+const SLOW = 15_000, SLOWEST = 15 * 60_000, TRIES = 20; // photos that nobody has now: then the rest can wait a little
 export function startMoments(me: string) {
   files.start(me);
-  const told = new Set<string>(); let pause = AGAIN, bring: ReturnType<typeof setTimeout> | undefined; // photos of others that are safe here
+  let pause = AGAIN, bring: ReturnType<typeof setTimeout> | undefined;
   let going = false, wait: ReturnType<typeof setTimeout> | undefined, over = false, swept = '';
   async function go() {
     if (going || over) return;
@@ -77,8 +79,8 @@ export function startMoments(me: string) {
         const [small, big] = await Promise.all([files.base64(w.id, 'small'), files.base64(w.id, 'big')]);
         if (!small || !big) { things.release(space, w.id, false); continue; }
         try {
-          await api(`/spaces/${space}/pictures/${w.id}`, { method: 'PUT', body: { small, big, ...(w.kind === 'msg' && { chat: true, ...(w.data?.pic?.full && { full: true }) }) }, wait: 90_000 });
-          await files.sent(w.id, ['small', 'big'], w.kind === 'msg' ? { space, by: me } : undefined);
+          await api(`/spaces/${space}/pictures/${w.id}`, { method: 'PUT', body: { small, big }, wait: 90_000 });
+          await files.sent(w.id, ['small', 'big']);
           things.release(space, w.id, true);
         } catch (e) {
           if (e instanceof HttpError && [400, 403, 409, 413].includes(e.status)) things.release(space, w.id, false, e.code === 'full');
@@ -87,11 +89,10 @@ export function startMoments(me: string) {
       }
       // The larger ones, when everything else is through
       for (const id of files.unsent()) {
-        const space = spaces.find((s) => open[s.id] && things.get(s.id).things.has(id) && !things.get(s.id).waiting.some((w) => w.id === id))?.id, body = space && files.body(id);
+        const space = spaces.find((s) => open[s.id] && things.get(s.id).things.get(id)?.kind === 'moment' && !things.get(s.id).waiting.some((w) => w.id === id))?.id, body = space && files.body(id, 'full');
         if (over || !body) continue;
-        const from = things.get(space).things.get(id)!.kind === 'msg' ? { space, by: me } : undefined; // one of the chat stays here in any case
-        try { await upload(`/spaces/${space}/pictures/${id}?size=full`, body); await files.sent(id, ['full'], from); } catch (e) {
-          if (e instanceof HttpError && [400, 403, 409, 413].includes(e.status)) await (from ? files.sent(id, ['full'], from) : files.drop(id, 'full')); // not in this space: the other one is there
+        try { await upload(`/spaces/${space}/pictures/${id}?size=full`, body); await files.sent(id, ['full']); } catch (e) {
+          if (e instanceof HttpError && [400, 403, 409, 413].includes(e.status)) await files.drop(id, 'full'); // not in this space: the other one is there
           else { wait = setTimeout(() => void go(), 4 * SLOW); break; }
         }
       }
@@ -103,44 +104,50 @@ export function startMoments(me: string) {
       }
     } catch (e) { console.warn('moments:', (e as Error).message); } finally { going = false; }
   }
-  // Photos of the chat come to this phone by themselves, as our server deletes one when everyone has it, or after 30 days
-  let bringing = false;
+  // Photos of the chat come to this phone by themselves, from any phone of the family that has them and is there now
+  let bringing = false, more = false;
+  const asked = new Set<string>(); // nobody who is there now has these
   async function fetchAll() {
-    if (bringing || over || Platform.OS === 'web') return; // a browser keeps nothing
+    if (over) return;
+    if (bringing) { more = true; return; }
     bringing = true;
-    clearTimeout(bring);
-    let left = false;
-    try {
+    let tries = 0;
+    do {
+      more = false;
       const { spaces, open } = family.get();
-      for (const { id: space } of spaces) {
-        const has: string[] = [], since = Date.now() - PASS_ON_MS;
-        for (const t of [...things.get(space).things.values()].sort((a, b) => b.at - a.at)) {
-          if (over || !open[space]) break;
-          if (t.kind !== 'msg' || !t.data?.pic || t.at < since || told.has(t.id) || things.get(space).waiting.some((w) => w.id === t.id)) continue;
-          const chat = { by: t.by, at: t.at, full: t.data.pic.full };
-          const here = async (size: Size) => !!(await picture(space, t.id, size, chat)) || gone.has(`${t.id}.${size}`);
-          if ((await here('big')) && (!chat.full || (await here('full')))) has.push(t.id); else left = true;
-        }
-        for (let i = 0; i < has.length; i += 100) {
-          const ids = has.slice(i, i + 100);
-          await api(`/spaces/${space}/pictures/got`, { body: { ids } }); // what this person sent is not counted
-          for (const id of ids) told.add(id);
+      for (const s of spaces) {
+        const all = [...things.get(s.id).things.values()].flatMap((t) => (t.kind === 'msg' && t.data?.pic ? [{ id: t.id, at: t.at, by: t.by, ...t.data.pic }] : [])).sort((a, b) => b.at - a.at);
+        for (const m of all) for (const size of ['big', ...(m.full && s.plus && s.full ? ['full' as const] : [])] as const) {
+          if (over || more || !open[s.id] || tries >= TRIES) break; // a new message comes first
+          if (asked.has(`${m.id}.${size}`) || files.find(m.id, size)) continue;
+          if (!(await picture(s.id, m.id, size, m))) { asked.add(`${m.id}.${size}`); tries++; }
         }
       }
-    } catch { left = true; } finally { bringing = false; }
-    if (left && !over) { bring = setTimeout(() => void fetchAll(), pause); pause = Math.min(SLOWEST, pause * 2); } else pause = AGAIN; // no internet, or a larger one is still on its way
+    } while (more && !over);
+    bringing = false;
+    if (over || !asked.size || bring) return; // it is set already: this runs at every step of anyone in the family
+    const all = tries < TRIES; // then from the start again, but less and less often
+    bring = setTimeout(() => { bring = undefined; if (all) asked.clear(); void fetchAll(); }, all ? pause : AGAIN);
+    if (all) pause = Math.min(SLOWEST, pause * 2);
   }
+  // And this phone hands on what it has
+  post.want = (space, { ask, id, size }) => {
+    const body = things.get(space).things.has(id) ? files.body(id, size) : null;
+    if (!post.say(space, body ? { have: ask } : { lack: ask }) || !body) return;
+    void upload(`/spaces/${space}/pictures/${id}?ask=${encodeURIComponent(ask)}`, body).catch(() => undefined); // whoever waits asks again
+  };
+  post.back = () => { missed.clear(); asked.clear(); clearTimeout(bring); bring = undefined; pause = AGAIN; soon(); };
   const soon = () => { clearTimeout(wait); wait = setTimeout(() => { void go(); void fetchAll(); }, 300); };
   soon();
   const off = [things.subscribe(soon), family.subscribe(soon)]; // also when a message has arrived, after which its full size goes
   return () => { over = true; clearTimeout(wait); clearTimeout(bring); for (const f of off) f(); };
 }
-// chatToo: this person signs out. When only the session has ended, their photos of the chat wait for them, as nobody else has them
-export async function forgetMoments(chatToo: boolean) { draft.set(null); letter.now = null; missed.clear(); gone.clear(); await files.clear(chatToo).catch(() => undefined); }
+// chatToo: this person signs out. When only the session has ended, their photos of the chat wait for them
+export async function forgetMoments(chatToo: boolean) { draft.set(null); letter.now = null; missed.clear(); await files.clear(chatToo).catch(() => undefined); }
 
 // --- the one that is being made ---
 
-export type Letter = { id: string; space: string; w: number; h: number; full: boolean };
+export type Letter = { id: string; space: string; w: number; h: number; print: string; full?: string };
 export const letter = { now: null as Letter | null }; // for the chat, before it goes out
 
 export type Draft = { id: string; w: number; h: number; taken: number; text: string; at: LonLat | null; where: 'here' | 'photo' | 'map' | 'none'; placing: boolean };
@@ -194,12 +201,16 @@ export async function choose(space: string, from: 'camera' | 'photos', here: Lon
   return true;
 }
 export async function chooseForChat(space: string, from: 'camera' | 'photos'): Promise<boolean> {
-  const s = spaceOf(space), m = await make(from, s?.plus && s.full ? { pixels: Infinity, bytes: MOMENT.fullBytes } : null);
-  if (m) letter.now = { id: m.id, space, w: m.w, h: m.h, full: m.full };
-  return !!m;
+  const me = family.get().me, s = spaceOf(space), m = me && await make(from, s?.plus && s.full ? { pixels: Infinity, bytes: MOMENT.fullBytes } : null);
+  if (!m) return false;
+  const [big, full] = [await files.bytes(m.id, 'big'), m.full && (await files.bytes(m.id, 'full'))];
+  letter.now = { id: m.id, space, w: m.w, h: m.h, print: await printOf(big!), ...(full && { full: await printOf(full) }) };
+  return true;
 }
+// The photo stays here, and the others ask for it when they see the message
 export function sendLetter(l: Letter, text: string, re?: string) {
-  things.put(l.space, 'msg', l.id, { text: text.trim(), pic: { w: l.w, h: l.h, ...(l.full && { full: true as const }) }, ...(re && { re }) }, true);
+  void files.sent(l.id, ['big', 'full'], { space: l.space, by: family.get().me! });
+  things.put(l.space, 'msg', l.id, { text: text.trim(), pic: { w: l.w, h: l.h, print: l.print, ...(l.full && { full: l.full }) }, ...(re && { re }) });
   letter.now = null;
 }
 export function share(space: string, d: Draft) {

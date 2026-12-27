@@ -81,7 +81,7 @@ describe('what waits on this phone', () => {
 
   it('keeps a photo back until it is there, and says when there is no room for it', async () => {
     await begin();
-    x.put(S, 'msg', ID(1), { text: '', pic: { w: 3, h: 4 } }, true);
+    x.put(S, 'msg', ID(1), { text: '', pic: { w: 3, h: 4, print: 'x' } }, true);
     x.put(S, 'msg', ID(2), { text: 'two' });
     expect(puts()).toEqual([[{ id: ID(2), kind: 'msg', data: { text: 'two' } }]]);
     x.release(S, ID(1), false, true);
@@ -92,7 +92,7 @@ describe('what waits on this phone', () => {
     expect(x.get(S).waiting.find((w) => w.id === ID(1))!.held).toBe(true);
     await hear({ ok: [ID(2)], no: [] });
     x.release(S, ID(1), true);
-    expect(puts()[1]).toEqual([{ id: ID(1), kind: 'msg', data: { text: '', pic: { w: 3, h: 4 } } }]);
+    expect(puts()[1]).toEqual([{ id: ID(1), kind: 'msg', data: { text: '', pic: { w: 3, h: 4, print: 'x' } } }]);
   });
 
   it('waits when told to slow down, and says so when it is refused', async () => {

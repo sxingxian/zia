@@ -1,7 +1,7 @@
 // The app's one Things, on the live line of each family
 import { useSyncExternalStore } from 'react';
 import * as Crypto from 'expo-crypto';
-import { idOf, MESSAGE_KEEP_MS } from '@zia/shared';
+import { idOf, MESSAGE_KEEP_MS, type Want } from '@zia/shared';
 import { family, useFamily } from '../family/store';
 import { files } from '../moments/files';
 import { chatOf, mayChat, type Chat } from './chat';
@@ -16,7 +16,12 @@ export const things = new Things({
   gone: (id) => void files.forget(id).catch(() => undefined),
   later: (ms, f) => { const t = setTimeout(f, ms); return () => clearTimeout(t); },
 });
-family.rider = { opened: (space) => void things.opened(space), heard: (space, m) => things.heard(space, m) };
+// Photos of the chat, which phones hand to each other (moments/store.ts)
+export const post = { want: (_space: string, _w: Want) => {}, back: (_space: string) => {}, say: (space: string, m: { have: string } | { lack: string }) => family.sayTo(space, JSON.stringify(m)) };
+family.rider = {
+  opened: (space) => { void things.opened(space); post.back(space); },
+  heard: (space, m) => { if ('want' in m) post.want(space, m.want as Want); else if ('back' in m) post.back(space); else return things.heard(space, m); return true; },
+};
 
 // Runs while someone is signed in
 export function startThings(me: string) {

@@ -4,7 +4,7 @@ import { LATER, type Shelf } from './things.ts';
 
 export type Message = {
   id: string; by: string; at: number; rev: number; text: string;
-  pic: { w: number; h: number; full?: true } | null;
+  pic: { w: number; h: number; print: string; full?: string } | null;
   re: { id: string; by: string | null; text: string } | null; // by null: it is not here any more
   reactions: { e: string; by: string[] }[];
   state: 'sent' | 'waiting' | 'failed' | 'full'; // full: there is no room for its photo

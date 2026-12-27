@@ -30,7 +30,7 @@ const testDb = (pg: PGlite): Db => ({
 
 let said: { id: string; by: string; text: string; print?: string } | null = null; // a message in the room
 
-let got: { user: string; ids: string[] }[], wide: number;
+let given: { user: string; id: string; bytes: number }[], wide: number;
 let full: { id: string; bytes: number }[], asks: { by: string; whom: string }[], bin: Record<string, Uint8Array>;
 let deps: Deps, known: Record<string, Bought>, told: string[], shopDown = false;
 beforeEach(async () => {
@@ -38,7 +38,7 @@ beforeEach(async () => {
   sent = {};
   room = [];
   roomDown = 0;
-  passes = []; got = []; wide = 1e9; full = []; asks = []; bin = {};
+  passes = []; given = []; wide = 1e9; full = []; asks = []; bin = {};
   helped = []; sosDown = 0; shots = [];
   said = null;
   places = {}; ride = undefined;
@@ -59,7 +59,7 @@ beforeEach(async () => {
       sos: async (space, user, act) => { if (sosDown-- > 0) throw new Error('down'); helped.push({ space, user, act }); return act.do === 'start' ? !act.practice : false; },
       pastSos: async () => [],
       message: async (_, user, id) => (said && said.id === id && said.by !== user ? { by: said.by, at: 5_000, text: said.text, picture: null, print: said.print ?? null, drawing: null } : null),
-      got: async (_, user, ids) => { got.push({ user, ids }); },
+      give: async (_, user, id, ask, photo) => { if (ask !== 'asked') return false; given.push({ user, id, bytes: photo.length }); return true; },
       keepPicture: async (space, user, id, small, big) => { shots.push({ space, user, id, small, big }); return 'ok'; },
       picture: async (space, user, id) => (shots.some((x) => x.space === space && x.id === id) && room.at(-1)?.people.some((p) => p.id === user) ? { name: `room/${id}/big` } : null),
       mayFull: async (_, __, id) => (room.at(-1)?.plan?.plus && room.at(-1)!.plan!.full ? { put: `room/${id}/full`, bytes: 6_000_000, pixels: wide } : 'no'),
@@ -67,7 +67,7 @@ beforeEach(async () => {
       asked: async (_, by, whom) => { asks.push({ by, whom }); },
       end: async (_, session) => { if (roomDown-- > 0) throw new Error('down'); passes = passes.filter((p) => p.session !== session); },
     },
-    photos: { put: async (name: string, b: Uint8Array) => { bin[name] = b; }, get: async (name: string) => (name.endsWith('big') ? { body: new Blob(['ab']).stream() } : null) } as never,
+    photos: { put: async (name: string, b: Uint8Array) => { bin[name] = b; }, get: async (name: string) => (name.endsWith('big') ? new TextEncoder().encode('ab') : null) } as never,
     secret: 'ab'.repeat(32),
     shop: { ready: async () => true, look: async (t) => { down(); return known[t] ?? null; }, tell: async (t) => { down(); told.push(t); known[t]!.told = true; } },
   };
@@ -632,8 +632,11 @@ describe('reporting a message', () => {
     expect(await report(btoa('another one'))).toBe(400);
     expect(await report(PHOTO)).toBe(201);
     expect((await pg.query<any>("select encode(picture, 'base64') as p from app.reports")).rows[0].p.replace(/\n/g, '')).toBe(PHOTO);
-    expect((await call(`/spaces/${space}/pictures/got`, { token: gran, body: { ids: [id] } })).status).toBe(200);
-    expect(got).toEqual([{ user: (await call('/me', { token: gran })).json.id, ids: [id] }]);
+    // and hands one on that someone else waits for
+    const give = async (ask: string) => (await app.request(`/api/v1/spaces/${space}/pictures/${id}?ask=${ask}`, { method: 'PUT', headers: { authorization: `Bearer ${gran}`, 'x-zia-csrf': '1' }, body: Buffer.from(PHOTO, 'base64') })).status;
+    expect(await give('old')).toBe(409);
+    expect(await give('asked')).toBe(201);
+    expect(given).toEqual([{ user: (await call('/me', { token: gran })).json.id, id, bytes: Buffer.from(PHOTO, 'base64').length }]);
   });
   it('takes the picture of a moment from the family only, without what is hidden in it', async () => {
     const [mum, other] = [await signIn('mum@x.co'), await signIn('other@x.co')];

@@ -74,7 +74,7 @@ function useRules(space: Space | undefined, onError: (e: string | null) => void)
     try { await api(`/spaces/${space!.id}`, { method: 'PATCH', body: { full: on } }); await family.refresh(); } catch (e) { onError((e as Error).message); } finally { setWant(null); }
   }
   return [
-    <Line key="here" icon={P.photo} title="Photos stay on your phones" note="Zia only passes them on. A new phone starts without them" />,
+    <Line key="here" icon={P.photo} title="Photos stay on your phones" note="They come when a phone that has them is online" />,
     space.plus ? <Line key="full" icon={P.full} title="Photos in full size" note={own ? 'Uses more mobile data' : full ? 'On' : 'Turned off by the owner'} end={own && <Switcher label="Photos in full size" value={full} onChange={(on) => void change(on)} />} />
       : own && <Line key="full" icon={P.full} title="Photos in full size" note="With Zia Plus" {...more} />,
     space.plus ? <Line key="kept" icon={P.clock} title="Kept for 2 years" note="Then messages are deleted for good" />

@@ -1,9 +1,10 @@
 // Keys for outside services. An admin adds them in the portal (apps/admin), which tests, encrypts and saves them;
 // the API reads them here. The secret that opens them (KEYS_SECRET) is only in the two Workers, never in the database.
 import { hex, type Db } from './db';
+import { wayTo } from './bucket';
 import { askPlay, playKey, playSignIn } from './plus';
 
-export const KEY_NAMES = ['lta', 'tfl', 'resend', 'play', 'github'] as const;
+export const KEY_NAMES = ['lta', 'tfl', 'resend', 'play', 'photos', 'github'] as const;
 export type KeyName = (typeof KEY_NAMES)[number];
 export class KeyMissing extends Error {}
 export class KeyRefused extends Error {} // the service does not take the key
@@ -90,6 +91,7 @@ export async function tryKey(name: KeyName, key: string, f: typeof fetch = fetch
     resend: () => f('https://api.resend.com/domains', { headers: { authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(8_000) }),
     // nobody's purchase: the answer only tells whether this account may ask
     play: async () => { const k = playKey(key); return k ? askPlay(await playSignIn(k, f), 'subscriptionsv2/tokens/none', {}, f) : new Response(null, { status: 401 }); },
+    photos: async () => { await wayTo(key, f); return new Response(null); },
     github: () => f('https://api.github.com/rate_limit', { headers: { authorization: `Bearer ${key}`, 'user-agent': 'zia-admin' }, signal: AbortSignal.timeout(8_000) }),
   }[name];
   try {
