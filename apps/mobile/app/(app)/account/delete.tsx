@@ -64,7 +64,7 @@ export default function DeleteAccount() {
       <Card>
         <Goes first title="Your account">Email, name, marker and photo.</Goes>
         <Goes title="Your place">Your last place, and who looked at it. Sharing stops.</Goes>
-        <Goes title="Your messages">Everything you wrote, for everyone.</Goes>
+        <Goes title="Your messages">Everything you wrote and every photo, for everyone.</Goes>
         <Goes title="Your moments">Your photos and your hearts, for everyone.</Goes>
         <Goes title="Your notes">What you put on the fridge door.</Goes>
         <Goes title="Your plans">Plans with others stay with them, without you.</Goes>

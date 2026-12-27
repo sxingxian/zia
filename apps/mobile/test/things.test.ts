@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { idOf, type Put, type Thing, type ThingsMessage } from '@zia/shared';
-import { chatOf, lines, mayChat, seenBy } from '../src/things/chat.ts';
+import { chatOf, inShort, lines, mayChat, seenBy } from '../src/things/chat.ts';
 import { Things } from '../src/things/things.ts';
 
 const ID = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -76,6 +76,22 @@ describe('what waits on this phone', () => {
     expect(puts()).toHaveLength(1);
     await hear({ ok: ['quiet:mum'], no: [] });
     expect(puts()[1]).toEqual([{ id: 'quiet:mum', kind: 'quiet', data: { until: 11 } }]);
+  });
+
+  it('keeps a photo back until it is there, and says when there is no room for it', async () => {
+    await begin();
+    x.put(S, 'msg', ID(1), { text: '', pic: { w: 3, h: 4 } }, true);
+    x.put(S, 'msg', ID(2), { text: 'two' });
+    expect(puts()).toEqual([[{ id: ID(2), kind: 'msg', data: { text: 'two' } }]]);
+    x.release(S, ID(1), false, true);
+    const one = () => chatOf(x.get(S), 'mum').messages.find((m) => m.id === ID(1))!;
+    expect([one().state, inShort(one())]).toEqual(['full', 'Photo']);
+    x.again(S, ID(1)); // it goes with its photo, not before
+    expect(one().state).toBe('waiting');
+    expect(x.get(S).waiting.find((w) => w.id === ID(1))!.held).toBe(true);
+    await hear({ ok: [ID(2)], no: [] });
+    x.release(S, ID(1), true);
+    expect(puts()[1]).toEqual([{ id: ID(1), kind: 'msg', data: { text: '', pic: { w: 3, h: 4 } } }]);
   });
 
   it('waits when told to slow down, and says so when it is refused', async () => {

@@ -1,14 +1,16 @@
 // Zia Plus in words. What it is worth is decided by our server, which asks Google Play (apps/api/src/plus.ts)
 import { hasPlus, type Plus } from '@zia/shared';
 
-export type Look = { at: 'offer' | 'waiting' | 'on' | 'unpaid' | 'ending'; title: string; note: string };
+export type Look = { at: 'offer' | 'waiting' | 'on' | 'unpaid' | 'ending' | 'ended'; title: string; note: string };
 export const dayOf = (t: number, now = Date.now()) => new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'long', ...(new Date(t).getFullYear() !== new Date(now).getFullYear() && { year: 'numeric' }) });
 
-export function look(p: Plus, now = Date.now()): Look {
+// keep: until when old things stay in the spaces of this person, after it ended
+export function look(p: Plus, now = Date.now(), keep: number | null = null): Look {
   if (p.state === 'pending') return { at: 'waiting', title: 'Payment under way', note: 'Google Play is still taking the payment. Zia Plus starts by itself when it is done.' };
   if (p.state === 'unpaid') return { at: 'unpaid', title: 'The payment did not go through', note: hasPlus(p, now) ? `Zia Plus stays on until ${dayOf(p.until!, now)}. Please check how you pay in Google Play.` : 'Zia Plus is on hold. Please check how you pay in Google Play. Your spaces stay as they are.' };
+  if (!hasPlus(p, now) && keep && keep > now) return { at: 'ended', title: 'Zia Plus has ended', note: `Nothing old is deleted before ${dayOf(keep, now)}.` };
   if (!hasPlus(p, now)) return { at: 'offer', title: '', note: '' };
-  return p.renews ? { at: 'on', title: 'Zia Plus is on', note: `Renews on ${dayOf(p.until!, now)}.` } : { at: 'ending', title: `Ends on ${dayOf(p.until!, now)}`, note: 'All your spaces stay as they are. You just can’t start new ones.' };
+  return p.renews ? { at: 'on', title: 'Zia Plus is on', note: `Renews on ${dayOf(p.until!, now)}.` } : { at: 'ending', title: `Ends on ${dayOf(p.until!, now)}`, note: 'Your spaces stay. Older chat and photos in full size stay for 30 more days.' };
 }
 
 // What the store asks for a plan without trial weeks, in its own words: never a price of ours

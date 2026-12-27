@@ -1,17 +1,19 @@
 import { useEffect, useState } from 'react';
 import { AppState, Linking, View } from 'react-native';
-import { Redirect, useLocalSearchParams } from 'expo-router';
-import { ALWAYS } from '@zia/shared';
+import { Redirect, router, useLocalSearchParams } from 'expo-router';
+import { ALWAYS, type Space } from '@zia/shared';
+import { api } from '../../../src/api';
 import { avatarOf } from '../../../src/family/avatars';
 import { Face } from '../../../src/family/Face';
 import { clock, nameOf } from '../../../src/family/say';
-import { guards, useFamily, useNow } from '../../../src/family/store';
+import { family, guards, useFamily, useNow } from '../../../src/family/store';
 import { Above, Line, Lines, Place } from '../../../src/parts';
 import { P } from '../../../src/paths';
+import { dayOf } from '../../../src/plus/plus';
 import { askToRing, canPush, mayRing } from '../../../src/sos/push';
 import { mayChat } from '../../../src/things/chat';
 import { chat, useChat } from '../../../src/things/store';
-import { Button, Switcher, TextButton } from '../../../src/ui';
+import { Button, Chevron, ErrorText, Switcher, TextButton } from '../../../src/ui';
 
 const HOUR = 3_600_000;
 const morning = (now: number) => { const d = new Date(now); d.setHours(8, 0, 0, 0); return d.getTime() > now ? d.getTime() : d.setDate(d.getDate() + 1); };
@@ -19,6 +21,7 @@ const morning = (now: number) => { const d = new Date(now); d.setHours(8, 0, 0, 
 export default function ChatSettings() {
   const { space: id } = useLocalSearchParams<{ space: string }>();
   const f = useFamily(), all = useChat(id), now = useNow();
+  const [error, setError] = useState<string | null>(null);
   const [ring, setRing] = useState<{ on: boolean; ask: boolean } | null>(null);
   useEffect(() => {
     if (!canPush) return;
@@ -28,6 +31,7 @@ export default function ChatSettings() {
     return () => s.remove();
   }, []);
   const space = f.spaces.find((s) => s.id === id);
+  const rules = useRules(space, setError);
   if (!f.ready) return null;
   if (!space || !mayChat(space.role, all, f.me)) return <Redirect href="/chat" />;
   const people = f.people[id] ?? [];
@@ -51,9 +55,28 @@ export default function ChatSettings() {
 
       <Above>For everyone</Above>
       <Lines>
-        <Line icon={P.clock} title="Kept for one year" note="Then messages are deleted for good" />
+        {rules}
         <Line icon={P.shield} title={`Only ${space.name} can read here`} note="No ads. We only see what is reported." />
       </Lines>
+      <ErrorText>{error}</ErrorText>
     </Place>
   );
+}
+
+// What the owner's plan means here. Only the owner is shown the way to Zia Plus
+function useRules(space: Space | undefined, onError: (e: string | null) => void) {
+  const [want, setWant] = useState<boolean | null>(null);
+  if (!space) return [];
+  const own = space.role === 'owner', full = want ?? space.full;
+  const more = own && !space.plus ? { end: <Chevron />, onPress: () => router.push('/account/plus') } : {};
+  async function change(on: boolean) {
+    setWant(on); onError(null);
+    try { await api(`/spaces/${space!.id}`, { method: 'PATCH', body: { full: on } }); await family.refresh(); } catch (e) { onError((e as Error).message); } finally { setWant(null); }
+  }
+  return [
+    space.plus ? <Line key="full" icon={P.full} title="Photos in full size" note={own ? 'Uses more mobile data' : full ? 'On' : 'Turned off by the owner'} end={own && <Switcher label="Photos in full size" value={full} onChange={(on) => void change(on)} />} />
+      : own && <Line key="full" icon={P.full} title="Photos in full size" note="With Zia Plus" {...more} />,
+    space.plus ? <Line key="kept" icon={P.clock} title="Kept for 2 years" note="Then messages are deleted for good" />
+      : <Line key="kept" icon={P.clock} title="Kept for 6 months" note={(space.keep ?? 0) > Date.now() ? `From ${dayOf(space.keep!)}. Until then nothing is deleted` : own ? '2 years with Zia Plus' : 'Then messages are deleted for good'} {...more} />,
+  ];
 }

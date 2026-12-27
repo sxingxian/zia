@@ -2,7 +2,7 @@
 // maps come straight from the public releases of zia-maps. Every other build never runs this and only talks to our server.
 import { trialPlus } from './plus/trialShop';
 import { SHOTS } from './trialShots';
-import { dayAt, timeAt, PASS_MS, type BusLine, type BusRoute, type BusStop, type BusTimes, type Live, type LonLat, type Me, type Member, type Pass, type Place, type Note, type Plan, type Put, type Ride, type Riding, type RoomMessage, type Sos, type SosAct, type Space, type Thing, type ThingsMessage, type Told } from '@zia/shared';
+import { dayAt, hasPlus, timeAt, PASS_MS, type BusLine, type BusRoute, type BusStop, type BusTimes, type Live, type LonLat, type Me, type Member, type Pass, type Place, type Note, type Plan, type Put, type Ride, type Riding, type RoomMessage, type Sos, type SosAct, type Space, type Thing, type ThingsMessage, type Told } from '@zia/shared';
 import * as Network from 'expo-network';
 import { onRoad, road } from './bus/timetable';
 import { newer } from './maps/pack';
@@ -112,7 +112,7 @@ const family = [
   person('grandpa', 'Grandpa', `photo:${'0'.repeat(32)}`, 'adult'), person('dad', 'Dad', 'pal:bear', 'guardian'),
 ];
 const me: Me = { id: 'trial', email: '', displayName: 'You', avatar: 'pal:bunny' };
-const space: Space = { id: 'trial', name: 'The Tans', role: 'owner', members: family.length, home: { lon: 103.8478, lat: 1.2874 } };
+const space: Space = { id: 'trial', name: 'The Tans', role: 'owner', members: family.length, home: { lon: 103.8478, lat: 1.2874 }, plus: false, full: true, keep: null, offer: null };
 const place = (lon: number, lat: number, minutes: number, moving = false): Place => ({ lon, lat, acc: 12, moving, battery: 62, at: Date.now() - minutes * 60_000 });
 let step = 0;
 const places: Record<string, () => Place> = {
@@ -159,8 +159,16 @@ function trialSos(act: SosAct) {
   allTold();
 }
 
+// A pretend answer: whoever is asked says yes, and gives the space back a little later, so that both sides can be tried
+function asked({ person, yes }: { person?: string | null; yes?: boolean }) {
+  const own = (id: string) => { for (const p of family) if (p.id === id) p.role = 'owner'; else if (p.role === 'owner') p.role = 'guardian'; space.role = family[0]!.role as Space['role']; space.plus = false; };
+  space.offer = person ?? null;
+  if (yes) own('trial');
+  if (person) setTimeout(() => { if (space.offer !== person) return; own(person); space.offer = null; setTimeout(() => { space.offer = 'trial'; }, 20_000); }, 20_000);
+}
+
 export function trialApi<T>(path: string, body?: unknown): T {
-  if (path === '/me/plus') return trialPlus(!!body) as T;
+  if (path === '/me/plus') { const p = trialPlus(!!body); space.plus = hasPlus(p, Date.now()); return p as T; }
   if (path === '/bus/SG/plan') return { version: '0', areas: [] } as T; // the roads are in the routes already
   if (path === '/bus/MY/plan') return planned as T;
   if (path.startsWith('/bus/')) return buses(path) as T;
@@ -175,7 +183,7 @@ export function trialApi<T>(path: string, body?: unknown): T {
     console.log('trial: sent while closed', JSON.stringify(body));
     return { pausedUntil: seen(family[0]!).pausedUntil, ...(alarmsOn.trial?.ended === null && { sos: true as const }) } satisfies Told as T;
   }
-  if (path.includes('/moments/')) return Network.getNetworkStateAsync().then((n) => { if (!n.isConnected) throw Object.assign(new Error('offline'), { status: 0 }); console.log('trial: photo sent'); return { ok: true }; }) as T;
+  if (path.includes('/pictures/')) return Network.getNetworkStateAsync().then((n) => { if (!n.isConnected) throw Object.assign(new Error('offline'), { status: 0 }); console.log('trial: photo sent'); return { ok: true }; }) as T;
   const [, , , , id, what] = path.split('/');
   const m = family.find((p) => p.id === id);
   if (m && what === 'pause') { const { hours } = body as { hours: number }; m.pausedUntil = hours ? Date.now() + hours * HOUR : null; }
@@ -184,6 +192,8 @@ export function trialApi<T>(path: string, body?: unknown): T {
   if (path === '/me' && body) { Object.assign(me, body); Object.assign(family[0]!, body); }
   if (path === '/me/photo') { me.avatar = family[0]!.avatar = `photo:f${(++step).toString(16).padStart(31, '0')}`; return { avatar: me.avatar } as T; }
   if (path.endsWith('/home')) space.home = body as LonLat;
+  if (path === '/spaces/trial' && body) space.full = (body as { full: boolean }).full;
+  if (path === '/spaces/trial/offer') asked((body as { person?: string | null; yes?: boolean }));
   if (body) for (const f of told) f();
   const answers: Record<string, unknown> = {
     '/me': { ...me }, '/spaces': [space], '/spaces/trial/members': family.map((p) => ({ ...p })),
@@ -202,6 +212,7 @@ const line = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0
 const wrote = (n: number, by: string, minutes: number, text: string, re?: number) => keep({ id: line(n), kind: 'msg', by, at: Date.now() - minutes * 60_000, data: { text, ...(re && { re: line(re) }) } });
 wrote(1, 'aiden', 1_500, 'Can we have pancakes tomorrow?'); wrote(2, 'lena', 1_496, 'Only if you help me cook 😄');
 wrote(3, 'aiden', 34, 'I’m on the bus now'); wrote(4, 'dad', 30, 'See you soon! Coach says well done today.');
+keep({ id: line(85), kind: 'msg', by: 'dad', at: Date.now() - 28 * 60_000, data: { text: 'Look what we saw!', pic: { w: 480, h: 600 } } });
 keep({ id: `${line(4)}:lena`, kind: 'react', by: 'lena', at: 0, data: { e: '❤️' } }); keep({ id: `${line(4)}:aiden`, kind: 'react', by: 'aiden', at: 0, data: { e: '❤️' } });
 keep({ id: 'chat:aiden', kind: 'chat', by: 'dad', at: 0, data: { on: true } });
 keep({ id: 'seen:trial', kind: 'seen', by: 'trial', at: 0, data: { rev } });
@@ -217,7 +228,7 @@ plan(5, 'dad', 9, { title: 'Camping', days: 3, who: ['trial', 'aiden', 'dad'], p
 const tea = Date.now() + 20 * 60_000; // so that a reminder can be seen: it rings ten minutes after Zia first opened
 plan(6, 'lena', 0, { title: 'Tea with Lena', day: dayAt(tea, zone), from: timeAt(tea, zone), who: ['trial', 'lena'], remind: 10 });
 // and pretend photos
-const shotOf = ['goal', 'kopi', 'night', 'sea', 'cake'];
+const shotOf = ['goal', 'kopi', 'night', 'sea', 'cake', 'sea'];
 const shot = (n: number, by: string, minutes: number, lon: number, lat: number, text?: string) => keep({ id: line(80 + n), kind: 'moment', by, at: 0, data: { ...(text && { text }), at: { lon, lat }, taken: Date.now() - minutes * 60_000, w: 480, h: 600 } });
 shot(0, 'aiden', 190, 103.8541, 1.2905, 'We won 3 to 1!'); shot(1, 'grandpa', 260, 103.8462, 1.2851, 'Kopi with Uncle Lim'); shot(2, 'lena', 1_300, 103.8463, 1.2852);
 shot(3, 'dad', 1_460, 103.8558, 1.2868, 'Look at that sky'); shot(4, 'lena', 4_400, 103.8478, 1.2874, 'Happy birthday, Dad!');
@@ -271,7 +282,7 @@ let index: { of: string; packs: Map<string, { pack: string; offset: number; byte
 // Our server's path -> where the same bytes are on GitHub
 export async function trialUrl(path: string, signal: AbortSignal): Promise<{ url: string; headers?: Record<string, string> } | { json: unknown } | { bytes: Uint8Array }> {
   if (path.startsWith('/photos/')) return { bytes: Uint8Array.from(atob(BEACH), (x) => x.charCodeAt(0)) };
-  if (path.includes('/moments/')) return { bytes: Uint8Array.from(atob(SHOTS[shotOf[Number(path.split('/')[4]!.slice(24, 36)) - 80]!] ?? BEACH), (x) => x.charCodeAt(0)) };
+  if (path.includes('/pictures/')) return { bytes: Uint8Array.from(atob(SHOTS[shotOf[Number(path.split('/')[4]!.slice(24, 36)) - 80]!] ?? BEACH), (x) => x.charCodeAt(0)) };
   if (path.startsWith('/bus/')) return { json: planned.file() };
   const [, what, cc = '', version, file = ''] = path.split('/');
   const name = `${what === 'roads' ? 'roads-' : ''}${cc.toLowerCase()}`;

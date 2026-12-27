@@ -1,7 +1,7 @@
 // The app's one Things, on the live line of each family
 import { useSyncExternalStore } from 'react';
 import * as Crypto from 'expo-crypto';
-import { idOf } from '@zia/shared';
+import { idOf, MESSAGE_KEEP_MS } from '@zia/shared';
 import { family, useFamily } from '../family/store';
 import { chatOf, mayChat, type Chat } from './chat';
 import { shelf } from './disk';
@@ -11,6 +11,7 @@ export const things = new Things({
   load: shelf.load, save: shelf.save,
   send: (space, text) => family.sayTo(space, text),
   now: Date.now,
+  keep: (space) => { const s = family.get().spaces.find((x) => x.id === space); return MESSAGE_KEEP_MS[!s || s.plus || (s.keep ?? 0) > Date.now() ? 'plus' : 'free']; },
   later: (ms, f) => { const t = setTimeout(f, ms); return () => clearTimeout(t); },
 });
 family.rider = { opened: (space) => void things.opened(space), heard: (space, m) => things.heard(space, m) };

@@ -39,7 +39,7 @@ async function begin() { await f.start('mum'); await settle(); lines.at(-1)!.on.
 beforeEach(() => {
   t = 1_000_000; timers = []; calls = []; lines = []; onHere = null; granted = true; down = false;
   members = [member('mum'), member('kid')];
-  spaces = [{ id: 's1', name: 'Tans', role: 'owner', members: 2, home: null }];
+  spaces = [{ id: 's1', name: 'Tans', role: 'owner', members: 2, home: null, plus: false, full: true, keep: null, offer: null }];
   f = new Family({
     api: async (path, init) => {
       if (down) throw new Error('down');
