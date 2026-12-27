@@ -10,7 +10,6 @@ import android.os.Build
 import android.provider.MediaStore
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
-import expo.modules.kotlin.typedarray.Uint8Array
 import java.io.File
 
 class ZiaFilmModule : Module() {
@@ -24,13 +23,9 @@ class ZiaFilmModule : Module() {
       film?.drop()
       film = Film(inside(uri), wide, high, fps)
     }
-    // red, green, blue and alpha of each dot, from the top
-    AsyncFunction("add") { dots: Uint8Array ->
-      val f = film ?: error("no film")
-      val bytes = ByteArray(dots.byteLength)
-      dots.read(bytes, 0, bytes.size)
-      f.add(bytes)
-    }
+    // red, green, blue and alpha of each dot, from the top. A ByteArray is copied before it gets here: a Uint8Array would be asked
+    // for its size on this thread, while JavaScript runs on its own, and that ends the app
+    AsyncFunction("add") { dots: ByteArray -> (film ?: error("no film")).add(dots) }
     AsyncFunction("finish") { (film ?: error("no film")).finish(); film = null }
     AsyncFunction("drop") { film?.drop(); film = null }
 
