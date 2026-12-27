@@ -194,7 +194,8 @@ function asked({ person, yes }: { person?: string | null; yes?: boolean }) {
 
 export function trialApi<T>(path: string, body?: unknown): T {
   if (path === '/me/plus') { const p = trialPlus(!!body); space.plus = hasPlus(p, Date.now()); return p as T; }
-  if (path === '/bus/SG/plan') return { version: '0', areas: [] } as T; // the roads are in the routes already
+  if (path === '/bus/SG/plan') return { version: '0', areas: [{ name: 'trains', file: 'trains.json' }] } as T; // the roads are in the routes already; the trains are the real ones
+  if (path === '/bus/SG/trains') return { alert: null } as T;
   if (path === '/bus/MY/plan') return planned as T;
   if (path.startsWith('/bus/')) return buses(path) as T;
   if (path === '/spaces/trial/pass') return { pass: 'trial', until: Date.now() + PASS_MS } satisfies Pass as T;
@@ -324,23 +325,26 @@ const BEACH = '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDABsSFBcUERsXFhceHBsgKEIrKCUlKFE6P
 
 let index: { of: string; packs: Map<string, { pack: string; offset: number; bytes: number }> } | undefined;
 
+// The newest release of a kind
+async function newest(name: string, signal: AbortSignal) {
+  const prefix = `refs/tags/${name}-`;
+  let refs = await fetch(`https://api.github.com/repos/${REPO}/git/matching-${prefix}`, { signal });
+  // it answers 60 times an hour for everyone behind one address; the list that git itself reads has no such limit
+  if (!refs.ok) refs = await fetch(`https://github.com/${REPO}.git/info/refs?service=git-upload-pack`, { signal });
+  return [...(await refs.text()).matchAll(new RegExp(`${prefix}([\\d.]+-\\d+)`, 'g'))].map((m) => m[1]!).reduce((a, b) => (newer(b, a) ? b : a));
+}
+
 // Our server's path -> where the same bytes are on GitHub
 export async function trialUrl(path: string, signal: AbortSignal): Promise<{ url: string; headers?: Record<string, string> } | { json: unknown } | { bytes: Uint8Array }> {
   if (path.startsWith('/photos/')) return { bytes: Uint8Array.from(atob(BEACH), (x) => x.charCodeAt(0)) };
+  if (path === '/bus/SG/plan/0/trains.json') return { url: `https://github.com/${REPO}/releases/download/bus-sg-${await newest('bus-sg', signal)}/trains.json` };
   if (path.includes(line(86))) throw new HttpError(409, 'not_yet', '');
   if (path.includes(line(85))) console.log(`trial: photo given ${path.split('=')[1]}`);
   if (path.includes('/pictures/')) return { bytes: Uint8Array.from(atob(SHOTS[shotOf[Number(path.split('/')[4]!.slice(24, 36)) - 80]!] ?? BEACH), (x) => x.charCodeAt(0)) };
   if (path.startsWith('/bus/')) return { json: planned.file() };
   const [, what, cc = '', version, file = ''] = path.split('/');
   const name = `${what === 'roads' ? 'roads-' : ''}${cc.toLowerCase()}`;
-  const prefix = `refs/tags/${name}-`;
-  if (!version) {
-    let refs = await fetch(`https://api.github.com/repos/${REPO}/git/matching-${prefix}`, { signal });
-    // it answers 60 times an hour for everyone behind one address; the list that git itself reads has no such limit
-    if (!refs.ok) refs = await fetch(`https://github.com/${REPO}.git/info/refs?service=git-upload-pack`, { signal });
-    const newest = [...(await refs.text()).matchAll(new RegExp(`${prefix}([\\d.]+-\\d+)`, 'g'))].map((m) => m[1]!).reduce((a, b) => (newer(b, a) ? b : a));
-    return { json: { country: cc, version: newest } };
-  }
+  if (!version) return { json: { country: cc, version: await newest(name, signal) } };
   const release = `https://github.com/${REPO}/releases/download/${name}-${version}`;
   if (!/\.(zip|gz)$/.test(file)) return { url: `${release}/${file}` };
   if (index?.of !== release) {

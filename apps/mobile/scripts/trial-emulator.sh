@@ -9,6 +9,7 @@
 # with ONLY=notes it draws a note and ticks a list, also without internet, and gets Zia Plus;
 # with ONLY=sos it sends an SOS, without internet first, and answers a pretend one;
 # with ONLY=sharing it sends an invitation with its picture, starts an event and shares a trip;
+# with ONLY=over it is installed over an older app with an old map, which must become the new one;
 # with ONLY=malaysia or hongkong it finds a place there and drives to it.
 # Keeps screenshots and the log. Fails if the app crashed or the map did not open.
 set -euo pipefail
@@ -121,10 +122,58 @@ clean emulator/ridelog.txt ''
 exit
 fi
 
+# --- Installed over an older app, with an old map on the phone: ONLY=over ---
+if [ "$ONLY" = over ]; then
+page() { adb shell am start -a android.intent.action.VIEW -d "'zia://$1'" "$app" > /dev/null; }
+notes() { adb shell cat "/data/data/$app/files/maps.json"; }
+ask() { notes | python3 -c "import json,sys; s=json.load(sys.stdin); c=s['countries'].get('SG',{}); print($1)" 2> /dev/null || true; }
+newest=$(gh api "repos/$GITHUB_REPOSITORY_OWNER/zia-maps/git/matching-refs/tags/sg-" --jq '.[].ref' | sed 's/.*sg-//' | sort -V | tail -1)
+adb root; sleep 5; adb wait-for-device
+adb uninstall "$app"
+gh release download look-trial --pattern zia-map-trial.apk --dir old
+adb install old/zia-map-trial.apk
+for p in ACCESS_FINE_LOCATION ACCESS_COARSE_LOCATION ACCESS_BACKGROUND_LOCATION POST_NOTIFICATIONS; do adb shell pm grant "$app" "android.permission.$p"; done
+adb shell monkey -p "$app" -c android.intent.category.LAUNCHER 1 > /dev/null
+tap 'Choose your home country|Change home country'
+tap 'Country, state or city'
+adb shell input text Singapore; sleep 2
+adb shell input keyevent 4
+tap '.*City centre first'
+tap 'Download, '
+for _ in $(seq 60); do [ "$(ask "bool(c.get('version')) and bool(s['queue']) and all(i.get('done') for i in s['queue'])")" != True ] || break; sleep 5; done
+adb shell am force-stop "$app"
+mkdir -p phone; adb pull "/data/data/$app/files/maps.json" phone/ > /dev/null; adb pull "/data/data/$app/cache/maps" phone/ > /dev/null
+python3 apps/mobile/scripts/age-map.py phone
+owner=$(adb shell stat -c %U:%G "/data/data/$app/files/maps.json" | tr -d '\r')
+adb shell rm -r "/data/data/$app/cache/maps"
+adb push phone/maps "/data/data/$app/cache/" > /dev/null; adb push phone/maps.json "/data/data/$app/files/" > /dev/null
+adb shell "chown -R $owner /data/data/$app/cache/maps /data/data/$app/files/maps.json; restorecon -R /data/data/$app"
+echo "before: $(ask "c['version']"), and the newest is $newest"
+adb install -r apk/*.apk # as a person does it
+page map
+for _ in $(seq 40); do
+  [ "$(ask "c['version']")" != "$newest" ] || break
+  [ -z "$(where 'Keep sharing$')" ] || tap 'Keep sharing$' # the question comes before the map, once Zia has started
+  [ -z "$(where 'Show it$')" ] || { shot; tap 'Show it$'; } # it came while the map was open
+  sleep 5
+done
+echo "after: $(ask "c['version']")"; sleep 20; shot
+page maps; sleep 10; adb shell input swipe 500 1900 500 300; sleep 5; shot
+[ "$(ask "c['version']")" = "$newest" ] || { echo 'the new map did not come'; exit 1; }
+adb logcat -d > emulator/overlog.txt
+clean emulator/overlog.txt '|ReactNativeJS.*(map:|map tile)'
+exit
+fi
+
 # the SOS button is held, not tapped
 hold() { local at; for _ in $(seq 60); do at=$(where 'SOS$'); [ -z "$at" ] || break; sleep 2; done; [ -n "$at" ] || { echo 'no SOS button'; return 1; }; echo "hold at $at for $1 ms"; adb shell input swipe $at $at "$1"; }
 sees() { for _ in $(seq 30); do alive; [ -z "$(where "$1")" ] || { echo "saw: $1"; return; }; sleep 2; done; echo "never saw: $1"; return 1; }
 
+if [ "$ONLY" = directions ]; then # trains do not run at night: here it is ten in the morning, whatever the time
+  h=$(( (34 - $(date -u +%-H)) % 24 )); if [ $h -le 12 ]; then h=-$h; else h=+$((24 - h)); fi # this kind of name counts the other way
+  adb shell settings put global auto_time_zone 0; adb shell cmd alarm set-timezone "Etc/GMT$h" || adb shell service call alarm 3 s16 "Etc/GMT$h"
+  adb shell date
+fi
 adb shell monkey -p "$app" -c android.intent.category.LAUNCHER 1 > /dev/null
 abroad='' home=Singapore first='City centre first'
 case "$ONLY" in
@@ -154,6 +203,7 @@ open_map() {
   adb shell input keyevent 4
   tap 'Allow$' # the notice
   sleep 60; shot
+  [ -z "$(where 'Not now$')" ] || tap 'Not now$' # whether this phone rings for an SOS: the question covers the family
 }
 # Ending an app that draws a map can take the emulator down, so the walks that end it do so before there is a map
 case "$ONLY" in
@@ -409,8 +459,14 @@ if [ "${ONLY:-}" = directions ]; then
   type_in l i b r a r y; sleep 10; shot # above the keyboard
   tap '.*Library.*'; tap 'Save to your places'; sleep 30; shot
   tap 'Back'; tap 'Find a place'; type_in u e %s s q; sleep 10; shot
-  tap 'UE Square.*'; tap 'Bus, [0-9].*'; sleep 30; shot # with the pretend bus times
-  tap 'Tell my family'; tap 'Start$'; sleep 60; shot
+  tap 'UE Square.*'; tap 'MRT and bus, [0-9].*'; sleep 30; shot # with the pretend bus times
+  tap 'Back'; tap 'Find a place'; type_in a n g %s m o %s k i o %s h u b; sleep 10; shot
+  tap 'Ang Mo Kio Hub.*|AMK Hub.*'; tap 'MRT and bus, [0-9].*'; sleep 30; shot
+  tap 'Steps$'; sleep 5; shot
+  tap 'Start$'; sleep 60; shot
+  for _ in 1 2 3 4 5 6 7 8; do if tap 'I.m on the train'; then break; fi; done # once the pretend walk is at the station
+  sleep 30; shot
+  tap 'I.m at .*'; sleep 30; shot # changing trains, or out in the street
   tap 'End$'
   for _ in 1 2 3 4 5 6 7 8 9; do if [ -n "$(where 'Earth$')" ]; then break; fi; tap 'Zoom out'; done # a place can be looked for from the globe too
   sleep 30; shot

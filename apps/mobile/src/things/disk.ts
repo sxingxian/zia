@@ -14,7 +14,7 @@ export const shelf = {
     if (text === null) { if (f.exists) f.delete(); return; }
     const d = folder(name);
     if (!d.exists) d.create({ intermediates: true });
-    f.write(text);
+    f.writeSync(text); // at once: write() is done later, and two of them can overtake each other
   },
   // Someone else may use this phone next
   async clear() { for (const n of ['x', 'x.out']) { const d = folder(n); if (d.exists) d.delete(); } },

@@ -87,6 +87,9 @@ export function newer(a: string, b: string) {
   return da === db ? Number(na) > Number(nb) : da > db;
 }
 
+// The day a map was made, from its version
+export const made = (version: string) => new Date(`${version.split('-')[0]!.replaceAll('.', '-')}T12:00`).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+
 export function km(a: { lon: number; lat: number }, b: { lon: number; lat: number }) {
   const h = Math.sin(((b.lat - a.lat) * rad) / 2) ** 2 +
     Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(((b.lon - a.lon) * rad) / 2) ** 2;

@@ -1,7 +1,11 @@
 // Reads downloaded map files: a block (an uncompressed zip of tiles) and the tiles in it (glb with Draco meshes).
 // Nothing here touches the phone, so it is tested in Node.
 
-export type Tile = { file: string; i: number; j: number; bytes: number; trees?: [number, number, number][] }; // tree: x, y, size
+// tree: x, y, size; stations with the codes and colours of their lines (zia-maps, pipeline/stops.py)
+export type Tile = {
+  file: string; i: number; j: number; bytes: number; trees?: [number, number, number][];
+  stations?: [name: string, x: number, y: number, codes: [code: string, colour: string][]][]; stops?: [name: string, x: number, y: number][];
+};
 export type Block = { tiles: Tile[]; entry(file: string): Uint8Array };
 
 const json = (b: Uint8Array) => JSON.parse(new TextDecoder().decode(b));
