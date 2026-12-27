@@ -1,6 +1,7 @@
 // Buses on this phone: the stops of a country, the times at the stops being looked at, and the saved stops.
 // Everything it touches (network, storage, clock) comes in through Deps, so it is tested in Node (test/bus.test.ts).
-import { BUS_PLANNED, BUS_ROADS, BUS_STOPS_AT_ONCE, type BusOff, type LonLat, type BusLine, type BusRoute, type BusStop, type BusTimes } from '@zia/shared';
+import { BUS_PLANNED, BUS_ROADS, BUS_STOPS_AT_ONCE, type BusOff, type LonLat, type BusLine, type BusRoute, type BusStop, type BusTimes, type TrainAlert } from '@zia/shared';
+import type { Trains } from '../roads/net.ts';
 import { LOOK, Plans } from './plans.ts';
 import { road } from './timetable.ts';
 
@@ -160,6 +161,38 @@ export class Bus {
       await this.d.save(`routes-${cc}`, JSON.stringify({ at: this.d.now(), routes })).catch(() => undefined);
     } catch { if (this.s.cc === cc && !this.s.routes) this.set({ routesFailed: true }); }
   }
+  // The train lines there, from the same release as the roads of the buses; kept for a week. Null: none are known
+  private lines?: { cc: string; trains: Promise<Trains | null> };
+  trains(cc: string): Promise<Trains | null> {
+    if (!BUS_ROADS.includes(cc)) return Promise.resolve(null);
+    if (this.lines?.cc !== cc) {
+      const trains = this.readTrains(cc).catch(() => null);
+      this.lines = { cc, trains };
+      void trains.then((t) => { if (!t && this.lines?.trains === trains) this.lines = undefined; }); // asked again the next time
+    }
+    return this.lines!.trains;
+  }
+  // Where no trains run now. It asks about all lines at once, so nobody learns which one matters. Undefined: could not be asked
+  private told?: { cc: string; at: number; alert: Promise<TrainAlert | null | undefined> };
+  alert(cc: string): Promise<TrainAlert | null | undefined> {
+    if (!BUS_ROADS.includes(cc)) return Promise.resolve(null);
+    if (this.told?.cc !== cc || this.d.now() - this.told.at > 60_000) {
+      this.told = { cc, at: this.d.now(), alert: this.d.api<{ alert: TrainAlert | null }>(`/bus/${cc}/trains`).then((r) => r.alert, () => undefined) };
+    }
+    return this.told.alert;
+  }
+  private async readTrains(cc: string) {
+    const kept = await this.json<{ at: number; trains: Trains }>(`trains-${cc}`);
+    if (kept?.trains && this.d.now() - kept.at < WEEK) return kept.trains;
+    try {
+      const { version, areas } = await this.d.api<{ version: string; areas: { name: string; file: string }[] }>(`/bus/${cc}/plan`);
+      const area = areas.find((a) => a.name === 'trains');
+      const trains = area && JSON.parse(new TextDecoder().decode(await this.d.bytes(`/bus/${cc}/plan/${version}/${area.file}`, 4 * 1024 * 1024))) as Trains;
+      if (trains?.format !== 1) return kept?.trains ?? null;
+      await this.d.save(`trains-${cc}`, JSON.stringify({ at: this.d.now(), trains })).catch(() => undefined);
+      return trains;
+    } catch (e) { if (kept?.trains) return kept.trains; throw e; }
+  }
   private async roads(cc: string) {
     const { version, areas } = await this.d.api<{ version: string; areas: { file: string }[] }>(`/bus/${cc}/plan`);
     if (!areas[0]) return null;
@@ -206,6 +239,9 @@ export class Bus {
   timesOf(cc: string, codes: string[]): Promise<BusTimes> {
     return this.plans && cc === this.s.cc ? this.plans.times(codes) : this.d.api<BusTimes>(`/bus/${cc}/times/${codes.join()}`);
   }
+
+  // When a bus leaves by the timetable on this phone, at a time still to come; undefined: there is none to look in
+  planned(code: string, no: string, to: string, ready: number) { return this.plans?.leaves(code, no, to, ready); }
 
   pick(code: string | null) { this.set({ picked: code }); }
 

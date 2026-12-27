@@ -25,7 +25,7 @@ if (Platform.OS !== 'web') {
     const at = data?.locations?.at(-1);
     if (error || !at || TRIAL) return;
     const { longitude: lon, latitude: lat, accuracy, speed } = at.coords, here = { lon, lat, acc: accuracy ?? 1_000, speed };
-    if (AppState.currentState !== 'active') trip.seen(here);
+    if (AppState.currentState !== 'active') trip.behind(here);
     await moved(here).catch((e) => console.warn('trip:', (e as Error).message));
   });
 }

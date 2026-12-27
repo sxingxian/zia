@@ -3,11 +3,11 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { Animated, StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../theme';
-import { labels, type Label } from './labels';
+import { inkOn, labels, type Label } from './labels';
 import type { Placed } from './people';
 
 export type Moved = (placed: Placed[]) => void;
-type Said = { title: string; note: string };
+type Said = { title: string; note: string; codes?: [code: string, colour: string][] }; // codes: of the lines at a station
 
 export function Names({ moved, naming, area }: { moved: RefObject<Moved | null>; naming: (ids: string[]) => Said | null; area: () => { width: number; top: number; bottom: number; tools: number } }) {
   const { c, fonts, radius } = useTheme();
@@ -23,7 +23,7 @@ export function Names({ moved, naming, area }: { moved: RefObject<Moved | null>;
       const key = g.ids.join();
       said.set(key, s);
       // as wide as it was drawn; a guess until then
-      return [{ key, x: g.x, y: g.y, half: g.half, width: kept.wide.get(`${s.title}|${s.note}`) ?? Math.min(190, 26 + 8 * Math.max(s.title.length, s.note.length)) }];
+      return [{ key, x: g.x, y: g.y, half: g.half, width: kept.wide.get(`${s.title}|${s.note}`) ?? Math.min(190, 26 + 8 * Math.max(s.title.length, s.note.length, 5 * (s.codes?.length ?? 0))) }];
     });
     const now = labels(wants, area(), placed.filter((g) => !said.has(g.ids.join())), kept.side);
     kept.side = new Map(now.map((l) => [l.key, l.side]));
@@ -46,6 +46,11 @@ export function Names({ moved, naming, area }: { moved: RefObject<Moved | null>;
         <Animated.View key={t.key} style={[s1.tag, { backgroundColor: c.card, borderColor: c.line, borderRadius: radius.md, transform: kept.at.get(t.key)!.getTranslateTransform() }]}
           onLayout={(e) => { const { width } = e.nativeEvent.layout; const k = `${t.title}|${t.note}`; if (kept.wide.get(k) !== width) { kept.wide.set(k, width); latest.current(kept.last); } }}>
           <Text numberOfLines={1} style={{ color: c.ink, fontFamily: fonts.bold, fontSize: 13 }}>{t.title}</Text>
+          {!!t.codes?.length && (
+            <View style={{ flexDirection: 'row', gap: 4, marginTop: 1 }}>
+              {t.codes.map(([code, colour]) => <Text key={code} style={{ color: inkOn(colour), backgroundColor: colour, borderRadius: 4, overflow: 'hidden', paddingHorizontal: 5, fontFamily: fonts.bold, fontSize: 11 }}>{code}</Text>)}
+            </View>
+          )}
           {!!t.note && <Text numberOfLines={1} style={{ color: c.mute, fontFamily: fonts.medium, fontSize: 12 }}>{t.note}</Text>}
         </Animated.View>
       ))}
