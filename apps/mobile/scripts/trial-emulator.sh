@@ -14,13 +14,13 @@
 # Keeps screenshots and the log. Fails if the app crashed or the map did not open.
 set -euo pipefail
 app=studio.midnightpoetry.zia.trial
-mkdir -p emulator
+mkdir -p emulator; rm -f emulator/died
 ONLY=${ONLY:-}
 # an emulator that hangs never answers adb, and the walk would wait for it until the job's own limit
 adb() { timeout 300 adb "$@"; }
 n=0
 shot() { n=$((n + 1)); adb exec-out screencap -p > "emulator/$ONLY$n.png"; [ -s "emulator/$ONLY$n.png" ] || rm "emulator/$ONLY$n.png"; } # GitHub takes no empty file
-finish() { shot || true; adb logcat -d >> "emulator/${ONLY}log.txt" || true; }
+finish() { [ "$(timeout 20 adb get-state 2> /dev/null)" = device ] || { echo died > emulator/died; exit 3; }; shot || true; adb logcat -d >> "emulator/${ONLY}log.txt" || true; }
 trap finish EXIT
 
 # The emulator's graphics can take the emulator down. Then there is nothing to wait for
@@ -203,7 +203,8 @@ open_map() {
   adb shell input keyevent 4
   tap 'Allow$' # the notice
   sleep 60; shot
-  [ -z "$(where 'Not now$')" ] || tap 'Not now$' # whether this phone rings for an SOS: the question covers the family
+  # whether this phone rings for an SOS: the question covers the family. A busy screen gives no answer at first
+  for _ in $(seq 10); do if [ -n "$(where 'Not now$')" ]; then tap 'Not now$'; break; fi; done
 }
 # Ending an app that draws a map can take the emulator down, so the walks that end it do so before there is a map
 case "$ONLY" in
@@ -422,7 +423,6 @@ fi
 if [ "$ONLY" = sharing ]; then
   page() { adb shell am start -a android.intent.action.VIEW -d "'zia://$1'" "$app" > /dev/null; }
   chooser() { for _ in $(seq 20); do ! adb shell dumpsys activity activities | grep -qE 'ResumedActivity.*(Chooser|Resolver)' || { echo 'the chooser is open'; sleep 6; shot; adb shell input keyevent 4; sleep 3; return; }; sleep 2; done; echo 'no chooser'; return 1; }
-  tap 'Not now$' # the alarm for an SOS has a walk of its own
   # an invitation, with its picture
   page family; tap 'Invite someone'; tap 'Next$'; sees 'A 3D picture of a town.*'; sleep 5; shot
   tap 'Send$'; chooser
