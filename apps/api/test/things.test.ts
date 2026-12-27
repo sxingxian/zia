@@ -256,7 +256,7 @@ describe('who reads the chat', () => {
     await until(() => a.fresh === 2 && g.fresh === 2);
     for (const p of [a, g]) {
       expect(p.texts()).toEqual(['from mum']);
-      expect(JSON.stringify([...p.things])).not.toContain('dad');
+      expect(JSON.stringify([...p.things])).not.toMatch(/\bdad\b/); // as a word: a random id can have these letters in it
       expect(p.things.has(idOf.chat('kid'))).toBe(true); // what was allowed stays allowed
     }
     // a phone that was away hears of it too
