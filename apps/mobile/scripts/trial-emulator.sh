@@ -3,6 +3,7 @@
 # keep sharing when Zia is closed. Then closes it, walks about, and restarts the phone.
 # With ONLY=ride it rides a pretend bus with Zia closed instead.
 # With ONLY=look it stops at the globe; with ONLY=directions it walks a pretend way to someone, and stops there;
+# with ONLY=chat it writes messages, also without internet;
 # with ONLY=sos it sends an SOS, without internet first, and answers a pretend one;
 # with ONLY=malaysia or hongkong it finds a place there and drives to it.
 # Keeps screenshots and the log. Fails if the app crashed or the map did not open.
@@ -115,6 +116,7 @@ hold() { local at; for _ in $(seq 60); do at=$(where 'SOS$'); [ -z "$at" ] || br
 sees() { for _ in $(seq 30); do [ -z "$(where "$1")" ] || { echo "saw: $1"; return; }; sleep 2; done; echo "never saw: $1"; return 1; }
 
 adb shell monkey -p "$app" -c android.intent.category.LAUNCHER 1 > /dev/null
+tap 'Get the map'
 tap 'Choose your home country|Change home country'
 tap 'Country, state or city' # the hint in the search box
 abroad='' home=Singapore first='City centre first'
@@ -165,10 +167,32 @@ if [ -n "$abroad" ]; then
   clean emulator/log.txt '|ReactNativeJS.*(map:|map tile|way:|places:|roads:)'
   exit
 fi
-if [ "$ONLY" = sos ]; then
-  # on the home screen: a map that is loading stops this machine for a minute at a time, and `input` then holds the finger down for seconds
+if [ "$ONLY" = chat ]; then
   adb shell am force-stop "$app"
-  adb shell am start -a android.intent.action.VIEW -d 'zia://home' "$app" > /dev/null; sleep 20
+  page() { adb shell am start -a android.intent.action.VIEW -d "'zia://$1'" "$app" > /dev/null; }
+  page chat; sees 'Lena: Dinner.*'; shot
+  tap 'Message to The Tans'; type_in h e l l o; shot # above the keyboard
+  tap 'Send$'; adb shell input keyevent 4; sees 'You: hello.*'; sees 'Dad: .*'; shot
+  # without internet it waits, also through a restart, and then goes by itself
+  adb shell cmd connectivity airplane-mode enable; sees 'No internet.*'
+  tap 'Message to The Tans'; type_in l a t e r; tap 'Send$'; adb shell input keyevent 4; sees 'Waiting to be sent'; shot
+  adb shell am force-stop "$app"; page chat; sees 'You: later.*'; sees 'Waiting to be sent'; shot
+  adb shell cmd connectivity airplane-mode disable
+  for _ in $(seq 40); do [ -n "$(where 'Waiting to be sent')" ] || break; sleep 3; done
+  [ -z "$(where 'Waiting to be sent')" ] || { echo 'it was not sent'; exit 1; }
+  sees 'You: later.*'; shot
+  at=$(where 'Lena: Dinner.*'); adb shell input swipe $at $at 1500; sees 'Who has seen it'; shot; adb shell input keyevent 4
+  tap 'Chat settings'; sees 'Quiet for 1 hour'; shot; tap 'Done$'
+  tap 'Family$'; sees 'Invite someone'; shot; tap 'Home$'; sleep 90; shot; tap 'Family$'; tap 'Home$'; sleep 30; shot # the map draws again
+  adb shell pidof "$app"
+  adb logcat -d > emulator/log.txt
+  clean emulator/log.txt '|ReactNativeJS.*(map:|map tile|push:)'
+  exit
+fi
+if [ "$ONLY" = sos ]; then
+  # on the family tab: a map that is loading stops this machine for a minute at a time, and `input` then holds the finger down for seconds
+  adb shell am force-stop "$app"
+  adb shell am start -a android.intent.action.VIEW -d 'zia://family' "$app" > /dev/null; sleep 20
   hold 300; shot; sleep 5
   adb logcat -d -s ReactNativeJS | grep 'trial: button let go'
   if adb logcat -d -s ReactNativeJS | grep -q "'trial: sos', 'start'"; then echo 'a short touch sent it'; exit 1; fi

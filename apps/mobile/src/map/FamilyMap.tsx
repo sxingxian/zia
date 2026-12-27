@@ -414,7 +414,7 @@ export default function FamilyMap() {
     else if (boarding) setBoarding(null); else if (stop) bus.pick(null); else if (chosen) show(null); else if (buses) showBuses(false); else return false;
     return true;
   };
-  useEffect(() => { if (!front) return; const sub = BackHandler.addEventListener('hardwareBackPress', () => back.current()); return () => sub.remove(); }, [front]);
+  useEffect(() => { if (!front || Platform.OS === 'web') return; const sub = BackHandler.addEventListener('hardwareBackPress', () => back.current()); return () => sub.remove(); }, [front]);
   const tapRef = useRef((_x: number, _y: number) => {});
   tapRef.current = (x, y) => {
     if (t.goal || want) return;
@@ -541,7 +541,7 @@ export default function FamilyMap() {
   const elsewhere = chosen && place2 && place2.code !== cc && !s.countries[place2.code]?.version ? place2 : null;
 
   return (
-    <View style={{ flex: 1, backgroundColor: c.bg }} onLayout={(e) => { size.current = e.nativeEvent.layout; requestAnimationFrame(() => live.current?.resize()); }}>
+    <View style={{ flex: 1, backgroundColor: c.bg }} onLayout={(e) => { if (!e.nativeEvent.layout.width) return; /* behind another tab */ size.current = e.nativeEvent.layout; requestAnimationFrame(() => live.current?.resize()); }}>
       <StatusBar style={failed || !manifest ? 'auto' : space || dark ? 'light' : 'dark'} />
       <Canvas ref={canvas} style={StyleSheet.absoluteFill} />
       <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: veil, backgroundColor: '#0B1220' }]} />

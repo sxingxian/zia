@@ -49,9 +49,9 @@ function Head({ person, title, note }: { person: Person; title: string; note: st
 const Fact = ({ label, value }: { label: string; value: string }) => {
   const { c, fonts } = useTheme();
   return (
-    <View style={{ flex: 1, borderWidth: 1, borderColor: c.line, borderRadius: 14, paddingHorizontal: 12, paddingVertical: 10, gap: 2 }}>
+    <View style={{ flex: 1, borderWidth: 1, borderColor: c.line, borderRadius: 14, paddingHorizontal: 10, paddingVertical: 10, gap: 2 }}>
       <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 12 }}>{label}</Text>
-      <Text numberOfLines={1} style={{ color: c.ink, fontFamily: fonts.bold, fontSize: 15 }}>{value}</Text>
+      <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} style={{ color: c.ink, fontFamily: fonts.bold, fontSize: 15 }}>{value}</Text>
     </View>
   );
 };

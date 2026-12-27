@@ -21,7 +21,7 @@ export function Everyone({ space }: { space: Space }) {
     <>
       <Lines>
         {[...(me ? [me] : []), ...all.filter((p) => p !== me)].map((p) => (
-          <Line key={p.id} face={<Face id={avatarOf(p)} size={48} />} title={p === me ? `${nameOf(p)} (you)` : nameOf(p)} tag={p.role === 'adult' ? undefined : ROLE[p.role]} note={longStatus(p, space.home, now, abroad(p))}
+          <Line key={p.id} face={<Face id={avatarOf(p)} size={48} />} title={p === me ? 'You' : nameOf(p)} tag={p.role === 'adult' ? undefined : ROLE[p.role]} note={longStatus(p, space.home, now, abroad(p))}
             end={<Chevron />} onPress={() => router.dismissTo(`/map?who=${encodeURIComponent(p.id)}&n=${Date.now()}`)} />
         ))}
       </Lines>

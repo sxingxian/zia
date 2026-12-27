@@ -63,7 +63,7 @@ export function SosButton({ size: SIZE = FULL }: { size?: number }) {
   }
   const note = holding ? ['Keep holding', 'Let go now and nothing is sent.'] : short ? ['Nothing was sent', 'Hold it for one second to send an SOS.'] : null;
   const small = SIZE < FULL, whole = on && !small;
-  const down = holding && small ? 26 : 0; // so that the ring stays on the screen
+  const down = holding && small ? 32 : 0; // so that the ring stays on the screen
   const round: ViewStyle = { width: SIZE, height: SIZE, borderRadius: SIZE / 2, backgroundColor: on ? c.danger : c.sos, borderWidth: small ? 2 : 3, borderColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center', transform: [{ translateX: holding ? SIZE / 2 - 64 : 0 }, { translateY: holding ? down : 0 }, { scale: holding ? (1.42 * FULL) / SIZE : 1 }], boxShadow: holding ? undefined : '0 6px 18px rgba(0,0,0,0.33)' };
   const word = <Text style={{ color: '#FFFFFF', fontFamily: fonts.heavy, fontSize: small ? 14 : whole ? 16 : 21, letterSpacing: 0.3, textAlign: 'center', lineHeight: small ? 18 : whole ? 19 : 26 }}>{whole ? 'SOS\nis on' : 'SOS'}</Text>;
   return (

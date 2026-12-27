@@ -53,7 +53,7 @@ export function Field({ label, style, ref, ...p }: TextInputProps & { label: str
   );
 }
 
-export function Button({ title, onPress, busy, ghost, danger, disabled, grow }: { title: string; onPress: () => void; busy?: boolean; ghost?: boolean; danger?: boolean; disabled?: boolean; grow?: number }) {
+export function Button({ title, onPress, busy, ghost, danger, disabled, grow, small }: { title: string; small?: boolean; onPress: () => void; busy?: boolean; ghost?: boolean; danger?: boolean; disabled?: boolean; grow?: number }) {
   const { c, fonts, radius } = useTheme();
   const off = disabled || busy;
   const [fill, ink] = danger ? [c.danger, '#FFFFFF'] : [c.accent, c.accentInk];
@@ -66,14 +66,14 @@ export function Button({ title, onPress, busy, ghost, danger, disabled, grow }: 
       style={({ pressed }) => ({
         backgroundColor: ghost ? 'transparent' : fill,
         borderColor: ghost ? c.line : fill, borderWidth: 1,
-        borderRadius: radius.pill, minHeight: 52, paddingHorizontal: 22,
+        borderRadius: radius.pill, minHeight: small ? 44 : 52, paddingHorizontal: small ? 10 : 22,
         alignItems: 'center', justifyContent: 'center',
         opacity: off ? 0.55 : 1, flexGrow: grow, flexBasis: grow ? 0 : undefined,
         transform: [{ scale: pressed ? 0.97 : 1 }],
       })}
     >
       {busy ? <ActivityIndicator color={ghost ? c.ink : ink} /> : (
-        <Text style={{ color: ghost ? c.ink : ink, fontFamily: fonts.bold, fontSize: 16 }}>{title}</Text>
+        <Text style={{ color: ghost ? c.ink : ink, fontFamily: fonts.bold, fontSize: small ? 15 : 16 }}>{title}</Text>
       )}
     </Pressable>
   );

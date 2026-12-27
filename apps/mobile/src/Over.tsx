@@ -15,7 +15,7 @@ export function Over({ onClose, children, sheet = true }: { onClose: () => void;
       <View style={{ flex: 1, justifyContent: sheet ? 'flex-end' : 'center' }}>
         <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={onClose} style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(10,11,18,0.62)' }]} />
         {sheet ? (
-          <View accessibilityViewIsModal style={{ backgroundColor: c.bg, borderTopLeftRadius: radius.lg, borderTopRightRadius: radius.lg, maxHeight: '86%', width: '100%', maxWidth: 520, alignSelf: 'center' }}>
+          <View accessibilityViewIsModal style={{ backgroundColor: c.bg, borderWidth: 1, borderBottomWidth: 0, borderColor: c.line, borderTopLeftRadius: radius.lg, borderTopRightRadius: radius.lg, maxHeight: '86%', width: '100%', maxWidth: 520, alignSelf: 'center' }}>
             <View style={{ alignSelf: 'center', width: 38, height: 5, borderRadius: 3, backgroundColor: c.line, marginTop: 10 }} />
             <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 20, paddingBottom: inset.bottom + 20, gap: 14 }}>{children}</ScrollView>
           </View>

@@ -42,7 +42,7 @@ export default function ChatSettings() {
       <Above>For you</Above>
       <Lines>
         <Line icon={P.bell} title="Tell me about messages" note={quiet ? `Quiet until ${clock(all.quiet)}` : 'SOS alarms always come through'} end={<Switcher label="Tell me about messages" value={!off && !quiet} onChange={(on) => chat.quiet(id, on ? 0 : ALWAYS)} />} />
-        {!off && !quiet && <View style={{ flexDirection: 'row', gap: 10, paddingVertical: 12 }}><Button ghost grow={1} title="Quiet for 1 hour" onPress={() => chat.quiet(id, Date.now() + HOUR)} /><Button ghost grow={1} title="Until morning" onPress={() => chat.quiet(id, morning(Date.now()))} /></View>}
+        {!off && !quiet && <View style={{ flexDirection: 'row', gap: 10, paddingVertical: 12 }}><Button small ghost grow={1} title="Quiet for 1 hour" onPress={() => chat.quiet(id, Date.now() + HOUR)} /><Button small ghost grow={1} title="Until morning" onPress={() => chat.quiet(id, morning(Date.now()))} /></View>}
         {ring && !ring.on && <Line title="This phone shows no notifications" note="Also none for an SOS" end={<TextButton title="Turn on" onPress={() => void (ring.ask ? askToRing().then(() => mayRing()).then(setRing) : Linking.openSettings()).catch(() => undefined)} />} />}
       </Lines>
 

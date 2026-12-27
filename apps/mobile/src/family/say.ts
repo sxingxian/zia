@@ -48,7 +48,7 @@ export function longStatus(p: Person, home: LonLat | null, now: number, abroad?:
   if (!p.sharing || !p.place) return short;
   if (p.ride && !p.ride.done) return `On ${byBus(p.ride.no)}${p.ride.offAt && p.ride.offAt > now ? `, off at about ${clock(p.ride.offAt)}` : ''}`;
   const since = ago(now - p.place.at);
-  return short === since ? `Seen ${since.toLowerCase()}` : `${short}, ${since === 'Now' ? 'just now' : since}`;
+  return short === since ? (since === 'Now' ? 'Seen just now' : `Seen ${since}`) : `${short}, ${since === 'Now' ? 'just now' : since}`;
 }
 // Whether and how this person is seen by their family
 export const shown = (me: Person | undefined, now: number) =>
