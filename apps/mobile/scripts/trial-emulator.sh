@@ -193,6 +193,8 @@ if [ "$ONLY" = sos ]; then
   grep -E "mId='sos'.*" emulator/notices.txt | grep -m1 -oE 'mSound=[^,]*|mAudioAttributes=[^,]*USAGE[A-Z_]*|mImportance=[0-9]' || true
   adb shell cmd statusbar expand-notifications; sleep 5; shot; adb shell cmd statusbar collapse
   tap 'Lena needs help'; tap 'I.m coming'; sleep 5; shot
+  # the way opens in the phone's own map app; on a busy machine that takes a while, and it would cover Zia later
+  for _ in $(seq 40); do adb shell dumpsys activity activities | grep -qE 'ResumedActivity.*(apps\.maps|chrome)' && break; sleep 3; done
   adb shell am force-stop com.google.android.apps.maps; adb shell am force-stop com.android.chrome
   adb shell am start -n "$(adb shell cmd package resolve-activity --brief "$app" | tail -1)" > /dev/null; sleep 90; shot # her red ring, once the map is there
   adb shell pidof "$app"
