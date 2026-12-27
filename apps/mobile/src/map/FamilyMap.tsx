@@ -568,7 +568,7 @@ export default function FamilyMap() {
       </View>
 
       <View pointerEvents="box-none" style={[s1.bottom, { paddingBottom: below }]}>
-        <View pointerEvents="box-none" style={{ gap: 10 }}>
+        <View pointerEvents="box-none" style={{ gap: 10, zIndex: 5 }}>
           {!failed && manifest && !t.going && (
             <View onLayout={(e) => setTools(e.nativeEvent.layout.height + 10)} {...(hidden && { pointerEvents: 'none' as const, accessibilityElementsHidden: true, importantForAccessibility: 'no-hide-descendants' as const })} style={[s1.tools, card, beside && { marginRight: SOS_ROOM }, hidden && { opacity: 0 }]}>
               {canRoute && !t.goal && !want && !seeking && <Icon label="Find a place" path="M11 4a7 7 0 100 14 7 7 0 000-14M16 16l4.5 4.5" onPress={seek} />}
