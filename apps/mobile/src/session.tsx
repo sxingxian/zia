@@ -4,6 +4,7 @@ import { forgetClosed } from './bus/pocketStore';
 import { forgetPhotos } from './family/photos';
 import { maps } from './maps/maps';
 import { forgetRoads } from './roads/store';
+import { forgetSos } from './sos/store';
 import { api, HttpError, tokenStore } from './api';
 
 type Session = {
@@ -26,6 +27,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       if (e instanceof HttpError && e.status === 401) {
         await tokenStore.clear();
         await forgetClosed();
+        await forgetSos();
         setMe(null);
       } else setMe((m) => (m === undefined ? null : m));
     }
@@ -40,6 +42,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   const forget = useCallback(async () => {
     await forgetClosed();
+    await forgetSos();
     await tokenStore.clear();
     setMe(null);
     forgetPhotos();
@@ -48,6 +51,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const signOut = useCallback(async () => {
+    await forgetSos();
     await forgetClosed(); // first, so that no place is sent while the server hears of it
     await api('/auth/sign-out', { body: {} }).catch(() => undefined);
     await forget();

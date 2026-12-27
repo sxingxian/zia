@@ -19,12 +19,13 @@ export function Arrivals({ me }: { me: string }) {
   const { found, began } = useNoticed();
   const { stops } = useBus();
   const { people } = useFamily();
-  const onMap = usePathname() === '/map';
+  const path = usePathname(), onMap = path === '/map';
   const top = useSafeAreaInsets().top + 12;
   const mine = Object.values(people).flat().find((p) => p.id === me);
   const own = avatarOf({ id: me, avatar: mine?.avatar ?? null });
   const map = () => router.navigate('/map');
   const ask = onMap ? null : found;
+  if (path === '/sos') return null; // nothing covers an SOS; it is said afterwards
   if (!all.length && !ask && !began) return null;
   return (
     <View pointerEvents="box-none" style={{ position: 'absolute', top, left: 0, right: 0, paddingHorizontal: 16, gap: 8 }}>

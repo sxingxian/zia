@@ -6,6 +6,7 @@ import { api, HttpError } from '../../src/api';
 import { family } from '../../src/family/store';
 import { useSession } from '../../src/session';
 import { useTheme } from '../../src/theme';
+import { SosButton } from '../../src/sos/SosButton';
 import { useMaps } from '../../src/maps/maps';
 import { amount } from '../../src/maps/pack';
 import { Body, Button, Card, ErrorText, Field, Label, Row, Screen, TextButton, Title } from '../../src/ui';
@@ -62,7 +63,10 @@ export default function Home() {
   return (
     <Screen>
       <Label>Zia</Label>
-      <Title>{me?.displayName ? `Hi, ${me.displayName}.` : 'Hi there.'}</Title>
+      <View style={{ minHeight: 76, justifyContent: 'center', zIndex: 5 }}>
+        <View style={{ paddingRight: 90 }}><Title>{me?.displayName ? `Hi, ${me.displayName}.` : 'Hi there.'}</Title></View>
+        <View pointerEvents="box-none" style={{ position: 'absolute', left: 0, right: 0, top: 0 }}><SosButton /></View>
+      </View>
       <Body mute>Spaces are where your family shares places, plans and moments.</Body>
       <ErrorText>{error}</ErrorText>
 
@@ -94,6 +98,7 @@ export default function Home() {
       {map.home && <Button title="Open the map" onPress={() => router.push('/map')} />}
       {map.ready && <Row title="3D map" note={mapNote} end={<TextButton title={map.home ? 'Manage' : 'Set up'} label={map.home ? 'Manage maps' : 'Set up the map'} onPress={() => router.push(map.home ? '/maps' : '/maps/start')} />} />}
 
+      <Row title="Emergency numbers" note="Work without internet" end={<TextButton title="Open" label="Open the emergency numbers" onPress={() => router.push('/numbers')} />} />
       <Row title="Your account" note={me?.email} end={<TextButton title="Open" label="Open your account" onPress={() => router.push('/account')} />} />
     </Screen>
   );

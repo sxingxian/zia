@@ -1,6 +1,6 @@
 // What the phone starts Zia for while it is closed. index.js loads this file first, because then there is no screen,
-// only a new position or a tapped button. Off unless the build has it (background.ts).
-import { AppState } from 'react-native';
+// only a new position or a tapped button. Off unless the build has it (background.ts), but for an SOS, which every build has.
+import { AppState, Platform } from 'react-native';
 import * as Location from 'expo-location';
 import * as Notifications from 'expo-notifications';
 import * as TaskManager from 'expo-task-manager';
@@ -8,8 +8,17 @@ import { BACKGROUND } from './background';
 import { PLACE } from './bus/pocket';
 import { ANSWERS, answered, pocket } from './bus/pocketStore';
 import { CLOSE, closed, TASK } from './family/closedStore';
+import { fixOf, own, SOS_TASK } from './sos/store';
 import { TRIAL, trialHere } from './trial';
 
+if (Platform.OS !== 'web') {
+  TaskManager.defineTask<{ locations: Location.LocationObject[] }>(SOS_TASK, async ({ data, error }) => {
+    const at = data?.locations?.at(-1);
+    if (error || !at || AppState.currentState === 'active') return; // in front the live line says where this phone is
+    const { longitude: lon, latitude: lat, accuracy, speed } = at.coords;
+    await own.moved(await fixOf({ lon, lat, acc: accuracy ?? 1_000, speed })).catch((e) => console.warn('sos:', (e as Error).message));
+  });
+}
 if (BACKGROUND) {
   for (const task of [TASK, CLOSE]) {
     TaskManager.defineTask<{ locations: Location.LocationObject[] }>(task, async ({ data, error }) => {
