@@ -22,7 +22,7 @@ const place = (to: Place, id: string, size: Size) => {
   return new File(made(mine), `${to.space}.${to.by}.${id}.${size}.jpg`);
 };
 const found = (id: string, size: Size) => [file(waits, id, size), chat().get(`${id}.${size}`), file(copies, id, size)].find((f) => f?.exists) ?? null;
-const move = (f: File, to: Place, id: string, size: Size) => { const there = place(to, id, size); if (there.exists) there.delete(); f.move(there); if (typeof to !== 'string') chat().set(`${id}.${size}`, there); };
+const move = (f: File, to: Place, id: string, size: Size) => { const there = place(to, id, size); if (there.exists) there.delete(); f.moveSync(there); if (typeof to !== 'string') chat().set(`${id}.${size}`, there); };
 
 export const files = {
   // Those of the chat are this person's alone: another one who signs in here does not find them
@@ -36,7 +36,7 @@ export const files = {
   find: (id: string, size: Size): string | null => found(id, size)?.uri ?? null,
   async write(id: string, size: Size, data: Uint8Array, to: Place) {
     const f = place(to, id, size), half = new File(f.parentDirectory, `${f.name}.part`);
-    half.write(data); // whole, or not there at all
+    await half.write(data); // whole, or not there at all
     move(half, to, id, size);
     return f.uri;
   },
