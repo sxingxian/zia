@@ -29,6 +29,7 @@ For the API locally, copy `apps/api/.dev.vars.example` to `apps/api/.dev.vars`, 
 - Sign-in by 6-digit email code (passkeys come later). Codes are stored as HMAC-SHA256 with a secret pepper, expire in 10 minutes, lock after 5 wrong tries and are rate limited per email and per IP.
 - Sessions: random 256-bit token, stored as SHA-256. Web uses a `__Host-` cookie (HttpOnly, Secure, SameSite=Strict) plus a required `x-zia-csrf` header on writes. Phones keep a bearer token in the Keychain / Keystore.
 - The API connects as `zia_api`, a member of `app_user`: Postgres row-level security keeps families apart even if a query is wrong. Sign-in tables are not readable by it at all.
+- Admins see counts, names of spaces and what a family reported, never a place, a chat, a note or a photo. A report can be closed, removed from the family's room, or end in a closed account; each is in the audit log. Reports go after 90 days.
 - Keys for outside services are added in the admin portal, tested, encrypted (AES-256-GCM) and stored in Postgres. Only the two Workers hold the secret that opens them, nobody can read a key back, and every change is in the audit log.
 - Audit log is hash-chained and append-only.
 - Strict Content-Security-Policy on both sites, no inline scripts, fonts self-hosted.
@@ -44,9 +45,9 @@ For the API locally, copy `apps/api/.dev.vars.example` to `apps/api/.dev.vars`, 
 
 **Worker `zia-landing`**: build `pnpm install --frozen-lockfile && pnpm --filter @zia/landing build`, deploy `cd apps/landing && npx wrangler deploy`.
 
-**Worker `zia-admin`** (deploy it after `zia-app`, which runs the migrations):
+**Worker `zia-admin`** (deploy it after `zia-app`, which runs the migrations and holds the families' live rooms that it reaches into):
 
-1. In Neon's SQL editor, make its login: `create role zia_admin login password '...' in role app_admin;` with a long random password. It can add keys and read their history, nothing else.
+1. In Neon's SQL editor, make its login: `create role zia_admin login password '...' in role app_admin;` with a long random password. It can only do what the portal's pages do: keys, bus switches, counts and names of spaces, and reports. It cannot read a table with people, places or codes.
 2. In Cloudflare Zero Trust, under Access controls, add a self-hosted application with the two addresses `zia.midnightpoetry.studio/admin` and `zia.midnightpoetry.studio/admin/*`, a policy that allows only your own email address, and multi-factor authentication required. Until this is there, the portal answers everyone with "Only for admins".
 3. Build `pnpm install --frozen-lockfile`, deploy `cd apps/admin && npx wrangler deploy --env=""`.
 4. Worker secrets: `DATABASE_URL` (the `zia_admin` connection string, pooled host) and `KEYS_SECRET` (the same value as in `zia-app`). If this secret is lost or changed, add the keys again.

@@ -20,7 +20,7 @@ beforeAll(async () => {
         export default { async fetch(req, env) {
           const bytes = (x) => (x?.b64 ? Uint8Array.from(atob(x.b64), (c) => c.charCodeAt(0)) : x);
           const rooms = durableRooms(env.ROOMS), url = new URL(req.url), space = url.pathname;
-          if (req.method === 'PUT') { const [what, ...args] = await req.json(); const r = await rooms[what](space, ...args.map(bytes)); return Response.json(r instanceof Uint8Array ? { size: r.length } : r?.picture ? { ...r, picture: r.picture.length } : r ?? null); }
+          if (req.method === 'PUT') { const [what, ...args] = await req.json(); const r = rooms[what] ? await rooms[what](space, ...args.map(bytes)) : await env.ROOMS.get(env.ROOMS.idFromName(space))[what](...args); return Response.json(r instanceof Uint8Array ? { size: r.length } : r?.picture ? { ...r, picture: r.picture.length } : r ?? null); }
           if (req.method === 'POST') { await rooms.sync(space, await req.json()); return new Response('ok'); }
           return rooms.connect(space, url.searchParams.get('as'), req);
         } };`,
@@ -59,7 +59,8 @@ const until = async (ok: () => unknown) => { for (let i = 0; i < 150 && !ok(); i
 async function phone(room: string, user: string, since: number | null = 0) {
   const res = await mf.dispatchFetch(`http://x${room}?as=${user}`, { headers: { upgrade: 'websocket' } });
   const ws = res.webSocket!;
-  const s = { things: new Map<string, Thing>(), rev: 0, end: undefined as boolean | undefined, fresh: 0, got: 0, no: [] as No[], ok: [] as string[], older: [] as Thing[], olderEnd: false };
+  const s = { things: new Map<string, Thing>(), rev: 0, end: undefined as boolean | undefined, fresh: 0, got: 0, no: [] as No[], ok: [] as string[], older: [] as Thing[], olderEnd: false, closed: 0 };
+  ws.addEventListener('close', (e) => { s.closed = e.code; });
   ws.addEventListener('message', (e) => {
     const m = JSON.parse(String(e.data)) as ThingsMessage;
     if ('no' in m) { s.no.push(...m.no); s.ok.push(...m.ok); }
@@ -462,5 +463,26 @@ describe('notes on the fridge door', () => {
     a.put('chat', 'chat:kid', { on: true });
     await until(() => k.things.has(id));
     expect(await ask(r, 'message', 'kid', id)).toMatchObject({ text: '', drawing: JSON.stringify(ink) });
+  });
+});
+
+describe('decided in the admin portal', () => {
+  it('a reported message goes from every phone, and a closed account goes out', async () => {
+    const r = await family(mum, gran, kid), a = await phone(r, 'mum'), b = await phone(r, 'gran');
+    const [bad, good] = [b.write('bad'), b.write('good')];
+    await until(() => a.things.size === 2);
+    await ask(r, 'removeThing', bad);
+    await ask(r, 'removeThing', bad); // twice is once
+    await ask(r, 'removeThing', randomUUID());
+    await until(() => !b.things.has(bad) && !a.things.has(bad));
+    expect(a.texts()).toEqual(['good']);
+    expect(a.things.has(good)).toBe(true);
+    expect((await phone(r, 'gran')).texts()).toEqual(['good']);
+    expect(await ask(r, 'grant', 'gran', 's', 'pass', Date.now() + 60_000)).toBe(true);
+    await ask(r, 'signOut', 'gran');
+    await until(() => b.closed === 4000);
+    expect(await ask(r, 'report', 'pass', { lon: 1, lat: 1, acc: 1, moving: false, battery: null })).toBeNull();
+    a.write('still here');
+    await until(() => a.texts().includes('still here'));
   });
 });

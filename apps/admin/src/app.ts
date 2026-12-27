@@ -8,14 +8,19 @@ import { secureHeaders } from 'hono/secure-headers';
 import { BUS_OFF_WHY, BUS_PLACES, everyPlace, type BusOffWhy, type BusPlace } from '@zia/shared';
 import type { Db } from '@zia/api/src/db';
 import { KEY_NAMES, seal, type KeyName, type tryKey } from '@zia/api/src/keys';
+import { familyPages } from './family';
 import { css } from './style';
 
-export type Deps = { db: Db; secret: string; tryKey: (name: KeyName, key: string) => ReturnType<typeof tryKey> };
-type Env = { Variables: { deps: Deps; email: string } };
+// The live rooms of the families (apps/api/src/room.ts), as far as an admin may reach into them
+type AdminRooms = { remove(space: string, id: string): Promise<void>; signOut(space: string, person: string, rules: unknown): Promise<void> };
+export type Deps = { db: Db; rooms: AdminRooms; secret: string; tryKey: (name: KeyName, key: string) => ReturnType<typeof tryKey> };
+export type Env = { Variables: { deps: Deps; email: string } };
 type Saved = { name: string; ends: string; added_at: string | Date; refused_at: string | Date | null };
 type Change = { at: string | Date; action: string; name: string; by: string | null };
 type Off = { place: string; why: BusOffWhy; off_at: string | Date };
-type Html = ReturnType<typeof html>;
+export type Html = ReturnType<typeof html>;
+const NAV = { overview: ['Overview', ''], spaces: ['Spaces', '/spaces'], reports: ['Reports', '/reports'], bus: ['Bus times', '/bus'], keys: ['Keys', '/keys'], history: ['History', '/history'] } as const;
+export type Page = (email: string, title: string, here: keyof typeof NAV, content: Html | Promise<Html>, over?: Html | Promise<Html> | '') => Html;
 
 const SERVICES: Record<KeyName, { title: string; from: string; why: string; hint: string; url: string; optional?: boolean }> = {
   lta: { title: 'Singapore bus times', from: 'LTA DataMall', why: 'Bus times stay off without it.', hint: 'Request an account key for free. LTA sends it by email.', url: 'https://datamall.lta.gov.sg' },
@@ -23,12 +28,17 @@ const SERVICES: Record<KeyName, { title: string; from: string; why: string; hint
   resend: { title: 'Sign-in emails', from: 'Resend', why: 'Nobody can sign in to the app without it.', hint: 'Make a key with “Sending access” only. It is all Zia needs.', url: 'https://resend.com/api-keys' },
   github: { title: 'Map update checks', from: 'GitHub', why: 'Only raises the hourly limit.', hint: 'Make a fine-grained token for public repositories, with no other permissions.', url: 'https://github.com/settings/personal-access-tokens', optional: true },
 };
-const DONE: Record<string, string> = { key_added: 'key added', key_replaced: 'key replaced', key_works: 'key works again', key_refused: 'key stopped working', bus_on: 'bus times turned on', bus_off: 'bus times turned off' };
+const DONE: Record<string, string> = { key_added: 'key added', key_replaced: 'key replaced', key_works: 'key works again', key_refused: 'key stopped working', bus_on: 'bus times turned on', bus_off: 'bus times turned off', report_kept: 'nothing was wrong', report_removed: 'removed from the family', account_closed: 'removed, and the account closed', account_opened: 'opened again' };
 const placeOf = (id: string) => everyPlace().find((p) => p.id === id);
-const titleOf = (name: string) => (isName(name) ? SERVICES[name].title : placeOf(name)?.name ?? name);
+const titleOf = (name: string) => (isName(name) ? SERVICES[name].title : name === 'report' ? 'A report' : name === 'account' ? 'An account' : placeOf(name)?.name ?? name);
 const isName = (s: string): s is KeyName => (KEY_NAMES as readonly string[]).includes(s);
 const time = new Intl.DateTimeFormat('en-SG', { timeZone: 'Asia/Singapore', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
-const day = new Intl.DateTimeFormat('en-SG', { timeZone: 'Asia/Singapore', day: 'numeric', month: 'short', year: 'numeric' });
+export const day = new Intl.DateTimeFormat('en-SG', { timeZone: 'Asia/Singapore', day: 'numeric', month: 'short', year: 'numeric' });
+
+export function ago(at: string | Date, now = Date.now()) {
+  const h = Math.floor((now - new Date(at).getTime()) / 3_600_000);
+  return h < 1 ? 'within the hour' : h < 24 ? `${h} h ago` : h < 48 ? 'yesterday' : h < 24 * 14 ? `${Math.floor(h / 24)} days ago` : day.format(new Date(at));
+}
 
 export function createAdmin(getDeps: (env: unknown) => Deps, files: Record<string, ArrayBuffer>) {
   const app = new Hono<Env>().basePath('/admin');
@@ -57,11 +67,11 @@ export function createAdmin(getDeps: (env: unknown) => Deps, files: Record<strin
     return file ? c.body(file, 200, { 'content-type': c.req.path.endsWith('.webp') ? 'image/webp' : 'font/woff2', 'cache-control': 'private, max-age=86400' }) : c.notFound();
   });
 
-  const page = (email: string, title: string, here: 'keys' | 'bus' | 'history', content: Html | Promise<Html>, over: Html | Promise<Html> | '' = '') => html`<!doctype html>
+  const page: Page = (email, title, here, content, over = '') => html`<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
 <title>${title} · Zia admin</title><link rel="icon" href="/admin/files/mark.webp"><link rel="stylesheet" href="/admin/style.css"></head>
 <body><header class="side"><div class="brand"><img src="/admin/files/mark.webp" alt="">zia<span>admin</span></div>
-<nav aria-label="Admin"><a href="/admin"${here === 'keys' ? html` aria-current="page"` : ''}>Keys</a><a href="/admin/bus"${here === 'bus' ? html` aria-current="page"` : ''}>Bus times</a><a href="/admin/history"${here === 'history' ? html` aria-current="page"` : ''}>History</a></nav>
+<nav aria-label="Admin">${Object.entries(NAV).map(([k, [says, to]]) => html`<a href="/admin${to}"${here === k ? html` aria-current="page"` : ''}>${says}</a>`)}</nav>
 <p class="who">Signed in as ${email}</p></header>
 <main${over ? html` class="behind" inert` : ''}>${content}</main>${over}</body></html>`;
 
@@ -89,10 +99,12 @@ export function createAdmin(getDeps: (env: unknown) => Deps, files: Record<strin
 <h1>${s.title}</h1><p class="sub">${s.hint}</p><p><a href="${s.url}" target="_blank" rel="noopener noreferrer">Get a key from ${s.from}</a></p>
 <label for="key">Key</label><input id="key" name="key" type="password" required minlength="8" maxlength="300" autocomplete="off" autocapitalize="off" spellcheck="false" autofocus aria-describedby="says">
 ${problem ? html`<div class="box refused" id="says" role="alert"><b>${problem[0]}</b>${problem[1]}</div>` : html`<div class="box" id="says">Zia first tries the key with ${s.from}, and saves it only if it works. A first key is in use within a minute, a new one in place of an old one within an hour.</div>`}
-<div class="two"><a class="button" href="/admin">Cancel</a><button class="button main">${problem ? 'Try again' : 'Test and save'}</button></div></form></div>`;
+<div class="two"><a class="button" href="/admin/keys">Cancel</a><button class="button main">${problem ? 'Try again' : 'Test and save'}</button></div></form></div>`;
   };
 
-  app.get('/', async (c) => {
+  familyPages(app, page);
+
+  app.get('/keys', async (c) => {
     const saved = c.req.query('saved') ?? '';
     const news = isName(saved) ? html`<div class="box works" role="status"><b>${SERVICES[saved].title}: the key works and is saved</b></div>` : '';
     return c.html(page(c.get('email'), 'Keys', 'keys', await keysPage(c.get('deps').db, news)));
@@ -160,14 +172,14 @@ ${BUS_PLACES.map((p) => html`<ul class="card">${row(p, 0)}</ul>`)}`;
     if (found === 'down') return again(503, `${from} isn’t answering`, 'Nothing was saved, because the key could not be tested. Try again in a few minutes.');
     const { iv, sealed } = await seal(secret, name, key);
     await db.run(null, "select app.save_service_key($1, decode($2, 'hex'), decode($3, 'hex'), $4, $5)", [name, iv, sealed, key.slice(-4), c.get('email')]);
-    return c.redirect(`/admin?saved=${name}`, 303);
+    return c.redirect(`/admin/keys?saved=${name}`, 303);
   });
 
   app.notFound((c) => c.text('There is nothing here.', 404));
   app.onError((e, c) => {
     if ('getResponse' in e) return (e as Error & { getResponse(): Response }).getResponse();
     console.error('admin:', e.message); // never the request: it may hold a key
-    return c.text('Something went wrong. Nothing was saved. Please try again.', 500);
+    return c.text('Something went wrong. Please go back and look before you try again.', 500);
   });
   return app;
 }

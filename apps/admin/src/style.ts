@@ -65,11 +65,75 @@ label{display:block;font-weight:600;font-size:13.5px;margin:18px 0 8px}
 input{width:100%;font:400 16px/24px "Plus Jakarta Sans",system-ui,sans-serif;color:var(--ink);background:var(--bg);border:1.5px solid var(--accent);border-radius:14px;padding:13px 16px}
 .two{display:flex;gap:10px;margin-top:22px}
 .two>*{flex:1}
+h2 .pill{vertical-align:2px;margin-left:4px}
+.top{display:flex;align-items:center;justify-content:space-between;gap:14px 20px;flex-wrap:wrap}
+.top h2{margin:0}
+.find{display:flex;gap:10px;flex:0 1 380px}
+.find input{padding:9px 16px;border-color:var(--line);background:var(--card);border-radius:99px;min-width:0}
+.find .button{min-width:0}
+.pad{padding:20px 22px}
+.pad>h2{margin:0}
+.flat{padding-top:8px;padding-bottom:8px}
+.card.pad>*+*{border:0}
+.tiles{list-style:none;padding:0;margin-top:20px;display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
+.tiles li{background:var(--card);border:1px solid var(--line);border-radius:20px}
+.tiles span,.tiles b,.tiles small{display:block}
+.tiles li:not(:has(a)),.tiles a{padding:18px 20px}
+.tiles a{display:block;color:inherit;font-weight:400;text-decoration:none;border-radius:20px}
+.tiles span{font-size:13.5px;color:var(--mute)}
+.tiles a:hover{background:var(--bg)}
+.tiles b{font-size:32px;line-height:1.25;letter-spacing:-.8px;font-variant-numeric:tabular-nums}
+.tiles small{font-size:13px;color:var(--mute)}
+.tiles .waits{color:var(--wait);font-weight:600}
+.bars{list-style:none;padding:0;margin-top:16px;display:grid;grid-template-columns:repeat(14,1fr);gap:clamp(4px,1.4vw,16px);text-align:center;font-size:12.5px;color:var(--mute);font-variant-numeric:tabular-nums}
+.bars span{display:block;height:20px;font-weight:600;color:var(--ink)}
+.bars svg{display:block;width:100%;max-width:44px;height:120px;margin:0 auto 6px;border-radius:6px 6px 0 0;fill:var(--accent)}
+.hear,.bars .hear{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+table{width:100%;border-collapse:collapse;margin-top:8px;font-size:14.5px;text-align:left}
+th,td{padding:12px 12px 12px 0;border-top:1px solid var(--line);overflow-wrap:anywhere;font-weight:400}
+thead th{border:0;font-size:13px;color:var(--mute);white-space:nowrap}
+tbody th{font-weight:600}
+td{color:var(--mute)}
+.flat thead th{padding-bottom:8px}
+.only{display:none}
+.foot{margin-top:16px}
+.turn{display:flex;flex-direction:row;gap:10px;margin-top:18px}
+.turn .button{color:var(--ink);padding:12px 20px}
+.report .top{align-items:flex-start;flex-wrap:nowrap}
+blockquote{margin-top:14px;padding:14px 16px;border-radius:14px;background:var(--bg);white-space:pre-wrap;overflow-wrap:anywhere;max-height:340px;overflow:auto}
+summary{cursor:pointer;font-weight:600;color:var(--accentText);padding:12px 0 0;min-height:44px}
+details img,.paper{display:block;width:100%;max-width:420px;border-radius:14px}
+.paper{background:#FFF1A8;fill:none;stroke-width:13;stroke-linecap:round;stroke-linejoin:round}
+.empty{text-align:center;padding:44px 22px}
+.choice small{display:block;font-size:13px;color:var(--mute);line-height:1.4}
+.choice:has(small){align-items:flex-start;padding:11px 0}
+@media (max-width:1000px){.tiles{grid-template-columns:1fr 1fr}}
 @media (max-width:760px){
   body{display:block}
   .side{width:auto;border:0;background:none;padding:22px 18px 0}
   .brand{padding:0 0 12px}
-  nav{flex-direction:row}
+  nav{flex-direction:row;flex-wrap:wrap}
+  .find{flex:1 1 100%}
+  .tiles{gap:10px}
+  .tiles li:not(:has(a)),.tiles a{padding:14px 16px}
+  .tiles b{font-size:27px}
+  .bars li:nth-child(odd) small{visibility:hidden}
+  .card.pad{padding:16px}
+  .card.flat{padding-top:0;padding-bottom:0}
+  thead{display:none}
+  tr{display:grid;grid-template-columns:1fr auto;gap:0 12px;border-top:1px solid var(--line);padding:12px 0}
+  tr:first-child{border:0}
+  tr>*{border:0;padding:1px 0}
+  tr>:nth-child(2n+3){text-align:right}
+  tr>:nth-child(4){grid-area:1/2;justify-self:end}
+  tr>:nth-child(2){grid-area:2/1}
+  tr>:nth-child(3){grid-area:3/1;text-align:left}
+  tr>:nth-child(5){grid-area:2/2}
+  .only{display:inline}
+  .report{display:flex;flex-direction:column}
+  .report .top{display:contents}
+  .report .button{order:1;margin-top:16px}
+  .key form{width:100%}
   .who{display:none}
   main{padding:18px}
   .card{padding:0 16px}

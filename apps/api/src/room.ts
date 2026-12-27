@@ -132,6 +132,18 @@ export class FamilyRoom extends DurableObject {
   picture(user: string, id: string, size: 'small' | 'big') { return this.rows().some((r) => r.id === user) ? this.things.pictureFor(user, id, size) : null; }
   message(user: string, id: string) { return this.rows().some((r) => r.id === user) ? this.things.message(user, id) : null; }
 
+  // --- decided in the admin portal (apps/admin), which reaches this room by itself ---
+
+  async removeThing(id: string) {
+    this.things.remove(id, () => this.phones());
+    await this.wakeBy(this.things.due());
+  }
+  // A closed account: its phones go now, and the passes of its closed phones are worth nothing
+  signOut(user: string) {
+    this.sql.exec('delete from passes where person = ?', user);
+    for (const ws of this.ctx.getWebSockets(user)) this.shut(ws, CLOSED.again); // connecting again asks for the sign-in
+  }
+
   // --- SOS (sos.ts) ---
 
   // false: it does not count here (another family's SOS, one that is over, or not theirs to end)

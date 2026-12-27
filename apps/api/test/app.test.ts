@@ -163,6 +163,17 @@ describe('spaces and invites', () => {
     expect((await call('/spaces/not-a-uuid/members', { token: a })).status).toBe(404);
   });
 
+  it('lets nobody in whose account an admin closed, and says so only with the right code', async () => {
+    const t = await signIn('a@x.co');
+    await pg.query('update app.users set blocked_at = now()');
+    await pg.query('update app.sessions set revoked_at = now()');
+    expect((await call('/me', { token: t })).status).toBe(401);
+    await call('/auth/start', { body: { email: 'a@x.co' } });
+    const right = sent['a@x.co'];
+    expect((await call('/auth/verify', { body: { email: 'a@x.co', code: right === '000000' ? '111111' : '000000' } })).json.error.code).toBe('wrong_code');
+    expect(await call('/auth/verify', { body: { email: 'a@x.co', code: right } })).toMatchObject({ status: 403, json: { error: { code: 'closed' } } });
+  });
+
   it('asks for a plan for a second owned space', async () => {
     const a = await signIn('a@x.co');
     await call('/spaces', { token: a, body: { name: 'One' } });

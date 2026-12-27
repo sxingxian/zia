@@ -59,6 +59,7 @@ const DB_ERRORS: Record<string, [ApiError['status'], string]> = {
 function checkCode(status?: string) {
   if (status === 'expired') throw new ApiError(400, 'expired', 'That code has expired. Ask for a new one.');
   if (status === 'locked') throw new ApiError(429, 'locked', 'Too many wrong codes. Ask for a new one.');
+  if (status === 'closed') throw new ApiError(403, 'closed', 'This account was closed. Write to us if you think that is a mistake.');
   if (status !== 'ok') throw new ApiError(400, 'wrong_code', 'That code is not right.');
 }
 

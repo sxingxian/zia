@@ -39,4 +39,28 @@ describe('reports', () => {
     await report(mum, gran, null);
     expect((await db.query<any>('select by_user b from app.reports')).rows).toEqual([{ b: mum }]);
   });
+  it('can close the account of who wrote it, and nobody else', async () => {
+    const phone = await signIn(db, 'gran@x.co');
+    await asUser(db, gran, 'select * from app.set_phone($1, $2)', [phone.tokenHash, 'ExponentPushToken[abcdefghijkl]']);
+    await expect(asUser(db, mum, 'select * from app.close_account($1)', [M])).rejects.toThrow(/permission denied/);
+    expect((await db.query('select * from app.close_account($1)', [M])).rows).toEqual([]); // no report, no closing
+    await report(mum, gran);
+    const [r] = (await db.query<any>('select * from app.close_account($1)', [M])).rows;
+    expect([r.person, r.space, r.rules.people.find((p: any) => p.id === gran).phones]).toEqual([gran, space, []]);
+    const user = async (h: Buffer) => (await asUser(db, null, 'select app.session_user($1) u', [h]))[0].u;
+    expect(await user(phone.tokenHash)).toBeNull();
+    const again = await signIn(db, 'gran@x.co');
+    expect([again.id, await user(again.tokenHash)]).toEqual([null, null]);
+    expect((await signIn(db, 'mum@x.co')).id).toBe(mum);
+    await db.query('select app.open_account($1, $2)', [gran, 'a@b.c']);
+    expect((await signIn(db, 'gran@x.co')).id).toBe(gran);
+  });
+  it('go by the clock too, with sign-ins that ended long ago', async () => {
+    await report(gran, mum);
+    await db.query(`update app.reports set at = now() - interval '91 days'`);
+    await db.query(`update app.sessions set revoked_at = now() - interval '31 days' where user_id = $1`, [other]);
+    await db.query('select app.tidy()');
+    expect((await db.query('select 1 from app.reports')).rows).toHaveLength(0);
+    expect((await db.query('select 1 from app.sessions')).rows).toHaveLength(2);
+  });
 });

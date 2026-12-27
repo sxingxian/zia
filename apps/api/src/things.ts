@@ -220,6 +220,12 @@ export class Things {
     const end = rows.length <= n, some = rows.slice(0, n).reverse();
     return { rows: some, first: some[0]?.rev ?? Number.MAX_SAFE_INTEGER, end };
   }
+  // An admin of Zia removes something that was reported (0017). For the family it is as if its author had deleted it.
+  remove(id: string, all: () => Phone[]) {
+    const r = this.rows('id = ?', id)[0];
+    if (!r?.data || !(SAID.includes(r.kind) || r.kind === 'note')) return;
+    this.spread([this.write({ id, kind: r.kind, data: null } as Put, r.by, null, r, Date.now())], all());
+  }
   // A message someone reports: only one they can read themselves, and not their own
   message(user: string, id: string) {
     const r = this.rows('id = ?', id)[0];
