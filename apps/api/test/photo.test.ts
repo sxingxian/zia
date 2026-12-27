@@ -13,6 +13,12 @@ describe('a photo', () => {
     expect(plain.length).toBeGreaterThan(1_000);
     expect(plainJpeg(plain)).toEqual(plain);
   });
+  it('keeps only the notes it needs to look right', () => {
+    const note = (kind: number, says: string) => [0xff, kind, 0, says.length + 2, ...Buffer.from(says)];
+    const b = from(PHOTO), out = text(plainJpeg(new Uint8Array([...b.subarray(0, 2), ...note(0xe2, 'ICC'), ...note(0xeb, 'SECRET MAKER'), ...note(0xef, 'SECRET REST'), ...b.subarray(2)]))!);
+    expect(out).toContain('ICC');
+    expect(out).not.toContain('SECRET');
+  });
   it('has nothing after its end', () => {
     const more = new Uint8Array([...from(PHOTO), ...Buffer.from('<script>')]);
     expect(plainJpeg(more)).toEqual(plainJpeg(from(PHOTO)));

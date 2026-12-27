@@ -27,8 +27,8 @@ beforeAll(async () => {
     },
     bundle: true, write: false, format: 'esm', external: ['cloudflare:workers'],
     plugins: [{ name: 'faster', setup: (b) => b.onLoad({ filter: /api\/src\/things\.ts$/ }, async ({ path }) => {
-      const code = (await readFile(path, 'utf8')).replace('PING_GAP = 60_000', 'PING_GAP = 600').replace('FIRST = 100', 'FIRST = 5').replace('PAGE = 100', 'PAGE = 4').replace('BURST = 60', 'BURST = 30').replace('REFILL = 4', 'REFILL = 50').replace('PICTURES = 300e6', 'PICTURES = 2_000').replace('at > now) return at;', 'at > now) return now + 400;'); // a reminder comes at once
-      if (!['PING_GAP = 600;', 'FIRST = 5;', 'PAGE = 4;', 'BURST = 30, REFILL = 50;', 'return now + 400;', 'PICTURES = 2_000;'].every((x) => code.includes(x))) throw new Error('things.ts has other numbers now');
+      const code = (await readFile(path, 'utf8')).replace('PING_GAP = 60_000', 'PING_GAP = 600').replace('FIRST = 100', 'FIRST = 5').replace('PAGE = 100', 'PAGE = 4').replace('BURST = 60', 'BURST = 30').replace('REFILL = 4', 'REFILL = 50').replace('PICTURES = 300e6', 'PICTURES = 2_000').replace('PICTURES_DAY = 500', 'PICTURES_DAY = 6').replace('at > now) return at;', 'at > now) return now + 400;'); // a reminder comes at once
+      if (!['PING_GAP = 600;', 'FIRST = 5;', 'PAGE = 4;', 'BURST = 30, REFILL = 50;', 'return now + 400;', 'PICTURES = 2_000;', 'PICTURES_DAY = 6;'].every((x) => code.includes(x))) throw new Error('things.ts has other numbers now');
       return { contents: code, loader: 'ts' };
     }) }],
   });
@@ -424,6 +424,8 @@ describe('moments', () => {
     expect(pushed.filter((p) => p.to.includes('photo-')).map((p) => [p.title, p.body, p.channelId])).toEqual([['Mum', 'New photo', 'moments']]);
     expect(JSON.stringify(pushed)).not.toContain('First goal');
     expect(await send(r, 'mum', randomUUID(), 10, 1_800)).toBe('full');
+    for (let i = 0; i < 5; i++) expect(await send(r, 'mum', randomUUID(), 1, 1)).toBe('ok');
+    expect(await send(r, 'mum', randomUUID(), 1, 1)).toBe('slow'); // enough of them for a day
   });
 });
 

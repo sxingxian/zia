@@ -52,6 +52,6 @@ For the API locally, copy `apps/api/.dev.vars.example` to `apps/api/.dev.vars`, 
 3. Build `pnpm install --frozen-lockfile`, deploy `cd apps/admin && npx wrangler deploy --env=""`.
 4. Worker secrets: `DATABASE_URL` (the `zia_admin` connection string, pooled host) and `KEYS_SECRET` (the same value as in `zia-app`). If this secret is lost or changed, add the keys again.
 5. Open the portal and add the keys for Resend (needed for sign-in) and [LTA DataMall](https://datamall.lta.gov.sg) (bus times in Singapore). London’s bus times need a free key from [TfL](https://api-portal.tfl.gov.uk). Its page “Bus times” turns them off and on for a country, a state or a city; the places are in `packages/shared/src/places.ts`.
-6. For Zia Plus: make the subscription `zia_plus` in Google Play Console with one monthly plan, give a Google Cloud service account the right to view orders and manage subscriptions there, and paste its key on the portal's Keys page. Until then the app says that Zia Plus is not on sale yet.
+6. For Zia Plus: make the subscription `zia_plus` in Google Play Console with one monthly plan, give a Google Cloud service account the right to view orders and manage subscriptions there, and paste its key on the portal's Keys page. Until then the app says that Zia Plus can’t be bought right now.
 
 Email is sent with Resend (free tier: 3,000 emails a month). Verify the `midnightpoetry.studio` domain in Resend first.

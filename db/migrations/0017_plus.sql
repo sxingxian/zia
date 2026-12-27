@@ -49,7 +49,7 @@ create function app.plus_due(p_limit int) returns table (user_id uuid, until tim
 language sql stable security definer set search_path = app, pg_temp as $$
   select user_id, until, iv, sealed from app.plus
    where state <> 'ended' and checked_at < now() - interval '1 hour' and (until < now() or not told or state in ('pending', 'unpaid'))
-   order by checked_at limit least(p_limit, 200)
+   order by random() limit least(p_limit, 200) -- so that some that fail each time never hold up the others
 $$;
 
 -- as in 0001, with up to ten for those with Zia Plus

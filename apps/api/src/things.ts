@@ -21,6 +21,7 @@ const OWN: readonly Kind[] = ['quiet', 'hide']; // seen by nobody else
 type Row = { id: string; kind: Kind; by: string; at: number; rev: number; data: string | null; gone: number | null };
 type Who = { id: string; name: string | null; role: string; phones: string }; // the table is kept by sos.ts
 const PICTURES = 300e6; // bytes of one family, so that messages always have room
+const PICTURES_DAY = 500; // of one family: a picture whose moment never comes does not count in PER_DAY
 const NEWS = { plan: 'New plan', changed: 'Changed the plans', moment: 'New photo', note: 'New note' } as const; // said about who did it, never what
 type News = keyof typeof NEWS;
 type Send = (m: ThingsMessage) => void;
@@ -244,7 +245,9 @@ export class Things {
     const why = this.limit(user, Date.now(), false);
     if (why) return why;
     const bytes = small.length + big.length;
-    if ((this.sql.exec<{ n: number | null }>('select sum(bytes) as n from pictures').one().n ?? 0) + bytes > PICTURES) return 'full';
+    const kept = this.sql.exec<{ all: number; day: number }>('select coalesce(sum(bytes), 0) as "all", coalesce(sum(at > ?), 0) as day from pictures', Date.now() - DAY).one();
+    if (kept.all + bytes > PICTURES) return 'full';
+    if (kept.day >= PICTURES_DAY) return 'slow';
     this.sql.exec('insert into pictures values (?, ?, ?, ?, ?, ?)', id, user, Date.now(), bytes, small.slice().buffer as ArrayBuffer, big.slice().buffer as ArrayBuffer);
     return 'ok';
   }
