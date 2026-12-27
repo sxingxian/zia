@@ -3,12 +3,18 @@ import type { BusStop, LonLat } from '@zia/shared';
 import { km } from '../maps/pack.ts';
 
 export type Mode = 'walk' | 'drive' | 'bus';
-export type Turn = 'ahead' | 'left' | 'right' | 'slightLeft' | 'slightRight' | 'sharpLeft' | 'sharpRight' | 'back' | 'round' | 'stairs' | 'lift' | 'on' | 'off' | 'end'; // on, off: a bus
-export type Step = { turn: Turn; text: string; at: number; seconds: number }; // at: metres from the start; seconds: from here to the next step
-export type Way = { mode: Mode; points: LonLat[]; at: number[]; metres: number; seconds: number; steps: Step[]; bus?: ByBus }; // at: metres at each point
+export type Turn = 'ahead' | 'left' | 'right' | 'slightLeft' | 'slightRight' | 'sharpLeft' | 'sharpRight' | 'back' | 'round' | 'stairs' | 'lift' | 'on' | 'train' | 'off' | 'end'; // on: a bus; off: either
+export type Step = { turn: Turn; text: string; at: number; seconds: number; leg?: number }; // at: metres from the start; seconds: from here to the next step, without waiting; leg: in which part of a way with rides
+export type Way = { mode: Mode; points: LonLat[]; at: number[]; metres: number; seconds: number; steps: Step[]; rides?: Ride[] }; // at: metres at each point
 
-// The part by bus. end: the last stop of the line; stops: from on to off, and at how many metres each is; walks: seconds, before and after; leaves: when it goes, as known at first
-export type ByBus = { cc: string; no: string; dir: number; end: string; stops: BusStop[]; at: number[]; walks: [number, number]; leaves: number };
+// Its legs are counted: 0 on foot to the first ride, 1 on it, 2 on foot to the next, and so on.
+// dir, end: the direction of a bus line and its last stop; stops: from on to off, at how many metres each is, and seconds since
+// getting on; wait: the usual seconds until it leaves; leaves: when it really does, as known at first; change: right where the
+// ride before ends; exits: the doors of its two stations, '' where they stay inside
+export type Ride = {
+  cc: string; no: string; dir: number; end: string; stops: BusStop[]; at: number[]; secs: number[]; wait: number; leaves: number | null; change: boolean;
+  train?: { id: string; name: string; colour: string; exits: [string, string] };
+};
 
 // Only the two ends of the way are in it, and it never leaves the phone
 export const question = (mode: Mode, from: LonLat, to: LonLat, heading?: number) => JSON.stringify({
@@ -121,10 +127,18 @@ function nearest(w: Line, p: LonLat, from: number, to: number) {
   return best;
 }
 
-// Getting on stays the next thing while someone waits, and getting off until they walk away
-export const STAYS: Partial<Record<Turn, number>> = { on: 60, off: 15 }; // metres
-// The next thing to do, by its number, and the time that is left
-export const nextStep = (w: Way, along: number) => { const i = w.steps.findIndex((s) => s.at + (STAYS[s.turn] ?? 0) > along + 3); return i < 0 ? w.steps.length - 1 : i; };
+export const STAYS = { on: 60, off: 15 }; // metres
+// The next thing to do, by its number. Getting on stays that while someone waits, and getting off until they walk away
+export function nextStep(w: Way, along: number, leg = 0) {
+  const i = w.steps.findIndex((s) => {
+    const by = (s.leg ?? 0) - leg;
+    if (s.turn === 'on' || s.turn === 'train') return by >= 0;
+    if (s.turn === 'off') return by >= 0 || (by === -1 && !w.rides![leg >> 1]?.change && s.at + STAYS.off > along);
+    return by >= 0 && s.at > along + 3;
+  });
+  return i < 0 ? w.steps.length - 1 : i;
+}
+// The time that is left, without waits
 export function left(w: Way, along: number) {
   const n = nextStep(w, along);
   const here = w.steps[n - 1];

@@ -40,7 +40,8 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
 function setup() {
   const w = { now: 0, said: [] as string[], awake: false, watching: 0, asked: [] as [Mode, LonLat, LonLat, number | undefined][], tell: (_: Fix) => {}, refuse: false, none: false };
   const trip = new Trip({
-    route: async (m, from, to, turn) => { if (m === 'bus') return null; w.asked.push([m, from, to, turn]); return w.none ? null : m === 'walk' ? walk : drive; },
+    rides: async () => [], later: () => () => {},
+    route: async (m, from, to, turn) => { w.asked.push([m, from, to, turn]); return w.none ? null : m === 'walk' ? walk : drive; },
     watch: async (on) => { if (w.refuse) throw new Error('no'); w.watching++; w.tell = on; return () => void w.watching--; },
     say: (t) => void w.said.push(t), awake: (on) => { w.awake = on; }, now: () => w.now,
   });

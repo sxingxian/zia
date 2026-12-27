@@ -24,7 +24,8 @@ import { useTheme } from '../theme';
 import { areaToSearch, roadsFor, type Area } from '../roads/roads';
 import { canRoute, roads, spotName, trip, useRoads, useTrip } from '../roads/store';
 import type { Goal } from '../roads/trip';
-import { heading, part, point } from '../roads/way';
+import { drawn as drawnWay, rideOf } from '../roads/rides';
+import { heading, point } from '../roads/way';
 import { TRIAL } from '../trial';
 import { Row, TextButton } from '../ui';
 import { onRoad, road } from '../bus/timetable';
@@ -221,16 +222,19 @@ export default function FamilyMap() {
     goTo({ ...spot1, name: await spotName(spot1) });
     setPin(null);
   };
-  const byBus = t.goal && t.mode === 'bus' ? way?.bus : undefined;
+  const rides = t.goal ? way?.rides : undefined;
+  const riding1 = rides && rideOf(way, t.leg); // the ride they are on, or go to
+  const byBus = riding1 && !riding1.train ? riding1 : undefined;
   const [tells, setTells] = useState(false); // the family sees the ride once they are on the bus
   useEffect(() => { setTells(false); }, [t.goal === null]);
   const seen1 = people.some((p) => p.id === f.me && p.sharing && !paused(p, now));
-  const aboard = !!byBus && t.leg === 1;
+  const aboard = !!byBus && t.leg % 2 === 1;
+  const fast = t.mode === 'drive' || t.leg % 2 === 1; // sees further ahead
   useEffect(() => {
     if (!aboard || !tells || !byBus || !b.routes) return;
     const [no, dir, from] = [byBus.no, byBus.dir, byBus.stops[0]!.code];
     rider.start({ cc: byBus.cc, no, from, off: byBus.stops.at(-1)!.code }, busWay(b.routes, b.stops, { no, dir }, from));
-  }, [aboard]);
+  }, [aboard, t.leg]);
   function endTrip() { trip.close(); scene?.north(); }
   // where the person shares that they are; nothing new once they pause
   const met = people.find((p) => p.id === t.goal?.person)?.place;
@@ -242,8 +246,8 @@ export default function FamilyMap() {
   useEffect(() => { // on the way: from behind, along the next stretch; far enough ahead that a small kink does not swing the map
     if (!scene || !manifest || !way || !onWay || Date.now() - hands.current < HANDS) return;
     const [x, y] = spot(manifest, onWay);
-    const ahead = t.along < way.metres - 5 ? { turn: (-heading(onWay, point(way, t.along + (t.mode === 'drive' || aboard ? 80 : 50))) * Math.PI) / 180 } : {};
-    scene.fly({ x, y, distance: t.mode === 'drive' || aboard ? 420 : 230, tip: 0.12, clear: true, ...ahead });
+    const ahead = t.along < way.metres - 5 ? { turn: (-heading(onWay, point(way, t.along + (fast ? 80 : 50))) * Math.PI) / 180 } : {};
+    scene.fly({ x, y, distance: riding1?.train && fast ? 1_400 : fast ? 420 : 230, tip: 0.12, clear: true, ...ahead });
   }, [scene, manifest, way, t.going, t.along]);
   useEffect(() => { // before it: all of it
     if (!scene || !manifest || space || !way || t.going || t.there) return;
@@ -277,7 +281,9 @@ export default function FamilyMap() {
   const [lon, lat] = [around?.lon.toFixed(2), around?.lat.toFixed(2)]; // about 1 km
   useEffect(() => { if (riding) { if (around) bus.around(around); void bus.open(cc); } }, [riding, cc, lon, lat]);
   const near = riding && around ? nearest(b.stops, around, 3).map((n) => n.stop.code) : [];
-  const first = t.goal && !t.leg && (!t.going || byBus) ? t.ways.bus?.bus?.stops[0]!.code : undefined; // its times are shown
+  // the times of the next bus are shown; of a later one only once they walk to its stop, as nobody else is to know where they go
+  const next1 = t.goal && (t.going ? byBus : t.ways.bus?.rides?.[0]);
+  const first = next1 && !next1.train && t.leg % 2 === 0 ? next1.stops[0]!.code : undefined;
   const watched = t.goal ? (first ? [first] : []) : stop ? [stop.code] : near;
   useEffect(() => bus.watch(watched), [watched.join(), b.cc]);
   useEffect(() => () => bus.watch([]), []);
@@ -309,7 +315,7 @@ export default function FamilyMap() {
     if (!scene) return;
     if (way && manifest && !space) {
       // on the way only the next stretch: further off the line would lie across the skyline
-      const next = (t.going ? part(way, t.along, t.along + (aboard ? 900 : 400)) : t.there ? [] : way.points).map((p) => (([x1, y]) => ({ x: x1, y }))(spot(manifest, p)));
+      const next = (t.there ? [] : drawnWay(way, t.going ? t.along : 0, t.going ? t.along + (fast && t.mode === 'bus' ? (riding1?.train ? 3_000 : 900) : 400) : way.metres)).map((p) => (([x1, y]) => ({ x: x1, y, tint: p.tint }))(spot(manifest, p)));
       return scene.route(next, next.length - 1);
     }
     if (!track || !manifest || space) return scene.route([], -1);
@@ -332,9 +338,9 @@ export default function FamilyMap() {
 
   const end1 = pin ?? (t.goal && !t.goal.person ? t.goal : null) ?? (want?.goal && !want.goal.person ? want.goal : null);
   const signs = useMemo((): Sign[] => {
-    if ((end1 || byBus) && manifest && !space) {
+    if ((end1 || rides) && manifest && !space) {
       const at1 = (id: string, p: Spot, kind: Sign['kind']): Sign => { const [x, y] = spot(manifest, p); return { id, x, y, kind }; };
-      return [...(byBus ? [byBus.stops[0]!, byBus.stops.at(-1)!].map((x) => at1(x.code, x, 'open')) : []), ...(end1 ? [at1('end', end1, 'place')] : [])];
+      return [...new Map((rides ?? []).flatMap((r) => r.train ? [] : [r.stops[0]!, r.stops.at(-1)!]).map((x) => [x.code, at1(x.code, x, 'open')])).values(), ...(end1 ? [at1('end', end1, 'place')] : [])];
     }
     if ((!riding && !((ride || asking) && track)) || space || !manifest || cc !== b.cc) return [];
     const post = (id: string, at: Spot, kind: Sign['kind']): Sign => { const [x, y] = spot(manifest, at); return { id, x, y, kind }; };
@@ -342,7 +348,7 @@ export default function FamilyMap() {
     const shown = looking && view!.distance < STOPS_FROM ? nearest(b.stops, looking, 60, 1.5).map((n) => n.stop).filter((x) => x !== stop) : [];
     const onTheWay = stop ? (b.times[stop.code]?.lines ?? []).flatMap((l) => { const next = coming(l, Date.now())[0]; return next?.place ? [post(`bus:${rowOf(l)}`, next.place, 'bus')] : []; }) : [];
     return [...shown.map((x) => post(x.code, x, 'stop')), ...(stop ? [post(stop.code, stop, 'open')] : []), ...onTheWay];
-  }, [riding, manifest, cc, b, stop, view, track, space, end1?.lon, end1?.lat, byBus]);
+  }, [riding, manifest, cc, b, stop, view, track, space, end1?.lon, end1?.lat, rides]);
   useEffect(() => scene?.signs(signs), [scene, signs]);
   // tapped here, or chosen in the search that lies over the map
   useEffect(() => { if (stop && manifest) fly(stop); }, [stop?.code]);

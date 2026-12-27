@@ -4,7 +4,7 @@ import * as THREE from 'three/webgpu';
 import { attribute } from 'three/tsl';
 import { asDrawn } from './drawn.ts';
 
-export type Point = { x: number; y: number }; // the pack's metres
+export type Point = { x: number; y: number; tint?: string }; // the pack's metres; tint: of the part that ends here, instead of the usual colour
 const STEP = 150; // metres: long parts are cut, so that the band narrows evenly into the distance
 const WIDE = [9, 5.5]; // points: the white edge, and the colour on it
 const DRIVEN = new THREE.Color(0x0e8f79);
@@ -15,7 +15,7 @@ export function makeLine() {
   const root = new THREE.Group();
   const material = new THREE.MeshBasicNodeMaterial({ transparent: true, depthTest: false, depthWrite: false, fog: false, side: THREE.DoubleSide });
   material.colorNode = asDrawn(attribute<'vec3'>('tint', 'vec3'));
-  let path: (Point & { dx: number; dy: number; wide: number; driven: boolean })[] = []; // dx, dy: which way it goes here
+  let path: (Point & { dx: number; dy: number; wide: number; ink: THREE.Color })[] = []; // dx, dy: which way it goes here
   let bands: THREE.Mesh[] = [];
 
   function clear() { for (const b of bands) { root.remove(b); b.geometry.dispose(); } bands = []; }
@@ -25,13 +25,14 @@ export function makeLine() {
     // `done`: up to which point it has been driven
     set(points: Point[], done: number) {
       clear();
-      const cut: (Point & { driven: boolean })[] = [];
+      const cut: (Point & { ink: THREE.Color })[] = [];
       points.forEach((p, i) => {
         const a = points[i - 1];
         const n = a ? Math.max(1, Math.ceil(Math.hypot(p.x - a.x, p.y - a.y) / STEP)) : 1;
         if (a && Math.hypot(p.x - a.x, p.y - a.y) < 1) return; // the same spot twice has no direction
-        if (i === done + 1 && cut.length) cut.push({ ...cut.at(-1)!, driven: false }); // the colour changes here, sharply
-        for (let k = a ? 1 : n; k <= n; k++) cut.push({ x: a ? a.x + ((p.x - a.x) * k) / n : p.x, y: a ? a.y + ((p.y - a.y) * k) / n : p.y, driven: i <= done });
+        const ink = p.tint ? new THREE.Color(p.tint) : i <= done ? DRIVEN : AHEAD;
+        if (cut.length && !cut.at(-1)!.ink.equals(ink)) cut.push({ ...cut.at(-1)!, ink }); // the colour changes here, sharply
+        for (let k = a ? 1 : n; k <= n; k++) cut.push({ x: a ? a.x + ((p.x - a.x) * k) / n : p.x, y: a ? a.y + ((p.y - a.y) * k) / n : p.y, ink });
       });
       if (cut.length < 2) { path = []; return; }
       const way = (i: number, by: 1 | -1) => { // direction to the next different point
@@ -54,7 +55,7 @@ export function makeLine() {
       bands = WIDE.map((_, n) => {
         const g = new THREE.BufferGeometry();
         g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(path.length * 6), 3).setUsage(THREE.DynamicDrawUsage));
-        g.setAttribute('tint', new THREE.BufferAttribute(new Float32Array(path.flatMap((p) => { const c = n ? (p.driven ? DRIVEN : AHEAD) : EDGE; return [c.r, c.g, c.b, c.r, c.g, c.b]; })), 3));
+        g.setAttribute('tint', new THREE.BufferAttribute(new Float32Array(path.flatMap((p) => { const c = n ? p.ink : EDGE; return [c.r, c.g, c.b, c.r, c.g, c.b]; })), 3));
         g.setIndex(index);
         const mesh = new THREE.Mesh(g, material);
         mesh.frustumCulled = false;

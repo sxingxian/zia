@@ -10,13 +10,14 @@ import { free } from '../maps/disk';
 import { bus } from '../bus/store';
 import { countryAt } from '../maps/countries';
 import { km } from '../maps/pack';
-import { choices, join, running, toAsk } from './bybus';
 import { checks, maps, wait } from '../maps/maps';
 import { TRIAL, trialSpot } from '../trial';
 import { files, path } from './disk';
 import engine from './engine.json';
 import { index, nameAt, type Names } from './names';
 import { forgetPlaces } from './places';
+import { build, type Net, type Stop } from './net';
+import { best, between, door, ideas, join, timed, toAsk, type Hop, type Timed } from './rides';
 import { areaOf, cellsAway, Roads } from './roads';
 import { Trip, type Deps, type Fix } from './trip';
 import { parseWay, point, question, sayable, type Mode, type Way } from './way';
@@ -41,27 +42,48 @@ async function route(mode: Exclude<Mode, 'bus'>, from: LonLat, to: LonLat, turn?
   const config = JSON.stringify({ ...engine, mjolnir: { ...engine.mjolnir, tile_dir: path(folder) } });
   return parseWay(await native.route(config, question(mode, from, to, turn)), mode);
 }
-// The server hears of the stops near this phone, as it does when someone opens "Buses near you", and of nothing else
-async function byBus(from: LonLat, to: LonLat): Promise<Way | null> {
-  const cc = countryAt(from)?.code;
-  if (!cc || !(BUS_COUNTRIES.includes(cc) || BUS_PLANNED.includes(cc))) return null;
-  bus.around(from);
+// The stops and lines of a country as one net; built again when they are others
+let net: { from: unknown[]; net: Net } | undefined;
+async function netOf(cc: string) {
   await bus.open(cc);
   await bus.route();
-  const s = bus.get();
-  const all = s.cc === cc && s.routes ? choices(s.routes, s.stops, from, to) : [];
-  if (!all.length) return null;
-  const foot = (a: LonLat, b: LonLat) => (km(a, b) < 0.03 ? null : route('walk', a, b));
-  for (const c of running(all, await bus.timesOf(cc, toAsk(all)), Date.now()).slice(0, 3)) {
-    const [on, off] = [c.stops[0]!, c.stops.at(-1)!];
-    const [before, after] = [await foot(from, on), await foot(off, to)];
-    if ((before || km(from, on) < 0.03) && (after || km(off, to) < 0.03)) return join(cc, c, before, after, from, to);
-  }
-  return null;
+  const trains = await bus.trains(cc);
+  const { stops, routes, cc: now } = bus.get();
+  const from = now === cc ? [stops, routes, trains] : [trains];
+  if (!net || from.some((x, i) => x !== net!.from[i])) net = { from, net: now === cc ? build(stops, routes ?? [], trains) : build([], [], trains) };
+  return net.net;
 }
+// By train and bus. The server hears of the stops near this phone, as it does when someone opens "Buses near you", and of
+// nothing else: not where they change, nor where they get off
+async function byRide(from: LonLat, to: LonLat): Promise<Way[]> {
+  const cc = countryAt(from)?.code;
+  if (!cc || !(BUS_COUNTRIES.includes(cc) || BUS_PLANNED.includes(cc))) return [];
+  bus.around(from);
+  const all = await ideas(await netOf(cc), from, to, new Date(), () => new Promise((r) => setTimeout(r)));
+  if (!all.length) return [];
+  const ask = toAsk(all);
+  const times = ask.length ? await bus.timesOf(cc, ask).catch((e: Error) => { console.warn('times:', e.message); return {}; }) : {};
+  const now = Date.now();
+  const planned = (h: Hop, ready: number) => bus.planned(h.stops[0]!.code, h.line.no, h.line.route!.stops.at(-1)!, ready);
+  const good = best(all.flatMap((x) => timed(x, now, times, planned) ?? []), now);
+  const foot = async (a: LonLat, b: LonLat) => (km(a, b) < 0.03 ? null : (await route('walk', a, b)) ?? undefined);
+  const real: { x: Timed; feet: (Way | null)[] }[] = []; // with the true ways on foot, which can change what is best
+  for (const x of good) {
+    const first = x.hops[0]!.stops[0]!;
+    const last = x.hops.at(-1)!.stops.at(-1)!;
+    const ends: [LonLat, LonLat][] = [[from, near(first, from)], ...x.hops.slice(1).map((h, i): [LonLat, LonLat] => between(x.hops[i]!.stops.at(-1)!, h.stops[0]!)), [near(last, to), to]];
+    const feet: (Way | null | undefined)[] = [];
+    for (const [i, [a, b]] of ends.entries()) feet.push(i && i < x.hops.length && x.hops[i - 1]!.stops.at(-1) === x.hops[i]!.stops[0] ? null : await foot(a, b));
+    if (feet.includes(undefined)) continue;
+    const y = timed({ hops: x.hops, feet: feet.map((f) => f?.seconds ?? 0) }, now, times, planned);
+    if (y) real.push({ x: y, feet: feet as (Way | null)[] });
+  }
+  return best(real.map((y) => y.x), now).map((x) => join(cc, x, real.find((y) => y.x === x)!.feet, from, to));
+}
+const near = (s: Stop, p: LonLat) => door(s, p) ?? s;
 
 export const trip: Trip = new Trip({
-  route: (mode, from, to, turn) => (mode === 'bus' ? byBus(from, to) : route(mode, from, to, turn)),
+  route, rides: byRide,
   async watch(on) {
     const { granted } = await Location.requestForegroundPermissionsAsync();
     if (TRIAL) return trialTrip(on, granted);
@@ -71,6 +93,7 @@ export const trip: Trip = new Trip({
   say(text) { void Speech.stop(); if (text) Speech.speak(sayable(text), { language: 'en-GB' }); },
   awake: (on) => void (on ? activateKeepAwakeAsync(AWAKE) : deactivateKeepAwake(AWAKE)).catch(() => undefined),
   now: Date.now,
+  later: (ms, f) => { const t = setTimeout(f, ms); return () => clearTimeout(t); },
 });
 
 // In a trial build: this phone's true place if the roads reach it, else a pretend walk (or drive) along the way
@@ -80,9 +103,9 @@ async function trialTrip(on: (f: Fix) => void, granted: boolean): ReturnType<Dep
   const start = trialSpot(); // the pretend family rides buses: stay where the way begins
   const t = setInterval(() => {
     const { going, along, mode, leg } = trip.get();
-    const speed = mode === 'drive' || leg === 1 ? 20 : 6;
-    const on1 = trip.way?.bus?.at[0]; // the pretend bus is at the stop as soon as they are
-    on({ ...(going && trip.way ? point(trip.way, on1 !== undefined && !leg && along > on1 - 8 ? on1 + 70 : along + speed) : start), acc: 5, speed });
+    const speed = mode === 'drive' || leg % 2 ? 20 : 6;
+    const on1 = leg % 2 ? undefined : trip.way?.rides?.[leg >> 1]?.at[0]; // the pretend bus is at the stop as soon as they are
+    on({ ...(going && trip.way ? point(trip.way, on1 !== undefined && along > on1 - 8 ? on1 + 70 : along + speed) : start), acc: 5, speed });
   }, 1_000);
   return () => clearInterval(t);
 }
