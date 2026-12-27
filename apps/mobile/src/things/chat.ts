@@ -1,16 +1,17 @@
 // The chat, from everything a family keeps. Pure, tested in Node.
-import { idOf, type Space, type Thing } from '@zia/shared';
+import { idOf, type Papers, type Space, type Thing } from '@zia/shared';
 import { LATER, type Shelf } from './things.ts';
 
 export type Message = {
   id: string; by: string; at: number; rev: number; text: string;
   pic: { w: number; h: number; print: string; full?: string } | null;
+  file: Papers | null;
   re: { id: string; by: string | null; text: string } | null; // by null: it is not here any more
   reactions: { e: string; by: string[] }[];
   state: 'sent' | 'waiting' | 'failed' | 'full'; // full: there is no room for its photo
 };
 // Where a message is told in one line
-export const inShort = (m: { text: string; pic?: unknown }) => m.text || (m.pic ? 'Photo' : '');
+export const inShort = (m: { text: string; pic?: unknown; file?: Papers | null }) => m.text || (m.pic ? 'Photo' : m.file?.name ?? '');
 export type Chat = {
   ready: boolean; end: boolean; loading: boolean;
   messages: Message[]; // oldest first
@@ -44,7 +45,7 @@ export function chatOf(shelf: Shelf, me: string | null): Chat {
     const to = t.data.re ? shelf.things.get(t.data.re) : undefined;
     const known = to?.kind === 'msg' && to.data && !hidden.includes(to.by) ? to : undefined;
     messages.push({
-      id: t.id, by: t.by, at: t.at, rev: t.rev, text: t.data.text, pic: t.data.pic ?? null, reactions: on.get(t.id) ?? [], state: waits.get(t.id) ?? 'sent',
+      id: t.id, by: t.by, at: t.at, rev: t.rev, text: t.data.text, pic: t.data.pic ?? null, file: t.data.file ?? null, reactions: on.get(t.id) ?? [], state: waits.get(t.id) ?? 'sent',
       re: t.data.re ? { id: t.data.re, by: known?.by ?? null, text: known?.data ? inShort(known.data) : '' } : null,
     });
   }
@@ -82,3 +83,5 @@ export function dayName(day: string, now: number) {
   const d = new Date(day), days = Math.round((new Date(new Date(now).toDateString()).getTime() - d.getTime()) / 86_400_000);
   return days === 0 ? 'Today' : days === 1 ? 'Yesterday' : d.toLocaleDateString([], { weekday: days < 7 ? 'long' : undefined, day: days < 7 ? undefined : 'numeric', month: days < 7 ? undefined : 'long' });
 }
+// The same inside a sentence
+export const dayIn = (at: number, now: number) => { const d = dayName(new Date(at).toDateString(), now); return d === 'Today' || d === 'Yesterday' ? d.toLowerCase() : d; };

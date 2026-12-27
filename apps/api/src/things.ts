@@ -2,7 +2,7 @@
 // the database so that a message arrives at once and also while the database sleeps, and so that no family's words lie
 // beside another's. Every change gets the next number (rev); a phone that was away asks for what came after its last.
 // What each person may read or change is decided here, on every message. Nothing here is ever logged.
-import { idOf, isOver, KINDS, MESSAGE_KEEP_MS, MOMENTS, NOTE, PLAN_KEEP_MS, PUTS, remindAt, thingsSaid, timesOf, type DataOf, type Kind, type No, type Note, type Plan, type Put, type Rules, type Thing, type ThingsMessage } from '@zia/shared';
+import { FILE, idOf, isOver, KINDS, MESSAGE_KEEP_MS, MOMENTS, NOTE, PLAN_KEEP_MS, PUTS, partOf, remindAt, thingsSaid, timesOf, type DataOf, type Kind, type No, type Note, type Plan, type Put, type Rules, type Thing, type ThingsMessage, type Want } from '@zia/shared';
 import { push } from './push';
 
 const DAY = 24 * 3_600_000;
@@ -129,7 +129,7 @@ export class Things {
     const guardian = (id: string) => ['owner', 'guardian'].includes(this.who(id)?.role ?? '');
     const other = p.id.slice(p.id.lastIndexOf(':') + 1);
     switch (p.kind) {
-      case 'msg': return this.mayChat(user) && /^[0-9a-f-]{36}$/.test(p.id) && (p.data ? !is : !is || is.by === user || guardian(user));
+      case 'msg': return this.mayChat(user) && /^[0-9a-f-]{36}$/.test(p.id) && (p.data ? !is && (p.data.file?.bytes ?? 0) <= FILE[this.plan().plus ? 'plus' : 'free'] : !is || is.by === user || guardian(user));
       case 'plan': return !this.onlyMap(user) && /^[0-9a-f-]{36}$/.test(p.id) && !is?.gone && (!is || is.by === user || this.who(user)?.role !== 'child');
       case 'moment': return this.mayChat(user) && /^[0-9a-f-]{36}$/.test(p.id) && !is?.gone && (p.data ? (is ? is.by === user : !!this.picture(p.id, user)?.ready) : !is || is.by === user || guardian(user));
       case 'note': return this.mayChat(user) && /^[0-9a-f-]{36}$/.test(p.id) && !is?.gone && (p.data ? !is || is.by === user : !is || is.by === user || guardian(user));
@@ -265,15 +265,15 @@ export class Things {
     const r = this.rows('id = ?', id)[0];
     if (!r?.data || !(SAID.includes(r.kind) || r.kind === 'note') || r.by === user || !this.sees(user)(r)) return null;
     const d = JSON.parse(r.data) as Partial<Note> & DataOf<'msg'>;
-    return { by: r.by, at: r.at, text: [d.text, ...(d.list ?? []).map((x) => `- ${x.t}`)].filter(Boolean).join('\n'), picture: r.kind === 'moment' ? await this.bin.get(`${id}/big`) : null, print: d.pic?.print ?? null, drawing: d.ink ? JSON.stringify(d.ink) : null };
+    return { by: r.by, at: r.at, text: [d.text, d.file && `File: ${d.file.name}`, ...(d.list ?? []).map((x) => `- ${x.t}`)].filter(Boolean).join('\n'), picture: r.kind === 'moment' ? await this.bin.get(`${id}/big`) : null, print: d.pic?.print ?? null, drawing: d.ink ? JSON.stringify(d.ink) : null };
   }
 
-  // --- photos. Those of the chat are only on the phones of the family: here is what each must be, and who may have it ---
+  // --- photos. Those of the chat, and its files, are only on the phones of the family: here is what each must be, and who may have it ---
 
-  chatPhoto(user: string, id: string, size: 'big' | 'full'): { by: string; print: string; readers: string[] } | null {
+  chatPhoto(user: string, id: string, size: Want['size']): { by: string; print: string; readers: string[] } | null {
     const r = this.rows(`id = ? and kind = 'msg' and data is not null`, id)[0];
     if (!r || !this.sees(user)(r)) return null;
-    const { pic } = JSON.parse(r.data!) as DataOf<'msg'>, print = size === 'full' ? this.plan().full && pic?.full : pic?.print;
+    const { pic, file } = JSON.parse(r.data!) as DataOf<'msg'>, part = partOf(size), print = part !== null ? file?.prints[part] : size === 'full' ? this.plan().full && pic?.full : pic?.print;
     return print ? { by: r.by, print, readers: this.sql.exec<Who>('select * from who').toArray().map((w) => w.id).filter((w) => this.sees(w)(r)) } : null;
   }
 

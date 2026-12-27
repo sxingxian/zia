@@ -3,7 +3,7 @@
 import { HttpError } from './api';
 import { trialPlus } from './plus/trialShop';
 import { SHOTS } from './trialShots';
-import { dayAt, hasPlus, timeAt, PASS_MS, type BusLine, type BusRoute, type BusStop, type BusTimes, type EventCode, type InviteLook, type Live, type LonLat, type Me, type Member, type Pass, type Place, type Note, type Plan, type Put, type Ride, type Riding, type RoomMessage, type Sos, type SosAct, type Space, type Thing, type ThingsMessage, type Told, type TripLink, type TripSaid, type TripTold } from '@zia/shared';
+import { dayAt, hasPlus, timeAt, PASS_MS, type BusLine, type BusRoute, type BusStop, type BusTimes, type EventCode, type InviteLook, type Live, type LonLat, type Me, type Member, type Pass, type Passkey, type Place, type Note, type Plan, type Put, type Ride, type Riding, type RoomMessage, type Sos, type SosAct, type Space, type Thing, type ThingsMessage, type Told, type TripLink, type TripSaid, type TripTold } from '@zia/shared';
 import * as Network from 'expo-network';
 import { onRoad, road } from './bus/timetable';
 import { newer } from './maps/pack';
@@ -192,6 +192,7 @@ function asked({ person, yes }: { person?: string | null; yes?: boolean }) {
   if (person) setTimeout(() => { if (space.offer !== person) return; own(person); space.offer = null; setTimeout(() => { space.offer = 'trial'; }, 20_000); }, 20_000);
 }
 
+const keys: Passkey[] = [{ id: 'tab', name: 'Galaxy Tab', usedAt: Date.now() - 15 * 86_400_000, here: false }]; // may sign in with a fingerprint
 export function trialApi<T>(path: string, body?: unknown): T {
   if (path.startsWith('/trains/')) return { version: '0' } as T; // the real ones: the newest, see trialUrl
   if (path === '/me/plus') { const p = trialPlus(!!body); space.plus = hasPlus(p, Date.now()); return p as T; }
@@ -238,7 +239,11 @@ export function trialApi<T>(path: string, body?: unknown): T {
   if (path === '/spaces/trial' && body) space.full = (body as { full: boolean }).full;
   if (path === '/spaces/trial/offer') asked((body as { person?: string | null; yes?: boolean }));
   if (body) for (const f of told) f();
+  if (path === '/me/passkeys' && body) keys.push({ id: 'mine', name: 'This phone', usedAt: Date.now(), here: true });
+  if (path.startsWith('/me/passkeys/') && path !== '/me/passkeys/start') { keys.splice(keys.findIndex((k) => path.endsWith(k.id)), 1); return [...keys] as T; }
   const answers: Record<string, unknown> = {
+    '/me/passkeys': [...keys], '/auth/passkey/start': { challenge: 'AAAA', rpId: 'localhost' },
+    '/me/passkeys/start': { challenge: 'AAAA', rp: { id: 'localhost', name: 'Zia' }, user: { id: 'dHJpYWw', name: 'you@family.com', displayName: 'You' }, pubKeyCredParams: [{ type: 'public-key', alg: -7 }], authenticatorSelection: { residentKey: 'required', userVerification: 'required' } },
     '/me': { ...me }, '/spaces': [space, ...(party ? [{ ...party.space, members: party.people.length }] : [])], '/spaces/party/members': party?.people.map((p) => ({ ...p })), '/spaces/party/looks': [], '/spaces/trial/members': family.map((p) => ({ ...p })),
     '/me/niko': body ? { code: 'M4HT9WKC' } : { linkedAt: null, may: true },
     '/spaces/trial/looks': [{ viewerId: 'lena', at: Date.now() - 10 * 60_000 }],
@@ -252,10 +257,14 @@ const desk: Desk = { rev: 0, kept: new Map(), heard: new Set() };
 const keep = (t: Omit<Thing, 'rev'>, d = desk) => { const x = { ...t, rev: ++d.rev } as Thing; d.kept.set(x.id, x); return x; };
 const line = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const wrote = (n: number, by: string, minutes: number, text: string, re?: number) => keep({ id: line(n), kind: 'msg', by, at: Date.now() - minutes * 60_000, data: { text, ...(re && { re: line(re) }) } });
+keep({ id: line(88), kind: 'msg', by: 'dad', at: Date.now() - 9 * 24 * 60 * 60_000, data: { text: '', file: { name: 'Insurance papers.pdf', bytes: 12_400_000, prints: ['0', '1', '2', '3'].map((x) => x.repeat(64)) } } });
 wrote(1, 'aiden', 1_500, 'Can we have pancakes tomorrow?'); wrote(2, 'lena', 1_496, 'Only if you help me cook 😄');
 keep({ id: line(86), kind: 'msg', by: 'lena', at: Date.now() - 1_490 * 60_000, data: { text: '', pic: { w: 480, h: 600, print: '0'.repeat(64) } } }); // Lena’s phone is off
 wrote(3, 'aiden', 34, 'I’m on the bus now'); wrote(4, 'dad', 30, 'See you soon! Coach says well done today.');
 keep({ id: line(85), kind: 'msg', by: 'dad', at: Date.now() - 28 * 60_000, data: { text: 'Look what we saw!', pic: { w: 480, h: 600, print: '0b30f8b4ed19b425dc8c0acb0fa19af735e0d23819a978fff08cf32c16a3fc6d' } } });
+// and files: a form that comes by itself, papers that wait for a tap, and then for Dad’s phone
+const FORM = 'JVBERi0xLjQKMSAwIG9iajw8L1R5cGUvQ2F0YWxvZy9QYWdlcyAyIDAgUj4+IGVuZG9iagoyIDAgb2JqPDwvVHlwZS9QYWdlcy9LaWRzWzMgMCBSXS9Db3VudCAxPj4gZW5kb2JqCjMgMCBvYmo8PC9UeXBlL1BhZ2UvUGFyZW50IDIgMCBSL01lZGlhQm94WzAgMCA0MjAgNTk1XS9Db250ZW50cyA0IDAgUi9SZXNvdXJjZXM8PC9Gb250PDwvRiA1IDAgUj4+Pj4+PiBlbmRvYmoKNCAwIG9iajw8L0xlbmd0aCAxMTc+PnN0cmVhbQpCVCAvRiAyNiBUZiA0MCA1MjAgVGQgKFNjaG9vbCB0cmlwIGZvcm0pIFRqIC9GIDE0IFRmIDAgLTQwIFRkIChab28sIDE1IEphbnVhcnkuIFBsZWFzZSBzaWduIGFuZCBicmluZyBpdCBiYWNrLikgVGogRVQKZW5kc3RyZWFtIGVuZG9iago1IDAgb2JqPDwvVHlwZS9Gb250L1N1YnR5cGUvVHlwZTEvQmFzZUZvbnQvSGVsdmV0aWNhPj4gZW5kb2JqCnhyZWYKMCA2CjAwMDAwMDAwMDAgNjU1MzUgZiAKMDAwMDAwMDAwOSAwMDAwMCBuIAowMDAwMDAwMDUzIDAwMDAwIG4gCjAwMDAwMDAxMDMgMDAwMDAgbiAKMDAwMDAwMDIxMyAwMDAwMCBuIAowMDAwMDAwMzc3IDAwMDAwIG4gCnRyYWlsZXI8PC9TaXplIDYvUm9vdCAxIDAgUj4+CnN0YXJ0eHJlZgo0MzkKJSVFT0YK';
+keep({ id: line(87), kind: 'msg', by: 'lena', at: Date.now() - 26 * 60_000, data: { text: '', file: { name: 'School trip form.pdf', bytes: 618, prints: ['dbb416b70bf19c0271c9a46a60249771b4bbaffb6df0ab40d86994acf1097e0d'] } } });
 keep({ id: `${line(4)}:lena`, kind: 'react', by: 'lena', at: 0, data: { e: '❤️' } }); keep({ id: `${line(4)}:aiden`, kind: 'react', by: 'aiden', at: 0, data: { e: '❤️' } });
 keep({ id: 'chat:aiden', kind: 'chat', by: 'dad', at: 0, data: { on: true } });
 keep({ id: 'seen:trial', kind: 'seen', by: 'trial', at: 0, data: { rev: desk.rev } });
@@ -295,8 +304,8 @@ function chat(said: { since: number } | { older: number } | { put: Put[] }, answ
   if (!now.some((t) => t.kind === 'msg' && t.data)) return;
   const who = d === desk ? 'dad' : 'mei';
   const tell = (x: Thing) => { for (const f of heard) f({ things: [x], rev: d.rev }); };
-  const pic = now.find((t) => t.kind === 'msg' && t.data?.pic);
-  if (pic) setTimeout(() => { for (const f of heard) f({ want: { ask: 'dad', id: pic.id, size: 'big' } }); }, 500); // Dad’s phone asks for it
+  const pic = now.find((t) => t.kind === 'msg' && (t.data?.pic || t.data?.file));
+  if (pic) setTimeout(() => { for (const f of heard) f({ want: { ask: 'dad', id: pic.id, size: pic.kind === 'msg' && pic.data?.file ? 'p0' : 'big' } }); }, 500); // Dad’s phone asks for it
   setTimeout(() => tell(keep({ id: `seen:${who}`, kind: 'seen', by: who, at: 0, data: { rev: d.rev } }, d)), 2_500);
   setTimeout(() => tell(keep({ id: line(++talks), kind: 'msg', by: who, at: Date.now(), data: { text: ['Got it 👍', 'On my way', 'Sounds good!'][talks % 3]! } }, d)), 6_000);
 }
@@ -340,6 +349,8 @@ export async function trialUrl(path: string, signal: AbortSignal): Promise<{ url
   if (path.startsWith('/photos/')) return { bytes: Uint8Array.from(atob(BEACH), (x) => x.charCodeAt(0)) };
   if (path.startsWith('/trains/')) { const name = `trains-${path.split('/')[2]!.toLowerCase()}`; return { url: `https://github.com/${REPO}/releases/download/${name}-${await newest(name, signal)}/trains.json` }; }
   if (path.includes(line(86))) throw new HttpError(409, 'not_yet', '');
+  if (path.includes(line(88))) throw new HttpError(409, 'not_yet', '');
+  if (path.includes(line(87))) return { bytes: Uint8Array.from(atob(FORM), (x) => x.charCodeAt(0)) };
   if (path.includes(line(85))) console.log(`trial: photo given ${path.split('=')[1]}`);
   if (path.includes('/pictures/')) return { bytes: Uint8Array.from(atob(SHOTS[shotOf[Number(path.split('/')[4]!.slice(24, 36)) - 80]!] ?? BEACH), (x) => x.charCodeAt(0)) };
   if (path.startsWith('/bus/')) return { json: planned.file() };

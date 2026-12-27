@@ -27,9 +27,9 @@ export function Title({ children }: { children: ReactNode }) {
   return <Text accessibilityRole="header" style={{ color: c.ink, fontFamily: fonts.heavy, fontSize: 32, lineHeight: 38, letterSpacing: -0.8 }}>{children}</Text>;
 }
 
-export function Body({ children, mute }: { children: ReactNode; mute?: boolean }) {
+export function Body({ children, mute, mid }: { children: ReactNode; mute?: boolean; mid?: boolean }) {
   const { c, fonts } = useTheme();
-  return <Text style={{ color: mute ? c.mute : c.ink, fontFamily: fonts.regular, fontSize: 16, lineHeight: 24 }}>{children}</Text>;
+  return <Text style={{ color: mute ? c.mute : c.ink, fontFamily: fonts.regular, fontSize: 16, lineHeight: 24, ...(mid && { textAlign: 'center' as const }) }}>{children}</Text>;
 }
 
 export function Label({ children }: { children: ReactNode }) {
@@ -53,7 +53,7 @@ export function Field({ label, style, ref, ...p }: TextInputProps & { label: str
   );
 }
 
-export function Button({ title, onPress, busy, ghost, danger, disabled, grow, small }: { title: string; small?: boolean; onPress: () => void; busy?: boolean; ghost?: boolean; danger?: boolean; disabled?: boolean; grow?: number }) {
+export function Button({ title, icon, onPress, busy, ghost, danger, disabled, grow, small }: { title: string; small?: boolean; onPress: () => void; busy?: boolean; ghost?: boolean; danger?: boolean; disabled?: boolean; grow?: number; icon?: string }) {
   const { c, fonts, radius } = useTheme();
   const off = disabled || busy;
   const [fill, ink] = danger ? [c.danger, '#FFFFFF'] : [c.accent, c.accentInk];
@@ -67,14 +67,15 @@ export function Button({ title, onPress, busy, ghost, danger, disabled, grow, sm
         backgroundColor: ghost ? 'transparent' : fill,
         borderColor: ghost ? c.line : fill, borderWidth: 1,
         borderRadius: radius.pill, minHeight: small ? 44 : 52, paddingHorizontal: small ? 10 : 22,
-        alignItems: 'center', justifyContent: 'center',
+        flexDirection: 'row', gap: 10, alignItems: 'center', justifyContent: 'center',
         opacity: off ? 0.55 : 1, flexGrow: grow, flexBasis: grow ? 0 : undefined,
         transform: [{ scale: pressed ? 0.97 : 1 }],
       })}
     >
-      {busy ? <ActivityIndicator color={ghost ? c.ink : ink} /> : (
-        <Text style={{ color: ghost ? c.ink : ink, fontFamily: fonts.bold, fontSize: small ? 15 : 16, textAlign: 'center' }}>{title}</Text>
-      )}
+      {busy ? <ActivityIndicator color={ghost ? c.ink : ink} /> : <>
+        {icon && <Svg width={22} height={22} viewBox="0 0 24 24"><Path d={icon} stroke={ghost ? c.ink : ink} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" fill="none" /></Svg>}
+        <Text style={{ color: ghost ? c.ink : ink, fontFamily: fonts.bold, fontSize: small ? 15 : 16, textAlign: 'center', flexShrink: 1 }}>{title}</Text>
+      </>}
     </Pressable>
   );
 }

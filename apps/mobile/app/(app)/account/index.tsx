@@ -9,6 +9,7 @@ import { useSession } from '../../../src/session';
 import { Line, Lines, Place } from '../../../src/parts';
 import { P } from '../../../src/paths';
 import { files } from '../../../src/moments/files';
+import { papers } from '../../../src/papers/disk';
 import { Over } from '../../../src/Over';
 import { Body, Button, Chevron, Title } from '../../../src/ui';
 
@@ -25,6 +26,7 @@ export default function Account() {
       <Lines>
         <Line face={<Face id={avatarOf(me)} size={48} />} title={me.displayName ?? 'Add your name'} note={me.email} label={`${me.displayName ?? 'Add your name'}, change your name and marker`} end={<Chevron />} onPress={() => router.push('/family/marker')} />
       </Lines>
+      <Lines><Line icon={P.finger} title="Signing in" note="Fingerprint, face or email" end={<Chevron />} onPress={() => router.push('/account/signing-in')} /></Lines>
       {!roles.includes('child') && <Lines>
         <Line icon={P.plus} title="Zia Plus" note="More spaces, sharper photos, longer chat" end={<Chevron />} onPress={() => router.push('/account/plus')} />
         {roles.length > 0 && <Line icon={P.link} title="Superior Niko" note="Who is home, if you ask" end={<Chevron />} onPress={() => router.push('/account/niko')} />}
@@ -35,12 +37,12 @@ export default function Account() {
         <Line icon={P.shield} title="Privacy policy" note="On our website" onPress={() => void Linking.openURL(PRIVACY)} />
       </Lines>
       <Lines>
-        <Line icon={P.out} title="Sign out" note={busy ? 'One moment' : undefined} onPress={() => (files.anyKept() ? setAsk(true) : out())} />
+        <Line icon={P.out} title="Sign out" note={busy ? 'One moment' : undefined} onPress={() => (files.anyKept() || papers.anyKept() ? setAsk(true) : out())} />
         <Line danger icon={P.bin} title="Delete account" end={<Chevron />} onPress={() => router.push('/account/delete')} />
       </Lines>
       {ask && (
         <Over onClose={() => setAsk(false)}>
-          <View style={{ gap: 4 }}><Title>Sign out?</Title><Body mute>Photos from your chats go from this phone. They come back only from another phone that has them.</Body></View>
+          <View style={{ gap: 4 }}><Title>Sign out?</Title><Body mute>Photos and files from your chats go from this phone. They come back only from another phone that has them.</Body></View>
           <View style={{ flexDirection: 'row', gap: 10 }}><Button ghost grow={1} title="Stay" onPress={() => setAsk(false)} /><Button danger grow={1.4} title="Sign out" onPress={out} /></View>
         </Over>
       )}
