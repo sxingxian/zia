@@ -159,6 +159,8 @@ case "$ONLY" in
   moments) sees 'Get the map' ;;
   *) open_map ;;
 esac
+# The question about a bus slides in at the top of any screen, and would take the next touch there
+case "$ONLY" in chat | plans | notes | moments) adb shell am start -a android.intent.action.VIEW -d "'zia://family/rides?space=trial'" "$app" > /dev/null; tap 'Share my bus rides' last; sleep 3 ;; esac
 if [ -n "$abroad" ]; then
   tap 'Find a place'; sleep 5; shot
   tap 'Get them, '
@@ -253,7 +255,8 @@ if [ "$ONLY" = moments ]; then
   # and with a map: seen on it, and put on it
   page map; open_map
   page moments; tap 'Photo from Aiden.*'; tap 'See it on the map'; sleep 60; shot
-  page moments; tap 'Add a moment'; tap 'Choose from this phone'; sleep 8; tap '.*[Pp]hoto taken.*|.*taken on.*'; sleep 8
+  for _ in 1 2 3; do page moments; tap 'Add a moment'; sleep 5; [ -z "$(where 'Choose from this phone')" ] || break; done # Lena may just have arrived: told at the top too
+  tap 'Choose from this phone'; sleep 8; tap '.*[Pp]hoto taken.*|.*taken on.*'; sleep 8
   [ -n "$(where 'New moment')" ] || tap 'Done.*|Add.*|Select.*'
   sees 'New moment'; tap 'Where$|Where,.*'; tap 'Show it on the map'; sleep 40; shot; tap 'Put it here'; sees 'New moment'; shot; tap 'Share$'
   page map; sleep 60; shot
