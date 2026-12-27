@@ -112,11 +112,16 @@ async function trialTrip(on: (f: Fix) => void, granted: boolean): ReturnType<Dep
   const real = granted ? await Location.getLastKnownPositionAsync().catch(() => null) : null;
   if (real && areaHere({ lon: real.coords.longitude, lat: real.coords.latitude })) return where(on);
   const start = trialSpot(); // the pretend family rides buses: stay where the way begins
+  let waits = 0; // seconds on the platform
   const t = setInterval(() => {
     const { going, along, mode, leg } = trip.get();
     const speed = mode === 'drive' || leg % 2 ? 20 : 6;
-    const on1 = leg % 2 ? undefined : trip.way?.rides?.[leg >> 1]?.at[0]; // the pretend bus is at the stop as soon as they are
-    on({ ...(going && trip.way ? point(trip.way, on1 !== undefined && along > on1 - 8 ? on1 + 70 : along + speed) : start), acc: 5, speed });
+    const r = leg % 2 ? undefined : trip.way?.rides?.[leg >> 1];
+    const there = !!r && along > r.at[0]! - 8;
+    waits = there ? waits + 1 : 0;
+    // the pretend bus is at the stop as soon as they are; the train takes two minutes, to tap "I'm on the train" before
+    const to = there ? r.at[0]! + (r.train && waits < 120 ? 0 : 70) : along + speed;
+    on({ ...(going && trip.way ? point(trip.way, to) : start), acc: 5, speed: there && r.train && waits < 120 ? 0 : speed });
   }, 1_000);
   return () => clearInterval(t);
 }
