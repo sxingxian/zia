@@ -24,7 +24,6 @@ export const papers = {
   locked: async (space: string, id: string, n: number, _key: string) => { const h = held.get(id), b = h?.space === space && h.uri && h.parts[n]; return b ? { body: blob([b]), done() {} } : null; },
   forget(id: string) { const h = held.get(id); if (h?.uri) URL.revokeObjectURL(h.uri); held.delete(id); },
   keep(stays: (k: Kept) => boolean) { for (const [id, { space, by }] of [...held]) if (!stays({ space, by, id, at: Date.now() })) papers.forget(id); },
-  anyKept: () => false,
   clear() { for (const id of [...held.keys()]) papers.forget(id); },
   sizeOf: (_uri: string) => 0,
   open: async (id: string) => link(id),

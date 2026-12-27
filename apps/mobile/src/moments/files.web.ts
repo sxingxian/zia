@@ -27,6 +27,5 @@ export const files = {
   async sent(id: string, sizes: readonly Size[], _from?: From) { if (sizes.includes('full')) waits.delete(id); },
   async keep(ids: Set<string>, _stays: (k: Kept) => boolean) { for (const k of [...held.keys()]) if (!ids.has(k.slice(0, 36))) { drop(k); waits.delete(k.slice(0, 36)); } },
   async forget(id: string) { for (const size of ['small', 'big', 'full']) drop(`${id}.${size}`); },
-  anyKept: () => false,
   async clear(_chatToo: boolean) { waits.clear(); for (const k of [...held.keys()]) drop(k); },
 };

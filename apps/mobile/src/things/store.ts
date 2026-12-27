@@ -7,6 +7,7 @@ import { files } from '../moments/files';
 import { papers } from '../papers/disk';
 import { chatOf, mayChat, type Chat } from './chat';
 import { lock } from './lock';
+import { TRIAL } from '../trial';
 import { shelf } from './disk';
 import { Things, type Shelf } from './things';
 
@@ -27,6 +28,7 @@ family.rider = {
 
 // Runs while someone is signed in
 export function startThings(me: string) {
+  if (TRIAL) void import('./lockTest').then((t) => t.tryLock());
   things.start(me);
   const go = () => { const f = family.get(); if (f.ready && f.me === me) things.spaces(f.spaces.map((s) => s.id)); };
   go();

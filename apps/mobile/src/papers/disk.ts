@@ -68,7 +68,6 @@ export const papers = {
   locked: async (space: string, id: string, n: number, key: string) => { const o = all().get(id); return o?.space === space && o.file?.exists && n * FILE.piece < o.file.size ? pack(o.file, key, n, part(n)) : null; },
   forget(id: string) { const o = all().get(id); all().delete(id); if (o?.dir.exists) o.dir.delete(); },
   keep(stays: (k: Kept) => boolean) { for (const o of [...all().values()]) if (!stays({ space: o.space, by: o.by, id: o.id, at: o.file?.modificationTime ?? Date.now() })) papers.forget(o.id); },
-  anyKept: () => [...all().values()].some((o) => o.file),
   clear() { if (kept.exists) kept.delete(); known = mine = null; },
   sizeOf: (uri: string) => new File(uri).size,
   open: (id: string) => all().get(id)!.file!.preview(),

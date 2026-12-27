@@ -274,6 +274,7 @@ export async function trialLock(question: object): Promise<unknown> {
   if (q.do === 'proof') { const t = opened.get(q.id); return t ? { data: JSON.stringify(t.data), k: KEY } : null; }
   if (q.do === 'hear') {
     const things = q.rows.map(({ s, id, kind, by, at, rev }) => ({ id, kind, by, at, rev, data: s ? JSON.parse(s) : null }) as Thing);
+    if (things.some((t) => t.id === line(2))) things.push({ id: 'lock:1', kind: 'phone', by: 'grandpa', at: Date.now() - 1_480 * 60_000, rev: kept.get(line(3))!.rev - 0.5, data: {} } as never);
     for (const t of things) if (t.data) opened.set(t.id, t); else opened.delete(t.id);
     return { things, ...lock };
   }

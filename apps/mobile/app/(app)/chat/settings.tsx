@@ -57,7 +57,7 @@ export default function ChatSettings() {
       <Lines>
         <Line icon={P.file} title="Files" note={`Everything sent to ${space.name}`} end={<Chevron />} onPress={() => router.push(`/chat/files?space=${id}`)} />
         {rules}
-        <Line icon={P.shield} title={`Only ${space.name} can read here`} note="No ads. We only see what is reported." />
+        <Line icon={P.shield} title="Locked end to end" note={`Only phones of ${space.name} can open it. We only see what is reported.`} />
       </Lines>
       <ErrorText>{error}</ErrorText>
     </Place>

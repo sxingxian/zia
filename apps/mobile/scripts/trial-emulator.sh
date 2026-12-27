@@ -190,6 +190,7 @@ if [ "$ONLY" = chat ]; then
   adb shell am force-stop "$app"
   page() { adb shell am start -a android.intent.action.VIEW -d "'zia://$1'" "$app" > /dev/null; }
   page chat; sees 'Lena: Dinner.*'; shot
+  adb logcat -d -s ReactNativeJS | grep 'trial: lock works' || { adb logcat -d -s ReactNativeJS | grep 'trial: lock'; exit 1; } # the real one, on a real Android
   tap 'Message to The Tans'; type_in h e l l o; shot # above the keyboard
   tap 'Send$'; adb shell input keyevent 4; sees 'You: hello.*'; sees 'Dad: .*'; shot
   # without internet it waits, also through a restart, and then goes by itself

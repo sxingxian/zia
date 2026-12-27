@@ -3,8 +3,9 @@ import { requireOptionalNativeModule } from 'expo';
 import { TRIAL, trialLock } from '../trial';
 
 const native = requireOptionalNativeModule<{ ask(question: string): Promise<string> }>('ZiaLock');
+export const real: ((question: object) => Promise<unknown>) | null = native && (async (q) => JSON.parse(await native.ask(JSON.stringify(q))));
 // Null: a browser may be anyone's, so it has no chat
-export const lock: ((question: object) => Promise<unknown>) | null = TRIAL ? trialLock : native && (async (q) => JSON.parse(await native.ask(JSON.stringify(q))));
+export const lock: ((question: object) => Promise<unknown>) | null = TRIAL ? trialLock : real;
 
 export async function ask<T>(q: object): Promise<T> {
   const a = lock && ((await lock(q)) as (T & { fault?: string }) | null);

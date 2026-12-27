@@ -72,6 +72,5 @@ export const files = {
     if (mine) for (const f of all(mine)) { const [space, by, id, size] = f.name.split('.') as [string, string, string, string]; if (!stays({ space, by, id, at: f.modificationTime ?? Date.now() })) { f.delete(); chat().delete(`${id}.${size}`); } }
   },
   async forget(id: string) { for (const size of ['big', 'full'] as const) { const f = chat().get(`${id}.${size}`); if (f?.exists) f.delete(); chat().delete(`${id}.${size}`); } },
-  anyKept: () => chat().size > 0,
   async clear(chatToo: boolean) { for (const d of chatToo ? [waits, copies, kept] : [waits, copies]) if (d.exists) d.delete(); if (chatToo) known = mine = null; },
 };
