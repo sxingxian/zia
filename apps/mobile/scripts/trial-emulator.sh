@@ -19,6 +19,10 @@ shot() { n=$((n + 1)); adb exec-out screencap -p > "emulator/$ONLY$n.png"; [ -s 
 finish() { shot || true; adb logcat -d >> "emulator/${ONLY}log.txt" || true; }
 trap finish EXIT
 
+# The emulator's graphics can take the emulator down. Then there is nothing to wait for
+alive() { [ "$(timeout 20 adb get-state 2> /dev/null)" = device ] || { echo 'the emulator stopped'; exit 3; }; }
+adb() { timeout 300 adb "$@"; } # it can also hang then
+
 # Prints the middle of whatever has this text or label, or nothing. With "last": the last one, as a switch comes after its text
 where() {
   # it gives up while the screen is busy: without a new list there is no answer, never one from the list before
@@ -54,7 +58,7 @@ away() {
 tap() {
   local at before=
   for _ in $(seq 1 40); do
-    at=$(where "$@")
+    alive; at=$(where "$@")
     # shellcheck disable=SC2086
     if [ -n "$at" ] && [ "$at" = "$before" ]; then echo "tap $1 at $at"; adb shell input tap $at; return; fi
     before=${at:-$before}
@@ -116,36 +120,44 @@ fi
 
 # the SOS button is held, not tapped
 hold() { local at; for _ in $(seq 60); do at=$(where 'SOS$'); [ -z "$at" ] || break; sleep 2; done; [ -n "$at" ] || { echo 'no SOS button'; return 1; }; echo "hold at $at for $1 ms"; adb shell input swipe $at $at "$1"; }
-sees() { for _ in $(seq 30); do [ -z "$(where "$1")" ] || { echo "saw: $1"; return; }; sleep 2; done; echo "never saw: $1"; return 1; }
+sees() { for _ in $(seq 30); do alive; [ -z "$(where "$1")" ] || { echo "saw: $1"; return; }; sleep 2; done; echo "never saw: $1"; return 1; }
 
 adb shell monkey -p "$app" -c android.intent.category.LAUNCHER 1 > /dev/null
-tap 'Get the map'
-tap 'Choose your home country|Change home country'
-tap 'Country, state or city' # the hint in the search box
 abroad='' home=Singapore first='City centre first'
 case "$ONLY" in
   malaysia) abroad='101.7117 3.1579' home=Malaysia first='Kuala Lumpur first' word='b a t u %s c a v e s' goal='Batu Caves.*' ;; # from beside the Petronas towers
   hongkong) abroad='114.1582 22.2820' home='Hong%sKong' word='f e r r y' goal='.*Ferry.*' ;; # from Central
 esac
-adb shell input text "$home"
-sleep 2; shot
-adb shell input keyevent 4 # puts the keyboard away
-tap ".*$first"
-tap 'Download, '
-sleep 8; shot
-# still there twice, five seconds apart: a slow emulator may just have reported the screen before
-if [ -n "$(where 'Download, ')" ] && sleep 5 && [ -n "$(where 'Download, ')" ]; then echo 'the first tap on Download did nothing'; tap 'Download, ' || true; fi
-[ -z "$(where 'Use mobile data')" ] || tap 'Use mobile data'
-tap 'Open the map'
-tap 'Keep sharing$'; sleep 3; shot
-tap 'Open settings'
-tap 'While using the app'
-sleep 5; shot
-tap 'Allow all the time'
-sleep 2; shot
-adb shell input keyevent 4
-tap 'Allow$' # the notice
-sleep 60; shot
+open_map() {
+  tap 'Get the map'
+  tap 'Choose your home country|Change home country'
+  tap 'Country, state or city' # the hint in the search box
+  adb shell input text "$home"
+  sleep 2; shot
+  adb shell input keyevent 4 # puts the keyboard away
+  tap ".*$first"
+  tap 'Download, '
+  sleep 8; shot
+  # still there twice, five seconds apart: a slow emulator may just have reported the screen before
+  if [ -n "$(where 'Download, ')" ] && sleep 5 && [ -n "$(where 'Download, ')" ]; then echo 'the first tap on Download did nothing'; tap 'Download, ' || true; fi
+  [ -z "$(where 'Use mobile data')" ] || tap 'Use mobile data'
+  tap 'Open the map'
+  tap 'Keep sharing$'; sleep 3; shot
+  tap 'Open settings'
+  tap 'While using the app'
+  sleep 5; shot
+  tap 'Allow all the time'
+  sleep 2; shot
+  adb shell input keyevent 4
+  tap 'Allow$' # the notice
+  sleep 60; shot
+}
+# Ending an app that draws a map can take the emulator down, so the walks that end it do so before there is a map
+case "$ONLY" in
+  chat | plans | notes) adb shell pm grant "$app" android.permission.POST_NOTIFICATIONS; sees 'Get the map' ;;
+  moments) sees 'Get the map' ;;
+  *) open_map ;;
+esac
 if [ -n "$abroad" ]; then
   tap 'Find a place'; sleep 5; shot
   tap 'Get them, '
@@ -186,7 +198,7 @@ if [ "$ONLY" = chat ]; then
   sees 'You: later.*'; shot
   at=$(where 'Lena: Dinner.*'); adb shell input swipe $at $at 1500; sees 'Who has seen it'; shot; adb shell input keyevent 4
   tap 'Chat settings'; sees 'Quiet for 1 hour'; shot; tap 'Back'
-  tap 'Family$'; sees 'Invite someone'; shot; tap 'Home$'; sleep 90; shot; tap 'Family$'; tap 'Home$'; sleep 30; shot # the map draws again
+  tap 'Family$'; sees 'Invite someone'; shot; tap 'Home$'; sees 'Get the map'; shot
   adb shell pidof "$app"
   adb logcat -d > emulator/log.txt
   clean emulator/log.txt '|ReactNativeJS.*(map:|map tile|push:)'
@@ -211,7 +223,7 @@ if [ "$ONLY" = plans ]; then
   for _ in $(seq 120); do adb shell dumpsys notification --noredact > emulator/notices.txt; ! grep -q 'Tea with Lena' emulator/notices.txt || break; sleep 5; done
   grep -q 'Tea with Lena' emulator/notices.txt || { echo 'no reminder'; exit 1; }
   adb shell cmd statusbar expand-notifications; sleep 5; shot; tap 'Tea with Lena.*'; sees 'Planned by Lena'; shot
-  page plans; tap 'Football,.*'; sees 'Bring both shirts'; shot; tap 'Find Sports hall.*'; sleep 90; shot
+  page plans; tap 'Football,.*'; sees 'Bring both shirts'; shot
   adb shell pidof "$app"
   adb logcat -d > emulator/log.txt
   clean emulator/log.txt '|ReactNativeJS.*(map:|map tile|push:|plans:)'
@@ -220,22 +232,27 @@ fi
 if [ "$ONLY" = moments ]; then
   adb shell am force-stop "$app"
   page() { adb shell am start -a android.intent.action.VIEW -d "'zia://$1'" "$app" > /dev/null; }
-  adb push "emulator/${ONLY}1.png" /sdcard/Pictures/walk.png > /dev/null # a photo to choose
+  shot; adb push "emulator/${ONLY}1.png" /sdcard/Pictures/walk.png > /dev/null # a photo to choose
   adb shell content call --method scan_volume --uri content://media --arg external_primary > /dev/null; sleep 5
   page moments; sees 'Photo from Aiden.*'; shot
-  tap 'Photo from Aiden.*'; sees 'We won.*'; shot; tap 'Send a heart.*'; tap 'More$'; sleep 3; shot; tap 'Save or send'; sleep 6; shot
-  adb shell input keyevent 4; sleep 3; tap 'See it on the map'; sleep 60; shot
+  tap 'Photo from Aiden.*'; sees 'We won.*'; shot; tap 'Send a heart.*'; tap 'More$'; sleep 3; shot; tap 'Save or send'; sleep 6; shot; adb shell input keyevent 4; sleep 3
   # without internet it waits, also through a restart, and then goes by itself
   page moments; adb shell cmd connectivity airplane-mode enable; sees 'No internet.*'
   tap 'Add a moment'; tap 'Choose from this phone'; sleep 8; shot; tap '.*[Pp]hoto taken.*|.*taken on.*'; sleep 8; shot
   [ -n "$(where 'New moment')" ] || tap 'Done.*|Add.*|Select.*'
-  sees 'New moment'; tap 'Where$|Where,.*'; tap 'Show it on the map'; sleep 40; shot; tap 'Put it here'; sees 'New moment'; shot; tap 'Share$'
+  sees 'New moment'; shot; tap 'Share$'
   sees '.*Waiting for internet'; shot
   adb shell am force-stop "$app"; page moments; sees '.*Waiting for internet'; shot
   adb shell cmd connectivity airplane-mode disable
   for _ in $(seq 40); do [ -n "$(where '.*Waiting for internet')" ] || break; sleep 3; done
   [ -z "$(where '.*Waiting for internet')" ] || { echo 'it was not sent'; exit 1; }
   adb logcat -d -s ReactNativeJS | grep 'trial: photo sent'; shot
+  # and with a map: seen on it, and put on it
+  page map; open_map
+  page moments; tap 'Photo from Aiden.*'; tap 'See it on the map'; sleep 60; shot
+  page moments; tap 'Add a moment'; tap 'Choose from this phone'; sleep 8; tap '.*[Pp]hoto taken.*|.*taken on.*'; sleep 8
+  [ -n "$(where 'New moment')" ] || tap 'Done.*|Add.*|Select.*'
+  sees 'New moment'; tap 'Where$|Where,.*'; tap 'Show it on the map'; sleep 40; shot; tap 'Put it here'; sees 'New moment'; shot; tap 'Share$'
   page map; sleep 60; shot
   adb shell pidof "$app"
   adb logcat -d > emulator/log.txt
