@@ -28,7 +28,6 @@ export const newEmailCode = () => pick('0123456789', 6);
 export const newInviteCode = () => pick(INVITE_ALPHABET, 10);
 export const newNikoCode = () => pick(INVITE_ALPHABET, NIKO_CODE);
 
-export function newSessionToken() {
-  const b = crypto.getRandomValues(new Uint8Array(32));
-  return btoa(String.fromCharCode(...b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-}
+export const base64url = (b: Uint8Array) => btoa(String.fromCharCode(...b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+export const newSessionToken = () => base64url(crypto.getRandomValues(new Uint8Array(32)));
+export const newTripId = () => base64url(crypto.getRandomValues(new Uint8Array(16)));

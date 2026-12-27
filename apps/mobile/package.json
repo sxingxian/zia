@@ -6,7 +6,7 @@
   "scripts": {
     "start": "expo start",
     "web": "expo start --web",
-    "build": "expo export --platform web",
+    "build": "expo export --platform web && pnpm --filter @zia/trip build && node scripts/add-trip.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },

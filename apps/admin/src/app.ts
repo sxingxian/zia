@@ -13,7 +13,7 @@ import { familyPages } from './family';
 import { css } from './style';
 
 // The live rooms of the families (apps/api/src/room.ts), as far as an admin may reach into them
-type AdminRooms = { remove(space: string, id: string): Promise<void>; signOut(space: string, person: string, rules: unknown): Promise<void> };
+type AdminRooms = { remove(space: string, id: string): Promise<void>; signOut(space: string, person: string, rules: unknown): Promise<void>; endTrip(hash: string): Promise<void> };
 export type Deps = { db: Db; rooms: AdminRooms; secret: string; tryKey: (name: KeyName, key: string) => ReturnType<typeof tryKey> };
 export type Env = { Variables: { deps: Deps; email: string } };
 type Saved = { name: string; ends: string; added_at: string | Date; refused_at: string | Date | null };

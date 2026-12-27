@@ -12,7 +12,7 @@ const make = (cls: string, into: HTMLElement) => { const e = document.createElem
 const token = location.hash.slice(1);
 let trip: TripView | null = null;
 let scene: Scene | null = null, opening = '', failed = false;
-let ws: WebSocket | null = null, tries = 0, heard = 0, ended = false;
+let ws: WebSocket | null = null, tries = 0, cut = false, heard = 0, ended = false;
 let retry: ReturnType<typeof setTimeout> | undefined;
 const [me, end] = [make('beacon', $('pins')), make('end', $('pins'))];
 const face = me.appendChild(new Image());
@@ -21,7 +21,7 @@ function over(title = 'This trip has ended', note = 'The link shows nothing anym
   ended = true;
   trip = null;
   clearTimeout(retry);
-  ws?.close();
+  drop();
   document.body.classList.add('over');
   text('title', title); text('note', note);
   $('note').className = '';
@@ -45,8 +45,8 @@ function card() {
   if (!trip) return;
   const s = say(trip, Date.now());
   text('title', s.title);
-  text('note', tries > 1 ? 'No connection. Trying again' : s.note);
-  $('note').className = s.warn || tries > 1 ? 'warn' : '';
+  text('note', cut && tries > 1 ? 'No connection. Trying again' : s.note);
+  $('note').className = s.warn || (cut && tries > 1) ? 'warn' : '';
   me.classList.toggle('old', s.old);
   $('times').hidden = !s.eta || !s.minutes;
   if (s.eta && s.minutes) {
@@ -56,6 +56,7 @@ function card() {
 }
 
 async function map() {
+  if (trip?.state === 'there' && trip.home) me.hidden = true; // home is never shown
   if (!trip?.place || failed) return;
   const { cc, place } = trip;
   if (opening !== cc) {
@@ -81,36 +82,57 @@ async function map() {
   const line = decodeLine(trip.line);
   const last = line.at(-1);
   // what is left begins where they are
-  const pins: Pin[] = [{ el: me, at: trip.place }, ...(last && !trip.home && trip.state === 'going' ? [{ el: end, at: last }] : [])];
+  const pins: Pin[] = [...(trip.state === 'there' && trip.home ? [] : [{ el: me, at: trip.place }]), ...(last && !trip.home && trip.state === 'going' ? [{ el: end, at: last }] : [])];
   if (pins.length < 2) end.hidden = true;
   scene.show(trip.place ?? place, line.length ? [trip.place, ...line] : [], pins, $('card').offsetHeight);
 }
 
-function connect() {
+const later = () => { retry = setTimeout(() => void connect(), Math.min(30_000, 1_000 * 2 ** Math.min(tries, 5)) * (0.7 + Math.random() * 0.6)); };
+const drop = () => { const s = ws; ws = null; s?.close(); }; // on purpose, so nobody tries again because of it
+function lost() {
+  tries++;
+  if (!trip && cut && tries > 1) { text('title', 'No connection'); text('note', 'Trying again by itself'); }
+  card();
+  later();
+}
+function show(m: TripMessage) {
   if (ended) return;
+  cut = false;
+  if ('over' in m) return over();
+  trip = m.trip;
+  void avatar(trip.avatar);
+  card();
+  void map();
+}
+
+// Asked for once before the line opens: it is there sooner, and a refused line does not say why it was refused
+let asking = false;
+async function connect() {
+  if (ended || asking) return;
   clearTimeout(retry);
+  asking = true;
+  try {
+    const res = await fetch(API, { headers: { authorization: `Trip ${token}` }, credentials: 'omit', cache: 'no-store', signal: AbortSignal.timeout(15_000) });
+    if (res.status === 404) return over();
+    if (!res.ok) throw new Error(String(res.status));
+    show((await res.json()) as TripMessage);
+    line();
+  } catch { cut = true; lost(); } finally { asking = false; }
+}
+function line() {
+  if (ended) return;
+  drop();
   const at = new URL(`${API}/live`, location.href);
   at.protocol = at.protocol.replace('http', 'ws');
   const s = (ws = new WebSocket(at, ['zia', token])); // the secret goes in a header: addresses end up in logs
   heard = Date.now();
   s.onmessage = ({ data }) => {
     heard = Date.now();
-    if (data === 'pong') return;
-    const m = JSON.parse(data as string) as TripMessage;
     tries = 0;
-    if ('over' in m) return over();
-    trip = m.trip;
-    void avatar(trip.avatar);
-    card();
-    void map();
+    if (data === 'pong') return;
+    show(JSON.parse(data as string) as TripMessage);
   };
-  s.onclose = () => {
-    if (ended || ws !== s) return;
-    tries++;
-    if (!trip && tries > 1) { text('title', 'No connection'); text('note', 'Trying again by itself'); }
-    card();
-    retry = setTimeout(connect, Math.min(30_000, 1_000 * 2 ** Math.min(tries, 5)) * (0.7 + Math.random() * 0.6));
-  };
+  s.onclose = () => { if (!ended && ws === s) lost(); };
 }
 
 $('whole').onclick = () => {
@@ -118,13 +140,13 @@ $('whole').onclick = () => {
   $('whole').setAttribute('aria-pressed', String(on));
   scene?.whole(on);
 };
-addEventListener('online', () => { if (ws?.readyState !== WebSocket.OPEN) connect(); });
+addEventListener('online', () => { if (ws?.readyState !== WebSocket.OPEN) void connect(); });
 addEventListener('hashchange', () => location.reload());
-document.addEventListener('visibilitychange', () => { if (!document.hidden && !ended && (ws?.readyState !== WebSocket.OPEN || Date.now() - heard > 45_000)) { ws?.close(); connect(); } });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !ended && (ws?.readyState !== WebSocket.OPEN || Date.now() - heard > 45_000)) { drop(); void connect(); } });
 setInterval(() => {
   card();
   if (document.hidden || ws?.readyState !== WebSocket.OPEN) return;
-  if (Date.now() - heard > 70_000) { ws.close(); connect(); } else ws.send('ping'); // a dead line looks open for minutes
+  if (Date.now() - heard > 70_000) { drop(); void connect(); } else ws.send('ping'); // a dead line looks open for minutes
 }, 25_000);
 
-if (/^[\w-]{43}$/.test(token)) connect(); else over('This link is not complete', 'Ask for it again.');
+if (/^[\w-]{44}$/.test(token)) void connect(); else over('This link is not complete', 'Ask for it again.');

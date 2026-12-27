@@ -10,6 +10,7 @@ import { busSwitches } from './switches';
 import { playShop } from './plus';
 import { githubSource, r2Store } from './maps';
 import { durableRooms, type FamilyRoom } from './room';
+import { durableTrips, type SharedTrip } from './trips';
 
 export type Bindings = {
   DATABASE_URL: string; // zia_api role: row-level security applies
@@ -19,6 +20,7 @@ export type Bindings = {
   ENVIRONMENT: 'production' | 'development';
   ROOMS: DurableObjectNamespace<FamilyRoom>; // live places, one object per space
   FEEDS: DurableObjectNamespace<LiveFeeds>; // live bus positions, one object per country
+  TRIPS: DurableObjectNamespace<SharedTrip>; // trips shared by a link, one object each
   MAPS?: R2Bucket; // 3D map pack cache
   MAPS_REPO: string; // GitHub repo whose releases hold the packs
   MAPS_CACHE_LIMIT_BYTES: string;
@@ -42,12 +44,13 @@ function deps(env: Bindings): Deps {
   const maps = env.MAPS
     ? { store: r2Store(env.MAPS), source, limitBytes: Number(env.MAPS_CACHE_LIMIT_BYTES) }
     : undefined;
-  cached = { env, deps: { db, mail, pepper: env.AUTH_PEPPER, maps, rooms: durableRooms(env.ROOMS), bus: { SG: ltaSource(key('lta'), edgeKeep), HK: hkSource(edgeKeep), GB: tflSource(key('tfl'), edgeKeep), TW: twSource(env.FEEDS, plans, edgeKeep) }, feed: liveFeeds(env.FEEDS), plans, roads, switches: busSwitches(db, edgeKeep), shop: playShop(key('play')), secret: env.KEYS_SECRET } };
+  cached = { env, deps: { db, mail, pepper: env.AUTH_PEPPER, maps, rooms: durableRooms(env.ROOMS), trips: durableTrips(env.TRIPS), bus: { SG: ltaSource(key('lta'), edgeKeep), HK: hkSource(edgeKeep), GB: tflSource(key('tfl'), edgeKeep), TW: twSource(env.FEEDS, plans, edgeKeep) }, feed: liveFeeds(env.FEEDS), plans, roads, switches: busSwitches(db, edgeKeep), shop: playShop(key('play')), secret: env.KEYS_SECRET } };
   return cached.deps;
 }
 
 export { FamilyRoom } from './room';
 export { LiveFeeds } from './feeds';
+export { SharedTrip } from './trips';
 const app = createApp((env) => deps(env as Bindings));
 export default {
   fetch: app.fetch,

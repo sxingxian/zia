@@ -5,7 +5,7 @@ import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import { z } from 'zod';
 import * as s from '@zia/shared';
 import { hex, type Db } from './db';
-import { hmac, newEmailCode, newInviteCode, newNikoCode, newSessionToken as newToken, sha256 } from './crypto';
+import { base64url, hmac, newEmailCode, newInviteCode, newNikoCode, newSessionToken as newToken, newTripId, sha256 } from './crypto';
 import type { Mailer } from './email';
 import { limiter, type BusSource } from './bus';
 import type { AskFeed } from './feeds';
@@ -15,7 +15,8 @@ import { PLAN_FILE, type Plans } from './plans';
 import { ROAD_AREAS, ROAD_FILE, type Roads } from './roads';
 import { plainJpeg } from './jpeg';
 import { inWords, named } from './niko';
-import { COUNTRY, FILE, RECHECK_MS, VERSION, archiveIndex, key, type Archive, type MapSource, type MapStore } from './maps';
+import { COUNTRY, FILE, RECHECK_MS, VERSION, archiveOf, key, openArchive, readEntry, readManifest, type MapSource, type MapStore, type Range, type Tiles } from './maps';
+import type { Trips } from './trips';
 
 export type Maps = { store: MapStore; source: MapSource; limitBytes: number };
 export type Rooms = {
@@ -32,7 +33,7 @@ export type Rooms = {
   picture(space: string, user: string, id: string, size: 'small' | 'big'): Promise<Uint8Array | null>;
   live(space: string): Promise<s.Live[]>; // everyone's latest, by the same rules as on the map
 };
-export type Deps = { db: Db; mail: Mailer; pepper: string; maps?: Maps; rooms?: Rooms; bus?: Partial<Record<string, BusSource>>; feed?: AskFeed; plans?: Plans; roads?: Roads; switches?: () => Promise<s.BusSwitches>; shop?: Shop; secret?: string };
+export type Deps = { db: Db; mail: Mailer; pepper: string; maps?: Maps; rooms?: Rooms; trips?: Trips; bus?: Partial<Record<string, BusSource>>; feed?: AskFeed; plans?: Plans; roads?: Roads; switches?: () => Promise<s.BusSwitches>; shop?: Shop; secret?: string };
 type Env = { Variables: { deps: Deps; userId: string; tokenHash: string } };
 
 type PlusRow = { state: 'pending' | 'on' | 'unpaid' | 'ended'; until: number | null; renews: boolean; age: number; iv: string; sealed: string };
@@ -78,6 +79,7 @@ const DB_ERRORS: Record<string, [ApiError['status'], string]> = {
   not_yours: [409, 'This Zia Plus belongs to another account.'],
   too_many_invites: [409, 'This space already has 10 open invites.'],
   rate_limited: [429, 'Too many tries. Wait a while and try again.'],
+  child_no_link: [403, 'A link can be opened by anyone, so only adults can make one.'],
   heir_needed: [409, 'Your families have changed. Please choose again who takes over.'],
 };
 
@@ -111,7 +113,7 @@ function later(c: Context, p: Promise<unknown>) {
 }
 
 export function createApp(getDeps: (env: unknown) => Deps) {
-  const indexes = new Map<string, Map<string, Archive>>(); // archive locations by country@version, per isolate
+  const indexes = new Map<string, Tiles>(); // archive locations by country@version, per isolate
   const recent = new Map<string, { user: string; until: number }>(); // sessions seen just now, for bus times only
   const mayAsk = limiter(80);
   const app = new Hono<Env>().basePath('/api/v1');
@@ -139,6 +141,32 @@ export function createApp(getDeps: (env: unknown) => Deps) {
     const id = spaceId(c);
     await syncRoom(c, id); // checks membership, and brings the room up to date
     return rooms(c).connect(id, c.get('userId'), c.req.raw);
+  });
+
+  // ---------- a trip shared by a link (trips.ts) ----------
+  // The link is `/trip/#token`: a random id and our mark on it, so made-up links are turned away here and wake nothing.
+  // The key is the same with another mark; only the phone that shares has it. The database is asked at the start and never after.
+  const marked = async (c: Context<Env>, what: 'look' | 'tell', id: string) => id + base64url((await hmac(c.get('deps').pepper, `trip ${what}:${id}`)).subarray(0, 16));
+  const tripOf = async (c: Context<Env>, what: 'look' | 'tell', given = '') => {
+    const id = /^[\w-]{44}$/.test(given) ? given.slice(0, 22) : '';
+    if (!id || given !== (await marked(c, what, id))) throw new ApiError(404, 'trip_over', 'This trip has ended.');
+    return hex(await sha256(id));
+  };
+  const trips = (c: Context<Env>) => {
+    const t = c.get('deps').trips;
+    if (!t) throw new ApiError(503, 'live_off', 'The live map is not set up on this server yet.');
+    return t;
+  };
+  const looked = limiter(30), tiled = limiter(600);
+  const visitor = (c: Context) => c.req.header('cf-connecting-ip') ?? '';
+  const slow = () => new ApiError(429, 'rate_limited', DB_ERRORS.rate_limited![1]);
+  // Stands before the middleware below for the same reason as the families' line. The token is in a header, as addresses end up in logs
+  app.get('/trip/live', async (c) => {
+    c.set('deps', getDeps(c.env));
+    if (c.req.header('upgrade')?.toLowerCase() !== 'websocket') throw new ApiError(400, 'invalid', 'This address needs a WebSocket.');
+    if (!looked(visitor(c))) throw slow();
+    const hash = await tripOf(c, 'look', /^zia, ?([\w-]+)$/.exec(c.req.header('sec-websocket-protocol') ?? '')?.[1]);
+    return trips(c).watch(hash, c.req.raw);
   });
 
   app.use(secureHeaders({ contentSecurityPolicy: { defaultSrc: ["'none'"], frameAncestors: ["'none'"] } }));
@@ -290,6 +318,73 @@ export function createApp(getDeps: (env: unknown) => Deps) {
     return c.json(told);
   });
 
+  // What a page with a link asks for. It has no session, sees one trip, and can change nothing
+  const linked = (c: Context<Env>) => tripOf(c, 'look', /^Trip ([\w-]+)$/.exec(c.req.header('authorization') ?? '')?.[1]);
+  app.get('/trip', async (c) => {
+    if (!looked(visitor(c))) throw slow();
+    const trip = await trips(c).look(await linked(c));
+    if (!trip) throw new ApiError(404, 'trip_over', 'This trip has ended.');
+    return c.json({ trip } satisfies s.TripMessage);
+  });
+  // The map around the trip: the overview and the city, tile by tile. The streets' detail stays in the app
+  const versions = new Map<string, { version: string; until: number }>();
+  const asOwner = async (c: Context<Env>, hash: string) => {
+    const owner = await trips(c).owner(hash);
+    if (!owner) throw new ApiError(404, 'trip_over', 'This trip has ended.');
+    c.set('userId', owner); // for the list of kept map files only
+  };
+  const versionNow = async (c: Context<Env>, hash: string, cc: string) => {
+    const known = versions.get(cc);
+    if (known && known.until > Date.now()) return known.version;
+    await asOwner(c, hash);
+    const version = await newestMap(c, cc);
+    versions.set(cc, { version, until: Date.now() + 10 * 60_000 });
+    return version;
+  };
+  app.get('/trip/map/:country', async (c) => {
+    if (!tiled(visitor(c))) throw slow();
+    const hash = await linked(c), cc = country(c), version = await versionNow(c, hash, cc);
+    const m = await manifest(c, cc, version);
+    if (!m?.tile.area) throw new ApiError(404, 'no_map', 'No map for this country yet.');
+    return c.json({ country: cc, version, origin: m.origin, tile: m.tile } satisfies s.TripMap);
+  });
+  const archives = new Map<string, Map<string, Range>>(); // what is in the archives read lately
+  app.get('/trip/map/:country/:version/:lod{island|area}/:i/:j', async (c) => {
+    if (!tiled(visitor(c))) throw slow();
+    const hash = await linked(c), cc = country(c), { version, lod, i, j } = c.req.param(), store = maps(c).store;
+    if (![i, j].every((n) => /^-?\d{1,5}$/.test(n)) || version !== (await versionNow(c, hash, cc))) throw new ApiError(404, 'old_version', 'This map has been updated.');
+    const m = await manifest(c, cc, version);
+    const file = m && archiveOf(m, cc, lod, Number(i), Number(j));
+    c.header('cache-control', 'private, max-age=604800, immutable');
+    if (!file) return c.body(null, 204); // open sea
+    const k = key(cc, version, file), tile = `${lod}_${i}_${j}.glb`;
+    const read = async () => {
+      const held = archives.get(k) ?? (await openArchive(store, k));
+      if (!held) return undefined; // not here yet
+      if (archives.size >= 200) archives.clear();
+      archives.set(k, held);
+      const at = held.get(tile);
+      return at ? await readEntry(store, k, at) ?? undefined : null;
+    };
+    let got = await read();
+    if (got === undefined) { // copied from the release first, as for a phone
+      archives.delete(k);
+      await asOwner(c, hash);
+      await fetchMap(c, cc, version, file);
+      got = await read();
+    }
+    if (!got) return c.body(null, 204);
+    return c.body(got as Uint8Array<ArrayBuffer>, 200, { 'content-type': 'model/gltf-binary' });
+  });
+  // The phone of who shares it, with its key: where they are, and the end
+  const mine = (c: Context<Env>) => tripOf(c, 'tell', /^Bearer ([\w-]+)$/.exec(c.req.header('authorization') ?? '')?.[1]);
+  app.post('/trips/at', async (c) => {
+    const told = await trips(c).say(await mine(c), await body(c, s.tripSaid));
+    if (!told) throw new ApiError(404, 'trip_over', 'This trip has ended.');
+    return c.json(told satisfies s.TripTold);
+  });
+  app.post('/trips/end', async (c) => { await trips(c).end(await mine(c)); return c.json({ ok: true }); });
+
   // ---------- Superior Niko, with its own token (0011_superior_niko.sql, niko.ts) ----------
   const codeHash = async (c: Context<Env>, code: string) => hex(await hmac(c.get('deps').pepper, `niko:${code}`));
   app.post('/niko/exchange', async (c) => {
@@ -345,14 +440,34 @@ export function createApp(getDeps: (env: unknown) => Deps) {
     await next();
   });
 
-  const run = <T>(c: Context<Env>, text: string, params: unknown[] = []) => c.get('deps').db.run<T>(c.get('userId'), text, params);
+  function run<T>(c: Context<Env>, text: string, params: unknown[] = []) { return c.get('deps').db.run<T>(c.get('userId'), text, params); }
+
+  const starts = limiter(6);
+  app.post('/trips', async (c) => {
+    const { avatar, home, eta } = await body(c, s.tripStart), user = c.get('userId'), t = trips(c);
+    if (!starts(user)) throw slow();
+    const id = newTripId(), hash = hex(await sha256(id));
+    const [r] = await run<{ name: string | null; gone: string[] }>(c, `select * from app.start_trip(decode($1, 'hex'))`, [hash]);
+    const until = await t.start(hash, { user, name: r!.name ?? 'Someone', avatar, home, eta });
+    await endTrips(c, r!.gone);
+    return c.json({ token: await marked(c, 'look', id), key: await marked(c, 'tell', id), until } satisfies s.TripLink, 201);
+  });
+  // A link that does not answer ends by itself after some hours, so what was asked for is done all the same
+  async function endTrips(c: Context<Env>, hashes: string[]) {
+    const t = c.get('deps').trips;
+    if (t) await Promise.all(hashes.map((h) => t.end(h).catch(() => t.end(h)).catch((e) => console.error('trip:', (e as Error).message))));
+  }
+  const myTrips = async (c: Context<Env>) => (c.get('deps').trips ? (await run<{ h: string }>(c, 'select app.my_trips() as h')).map((r) => r.h) : []);
+  app.delete('/trips', async (c) => { await endTrips(c, await myTrips(c)); return c.json({ ok: true }); });
 
   app.post('/auth/sign-out', async (c) => {
     const { db, rooms: r } = c.get('deps');
+    const links = await myTrips(c);
     const mine = r ? await run<{ id: string }>(c, 'select space_id as id from app.space_members where user_id = app.uid()') : [];
     await db.run(null, `select app.auth_sign_out(decode($1, 'hex'))`, [c.get('tokenHash')]);
     // The sharing passes of this phone end with it. The phone forgets them too, so a room that is down keeps nobody signed in.
     // So does the address its alarms went to, which the rules no longer have.
+    await endTrips(c, links);
     const end = async (id: string) => { await r!.end(id, c.get('tokenHash')); await syncRoom(c, id); };
     await Promise.all(mine.map(({ id }) => end(id).catch(() => end(id)).catch((e) => console.error('room:', (e as Error).message))));
     deleteCookie(c, SESSION_COOKIE, { path: '/', secure: true });
@@ -388,9 +503,11 @@ export function createApp(getDeps: (env: unknown) => Deps) {
 
   app.post('/me/delete', async (c) => {
     const { code, families } = await body(c, s.deleteMe);
+    const links = await myTrips(c);
     const [r] = await run<{ status: string; rooms: { space: string; rules: s.Rules }[] | null }>(
       c, `select * from app.delete_me(decode($1, 'hex'), $2::jsonb)`, [await deleteCode(c, code), JSON.stringify(families)]);
     checkCode(r?.status);
+    await endTrips(c, links);
     // The live rooms still know the last place and the sharing passes. The account is gone by now, so a room that does
     // not answer is no reason to say that it failed; it forgets both by itself (24 hours, 14 days).
     const live = c.get('deps').rooms;
@@ -651,6 +768,7 @@ export function createApp(getDeps: (env: unknown) => Deps) {
     const { hours } = await body(c, s.pause);
     await run(c, 'select app.pause_sharing($1, $2, $3)', [id, person(c), hours]);
     await syncRoom(c, id);
+    if (hours && person(c) === c.get('userId')) await endTrips(c, await myTrips(c)); // a break is a break from everyone
     return c.json({ ok: true });
   });
 
@@ -711,9 +829,9 @@ export function createApp(getDeps: (env: unknown) => Deps) {
     return v;
   };
 
-  app.get('/maps/:country', async (c) => {
+  app.get('/maps/:country', async (c) => { const cc = country(c); return c.json({ country: cc, version: await newestMap(c, cc) }); });
+  async function newestMap(c: Context<Env>, cc: string) {
     const m = maps(c);
-    const cc = country(c);
     const [row] = await run<PackRow>(c, 'select * from app.map_pack_get($1)', [cc]);
     let version = row?.version;
     if (!row || Date.now() - new Date(row.checked_at).getTime() > RECHECK_MS) {
@@ -728,8 +846,8 @@ export function createApp(getDeps: (env: unknown) => Deps) {
       }
     }
     if (!version) throw new ApiError(404, 'no_map', 'No map for this country yet.');
-    return c.json({ country: cc, version });
-  });
+    return version;
+  }
 
   app.get('/maps/:country/:version/:file', async (c) => {
     const m = maps(c);
@@ -739,17 +857,11 @@ export function createApp(getDeps: (env: unknown) => Deps) {
     // only the current version, so nobody can pull old builds into the cache
     const [row] = await run<PackRow>(c, 'select * from app.map_pack_get($1)', [cc]);
     if (row?.version !== version) throw new ApiError(404, 'old_version', 'This map has been updated. Check for the newest version.');
-    const k = key(cc, version, file);
-    let f = await m.store.get(k);
-    if (f) {
-      await run(c, 'select app.map_file_touch($1, $2, $3)', [cc, version, file]);
-    } else {
-      const src = file.endsWith('.zip') ? await archive(c, cc, version, file) : await m.source.download(cc, version, file);
-      if (!src) throw new ApiError(404, 'not_found', 'No such map file.');
-      await m.store.put(k, src);
-      await run(c, 'select app.map_file_add($1, $2, $3, $4)', [cc, version, file, src.size]);
-      await later(c, evict(c, cc, version, file));
-      f = await m.store.get(k);
+    let f = await m.store.get(key(cc, version, file));
+    if (f) await run(c, 'select app.map_file_touch($1, $2, $3)', [cc, version, file]);
+    else {
+      await fetchMap(c, cc, version, file);
+      f = await m.store.get(key(cc, version, file));
       if (!f) throw new Error('map file vanished after copy');
     }
     c.header('cache-control', 'private, max-age=31536000, immutable');
@@ -757,23 +869,31 @@ export function createApp(getDeps: (env: unknown) => Deps) {
     c.header('content-type', file.endsWith('.zip') ? 'application/zip' : file.endsWith('.json') ? 'application/json' : 'text/plain');
     return c.body(f.body);
   });
+  // From the release into our own store
+  async function fetchMap(c: Context<Env>, cc: string, version: string, file: string) {
+    const m = maps(c);
+    const at = file.endsWith('.zip') ? (await manifest(c, cc, version))?.files.get(file) : undefined;
+    const src = !file.endsWith('.zip') ? await m.source.download(cc, version, file) : at ? await m.source.download(cc, version, at.pack, at) : null;
+    if (!src) throw new ApiError(404, 'not_found', 'No such map file.');
+    await m.store.put(key(cc, version, file), src);
+    await run(c, 'select app.map_file_add($1, $2, $3, $4)', [cc, version, file, src.size]);
+    await later(c, evict(c, cc, version, file));
+  }
 
   // An archive is a byte range of a pack file; the manifest says where. Parsed manifests are kept per
   // isolate (a big country's is a few MB, too slow to parse on every miss).
-  async function archive(c: Context<Env>, cc: string, version: string, file: string) {
+  async function manifest(c: Context<Env>, cc: string, version: string) {
     const m = maps(c);
     const id = `${cc}@${version}`;
-    let idx = indexes.get(id);
-    if (!idx) {
-      const cached = await m.store.get(key(cc, version, 'manifest.json'));
-      const src = cached ?? (await m.source.download(cc, version, 'manifest.json'));
+    let read = indexes.get(id);
+    if (!read) {
+      const src = (await m.store.get(key(cc, version, 'manifest.json'))) ?? (await m.source.download(cc, version, 'manifest.json'));
       if (!src) return null;
-      idx = archiveIndex(await new Response(src.body).text());
+      read = readManifest(await new Response(src.body).text());
       if (indexes.size >= 4) indexes.delete(indexes.keys().next().value!);
-      indexes.set(id, idx);
+      indexes.set(id, read);
     }
-    const at = idx.get(file);
-    return at ? m.source.download(cc, version, at.pack, at) : null;
+    return read;
   }
 
   // drop the least recently served files, any country, to keep R2 under the limit
