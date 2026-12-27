@@ -11,6 +11,8 @@ import { shelf } from './things/disk';
 import { share } from './trips/store';
 import { forgetMoments } from './moments/store';
 import { cancelRings } from './plans/rings';
+import { turnOff } from './things/backup';
+import { forgetVideos } from './videos/store';
 import { forgetThings } from './things/store';
 import { api, HttpError, tokenStore } from './api';
 
@@ -40,7 +42,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         await share.forget();
         await cancelRings();
         await forgetMoments(false);
-        await forgetThings();
+        await forgetThings(false);
         setMe(null);
       } else setMe((m) => (m === undefined ? null : m));
     }
@@ -64,8 +66,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     await share.forget();
     await tokenStore.clear();
     await cancelRings();
+    forgetVideos();
     await forgetMoments(true);
-    await forgetThings();
+    await turnOff();
+    await forgetThings(true);
     setMe(null);
     forgetPhotos();
     forgetInvite();

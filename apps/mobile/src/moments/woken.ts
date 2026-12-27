@@ -5,9 +5,9 @@ import type { Want } from '@zia/shared';
 export type Deps = {
   me(): Promise<string | null>; // whoever is signed in
   open(me: string): void; // their photos and files
-  body(space: string, id: string, size: Want['size']): Blob | Uint8Array | null;
+  body(space: string, id: string, size: Want['size']): Promise<{ body: Blob; done(): void } | null>;
   line(space: string, on: { open(): void; message(text: string): void; close(): void }): Promise<{ send(text: string): void; close(): void }>;
-  give(space: string, w: Want, body: Blob | Uint8Array): Promise<unknown>;
+  give(space: string, w: Want, body: Blob): Promise<unknown>;
   wait(ms: number, f: () => void): () => void;
 };
 export const QUIET = 8_000, MOST = 25_000; // phones end a closed app that stays up for longer
@@ -34,11 +34,13 @@ export async function handOn(space: string, d: Deps): Promise<void> {
           let m: { want?: Want };
           try { m = JSON.parse(text) as { want?: Want }; } catch { return; }
           if (over || !m.want) return;
-          const w = m.want, body = d.body(space, w.id, w.size);
-          line?.send(JSON.stringify(body ? { have: w.ask } : { lack: w.ask }));
-          if (!body) return rest();
+          const w = m.want;
           giving++; quiet();
-          void d.give(space, w, body).catch(() => undefined).finally(() => { giving--; rest(); });
+          void d.body(space, w.id, w.size).catch(() => null).then(async (it) => {
+            if (over) return it?.done();
+            line?.send(JSON.stringify(it ? { have: w.ask } : { lack: w.ask }));
+            if (it) await d.give(space, w, it.body).catch(() => undefined).finally(() => it.done());
+          }).finally(() => { giving--; rest(); });
         },
       }).then((l) => { line = l; if (over) l.close(); else hello(); }, end);
     });

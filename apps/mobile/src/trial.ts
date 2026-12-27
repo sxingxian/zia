@@ -2,8 +2,8 @@
 // maps come straight from the public releases of zia-maps. Every other build never runs this and only talks to our server.
 import { HttpError } from './api';
 import { trialPlus } from './plus/trialShop';
-import { SHOTS } from './trialShots';
-import { dayAt, hasPlus, timeAt, PASS_MS, type BusLine, type BusRoute, type BusStop, type BusTimes, type EventCode, type InviteLook, type Live, type LonLat, type Me, type Member, type Pass, type Passkey, type Place, type Note, type Plan, type Put, type Ride, type Riding, type RoomMessage, type Sos, type SosAct, type Space, type Thing, type ThingsMessage, type Told, type TripLink, type TripSaid, type TripTold } from '@zia/shared';
+import { FILM, SHOTS } from './trialShots';
+import { dayAt, hasPlus, timeAt, PASS_MS, type BusLine, type BusRoute, type BusStop, type BusTimes, type EventCode, type InviteLook, type Live, type LonLat, type Me, type Member, type Pass, type Passkey, type Place, type Note, type Plan, type Put, type Ride, type Riding, type RoomMessage, type Sos, type SosAct, type Space, type Thing, type ThingsMessage, type Told, isLocked, type Passed, type Video, type TripLink, type TripSaid, type TripTold } from '@zia/shared';
 import * as Network from 'expo-network';
 import { onRoad, road } from './bus/timetable';
 import { newer } from './maps/pack';
@@ -251,22 +251,29 @@ export function trialApi<T>(path: string, body?: unknown): T {
 }
 
 // A pretend chat: Dad answers what you write. Its line breaks in flight mode, so that waiting messages can be tried
+const KEY = `${'A'.repeat(43)}=`;
 type Desk = { rev: number; kept: Map<string, Thing>; heard: Set<(m: ThingsMessage) => void> };
 const desk: Desk = { rev: 0, kept: new Map(), heard: new Set() };
 const keep = (t: Omit<Thing, 'rev'>, d = desk) => { const x = { ...t, rev: ++d.rev } as Thing; d.kept.set(x.id, x); return x; };
 const line = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const wrote = (n: number, by: string, minutes: number, text: string, re?: number) => keep({ id: line(n), kind: 'msg', by, at: Date.now() - minutes * 60_000, data: { text, ...(re && { re: line(re) }) } });
-keep({ id: line(88), kind: 'msg', by: 'dad', at: Date.now() - 9 * 24 * 60 * 60_000, data: { text: '', file: { name: 'Insurance papers.pdf', bytes: 12_400_000, prints: ['0', '1', '2', '3'].map((x) => x.repeat(64)) } } });
+keep({ id: line(88), kind: 'msg', by: 'dad', at: Date.now() - 9 * 24 * 60 * 60_000, data: { text: '', file: { name: 'Insurance papers.pdf', bytes: 12_400_000, key: KEY } } });
 wrote(1, 'aiden', 1_500, 'Can we have pancakes tomorrow?'); wrote(2, 'lena', 1_496, 'Only if you help me cook 😄');
-keep({ id: line(86), kind: 'msg', by: 'lena', at: Date.now() - 1_490 * 60_000, data: { text: '', pic: { w: 480, h: 600, print: '0'.repeat(64) } } }); // Lena’s phone is off
+keep({ id: line(86), kind: 'msg', by: 'lena', at: Date.now() - 1_490 * 60_000, data: { text: '', pic: { w: 480, h: 600, print: '0'.repeat(64), key: KEY } } }); // Lena’s phone is off
+// a video that comes by itself, a round note, and a large one that waits for a tap
+const PRINT = 'c7cb123faaeb8f9436a56df5859a0bee4f55c87489e598ad570907ebbac845e2', filmed = (n: number, by: string, minutes: number, text: string, video: Partial<Video>) => keep({ id: line(n), kind: 'msg', by, at: Date.now() - minutes * 60_000, data: { text, pic: { w: 640, h: 360, print: PRINT, key: KEY }, video: { ms: 6_000, bytes: 25_097, key: KEY, ...video } } });
+filmed(92, 'grandpa', 1_400, '', { ms: 130_000, bytes: 38_000_000 });
 wrote(3, 'aiden', 34, 'I’m on the bus now'); wrote(4, 'dad', 30, 'See you soon! Coach says well done today.');
-keep({ id: line(85), kind: 'msg', by: 'dad', at: Date.now() - 28 * 60_000, data: { text: 'Look what we saw!', pic: { w: 480, h: 600, print: '0b30f8b4ed19b425dc8c0acb0fa19af735e0d23819a978fff08cf32c16a3fc6d' } } });
+keep({ id: line(85), kind: 'msg', by: 'dad', at: Date.now() - 28 * 60_000, data: { text: 'Look what we saw!', pic: { w: 480, h: 600, print: '0b30f8b4ed19b425dc8c0acb0fa19af735e0d23819a978fff08cf32c16a3fc6d', key: KEY } } });
 // and files: a form that comes by itself, papers that wait for a tap, and then for Dad’s phone
 const FORM = 'JVBERi0xLjQKMSAwIG9iajw8L1R5cGUvQ2F0YWxvZy9QYWdlcyAyIDAgUj4+IGVuZG9iagoyIDAgb2JqPDwvVHlwZS9QYWdlcy9LaWRzWzMgMCBSXS9Db3VudCAxPj4gZW5kb2JqCjMgMCBvYmo8PC9UeXBlL1BhZ2UvUGFyZW50IDIgMCBSL01lZGlhQm94WzAgMCA0MjAgNTk1XS9Db250ZW50cyA0IDAgUi9SZXNvdXJjZXM8PC9Gb250PDwvRiA1IDAgUj4+Pj4+PiBlbmRvYmoKNCAwIG9iajw8L0xlbmd0aCAxMTc+PnN0cmVhbQpCVCAvRiAyNiBUZiA0MCA1MjAgVGQgKFNjaG9vbCB0cmlwIGZvcm0pIFRqIC9GIDE0IFRmIDAgLTQwIFRkIChab28sIDE1IEphbnVhcnkuIFBsZWFzZSBzaWduIGFuZCBicmluZyBpdCBiYWNrLikgVGogRVQKZW5kc3RyZWFtIGVuZG9iago1IDAgb2JqPDwvVHlwZS9Gb250L1N1YnR5cGUvVHlwZTEvQmFzZUZvbnQvSGVsdmV0aWNhPj4gZW5kb2JqCnhyZWYKMCA2CjAwMDAwMDAwMDAgNjU1MzUgZiAKMDAwMDAwMDAwOSAwMDAwMCBuIAowMDAwMDAwMDUzIDAwMDAwIG4gCjAwMDAwMDAxMDMgMDAwMDAgbiAKMDAwMDAwMDIxMyAwMDAwMCBuIAowMDAwMDAwMzc3IDAwMDAwIG4gCnRyYWlsZXI8PC9TaXplIDYvUm9vdCAxIDAgUj4+CnN0YXJ0eHJlZgo0MzkKJSVFT0YK';
-keep({ id: line(87), kind: 'msg', by: 'lena', at: Date.now() - 26 * 60_000, data: { text: '', file: { name: 'School trip form.pdf', bytes: 618, prints: ['dbb416b70bf19c0271c9a46a60249771b4bbaffb6df0ab40d86994acf1097e0d'] } } });
+keep({ id: line(87), kind: 'msg', by: 'lena', at: Date.now() - 26 * 60_000, data: { text: '', file: { name: 'School trip form.pdf', bytes: 618, key: KEY } } });
 keep({ id: `${line(4)}:lena`, kind: 'react', by: 'lena', at: 0, data: { e: '❤️' } }); keep({ id: `${line(4)}:aiden`, kind: 'react', by: 'aiden', at: 0, data: { e: '❤️' } });
 keep({ id: 'chat:aiden', kind: 'chat', by: 'dad', at: 0, data: { on: true } });
 keep({ id: 'seen:trial', kind: 'seen', by: 'trial', at: 0, data: { rev: desk.rev } });
+filmed(90, 'aiden', 25, 'Watch the last goal!', {}); filmed(91, 'lena', 24.5, '', { round: true });
+keep({ id: line(89), kind: 'msg', by: 'grandpa', at: Date.now() - 24 * 60_000, data: { text: 'What’s for dinner on Friday?', poll: { of: [{ k: 'rice', t: 'Chicken rice' }, { k: 'pizza', t: 'Pizza' }, { k: 'prata', t: 'Prata' }], many: false } } });
+for (const [who, of] of [['lena', 'rice'], ['aiden', 'pizza'], ['grandpa', 'rice']] as const) keep({ id: `${line(89)}:${who}:vote`, kind: 'vote', by: who, at: 0, data: { of: [of] } });
 wrote(5, 'lena', 22, 'Dinner at 7? Bring an umbrella, it looks like rain.');
 // and pretend plans
 const DAYS = 86_400_000, zone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
@@ -279,13 +286,13 @@ plan(5, 'dad', 9, { title: 'Camping', days: 3, who: ['trial', 'aiden', 'dad'], p
 const tea = Date.now() + 20 * 60_000; // so that a reminder can be seen: it rings ten minutes after Zia first opened
 plan(6, 'lena', 0, { title: 'Tea with Lena', day: dayAt(tea, zone), from: timeAt(tea, zone), who: ['trial', 'lena'], remind: 10 });
 // and pretend photos
-const shotOf = ['goal', 'kopi', 'night', 'sea', 'cake', 'sea', '', '', '', 'beach', 'night', 'kopi'];
+const shotOf = ['goal', 'kopi', 'night', 'sea', 'cake', 'sea', ...Array<string>(7).fill(''), 'beach', 'night', 'kopi'];
 const shot = (n: number, by: string, minutes: number, lon: number, lat: number, text?: string) => keep({ id: line(80 + n), kind: 'moment', by, at: 0, data: { ...(text && { text }), at: { lon, lat }, taken: Date.now() - minutes * 60_000, w: 480, h: 600 } });
 shot(0, 'aiden', 190, 103.8541, 1.2905, 'We won 3 to 1!'); shot(1, 'grandpa', 260, 103.8462, 1.2851, 'Kopi with Uncle Lim'); shot(2, 'lena', 1_300, 103.8463, 1.2852);
 shot(3, 'dad', 1_460, 103.8558, 1.2868, 'Look at that sky'); shot(4, 'lena', 4_400, 103.8478, 1.2874, 'Happy birthday, Dad!');
 // and earlier ones, for the film of the year
-shot(9, 'dad', 45 * DAYS / 60_000, 103.912, 1.3015, 'East Coast, at last'); shot(10, 'lena', 130 * DAYS / 60_000, 103.8605, 1.2835, 'City lights'); shot(11, 'grandpa', 230 * DAYS / 60_000, 103.874, 1.3035);
-for (const who of ['lena', 'dad', 'grandpa']) keep({ id: `${line(80)}:${who}`, kind: 'react', by: who, at: 0, data: { e: '❤️' } });
+shot(13, 'dad', 45 * DAYS / 60_000, 103.912, 1.3015, 'East Coast, at last'); shot(14, 'lena', 130 * DAYS / 60_000, 103.8605, 1.2835, 'City lights'); shot(15, 'grandpa', 230 * DAYS / 60_000, 103.874, 1.3035);
+for (const who of ['lena', 'dad', 'grandpa']) keep({ id: `${line(80)}:${who}`, kind: 'like', by: who, at: 0, data: { e: '❤️' } });
 // and a pretend fridge door
 const noted = (n: number, by: string, minutes: number, data: Note) => keep({ id: line(70 + n), kind: 'note', by, at: Date.now() - minutes * 60_000, data });
 noted(0, 'dad', 6_000, { paper: 'purple', text: 'Wifi: ask Dad 😅' });
@@ -295,16 +302,46 @@ noted(3, 'lena', 400, { paper: 'pink', text: 'Love you all ♥' });
 noted(4, 'lena', 60, { paper: 'yellow', text: 'Shopping', list: [{ k: 'milk', t: 'milk' }, { k: 'bread', t: 'bread' }, { k: 'kaya', t: 'kaya!!' }] });
 keep({ id: `${line(74)}:bread`, kind: 'tick', by: 'dad', at: 0, data: { on: true } });
 let talks = 100;
-function chat(said: { since: number } | { older: number } | { put: Put[] }, answer: (m: ThingsMessage) => void, d: Desk) {
+// Nothing is really locked here: the pretend lock only does as if, in the same words as the real one (modules/zia-lock)
+const LATEST = Number.MAX_SAFE_INTEGER, PHONE = '0'.repeat(32), all = new Map<string, Map<string, Thing>>();
+const locked = (t: Thing): Passed => (isLocked(t.kind) ? { ...t, data: t.data && { s: JSON.stringify(t.data), c: '-' } } as Passed : t as Passed);
+export async function trialLock(question: object): Promise<unknown> {
+  const q = question as { do: string; space: string; id: string; data: string; before: number; n: number; rows: (Omit<Thing, 'data'> & { s?: string })[] }, guest = q.space === 'party' ? 'mei' : 'grandpa', lock = { phones: [{ user: 'trial', phone: PHONE }], turn: 0 };
+  // the real one keeps what it opened, also when Zia is started again
+  const d = q.space === 'party' ? party?.desk : desk, opened = all.get(q.space) ?? new Map([...(d?.kept ?? [])].filter(([, t]) => isLocked(t.kind) && t.data)); all.set(q.space, opened);
+  if (q.do === 'me') return { phone: PHONE };
+  if (q.do === 'phones') return { ...lock, phones: [...lock.phones, { user: guest, phone: '1'.repeat(32) }] };
+  if (q.do === 'code') return new Promise((go) => setTimeout(() => go({ code: '482913570264' }), 400));
+  if (q.do === 'load') return new Promise((go) => setTimeout(() => go((question as { password?: string }).password === 'wrong password' ? { fault: 'password' } : { spaces: [{ space: 'trial' }], files: [] }), 900));
+  if (q.do === 'merge') return { added: 214 };
+  if (q.do === 'save') return { bytes: 4, messages: 4 };
+  if (q.do === 'seal') return { s: q.data, c: '-', turn: 0 };
+  if (q.do === 'proof') { const t = opened.get(q.id); return t ? { data: JSON.stringify(t.data), k: KEY } : null; }
+  if (q.do === 'hear') {
+    const things = q.rows.map(({ s, id, kind, by, at, rev }) => ({ id, kind, by, at, rev, data: s ? JSON.parse(s) : null }) as Thing);
+    if (guest === 'grandpa' && things.some((t) => t.id === line(2))) things.push({ id: 'lock:1', kind: 'phone', by: 'grandpa', at: Date.now() - 1_480 * 60_000, rev: desk.kept.get(line(3))!.rev - 0.5, data: { phone: '1'.repeat(32) } } as never);
+    for (const t of things) if (t.data) opened.set(t.id, t); else opened.delete(t.id);
+    return { things, ...lock, phones: [...lock.phones, { user: guest, phone: '1'.repeat(32) }] };
+  }
+  if (q.do === 'said') {
+    const own = [...opened.values()], msgs = own.filter((t) => t.kind === 'msg' && t.rev < q.before).sort((a, b) => a.rev - b.rev), some = msgs.slice(-q.n);
+    return { things: [...some, ...own.filter((t) => t.kind === 'react' || t.kind === 'vote')], end: some.length === msgs.length, rev: 0 };
+  }
+  return {};
+}
+function chat(said: { since: number } | { put: Put[] } | { stamps: number }, answer: (m: ThingsMessage) => void, d: Desk) {
+  if ('stamps' in said) return answer({ stamps: said.stamps === LATEST ? [{ id: line(999), kind: 'msg', by: 'trial', at: 0, rev: 0, c: '-' }] : [], end: true });
   const { kept, heard } = d, all = [...kept.values()];
-  if ('since' in said) return answer({ things: said.since > d.rev ? all : all.filter((t) => t.rev > said.since), ...(said.since > d.rev || !said.since ? { fresh: true as const } : {}), rev: d.rev, end: true });
-  if ('older' in said) return answer({ older: [], end: true });
-  const now = said.put.map((p) => keep({ ...p, by: p.kind === 'plan' || p.kind === 'note' ? kept.get(p.id)?.by ?? 'trial' : 'trial', at: kept.get(p.id)?.at ?? Date.now() } as Omit<Thing, 'rev'>, d));
-  for (const f of heard) f({ things: now, rev: d.rev });
+  if ('since' in said) {
+    answer({ things: (said.since > d.rev ? all : all.filter((t) => t.rev > said.since)).map(locked), ...(said.since > d.rev || !said.since ? { fresh: true as const } : {}), rev: d.rev });
+    return answer({ lock: { turn: 0, v: 0, tidy: false, stay: [{ user: 'trial', phone: PHONE }, { user: d === desk ? 'grandpa' : 'mei', phone: '1'.repeat(32) }], people: ['trial', ...(d === desk ? family : party?.people ?? []).map((p) => p.id)] } });
+  }
+  const now = said.put.map((p) => keep({ ...p, ...(isLocked(p.kind) && p.data && { data: JSON.parse((p.data as unknown as { s: string }).s) }), by: p.kind === 'plan' || p.kind === 'note' ? kept.get(p.id)?.by ?? 'trial' : 'trial', at: kept.get(p.id)?.at ?? Date.now() } as Omit<Thing, 'rev'>, d));
+  for (const f of heard) f({ things: now.map(locked), rev: d.rev });
   answer({ ok: said.put.map((p) => p.id), no: [] });
   if (!now.some((t) => t.kind === 'msg' && t.data)) return;
   const who = d === desk ? 'dad' : 'mei';
-  const tell = (x: Thing) => { for (const f of heard) f({ things: [x], rev: d.rev }); };
+  const tell = (x: Thing) => { for (const f of heard) f({ things: [locked(x)], rev: d.rev }); };
   const pic = now.find((t) => t.kind === 'msg' && (t.data?.pic || t.data?.file));
   if (pic) setTimeout(() => { for (const f of heard) f({ want: { ask: 'dad', id: pic.id, size: pic.kind === 'msg' && pic.data?.file ? 'p0' : 'big' } }); }, 500); // Dad’s phone asks for it
   setTimeout(() => tell(keep({ id: `seen:${who}`, kind: 'seen', by: who, at: 0, data: { rev: d.rev } }, d)), 2_500);
@@ -322,7 +359,7 @@ export async function trialSocket(path: string, on: { open(): void; message(text
   told.add(all); heard.add(hears);
   setTimeout(() => { on.open(); all(); }, 100);
   const send = (text: string) => {
-    if (/^\{"(since|older|put)"/.test(text)) return chat(JSON.parse(text), hears, at?.desk ?? desk);
+    if (/^\{"(since|put|stamps)"/.test(text)) return chat(JSON.parse(text), hears, at?.desk ?? desk);
     if (!text.startsWith('{"ride"')) return;
     const { ride } = JSON.parse(text) as { ride: Ride | null };
     mine = ride ? { ...ride, at: Date.now() } : undefined;
@@ -350,6 +387,8 @@ export async function trialUrl(path: string, signal: AbortSignal): Promise<{ url
   if (path.startsWith('/photos/')) return { bytes: Uint8Array.from(atob(BEACH), (x) => x.charCodeAt(0)) };
   if (path === '/bus/SG/plan/0/trains.json') return { url: `https://github.com/${REPO}/releases/download/bus-sg-${await newest('bus-sg', signal)}/trains.json` };
   if (path.includes(line(86))) throw new HttpError(409, 'not_yet', '');
+  if (path.includes('size=p') && path.includes(line(92))) throw new HttpError(409, 'not_yet', '');
+  if ([90, 91, 92].some((n) => path.includes(line(n)))) return { bytes: Uint8Array.from(atob(FILM[path.includes('size=p') ? 'mp4' : 'jpg']), (x) => x.charCodeAt(0)) };
   if (path.includes(line(88))) throw new HttpError(409, 'not_yet', '');
   if (path.includes(line(87))) return { bytes: Uint8Array.from(atob(FORM), (x) => x.charCodeAt(0)) };
   if (path.includes(line(85))) console.log(`trial: photo given ${path.split('=')[1]}`);

@@ -23,7 +23,7 @@ beforeAll(async () => {
           const rooms = durableRooms(env.ROOMS), url = new URL(req.url), space = url.pathname;
           if (req.method === 'PUT') { const [what, ...args] = await req.json(); return Response.json(await rooms[what](space, ...args) ?? null); }
           if (req.method === 'POST') { await rooms.sync(space, await req.json()); return new Response('ok'); }
-          return rooms.connect(space, url.searchParams.get('as'), req);
+          return rooms.connect(space, url.searchParams.get('as'), url.searchParams.get('as'), req);
         } };`,
     },
     bundle: true, write: false, format: 'esm', external: ['cloudflare:workers', 'node:*'],
