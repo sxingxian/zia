@@ -6,7 +6,7 @@ import { byBus, clock } from '../family/say.ts';
 import { km } from '../maps/pack.ts';
 import { choices, departs } from './bybus.ts';
 import { FOOT, IN, OUT, PACE, search, WINDING, type Door, type Gone, type Line, type Net, type Stop } from './net.ts';
-import { nextStep, part, type Ride, type Step, type Way } from './way.ts';
+import { nextStep, part, type Line as Drawn, type Ride, type Step, type Way } from './way.ts';
 
 const MIN = 60; // seconds
 const USUAL = 8 * MIN; // the wait for a bus nobody says anything about
@@ -116,13 +116,16 @@ const text = (h: Hop) => (h.line.train ? `Take the ${h.line.train.name} to ${h.s
 // All of it as one Way. feet: the ways on foot, null where there is nothing to walk
 export function join(cc: string, x: Timed, feet: (Way | null)[], from: LonLat, to: LonLat): Way {
   const [points, at] = [[] as LonLat[], [] as number[]];
+  const line: Drawn = { points: [], at: [] };
   const add = (all: LonLat[]) => { for (const p of all) { at.push(points.length ? at.at(-1)! + km(points.at(-1)!, p) * 1000 : 0); points.push(p); } };
+  const draw = (l: Drawn, from: number) => { line.points.push(...l.points); line.at.push(...l.at.map((m) => m + from)); };
   const steps: Step[] = [];
   const rides: Ride[] = [];
   const walk = (i: number, here: LonLat[]) => {
     const w = feet[i];
     const begin = points.length;
     add(w?.points ?? here);
+    draw(w?.line ?? { points: points.slice(begin), at: at.slice(begin).map((m) => m - (at[begin] ?? 0)) }, at[begin] ?? 0);
     const [start, ...turns] = w?.steps.slice(0, -1) ?? [];
     if (!start) return;
     if (i) steps.at(-1)!.seconds += start.seconds; else steps.push({ ...start, at: 0, leg: 0 });
@@ -134,6 +137,7 @@ export function join(cc: string, x: Timed, feet: (Way | null)[], from: LonLat, t
     const drawn = (way && onRoad(road(way), h.stops)) || { points: h.stops as LonLat[], at: h.stops.map((_, k) => k) };
     const on = points.length;
     add(drawn.points);
+    draw({ points: drawn.points, at: at.slice(on) }, 0);
     const stopsAt = drawn.at.map((k) => at[on + k]!);
     const [first, last, before] = [h.stops[0]!, h.stops.at(-1)!, x.hops[i - 1]?.stops.at(-1)];
     const next = x.hops[i + 1]?.stops[0];
@@ -146,7 +150,7 @@ export function join(cc: string, x: Timed, feet: (Way | null)[], from: LonLat, t
     if (last !== next) walk(i + 1, i + 1 < x.hops.length ? [] : [to]);
   }
   steps.push({ turn: 'end', text: 'You arrive', at: at.at(-1)!, seconds: 0, leg: x.hops.length * 2 });
-  return { mode: 'bus', points, at, metres: at.at(-1)!, seconds: steps.reduce((n, s) => n + s.seconds, 0), steps, rides };
+  return { mode: 'bus', points, at, line, metres: at.at(-1)!, seconds: steps.reduce((n, s) => n + s.seconds, 0), steps, rides };
 }
 
 // What to say about trains that do not run. Undefined: nobody could be asked
@@ -187,10 +191,11 @@ export function timeLeft(w: Way, along: number, leg: number, lines: BusLine[] | 
 }
 // A part of the way to draw, the trains in the colours of their lines
 export function drawn(w: Way, from: number, to: number): (LonLat & { tint?: string })[] {
-  if (!w.rides?.some((r) => r.train)) return part(w, from, to);
+  const line = w.line ?? w;
+  if (!w.rides?.some((r) => r.train)) return part(line, from, to);
   const cuts = [0, ...w.rides.flatMap((r) => [r.at[0]!, r.at.at(-1)!]), w.metres];
   return cuts.slice(1).flatMap((end, i) => {
     const [a, b] = [Math.max(from, cuts[i]!), Math.min(to, end)];
-    return a < b ? part(w, a, b).map((p) => ({ ...p, tint: (i % 2 && w.rides![i >> 1]!.train?.colour) || '#0E8F79' })) : [];
+    return a < b ? part(line, a, b).map((p) => ({ ...p, tint: (i % 2 && w.rides![i >> 1]!.train?.colour) || '#0E8F79' })) : [];
   });
 }

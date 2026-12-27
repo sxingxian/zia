@@ -5,7 +5,7 @@ import { km } from '../maps/pack.ts';
 export type Mode = 'walk' | 'drive' | 'bus';
 export type Turn = 'ahead' | 'left' | 'right' | 'slightLeft' | 'slightRight' | 'sharpLeft' | 'sharpRight' | 'back' | 'round' | 'stairs' | 'lift' | 'on' | 'train' | 'off' | 'end'; // on: a bus; off: either
 export type Step = { turn: Turn; text: string; at: number; seconds: number; leg?: number }; // at: metres from the start; seconds: from here to the next step, without waiting; leg: in which part of a way with rides
-export type Way = { mode: Mode; points: LonLat[]; at: number[]; metres: number; seconds: number; steps: Step[]; rides?: Ride[] }; // at: metres at each point
+export type Way = { mode: Mode; points: LonLat[]; at: number[]; metres: number; seconds: number; steps: Step[]; rides?: Ride[]; line?: Line }; // at: metres at each point; line: where it is drawn (beside.ts)
 
 // Its legs are counted: 0 on foot to the first ride, 1 on it, 2 on foot to the next, and so on.
 // dir, end: the direction of a bus line and its last stop; stops: from on to off, at how many metres each is, and seconds since
@@ -30,14 +30,20 @@ export function parseWay(answer: string, mode: Mode): Way | null {
   if (!leg?.maneuvers?.length) return null;
   const points = decode(leg.shape);
   if (points.length < 2) return null;
-  const at = [0];
-  for (let i = 1; i < points.length; i++) at.push(at[i - 1]! + km(points[i - 1]!, points[i]!) * 1000);
+  const { at } = measured(points);
   const w = { mode, points, at, metres: at.at(-1)!, seconds: leg.maneuvers.reduce((n, m) => n + m.time, 0) };
   return { ...w, steps: mode === 'walk' ? onFoot(w, leg.maneuvers) : leg.maneuvers.flatMap((m) => asIs(w, m)) };
 }
 
+// With how far along it each point is, metres
+export function measured(points: LonLat[]): Line {
+  const at = [0];
+  for (let i = 1; i < points.length; i++) at.push(at[i - 1]! + km(points[i - 1]!, points[i]!) * 1000);
+  return { points, at };
+}
+
 // Google's encoded polyline, with six decimals
-function decode(s: string) {
+export function decode(s: string) {
   const out: LonLat[] = [];
   let i = 0;
   const next = () => {
@@ -55,7 +61,7 @@ const TURNS: Record<number, Turn> = {
   20: 'slightRight', 21: 'slightLeft', 23: 'slightRight', 24: 'slightLeft', 26: 'round', 27: 'round', 37: 'slightRight', 38: 'slightLeft', 39: 'lift', 40: 'stairs', 41: 'stairs',
 };
 const plain = (s: string) => s.trim().replace(/\.$/, '').replace('You have arrived at your destination', 'You arrive');
-type Line = Pick<Way, 'points' | 'at'>;
+export type Line = Pick<Way, 'points' | 'at'>;
 // The road only changes its name: nothing to do
 const asIs = (w: Line, m: Maneuver): Step[] => (m.type === 7 ? [] : [{ turn: TURNS[m.type] ?? 'ahead', text: plain(m.instruction), at: w.at[m.begin_shape_index]!, seconds: m.time }]);
 

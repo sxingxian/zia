@@ -12,6 +12,7 @@ import { countryAt } from '../maps/countries';
 import { km } from '../maps/pack';
 import { checks, maps, wait } from '../maps/maps';
 import { TRIAL, trialSpot } from '../trial';
+import { beside, lanesOf } from './beside';
 import { files, path } from './disk';
 import engine from './engine.json';
 import { index, nameAt, type Names } from './names';
@@ -22,7 +23,7 @@ import { areaOf, cellsAway, Roads } from './roads';
 import { Trip, type Deps, type Fix } from './trip';
 import { parseWay, point, question, sayable, type Mode, type Way } from './way';
 
-const native = requireOptionalNativeModule<{ route(config: string, question: string): Promise<string>; names(path: string): Promise<string>; close(): Promise<void> }>('ZiaRoads');
+const native = requireOptionalNativeModule<{ route(config: string, question: string): Promise<string>; trace(config: string, question: string): Promise<string>; names(path: string): Promise<string>; close(): Promise<void> }>('ZiaRoads');
 export const canRoute = !!native; // Android only so far (modules/zia-roads)
 
 export const roads = new Roads({
@@ -40,7 +41,11 @@ async function route(mode: Exclude<Mode, 'bus'>, from: LonLat, to: LonLat, turn?
   const folder = area && roads.folder(area.code);
   if (!native || !folder) return null;
   const config = JSON.stringify({ ...engine, mjolnir: { ...engine.mjolnir, tile_dir: path(folder) } });
-  return parseWay(await native.route(config, question(mode, from, to, turn)), mode);
+  const way = parseWay(await native.route(config, question(mode, from, to, turn)), mode);
+  const ask = way && lanesOf(way);
+  if (!ask) return way;
+  const line = await native.trace(config, ask).then((a) => beside(way, a)).catch((e: Error) => { console.warn('line:', e.message); return null; });
+  return line ? { ...way, line } : way;
 }
 // The stops and lines of a country as one net; built again when they are others
 let net: { from: unknown[]; net: Net; gone: Gone[] } | undefined;

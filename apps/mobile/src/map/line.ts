@@ -12,7 +12,7 @@ const DRIVEN = new THREE.Color(0x0e8f79);
 const AHEAD = new THREE.Color(0x9db3ae);
 const EDGE = new THREE.Color(0xffffff);
 const BEND = 5; // metres before and after a corner where the band starts to turn
-const HIDDEN = 0.38;
+const HIDDEN = 0.6;
 const CAP = [[1, 0], [0.92, 0.39], [0.71, 0.71], [0.38, 0.92], [0, 1]] as const; // a quarter of a circle: how far beyond the end, how wide
 
 // Corners rounded, and what lies so close together that it would show as a kink left out
@@ -90,7 +90,7 @@ export function makeLine() {
         g.setAttribute('tint', new THREE.BufferAttribute(new Float32Array(path.flatMap((p) => { const c = n ? p.ink : EDGE; return [c.r, c.g, c.b, c.r, c.g, c.b]; })), 3));
         g.setAttribute('seen', new THREE.BufferAttribute(new Float32Array(path.length * 2).fill(1), 1).setUsage(THREE.DynamicDrawUsage));
         g.setIndex(index);
-        return (n ? [behind, open] : [open]).map((material) => { // what is hidden shows its colour alone
+        return [behind, open].map((material) => {
           const mesh = new THREE.Mesh(g, material);
           mesh.frustumCulled = false;
           mesh.renderOrder = 890 + n; // under the signs (900 and up)

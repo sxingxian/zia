@@ -54,6 +54,13 @@ describe('the whole way', () => {
     expect([w.points.length, Math.round(on), w.rides![0]!.at.length]).toEqual([9, 223, 5]);
     expect(w.metres).toBeGreaterThan(off + 200);
   });
+  it('is drawn on the pavement, as far as it is known', () => {
+    const aside = (p: LonLat) => ({ ...p, lat: p.lat + 0.0001 });
+    const walk = foot(stops[5]!, to);
+    const way = join('SG', timed(some.find((x) => x.hops[0]!.line.no === '14')!, 0, { B: [line('14', 'H', 5 * MIN)] })!, [foot(from, stops[1]!), { ...walk, line: { points: walk.points.map(aside), at: walk.at } }], from, to);
+    expect(way.line!.points).toEqual([...w.points.slice(0, -2), ...walk.points.map(aside)]);
+    way.line!.at.forEach((m, i) => expect(m).toBeCloseTo(w.at[i]!, -1));
+  });
   it('counts the wait until the bus goes', () => {
     const bus = w.steps[1]!.seconds;
     const ask = (along: number, leg: number, now: number, ...at: number[]) => timeLeft(w, along, leg, at.length ? [line('14', 'H', ...at)] : undefined, now);
