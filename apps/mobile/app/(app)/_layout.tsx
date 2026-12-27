@@ -10,6 +10,7 @@ import { family, pickSpace, startFamily } from '../../src/family/store';
 import { SosBar } from '../../src/sos/Alarm';
 import { onAlarm, onMessage, onMoments, onNotes, onPlans, onReminder } from '../../src/sos/push';
 import { startMoments } from '../../src/moments/store';
+import { startPlus } from '../../src/plus/store';
 import { startRings } from '../../src/plans/store';
 import { startSos } from '../../src/sos/store';
 import { startThings } from '../../src/things/store';
@@ -32,6 +33,7 @@ export default function SignedIn() {
   useEffect(() => (id ? startFamily(id) : undefined), [id]);
   useEffect(() => (id ? startThings(id) : undefined), [id]);
   useEffect(() => (id ? startMoments() : undefined), [id]);
+  useEffect(() => (id ? startPlus() : undefined), [id]);
   useEffect(() => (id ? startRings(id) : undefined), [id]);
   useEffect(() => (id ? startClosed(id, family, { get: ridesClosed, subscribe: onChoice }) : undefined), [id]);
   useEffect(() => (id ? startSos(id) : undefined), [id]);

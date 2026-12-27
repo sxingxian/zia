@@ -3,7 +3,7 @@ import { Linking, Pressable, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { avatarById, avatarOf, isPhoto } from '../../../src/family/avatars';
 import { Face } from '../../../src/family/Face';
-import { PRIVACY } from '../../../src/links';
+import { PRIVACY, TERMS } from '../../../src/links';
 import { useFamily } from '../../../src/family/store';
 import { useSession } from '../../../src/session';
 import { useTheme } from '../../../src/theme';
@@ -32,7 +32,9 @@ export default function Account() {
       <Card>
         <Line first title="Your name" value={me.displayName ?? 'Add one'} onPress={marker} />
         <Line title="Your marker" value={isPhoto(face) ? 'Photo' : avatarById(face).name} onPress={marker} />
+        {!roles.includes('child') && <Line title="Zia Plus" value="More than one space" onPress={() => router.push('/account/plus')} />}
         {roles.length > 0 && !roles.includes('child') && <Line title="Superior Niko" value="Who is home, if you ask" onPress={() => router.push('/account/niko')} />}
+        <Line title="Terms" value="Opens the website" link onPress={() => void Linking.openURL(TERMS)} />
         <Line title="Privacy policy" value="Opens the website" link onPress={() => void Linking.openURL(PRIVACY)} />
       </Card>
       <Card>

@@ -1,7 +1,7 @@
 // The person's families: change to another one, join one, start one
 import { Text, View } from 'react-native';
 import { router } from 'expo-router';
-import type { Space } from '@zia/shared';
+import { PLUS, type Space } from '@zia/shared';
 import { Over } from '../Over';
 import { Count, Line, Lines } from '../parts';
 import { P } from '../paths';
@@ -23,6 +23,7 @@ export function SpacesSheet({ onClose }: { onClose: () => void }) {
   const { c } = useTheme();
   const { spaces } = useFamily();
   const now = useSpace(), unread = useUnread();
+  const own = spaces.filter((s) => s.role === 'owner').length;
   const go = (to: string) => { onClose(); router.push(to); };
   return (
     <Over onClose={onClose}>
@@ -36,7 +37,8 @@ export function SpacesSheet({ onClose }: { onClose: () => void }) {
       </Lines>
       <Lines>
         <Line icon={P.link} title="Join with a code" onPress={() => go('/family/new?join=1')} />
-        {!spaces.some((s) => s.role === 'owner') && <Line icon={P.plus} title="Start a space" note="Your first own space is free" onPress={() => go('/family/new')} />}
+        {!own && <Line icon={P.plus} title="Start a space" note="Your first own space is free" onPress={() => go('/family/new')} />}
+        {own > 0 && own < PLUS.most && <Line icon={P.plus} title="Start another space" note="With Zia Plus" onPress={() => go('/account/plus')} />}
       </Lines>
     </Over>
   );

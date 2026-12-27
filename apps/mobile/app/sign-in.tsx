@@ -1,9 +1,11 @@
 import { useRef, useState } from 'react';
-import { Platform, type TextInputInstance } from 'react-native';
+import { Linking, Platform, Text, type TextInputInstance } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { email as emailSchema, emailCode } from '@zia/shared';
 import { api, HttpError } from '../src/api';
+import { PRIVACY, TERMS } from '../src/links';
 import { useSession } from '../src/session';
+import { useTheme } from '../src/theme';
 import { Body, Button, ErrorText, Field, HomeMark, Screen, Title } from '../src/ui';
 
 export default function SignIn() {
@@ -58,6 +60,7 @@ export default function SignIn() {
             placeholder="you@family.com" onSubmitEditing={send} returnKeyType="send" />
           <ErrorText>{error}</ErrorText>
           <Button title="Send my code" onPress={send} busy={busy} />
+          <Agree />
         </>
       ) : (
         <>
@@ -71,4 +74,10 @@ export default function SignIn() {
       )}
     </Screen>
   );
+}
+
+function Agree() {
+  const { c, fonts } = useTheme();
+  const link = (says: string, to: string) => <Text accessibilityRole="link" onPress={() => void Linking.openURL(to)} style={{ color: c.accentText, fontFamily: fonts.bold }}>{says}</Text>;
+  return <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 14, lineHeight: 22, textAlign: 'center' }}>By going on you agree to our {link('terms', TERMS)} and the {link('privacy policy', PRIVACY)}.</Text>;
 }
