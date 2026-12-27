@@ -1,10 +1,11 @@
 // One press, held for a second, and the family is told. Letting go sooner does nothing. While an SOS is on, a tap opens it.
 import { useEffect, useRef, useState } from 'react';
-import { Animated, Platform, Pressable, Text, Vibration, View, type GestureResponderEvent } from 'react-native';
+import { Animated, Platform, Pressable, Text, Vibration, View, type GestureResponderEvent, type ViewStyle } from 'react-native';
 import { router } from 'expo-router';
 import Svg, { Circle } from 'react-native-svg';
 import { useFamily } from '../family/store';
 import { useTheme } from '../theme';
+import { TRIAL } from '../trial';
 import { Hold } from './sos';
 import { own, useOwn } from './store';
 
@@ -23,15 +24,15 @@ export function SosButton() {
   useEffect(() => { if (!short) return; const t = setTimeout(() => setShort(false), 3_000); return () => clearTimeout(t); }, [short]);
   // a browser fetches each screen when it is first opened, which would be too late without internet
   useEffect(() => { if (Platform.OS === 'web') void Promise.all([import('../../app/(app)/sos'), import('../../app/(app)/numbers')]).catch(() => undefined); }, []);
+  useEffect(() => () => { if (now.current) cancelAnimationFrame(now.current.frame); now.current = null; }, []);
   // nobody to tell: known only once the list of families has come
   if (!on && f.ready && !f.spaces.length) return null;
-
-  useEffect(() => () => { if (now.current) cancelAnimationFrame(now.current.frame); now.current = null; }, []);
 
   function press(e: GestureResponderEvent) {
     if (on || now.current) return;
     const mine = { hold: new Hold(e.nativeEvent.timestamp), frame: 0 };
     now.current = mine;
+    if (TRIAL) console.log('trial: button pressed', e.nativeEvent.timestamp);
     setShort(false); setHolding(true);
     held.setValue(0);
     const step = (at: number) => {
@@ -43,6 +44,7 @@ export function SosButton() {
     mine.frame = requestAnimationFrame(step);
   }
   function release(e: GestureResponderEvent) {
+    if (TRIAL) console.log(`trial: button let go, ${now.current ? 'held' : 'nothing held'}`, e.nativeEvent.timestamp);
     if (!now.current) return;
     if (now.current.hold.enough(e.nativeEvent.timestamp)) { send(); return; }
     stop(); setShort(true);
@@ -59,6 +61,8 @@ export function SosButton() {
     router.push('/sos');
   }
   const note = holding ? ['Keep holding', 'Let go now and nothing is sent.'] : short ? ['Nothing was sent', 'Hold it for one second to send an SOS.'] : null;
+  const round: ViewStyle = { width: SIZE, height: SIZE, borderRadius: SIZE / 2, backgroundColor: on ? c.danger : c.sos, borderWidth: 3, borderColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center', transform: [{ translateX: holding ? -26 : 0 }, { scale: holding ? 1.42 : 1 }], boxShadow: holding ? undefined : '0 6px 18px rgba(0,0,0,0.33)' };
+  const word = <Text style={{ color: '#FFFFFF', fontFamily: fonts.heavy, fontSize: on ? 16 : 21, letterSpacing: 0.3, textAlign: 'center', lineHeight: on ? 19 : 26 }}>{on ? 'SOS\nis on' : 'SOS'}</Text>;
   return (
     <View pointerEvents="box-none" style={{ height: SIZE, alignSelf: 'stretch', alignItems: 'flex-end', zIndex: 5 }}>
       {note && (
@@ -77,11 +81,10 @@ export function SosButton() {
           </Svg>
         </View>
       )}
-      <Pressable accessibilityRole="button" accessibilityLabel={on ? 'Your SOS is on. Open it' : 'SOS'} accessibilityHint={on ? undefined : 'Hold for one second to tell your family that you need help'}
-        onPressIn={press} onPressOut={release} onPress={() => { if (on) router.push('/sos'); }} pressRetentionOffset={60} hitSlop={6}
-        style={{ width: SIZE, height: SIZE, borderRadius: SIZE / 2, backgroundColor: on ? c.danger : c.sos, borderWidth: 3, borderColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center', transform: [{ translateX: holding ? -26 : 0 }, { scale: holding ? 1.42 : 1 }], boxShadow: holding ? undefined : '0 6px 18px rgba(0,0,0,0.33)' }}>
-        <Text style={{ color: '#FFFFFF', fontFamily: fonts.heavy, fontSize: on ? 16 : 21, letterSpacing: 0.3, textAlign: 'center', lineHeight: on ? 19 : 26 }}>{on ? 'SOS\nis on' : 'SOS'}</Text>
-      </Pressable>
+      {on ? <Pressable accessibilityRole="button" accessibilityLabel="Your SOS is on. Open it" onPress={() => router.push('/sos')} hitSlop={6} style={round}>{word}</Pressable>
+        // not a Pressable: a finger that shakes or slides must neither scroll the page nor end the press. Only letting go does.
+        : <View accessible accessibilityRole="button" accessibilityLabel="SOS" accessibilityHint="Hold for one second to tell your family that you need help" hitSlop={6} style={round}
+            onStartShouldSetResponder={() => true} onResponderGrant={(e) => { press(e); return true; }} onResponderTerminationRequest={() => false} onResponderRelease={release} onResponderTerminate={stop}>{word}</View>}
     </View>
   );
 }
