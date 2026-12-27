@@ -113,7 +113,7 @@ function Talk({ in: { id: space, name, ...of } }: { in: Space }) {
         )}
         <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8 }}>
           <Round size={48} path={P.plus} label="Send a photo or a file" onPress={() => setAdding(true)} />
-          <TextInput ref={box} value={text} onChangeText={write} multiline maxLength={MESSAGE_MAX} placeholder={`Message ${name}`} placeholderTextColor={c.mute} accessibilityLabel={`Message to ${name}`}
+          <TextInput ref={box} value={text} onChangeText={write} multiline maxLength={MESSAGE_MAX} placeholder="Message" placeholderTextColor={c.mute} accessibilityLabel={`Message to ${name}`}
             onKeyPress={(e) => { const k = e.nativeEvent as { key: string; shiftKey?: boolean }; if (Platform.OS === 'web' && k.key === 'Enter' && !k.shiftKey) { e.preventDefault(); send(); } }}
             {...(Platform.OS === 'web' && { rows: Math.min(5, text.split('\n').length) })}
             style={{ flex: 1, minHeight: 48, maxHeight: 132, backgroundColor: c.card, borderColor: c.line, borderWidth: 1, borderRadius: 24, paddingHorizontal: 18, paddingTop: 12, paddingBottom: 12, color: c.ink, fontFamily: fonts.medium, fontSize: 16, lineHeight: 22, outlineColor: c.accent }} />
