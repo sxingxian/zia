@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import type { Fix, Sos, SosAct } from '@zia/shared';
 import { countries } from '../src/maps/countries.ts';
 import { numbers, quick, where } from '../src/sos/numbers.ts';
-import { alarms, answered, Hold, message, Own, type Mine, type OwnDeps } from '../src/sos/sos.ts';
+import { alarms, answered, Hold, message, Own, practices, relatives, ringing, texting, type Mine, type OwnDeps } from '../src/sos/sos.ts';
 
 let t: number;
 let timers: { at: number; f: () => void }[];
@@ -236,5 +236,30 @@ describe('holding the button', () => {
     const h = new Hold(5_000);
     h.step(100);
     expect(h.enough(6_050)).toBe(true);
+  });
+});
+
+describe('before it is needed', () => {
+  const p = (id: string, more = {}) => ({ id, alarm: null, alarmsOff: false, ...more });
+  it('says how each phone would ring', () => {
+    const tone = (alarm: 'loud' | 'sound' | 'off' | null, alarmsOff = false) => ringing({ alarm, alarmsOff }).tone;
+    expect([tone('loud'), tone('sound'), tone('off'), tone(null), tone('loud', true)]).toEqual(['good', 'half', 'bad', 'bad', 'none']);
+  });
+  it('lists everyone once, over all families, without yourself', () => {
+    expect(relatives({ a: [p('me'), p('mum')], b: [p('mum'), p('me'), p('gran')] }, 'me').map((x) => x.id)).toEqual(['mum', 'gran']);
+  });
+  it('shows a practice until it is answered, never as an alarm', () => {
+    const s = sos('x', { practice: true });
+    const lena = p('lena', { sos: s });
+    expect(practices({ a: [p('me'), lena] }, 'me')).toHaveLength(1);
+    expect(alarms({ a: [p('me'), lena] }, 'me')).toEqual([]);
+    expect(practices({ a: [p('me'), lena] }, 'lena')).toEqual([]);
+    expect(practices({ a: [p('me', { alarmsOff: true }), lena] }, 'me')).toEqual([]);
+    expect(practices({ a: [p('me'), p('lena', { sos: { ...s, answers: { me: { state: 'seen', at: 1 } } } })] }, 'me')).toEqual([]);
+  });
+  it('writes to the whole family at once, or to nobody yet', () => {
+    expect(texting(false, ['+6591234567', '+6598765432'], 'Help me')).toBe('sms:+6591234567;+6598765432?body=Help%20me');
+    expect(texting(true, ['+6591234567'], 'a')).toBe('sms:/open?addresses=+6591234567&body=a');
+    expect([texting(false, [], 'a'), texting(true, [], 'a')]).toEqual(['sms:?body=a', 'sms:&body=a']);
   });
 });

@@ -15,6 +15,8 @@ set -euo pipefail
 app=studio.midnightpoetry.zia.trial
 mkdir -p emulator
 ONLY=${ONLY:-}
+# an emulator that hangs never answers adb, and the walk would wait for it until the job's own limit
+adb() { timeout 300 adb "$@"; }
 n=0
 shot() { n=$((n + 1)); adb exec-out screencap -p > "emulator/$ONLY$n.png"; [ -s "emulator/$ONLY$n.png" ] || rm "emulator/$ONLY$n.png"; } # GitHub takes no empty file
 finish() { shot || true; adb logcat -d >> "emulator/${ONLY}log.txt" || true; }
@@ -334,6 +336,8 @@ if [ "$ONLY" = notes ]; then
 fi
 if [ "$ONLY" = sos ]; then
   # on the family tab: a map that is loading stops this machine for a minute at a time, and `input` then holds the finger down for seconds
+  # and ending the app while it draws a map froze the emulator twice: the map rests first, behind the family tab
+  adb shell am start -a android.intent.action.VIEW -d 'zia://family' "$app" > /dev/null; sleep 20
   adb shell am force-stop "$app"
   adb shell am start -a android.intent.action.VIEW -d 'zia://family' "$app" > /dev/null; sleep 20
   hold 300; shot; sleep 5
@@ -360,6 +364,8 @@ if [ "$ONLY" = sos ]; then
   grep -E "mId='sos'.*" emulator/notices.txt | grep -m1 -oE 'mSound=[^,]*|mAudioAttributes=[^,]*USAGE[A-Z_]*|mImportance=[0-9]' || true
   adb shell cmd statusbar expand-notifications; sleep 5; shot; adb shell cmd statusbar collapse
   tap 'Lena needs help'; tap 'I.m coming'; sleep 5; shot
+  # the way opens in the phone's own map app; on a busy machine that takes a while, and it would cover Zia later
+  for _ in $(seq 40); do adb shell dumpsys activity activities | grep -qE 'ResumedActivity.*(apps\.maps|chrome)' && break; sleep 3; done
   adb shell am force-stop com.google.android.apps.maps; adb shell am force-stop com.android.chrome
   adb shell am start -n "$(adb shell cmd package resolve-activity --brief "$app" | tail -1)" > /dev/null; sleep 90; shot # her red ring, once the map is there
   adb shell pidof "$app"
@@ -368,6 +374,11 @@ if [ "$ONLY" = sos ]; then
   # the map rests behind another screen, and draws again afterwards
   adb shell am start -a android.intent.action.VIEW -d 'zia://numbers' "$app" > /dev/null; sees 'Emergency numbers'; adb shell input keyevent 4; sleep 5
   tap 'Zoom out'; sleep 60; shot
+  # before it is needed: whose phone would ring, a practice, and the shortcut for the phone's home screen
+  adb shell am start -a android.intent.action.VIEW -d 'zia://ready' "$app" > /dev/null; sees 'Would the alarm ring.*'; shot
+  tap 'Practice run'; sees 'Got it'; shot; tap 'End the practice'; sees 'Practice SOS from Lena.*'; shot
+  adb shell dumpsys shortcut > emulator/shortcuts.txt; grep -q 'zia://press' emulator/shortcuts.txt || { echo 'no shortcut'; exit 1; }
+  adb shell am start -a android.intent.action.VIEW -d 'zia://press' "$app" > /dev/null; sees 'Do you need help.*'; shot
   adb logcat -d > emulator/log.txt
   clean emulator/log.txt '|ReactNativeJS.*(map:|map tile|sos:|push:)'
   exit

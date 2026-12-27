@@ -23,16 +23,19 @@ export const acceptInvite = z.object({ code: inviteCode });
 export const deleteMe = z.object({ code: emailCode, families: z.record(z.uuid(), z.uuid().nullable()).default({}) });
 
 export type Space = { id: string; name: string; role: 'owner' | 'guardian' | 'adult' | 'child'; members: number; home: LonLat | null };
-export type Me = { id: string; email: string; displayName: string | null; avatar: string | null };
+export type Me = { id: string; email: string; displayName: string | null; avatar: string | null; number: string | null };
 export type ApiError = { error: { code: string; message: string } };
 
 export const AVATAR_PATTERN = /^(pal|hobby):[a-z0-9-]{1,32}$/;
+// To call someone, from any country. Spaces, dots, dashes and brackets are only for reading.
+export const phoneNumber = z.string().max(40).transform((v) => v.replace(/[\s().-]/g, '').replace(/^00/, '+')).pipe(z.string().regex(/^\+[1-9]\d{6,14}$/, 'Start with + and the code of your country.'));
 export const updateMe = z
   .object({
     displayName: z.string().trim().min(1).max(60).optional(),
     avatar: z.string().regex(AVATAR_PATTERN).nullable().optional(),
+    number: phoneNumber.nullable().optional(),
   })
-  .refine((v) => v.displayName !== undefined || v.avatar !== undefined, 'Nothing to change');
+  .refine((v) => Object.values(v).some((x) => x !== undefined), 'Nothing to change');
 
 // your own photo: 256 x 256 JPEG, base64. 54,000 characters are 40 kB
 export const photo = z.object({ jpeg: z.string().max(54_000).regex(/^[A-Za-z0-9+/]+={0,2}$/, 'This is not a photo.') });
@@ -42,6 +45,9 @@ export type Member = {
   id: string; displayName: string | null; avatar: string | null; role: Space['role'];
   sharing: boolean; pausedUntil: number | null; pauseLocked: boolean; // ms
   shareRides: boolean; // a guardian has this child's bus rides shared without asking
+  number: string | null; // to call
+  alarm: AlarmSound | null; // how an SOS sounds on the best of their phones; null: none has said so yet
+  alarmsOff: boolean; // a guardian lets no SOS ring for this child
 };
 
 // ---------- live location (apps/api/src/room.ts) ----------
@@ -50,6 +56,7 @@ export const lonLat = z.object({ lon: z.number().min(-180).max(180), lat: z.numb
 export const pause = z.object({ hours: z.number().int().min(0).max(8) }); // 0 ends it
 export const lock = z.object({ locked: z.boolean() });
 export const shareRides = z.object({ on: z.boolean() });
+export const childAlarms = z.object({ on: z.boolean() });
 export type Look = { viewerId: string; at: number };
 
 // What a phone sends about itself. Who it is and when it was are for the server to say.
@@ -62,7 +69,7 @@ export type Fix = z.infer<typeof fix>;
 export type Place = Fix & { at: number };
 export type Rule = { id: string; sharing: boolean; pausedUntil: number | null };
 // `phones`: where alarms go. Only the server and the room know them; the room never passes them on
-export type Rules = { rev: number; people: (Rule & { name: string | null; role: Space['role']; phones: string[] })[] };
+export type Rules = { rev: number; people: (Rule & { name: string | null; role: Space['role']; phones: string[]; quiet?: boolean })[] }; // quiet: no SOS rings for them
 export type Live = Rule & { place: Place | null; ride?: Riding; sos?: Sos };
 export type RoomMessage = { all: Live[] } | { one: Live };
 export const PASS_MS = 14 * 24 * 3_600_000; // a sharing pass: lets a phone say where its owner is, and on which bus, while Zia is closed, and nothing else
@@ -91,7 +98,11 @@ export type PastSos = Sos & { person: string };
 export const SOS_MS = 24 * 3_600_000; // ends by itself, and the family hears that nobody said "safe"
 export const SOS_SHOWN_MS = 3_600_000; // an SOS that is over stays on the map this long
 export const SOS_KEEP_MS = 30 * 24 * 3_600_000; // then nothing is left of it
-export const phoneAddress = z.object({ address: z.string().regex(/^Expo(nent)?PushToken\[[A-Za-z0-9_-]{10,100}\]$/).nullable() }); // null: notifications are off
+// loud: rings, also on silent. sound: rings, but not on silent. off: stays quiet, and then there is no address
+export type AlarmSound = 'loud' | 'sound' | 'off';
+export const phoneAddress = z.object({
+  address: z.string().regex(/^Expo(nent)?PushToken\[[A-Za-z0-9_-]{10,100}\]$/).nullable(), alarm: z.enum(['loud', 'sound', 'off']),
+}).refine((v) => (v.alarm === 'off') === (v.address === null));
 
 // ---------- Superior Niko (apps/api/src/niko.ts): who is home, in words, never a place ----------
 export const NIKO_CODE = 8; // letters and numbers, from INVITE_ALPHABET
