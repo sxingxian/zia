@@ -441,8 +441,8 @@ if [ "$ONLY" = year ]; then # the film of the year, with 2 pictures a second: 30
   for _ in $(seq 60); do [ -z "$(where 'Your 20[0-9]* is ready|The film couldn.t be made.*')" ] || break; alive; sleep 10; done
   sees 'Your 20[0-9]* is ready'; sleep 5; shot
   tap 'Save$'; sees 'Saved with your videos.'; shot
-  adb pull /sdcard/Movies/Zia emulator/film; ls -l emulator/film
-  tap 'Send$'; sleep 8; shot; adb shell input keyevent 4
+  film=$(mktemp -d); adb pull /sdcard/Movies/Zia "$film"; mv "$film"/Zia/*.mp4 emulator/film.mp4; ls -l emulator/film.mp4 # the page takes files, no folders
+  tap 'Send$'; for _ in $(seq 20); do ! adb shell dumpsys activity activities | grep -qE 'ResumedActivity.*Chooser' || break; sleep 2; done; adb shell dumpsys activity activities | grep -E 'ResumedActivity.*Chooser'; sleep 4; shot; adb shell input keyevent 4
   adb shell pidof "$app"
   adb logcat -d > emulator/log.txt
   clean emulator/log.txt '|ReactNativeJS.*(map:|map tile|year:)'

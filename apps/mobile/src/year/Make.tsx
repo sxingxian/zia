@@ -64,16 +64,19 @@ export function Make({ space, home, cc, year, count, shots, fps = FILM.fps, hold
       const run = scene.film(FILM.wide, FILM.high, top.scene), total = Math.round(plan.ends * fps), end = Date.now() + PATIENCE;
       if (!mobile) for (let i = 0; i < total; i += Math.ceil(fps / 3)) while (run.lacks(camera(plan, i / fps)) && Date.now() < end) { await rest(300); await waited(); }
       const uri = filmUri(year), began = Date.now();
+      let late = 0; // pictures that went without a part of the map that is on the phone
       await native!.start(uri, FILM.wide, FILM.high, fps);
       for (let i = 0; i < total; i++) {
         await waited();
         t = i / fps;
         top.set(layers(plan, t));
-        await native!.add(await run.shoot(camera(plan, t), ONE));
+        const from = Date.now(), dots = await run.shoot(camera(plan, t), ONE);
+        if (Date.now() - from > ONE) late++;
+        await native!.add(dots);
         if (i % 6 === 0 && !gone) now.current.onPart(i / total);
       }
       await native!.finish();
-      if (TRIAL) console.log('year:', total, 'pictures in', Math.round((Date.now() - began) / 1000), 's');
+      if (TRIAL) console.log('film:', total, 'pictures in', Math.round((Date.now() - began) / 1000), 's,', late, 'late');
       run.end(); stop();
       if (!gone) now.current.onDone(uri);
     }).catch(async (e) => { console.warn('year:', (e as Error).message); await native!.drop().catch(() => undefined); stop(); if (!gone) now.current.onDone(null); }).finally(() => void deactivateKeepAwake(AWAKE).catch(() => undefined));
