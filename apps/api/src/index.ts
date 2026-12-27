@@ -21,6 +21,7 @@ export type Bindings = {
   MAPS?: R2Bucket; // 3D map pack cache
   MAPS_REPO: string; // GitHub repo whose releases hold the packs
   MAPS_CACHE_LIMIT_BYTES: string;
+  EXPO_ACCESS_TOKEN?: string; // for the rooms: SOS alarms, once Expo is told to take them from us only
   LTA_ACCOUNT_KEY?: string; // development only: a bus times key without the portal
 };
 

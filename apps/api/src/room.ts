@@ -2,8 +2,9 @@
 // The rules come from the database (0004_live_location.sql) through `sync`; this room enforces them on every
 // message, because a phone can say anything. Nothing here is ever logged.
 import { DurableObject } from 'cloudflare:workers';
-import { CLOSED, fix, RIDE_DONE_MS, RIDE_MS, RIDE_QUIET_MS, rideSaid, SEND_GAP_MS, STALE_MS, type Fix, type Live, type Place, type Ride, type Riding, type RoomMessage, type Rules, type Said, type Told } from '@zia/shared';
+import { CLOSED, fix, RIDE_DONE_MS, RIDE_MS, RIDE_QUIET_MS, rideSaid, SEND_GAP_MS, sosSaid, STALE_MS, type Fix, type Live, type Place, type Ride, type Riding, type RoomMessage, type Rules, type Said, type SosAct, type Told } from '@zia/shared';
 import type { Rooms } from './app';
+import { SosDesk } from './sos';
 
 const LIFE_MS = 30 * 60_000; // then connect again, which checks the session and the membership afresh
 const MAX_SOCKETS = 5; // per person
@@ -23,15 +24,19 @@ export const durableRooms = (ns: DurableObjectNamespace<FamilyRoom>): Rooms => (
   grant: async (space, ...pass) => ns.get(ns.idFromName(space)).grant(...pass),
   report: async (space, pass, said) => ns.get(ns.idFromName(space)).report(pass, said),
   live: async (space) => ns.get(ns.idFromName(space)).live(),
+  sos: async (space, user, act) => ns.get(ns.idFromName(space)).act(user, act),
+  pastSos: async (space) => ns.get(ns.idFromName(space)).pastSos(),
   end: async (space, session) => { await ns.get(ns.idFromName(space)).end(session); },
 });
 
 export class FamilyRoom extends DurableObject {
   private sql = this.ctx.storage.sql;
+  private sos: SosDesk;
   private rode = new Map<string, number>(); // when each person last sent a ride
 
   constructor(ctx: DurableObjectState, env: unknown) {
     super(ctx, env as never);
+    this.sos = new SosDesk(this.sql, (env as { EXPO_ACCESS_TOKEN?: string }).EXPO_ACCESS_TOKEN);
     this.tables();
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong')); // answered without waking up
   }
@@ -59,10 +64,11 @@ export class FamilyRoom extends DurableObject {
     for (const p of people) {
       this.sql.exec('insert into people (id, sharing, paused_until) values (?, ?, ?) on conflict (id) do update set sharing = excluded.sharing, paused_until = excluded.paused_until', p.id, p.sharing ? 1 : 0, p.pausedUntil);
       if (!p.sharing || (p.pausedUntil ?? 0) > Date.now()) {
-        this.sql.exec('update people set place = null where id = ?', p.id);
+        if (!this.sos.on(p.id)) this.sql.exec('update people set place = null where id = ?', p.id);
         this.sql.exec('delete from rides where id = ?', p.id);
       }
     }
+    this.sos.know(people);
     this.tell({ all: this.all() });
   }
 
@@ -89,14 +95,36 @@ export class FamilyRoom extends DurableObject {
     try { json = JSON.parse(raw); } catch { return; }
     const rides = rideSaid.safeParse(json);
     if (rides.success) return this.ride(user, rides.data.ride);
+    const help = sosSaid.safeParse(json);
+    if (help.success) return void (await this.act(user, help.data.sos));
     const said = fix.safeParse(json);
     if (said.success) await this.put(user, said.data);
+  }
+
+  // --- SOS (sos.ts) ---
+
+  // false: it does not count here (another family's SOS, one that is over, or not theirs to end)
+  async act(user: string, act: SosAct) {
+    if (!this.rows().some((r) => r.id === user)) return false;
+    const person = this.sos.act(user, act);
+    if (!person) return false;
+    if (act.do === 'start' && act.place && this.sos.on(user)) await this.put(user, act.place);
+    this.afterSos(person);
+    await this.wakeBy(this.sos.next());
+    this.tell({ one: this.shown(this.rows().find((r) => r.id === person)!) });
+    return true;
+  }
+  pastSos() { return this.sos.past(); }
+
+  // Sharing goes back to how it was
+  private afterSos(person: string) {
+    if (!this.sos.on(person)) this.sql.exec('update people set place = null where id = ? and (sharing = 0 or paused_until > ?)', person, Date.now());
   }
 
   // --- sharing passes: places and rides from phones where Zia is closed ---
 
   grant(user: string, session: string, pass: string, until: number) {
-    if (!this.rows().some((r) => r.id === user && r.sharing)) return false;
+    if (!this.rows().some((r) => r.id === user && (r.sharing || this.sos.on(user)))) return false;
     this.sql.exec('delete from passes where until < ?', Date.now());
     this.sql.exec('insert into passes values (?, ?, ?, ?)', pass, user, session, until);
     this.sql.exec('delete from passes where session = ?1 and pass not in (select pass from passes where session = ?1 order by until desc, rowid desc limit ?2)', session, PASSES);
@@ -111,18 +139,19 @@ export class FamilyRoom extends DurableObject {
     if (!user) return null;
     await ('ride' in said ? this.ride(user, said.ride) : this.put(user, said));
     const until = this.rows().find((r) => r.id === user)?.paused_until ?? 0;
-    return { pausedUntil: until > Date.now() ? until : null };
+    return { pausedUntil: until > Date.now() ? until : null, ...(this.sos.on(user) && { sos: true as const }) };
   }
 
+  // An SOS shares the place whatever else was chosen
   private async put(user: string, said: Fix) {
     const now = Date.now();
     const row = this.rows().find((r) => r.id === user);
-    if (!row?.sharing || (row.paused_until ?? 0) > now) return;
+    if (!row || (!this.sos.on(user) && (!row.sharing || (row.paused_until ?? 0) > now))) return;
     if (row.place && now - (JSON.parse(row.place) as Place).at < SEND_GAP_MS) return;
     const place: Place = { ...said, at: now };
     this.sql.exec('update people set place = ? where id = ?', JSON.stringify(place), user);
     await this.wakeBy(now + STALE_MS);
-    this.tell({ one: live({ ...row, place: JSON.stringify(place) }) });
+    this.tell({ one: this.shown({ ...row, place: JSON.stringify(place) }) });
   }
 
   // The same rules as for places: only while sharing, and gone with a pause
@@ -133,7 +162,7 @@ export class FamilyRoom extends DurableObject {
     if (!said) {
       if (!row.ride) return;
       this.sql.exec('delete from rides where id = ?', user);
-      return this.tell({ one: live({ ...row, ride: null }) });
+      return this.tell({ one: this.shown({ ...row, ride: null }) });
     }
     if (!row.sharing || (row.paused_until ?? 0) > now || now - (this.rode.get(user) ?? 0) < RIDE_GAP_MS) return;
     if (said.on > now + 60_000 || said.on < now - RIDE_MS) return;
@@ -142,7 +171,7 @@ export class FamilyRoom extends DurableObject {
     const ride = JSON.stringify({ ...said, at: now } satisfies Riding);
     this.sql.exec('insert into rides values (?, ?, ?) on conflict (id) do update set ride = excluded.ride, ride_until = excluded.ride_until', user, ride, until);
     await this.wakeBy(until);
-    this.tell({ one: live({ ...row, ride, ride_until: until }) });
+    this.tell({ one: this.shown({ ...row, ride, ride_until: until }) });
   }
 
   private async wakeBy(time: number) {
@@ -153,10 +182,12 @@ export class FamilyRoom extends DurableObject {
   override webSocketClose(ws: WebSocket) { this.shut(ws, 1000); }
   override webSocketError() { /* the phone connects again */ }
 
-  // Places older than a day and rides that are over are deleted, whether or not anyone looks
+  // Alarms go out. Places older than a day and rides that are over are deleted, whether or not anyone looks
   override async alarm() {
+    await this.sos.ring();
     const now = Date.now();
-    let next = Infinity;
+    for (const person of this.sos.tidy(now)) this.afterSos(person);
+    let next = this.sos.next();
     this.sql.exec('delete from rides where ride_until <= ?', now);
     for (const { id, place, ride_until } of this.rows()) {
       if (ride_until) next = Math.min(next, ride_until);
@@ -170,7 +201,7 @@ export class FamilyRoom extends DurableObject {
   }
 
   private rows() { return this.sql.exec<Row>('select id, sharing, paused_until, place, ride, ride_until from people left join rides using (id)').toArray(); }
-  private all() { return this.rows().map(live); }
+  private all() { return this.rows().map((r) => this.shown(r)); }
 
   private tell(m: RoomMessage) {
     const text = JSON.stringify(m);
@@ -180,13 +211,14 @@ export class FamilyRoom extends DurableObject {
     }
   }
   private shut(ws: WebSocket, code: number) { try { ws.close(code); } catch { /* closed already */ } }
-}
 
-// What the family may see of a person. A paused or old place or ride is never sent, even if it were still stored.
-function live(r: Row): Live {
-  const now = Date.now();
-  const pausedUntil = (r.paused_until ?? 0) > now ? r.paused_until : null;
-  const place = r.place && r.sharing && !pausedUntil ? (JSON.parse(r.place) as Place) : null;
-  const ride = r.ride && r.sharing && !pausedUntil && r.ride_until! > now ? (JSON.parse(r.ride) as Riding) : null;
-  return { id: r.id, sharing: !!r.sharing, pausedUntil, place: place && now - place.at < STALE_MS ? place : null, ...(ride && { ride }) };
+  // What the family may see of a person. A paused or old place or ride is never sent, even if it were still stored.
+  private shown(r: Row): Live {
+    const now = Date.now();
+    const pausedUntil = (r.paused_until ?? 0) > now ? r.paused_until : null;
+    const place = r.place && ((r.sharing && !pausedUntil) || this.sos.on(r.id)) ? (JSON.parse(r.place) as Place) : null;
+    const ride = r.ride && r.sharing && !pausedUntil && r.ride_until! > now ? (JSON.parse(r.ride) as Riding) : null;
+    const sos = this.sos.of(r.id, now);
+    return { id: r.id, sharing: !!r.sharing, pausedUntil, place: place && now - place.at < STALE_MS ? place : null, ...(ride && { ride }), ...(sos && { sos }) };
+  }
 }

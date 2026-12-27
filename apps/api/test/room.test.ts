@@ -1,8 +1,14 @@
 // Runs the real Durable Object in Miniflare (Cloudflare's own local runtime).
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { build } from 'esbuild';
 import { convertV4MiniflareOptions, Miniflare } from 'miniflare';
 import type { Live, RoomMessage, Rules } from '@zia/shared';
+
+type Push = { to: string; title: string; body: string; channelId: string; tag: string; data: { sos: string; person: string } };
+let pushed: Push[] = []; // what Expo was asked to send
+let expoDown = false, slow: Promise<unknown> = Promise.resolve();
 
 let mf: Miniflare;
 const here = new URL('.', import.meta.url).pathname;
@@ -21,9 +27,22 @@ beforeAll(async () => {
         } };`,
     },
     bundle: true, write: false, format: 'esm', external: ['cloudflare:workers'],
+    plugins: [{ name: 'faster', setup: (b) => b.onLoad({ filter: /src\/sos\.ts$/ }, async ({ path }) => {
+      const code = (await readFile(path, 'utf8')).replace('[0, 30_000, 60_000, 120_000, 300_000]', '[0, 400, 800]').replace('PRACTICE_MS = 10 * 60_000', 'PRACTICE_MS = 700').replace('? 10_000 :', '? 100 :');
+      if (!/\[0, 400, 800\][^]*PRACTICE_MS = 700[^]*\? 100 :/.test(code)) throw new Error('sos.ts has other times now');
+      return { contents: code, loader: 'ts' };
+    }) }],
   });
   mf = new Miniflare(convertV4MiniflareOptions({
     modules: true, script: out.outputFiles[0]!.text, compatibilityDate: '2026-12-01',
+    outboundService: async (req: Request) => {
+      if (expoDown) return new Response('down', { status: 503 });
+      if (req.url !== 'https://exp.host/--/api/v2/push/send') throw new Error(`asked ${req.url}`);
+      const all = (await req.json()) as Push[];
+      pushed.push(...all);
+      await slow;
+      return Response.json({ data: all.map((m) => (m.to.includes('gone') ? { status: 'error', message: 'x', details: { error: 'DeviceNotRegistered' } } : { status: 'ok', id: 'x' })) });
+    },
     durableObjects: { ROOMS: { className: 'FamilyRoom', useSQLite: true } },
   }));
   await mf.ready;
@@ -32,9 +51,10 @@ afterAll(() => mf.dispose());
 
 let n = 0;
 const newRoom = () => `/room-${n++}`;
-const sync = (room: string, rev: number, people: Rules['people']) =>
-  mf.dispatchFetch(`http://x${room}`, { method: 'POST', body: JSON.stringify({ rev, people }) });
-const pass = async (room: string, ...call: [what: 'grant' | 'report' | 'end' | 'live', ...args: unknown[]]) =>
+type P = Pick<Rules['people'][number], 'id' | 'sharing' | 'pausedUntil'> & Partial<Rules['people'][number]>;
+const sync = (room: string, rev: number, people: P[]) =>
+  mf.dispatchFetch(`http://x${room}`, { method: 'POST', body: JSON.stringify({ rev, people: people.map((p) => ({ name: p.id, role: 'adult', phones: [], ...p })) }) });
+const pass = async (room: string, ...call: [what: 'grant' | 'report' | 'end' | 'live' | 'sos' | 'pastSos', ...args: unknown[]]) =>
   (await mf.dispatchFetch(`http://x${room}`, { method: 'PUT', body: JSON.stringify(call) })).json();
 const on = (id: string, pausedUntil: number | null = null) => ({ id, sharing: true, pausedUntil });
 const here1 = { lon: 103.85, lat: 1.29, acc: 12, moving: true, battery: 62 };
@@ -291,6 +311,177 @@ describe('the live room', () => {
       for (const p of ['p1', 'p2', 'p3']) await pass(r, 'grant', 'kid', 's1', p, t);
       expect(await pass(r, 'report', 'p1', here1)).toBeNull();
       for (const p of ['p2', 'p3']) expect(await pass(r, 'report', p, here1)).not.toBeNull();
+    });
+  });
+
+  describe('an SOS', () => {
+    let mine = new Set<string>(); // alarms of earlier tests may still ring
+    const sent = () => pushed.filter((p) => mine.has(p.tag));
+    beforeEach(() => { mine = new Set(); pushed = []; expoDown = false; slow = Promise.resolve(); });
+    const phone = (id: string) => ({ name: id[0]!.toUpperCase() + id.slice(1), phones: [`ExponentPushToken[${id}-phone]`] });
+    const mum = { ...on('mum'), role: 'owner' as const, ...phone('mum') }, dad = { ...on('dad'), role: 'guardian' as const, ...phone('dad') };
+    const lena = { ...on('lena'), role: 'child' as const, ...phone('lena') }, gran = { ...on('gran'), name: 'Gran' }; // gran: no notifications
+    const start = (id: string, more = {}) => { mine.add(id); return { do: 'start', id, place: here1, practice: false, ...more }; };
+    const to = (who: string) => sent().filter((p) => p.to.includes(who));
+    const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    async function family(...people: P[]) {
+      const r = newRoom();
+      await sync(r, 1, people);
+      return { r, act: (who: string, act: unknown) => pass(r, 'sos', who, act), eye: await join(r, 'mum') };
+    }
+
+    it('alarms everyone else, and never says where in the notification', async () => {
+      const { act, eye } = await family(mum, dad, lena, gran), id = randomUUID();
+      expect(await act('lena', start(id))).toBe(true);
+      await until(() => to('dad').length && to('mum').length);
+      expect(sent()[0]).toMatchObject({ title: 'SOS from Lena', channelId: 'sos', tag: id, data: { sos: id, person: 'lena' } });
+      expect(JSON.stringify(sent())).not.toMatch(/103\.8|1\.29/);
+      expect(to('lena')).toEqual([]);
+      await until(() => eye.seen.lena?.sos);
+      expect(eye.seen.lena!.place).toMatchObject(here1);
+      expect(eye.seen.lena!.sos).toMatchObject({ id, practice: false, ended: null, answers: { mum: { state: 'sent' }, dad: { state: 'sent' }, gran: { state: 'none' } } });
+      expect(JSON.stringify(eye.seen)).not.toContain('PushToken'); // addresses stay here
+    });
+
+    it('rings again until someone comes, but not those who have seen it', async () => {
+      const { act, eye } = await family(mum, dad, lena), id = randomUUID();
+      await act('lena', start(id));
+      await until(() => to('dad').length === 1);
+      await act('mum', { do: 'seen', id });
+      await until(() => to('dad').length === 2);
+      expect(to('mum')).toHaveLength(1);
+      await act('dad', { do: 'coming', id });
+      await act('dad', { do: 'seen', id }); // opening Zia again does not take it back
+      await until(() => eye.seen.lena?.sos?.answers.dad?.state === 'coming');
+      expect(eye.seen.lena!.sos!.answers.mum!.state).toBe('seen');
+      await wait(900);
+      expect(sent()).toHaveLength(3);
+    });
+
+    it('stops by itself after the last ring', async () => {
+      const { act } = await family(mum, lena);
+      await act('lena', start(randomUUID()));
+      await wait(1500);
+      expect(to('mum')).toHaveLength(3);
+    });
+
+    it('beats a pause and a missing yes, and puts both back when it ends', async () => {
+      const end = Date.now() + 3600e3;
+      const { r, act, eye } = await family(mum, { ...lena, pausedUntil: end }, { ...dad, sharing: false });
+      const [a, b] = [randomUUID(), randomUUID()];
+      const kid = await join(r, 'lena');
+      kid.say({ sos: start(a, { place: null }) }); // over the live connection, before the phone knows where it is
+      await act('dad', start(b));
+      await until(() => eye.seen.lena?.sos && eye.seen.dad?.place);
+      expect(eye.seen.lena!.place).toBeNull();
+      kid.say(here1);
+      await until(() => eye.seen.lena?.place);
+      expect(eye.seen.lena!.pausedUntil).toBe(end); // the pause itself is still there
+      // new rules arriving in between do not hide the place
+      await sync(r, 2, [mum, { ...lena, pausedUntil: end }, { ...dad, sharing: false }]);
+      await quiet();
+      expect(eye.seen.lena!.place).toBeTruthy();
+      expect(await pass(r, 'grant', 'dad', 's1', 'p1', Date.now() + 60_000)).toBe(true); // to go on when the phone is locked
+      expect(await pass(r, 'report', 'p1', here1)).toEqual({ pausedUntil: null, sos: true });
+      await act('lena', { do: 'end', id: a });
+      await act('dad', { do: 'end', id: b });
+      await until(() => eye.seen.lena?.sos?.ended && eye.seen.dad?.sos?.ended);
+      expect([eye.seen.lena!.place, eye.seen.dad!.place]).toEqual([null, null]);
+      expect(await pass(r, 'report', 'p1', here1)).toEqual({ pausedUntil: null });
+      kid.say(here1);
+      await quiet();
+      expect([eye.seen.lena!.place, eye.seen.dad!.place]).toEqual([null, null]);
+    });
+
+    it('ends only by its sender, or by a guardian for a child', async () => {
+      const { act, eye } = await family(mum, dad, lena, gran), [a, b] = [randomUUID(), randomUUID()];
+      await act('lena', start(a));
+      await act('gran', start(b));
+      expect(await act('gran', { do: 'end', id: a })).toBe(false);
+      expect(await act('dad', { do: 'end', id: b })).toBe(false); // a grown-up
+      expect(await act('lena', { do: 'coming', id: a })).toBe(false); // not to your own
+      expect(await act('stranger', { do: 'end', id: a })).toBe(false);
+      expect(await act('dad', { do: 'end', id: a })).toBe(true);
+      expect(await act('gran', { do: 'end', id: b })).toBe(true);
+      await until(() => eye.seen.lena?.sos?.by === 'dad' && eye.seen.gran?.sos?.by === 'gran');
+      await until(() => to('mum').some((p) => p.title === 'Gran is safe') && to('mum').some((p) => p.body === 'Dad ended it.'));
+      expect(to('mum').filter((p) => p.channelId === 'sos-over')).toHaveLength(2);
+    });
+
+    it('counts once, however often and late it arrives', async () => {
+      const { r, act, eye } = await family(mum, lena), id = randomUUID();
+      await act('lena', start(id));
+      await act('lena', start(id));
+      await act('lena', start(randomUUID())); // the app was closed and has forgotten the first
+      await until(() => eye.seen.lena?.sos);
+      expect(eye.seen.lena!.sos!.id).toBe(id);
+      expect(await act('mum', start(id))).toBe(false); // nobody else's id
+      await act('lena', { do: 'end', id });
+      expect(await act('lena', start(id))).toBe(true); // a retry that was slow
+      await quiet();
+      expect(eye.seen.lena!.sos!.ended).toBeTruthy();
+      expect(await pass(r, 'pastSos')).toHaveLength(1);
+    });
+
+    it('goes out when Expo is back, and hears an end that comes while it is sending', async () => {
+      const { act } = await family(mum, lena), id = randomUUID();
+      expoDown = true;
+      await act('lena', start(id));
+      await wait(250);
+      expoDown = false;
+      let go = () => {};
+      slow = new Promise<void>((r) => { go = r; });
+      await until(() => to('mum').length === 1);
+      await act('lena', { do: 'end', id });
+      go();
+      await until(() => to('mum').length === 2);
+      expect(to('mum')[1]!.title).toBe('Lena is safe');
+      await wait(900);
+      expect(sent()).toHaveLength(2);
+    });
+
+    it('says when no phone of a person takes notifications any more', async () => {
+      const { act, eye } = await family(mum, { ...dad, phones: ['ExponentPushToken[gone-long-ago]'] }, lena);
+      await act('lena', start(randomUUID()));
+      await until(() => to('gone').length);
+      await wait(100);
+      const late = eye.seen.lena!.sos!.answers;
+      expect(late.dad!.state).toBe('none');
+      expect(late.mum!.state).toBe('sent');
+    });
+
+    it('keeps a practice apart: one alarm, no place, and a real one goes first', async () => {
+      const { act, eye } = await family(mum, { ...lena, pausedUntil: Date.now() + 3600e3 });
+      await act('lena', start(randomUUID(), { practice: true }));
+      await until(() => to('mum').length);
+      expect(to('mum')[0]!.title).toBe('Practice SOS from Lena');
+      await until(() => eye.seen.lena?.sos?.practice);
+      expect(eye.seen.lena!.place).toBeNull();
+      const real = randomUUID();
+      await act('lena', start(real));
+      await until(() => eye.seen.lena?.sos?.id === real && eye.seen.lena.place);
+      await until(() => to('mum').some((p) => p.title === 'SOS from Lena'));
+      await act('lena', { do: 'end', id: real });
+      mine = new Set();
+      await act('lena', start(randomUUID(), { practice: true }));
+      await until(() => eye.seen.lena?.sos?.practice);
+      await until(() => !eye.seen.lena?.sos?.practice); // runs out
+      expect(sent()).toHaveLength(1);
+      for (let i = 0; i < 3; i++) await act('lena', start(randomUUID(), { practice: true })), await wait(750);
+      expect(await act('lena', start(randomUUID(), { practice: true }))).toBe(false); // enough for this hour
+      expect(await act('lena', start(randomUUID()))).toBe(true);
+    });
+
+    it('leaves nothing of someone who is gone', async () => {
+      const { r, act } = await family(mum, dad, lena), [a, b] = [randomUUID(), randomUUID()];
+      await act('lena', start(a));
+      await act('mum', start(b));
+      await act('lena', { do: 'coming', id: b });
+      expect(await pass(r, 'pastSos')).toHaveLength(2);
+      await sync(r, 2, [mum, dad]);
+      const left = await pass(r, 'pastSos');
+      expect(left).toHaveLength(1);
+      expect(JSON.stringify(left)).not.toContain('lena');
     });
   });
 });
