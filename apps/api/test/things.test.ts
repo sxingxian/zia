@@ -785,7 +785,7 @@ describe('events', () => {
   it('stop showing anybody when they end, and keep what was said to read', async () => {
     const r = `/event-${n++}`, ends = soon();
     await sync(r, 1, [mum, gran], undefined, { ends });
-    const m = await phone(r, 'mum');
+    const m = await phone(r, 'mum'), was = await phone(r, 'gran'), before = was.rev; was.close(); // away while it is said
     m.say(place); const id = m.write('Bye all'); await until(() => m.things.has(id));
     expect(await ask(r, 'grant', 'mum', 's', 'p1', Date.now() + 60_000)).toBe(true);
     expect((await live(r)).find((p) => p.id === 'mum')?.place).toBeTruthy();
@@ -795,7 +795,7 @@ describe('events', () => {
     expect(await ask(r, 'report', 'p1', place)).toBeNull();
     expect(await ask(r, 'grant', 'mum', 's', 'p2', Date.now() + 60_000)).toBe(false);
     expect(await ask(r, 'keepPicture', 'mum', randomUUID(), { b64: btoa('x') }, { b64: btoa('y') })).toBe('no');
-    const g = await phone(r, 'gran'); expect(g.texts()).toEqual(['Bye all']);
+    const g = await phone(r, 'gran', before, { session: was.session }); await until(() => g.texts().length); expect(g.texts()).toEqual(['Bye all']);
     m.put('msg', id, null); await until(() => !g.things.has(id)); // one may still take back what one said
     expect((await live(r)).every((p) => p.place === null)).toBe(true);
   });
@@ -818,6 +818,6 @@ describe('events', () => {
     expect(await gone()).toBe(true);
     const one = await phone(f, 'mum'); one.write('Dinner'); await until(() => one.texts().length);
     await ask(f, 'clear'); await wait(50);
-    expect((await phone(f, 'mum')).texts()).toEqual(['Dinner']);
+    const two = await phone(f, 'mum', 1, { session: one.session }); await until(() => two.texts().length); expect(two.texts()).toEqual(['Dinner']);
   });
 });
