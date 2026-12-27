@@ -4,7 +4,7 @@
 import { PixelRatio } from 'react-native';
 import type { RNCanvasContext } from 'react-native-webgpu';
 import * as THREE from 'three/webgpu';
-import { context, mix, normalWorldGeometry, renderOutput, smoothstep, vec4 } from 'three/tsl';
+import { context, mix, normalWorldGeometry, renderOutput, smoothstep, texture, vec4 } from 'three/tsl';
 import { unproject, type Archive, type Lod, type Manifest } from '../maps/pack.ts';
 import { degrees, FAR, LAND, makeGlobe, NEAR, whole, type Globe, type GlobeView, type Sharp } from './globe.ts';
 import { clearTip, FURTHEST, Land, lean, NEAREST, pieces, reach, tipped, walk, type Piece, type View } from './levels.ts';
@@ -33,6 +33,7 @@ export type Deps = {
   onEdge(at: Spot): void; // the map ends here: just beyond lies such a country
   onDark(dark: boolean): void; // whether it is dark at this place
   onGlobe(at: Spot): void; // what the globe shows in the middle
+  bare?: boolean; // for a picture or a film: without the map's own stops and stations
   onMoved(p: Placed[]): void; // the same with every picture drawn, so that the names go along
   onPlaced(p: Placed[] | null): void; // where people and buses stand on the screen while the map rests; null while it moves
   onSpeed?(fps: number, work: number): void; // and how many ms of each picture go to this code
@@ -59,6 +60,7 @@ const TURN = 0.006; // radians a point, as in Zorix
 const TIP = 0.004;
 const AROUND = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]] as const;
 const ABOVE = 4; // metres the camera keeps over a roof
+export type Still = { x: number; y: number; distance: number; turn: number; tip: number }; // where a film has the camera
 export type Drive = { right: number; ahead: number; turn: number; zoom: number }; // held keys, each -1 to 1
 
 // The graphics chip as the map has opened it. A second scene beside it, the picture of an invitation, uses the same one: opening
@@ -129,6 +131,7 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
   let dirty = true;
   let replan = false;
   let stopped = false;
+  let frameOf: { clientWidth: number; clientHeight: number } = canvas; // the screen, or the pictures of a film
   let last = 0;
   let minute = -1;
   let litAt = { x: 0, y: 0 }; // where `light` was worked out for
@@ -445,7 +448,7 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
 
   // The signs the app asks for, over those of the map itself
   function post() {
-    fixed = withSigns([...tiles.values()].flatMap((t) => t?.fixed ?? []), goal, stopsToo);
+    fixed = deps.bare ? [] : withSigns([...tiles.values()].flatMap((t) => t?.fixed ?? []), goal, stopsToo);
     signs?.set([...fixed, ...posts]);
     dirty = true;
   }
@@ -481,7 +484,7 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
     const far = d + reach('island', d);
     camera.near = d / 40;
     camera.far = far * 1.2;
-    camera.setViewOffset(canvas.clientWidth, canvas.clientHeight, 0, lift.now, canvas.clientWidth, canvas.clientHeight); // also updates the projection
+    camera.setViewOffset(frameOf.clientWidth, frameOf.clientHeight, 0, lift.now, frameOf.clientWidth, frameOf.clientHeight); // also updates the projection
     fog.near = d * 1.3 + 1_000;
     fog.far = far;
     sea.position.set(x, -Math.max(0.6, d / 400), z);
@@ -843,6 +846,53 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
         paper.dispose();
         paper = null;
       }
+    },
+    // A film is made one picture at a time, each only once its part of the map is in, so it is as smooth on a slow phone. `top`
+    // lies on top, in dots of the film with 0, 0 in the lower left corner. Nothing else is drawn from here on.
+    film(wide: number, high: number, top: THREE.Scene) {
+      void renderer.setAnimationLoop(null);
+      frameOf = { clientWidth: wide / 3, clientHeight: high / 3 };
+      camera.aspect = wide / high;
+      const flat = new THREE.OrthographicCamera(0, wide, high, 0, -1, 1), target = new THREE.RenderTarget(wide, high, { samples: renderer.samples });
+      const glass = new THREE.QuadMesh(new THREE.MeshBasicNodeMaterial({ fog: false })); // shows it on the screen too
+      (glass.material as THREE.MeshBasicNodeMaterial).colorNode = texture(target.texture).rgb;
+      const lacks = () => !!ready.length || wanted.some((w) => !tiles.has(w.key) && have.has(w.archive.sha256));
+      return {
+        // how many files of the map this picture still has to get. It asks for them (onView)
+        lacks(v: Still) {
+          Object.assign(goal, v); Object.assign(now, goal);
+          plan();
+          return new Set(wanted.filter((w) => !have.has(w.archive.sha256)).map((w) => w.archive.sha256)).size;
+        },
+        // red, green, blue and alpha, from the top
+        async shoot(v: Still, within: number): Promise<Uint8Array> {
+          const end = Date.now() + within;
+          last += 33;
+          Object.assign(goal, v, { tip: tipped(v.distance, 0, v.tip) }); Object.assign(now, goal);
+          light();
+          for (plan(); !stopped && lacks() && Date.now() < end;) { if (ready.length) { while (ready.length) ready.shift()!(); plan(); } else await new Promise((r) => setTimeout(r, 4)); }
+          if (stopped) throw new Error('stopped');
+          place(false);
+          arm.now += (arm.goal - arm.now) * 0.12; over.now += (over.goal - over.now) * 0.12;
+          cull();
+          straight(true);
+          paper = target;
+          renderer.contextNode = onPaper;
+          renderer.setRenderTarget(target);
+          renderer.render(scene, camera);
+          renderer.contextNode = plain; // what lies on top has its final colours already
+          renderer.autoClear = false;
+          renderer.render(top, flat);
+          renderer.autoClear = true;
+          renderer.setRenderTarget(null);
+          glass.render(renderer);
+          screen.present?.();
+          const got = new Uint8Array((await renderer.readRenderTargetPixelsAsync(target, 0, 0, wide, high)).buffer as ArrayBuffer), row = wide * 4, step = Math.ceil(row / 256) * 256; // the chip gives rows of whole 256 bytes
+          for (let y = 1; y < high && step > row; y++) got.copyWithin(y * row, y * step, y * step + row);
+          return got.subarray(0, row * high);
+        },
+        end() { paper = null; target.dispose(); (glass.material as THREE.Material).dispose(); },
+      };
     },
     // another screen is in front: nothing is drawn, so that it, an SOS above all, has the phone to itself
     rest(on: boolean) { if (!stopped) void renderer.setAnimationLoop(on ? null : frame); },
