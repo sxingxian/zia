@@ -71,7 +71,7 @@ function Write({ space, id, old }: { space: { id: string; name: string }; id?: s
             <View style={{ padding: 22, minHeight: side }}>
               <TextInput value={text} onChangeText={setText} multiline={way === 'text'} maxLength={way === 'text' ? 300 : 60} placeholder={way === 'text' ? 'Write something' : 'Title'} placeholderTextColor="#1B1D2873" accessibilityLabel={way === 'text' ? 'Your note' : 'Title'} style={[hand, way === 'text' ? { flex: 1, textAlignVertical: 'top' } : { marginBottom: 8 }]} />
               {way === 'list' && items.map((x, i) => (
-                <View key={x.k} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 48, opacity: x.t ? 1 : 0.55 }}>
+                <View key={x.k} collapsable={false /* else Android rebuilds the line when its look changes, and the typing stops after one letter */} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 48, opacity: x.t ? 1 : 0.55 }}>
                   <Box on={false} size={23} />
                   <TextInput ref={(r) => { if (r) rows.current.set(x.k, r); else rows.current.delete(x.k); }} value={x.t} onChangeText={(t) => write(x.k, t)} onSubmitEditing={() => after(x.k)} submitBehavior="submit" returnKeyType="next" maxLength={60} placeholder={i ? 'One more' : 'First thing'} placeholderTextColor={INK} accessibilityLabel={`Line ${i + 1}`} style={[hand, { flex: 1, minWidth: 0 }]} />
                 </View>
