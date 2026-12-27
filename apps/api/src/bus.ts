@@ -1,7 +1,7 @@
 // Live bus times. Phones ask Zia, never the bus service: the key stays here, and the service never learns who asks.
 // Each country's service gets a BusSource that answers in Zia's own words (BusStop, BusLine in @zia/shared), so
 // the app is the same everywhere. Which stops a family opens says where they are: never log a stop.
-import type { BusLine, BusRoute, BusStop, BusTime } from '@zia/shared';
+import type { BusLine, BusRoute, BusStop, BusTime, TrainAlert } from '@zia/shared';
 import { KeyRefused, tflRefuses, type WithKey } from './keys';
 
 export type BusSource = {
@@ -9,6 +9,7 @@ export type BusSource = {
   // not where the phone has them in a file (plans.ts)
   stops?(page: number): Promise<BusStop[]>; // empty after the last page
   routes?(page: number): Promise<BusRoute[]>; // empty after the last page
+  trains?(): Promise<TrainAlert | null>; // what is disrupted, on all lines at once
 };
 export type Keep = <T>(key: string, seconds: number, make: () => Promise<T>) => Promise<T>;
 
@@ -28,6 +29,11 @@ const minute = (s = '') => (/^\d{4}$/.test(s) ? Number(s.slice(0, 2)) * 60 + Num
 const hours = (c: LtaCall) => (['WD', 'SAT', 'SUN'] as const).map((d): [number, number] | null => { const [a, b] = [minute(c[`${d}_FirstBus`]), minute(c[`${d}_LastBus`])]; return a === null || b === null ? null : [a % 1440, b % 1440]; });
 type LtaBus = { DestinationCode?: string; EstimatedArrival?: string; Monitored?: number; Latitude?: string; Longitude?: string; Load?: string };
 type LtaLine = { ServiceNo: string; NextBus?: LtaBus; NextBus2?: LtaBus; NextBus3?: LtaBus };
+
+type LtaTrains = { Status?: number; AffectedSegments?: { Line?: string; Stations?: string }[]; Message?: { Content?: string; CreatedDate?: string }[] };
+// The first letters of a station's code tell its line, by the names zia-maps gives them (bus/trains.py there)
+const TRAINS: Record<string, string> = { NS: 'NSL', EW: 'EWL', CG: 'EWL', NE: 'NEL', CC: 'CCL', CE: 'CCL', DT: 'DTL', TE: 'TEL', BP: 'BPLRT', SE: 'SKLRT', SW: 'SKLRT', ST: 'SKLRT', PE: 'PGLRT', PW: 'PGLRT', PT: 'PGLRT' };
+const HUBS: Record<string, string> = { STC: 'NE16', PTC: 'NE17' }; // where a light rail starts, by its other name
 
 export function ltaSource(withKey: WithKey, keep: Keep, f: typeof fetch = fetch): Required<BusSource> {
   async function get<T>(path: string): Promise<T> {
@@ -73,6 +79,19 @@ export function ltaSource(withKey: WithKey, keep: Keep, f: typeof fetch = fetch)
         }
       }
       return out;
+    }),
+    trains: () => keep('sg/trains', 60, async () => {
+      const { value } = await get<{ value: LtaTrains | LtaTrains[] }>('TrainServiceAlerts');
+      const v = [value].flat()[0]!;
+      if (v.Status !== 2) return null;
+      const parts = new Map<string, string[]>();
+      for (const code of (v.AffectedSegments ?? []).flatMap((s) => (s.Stations ?? '').split(',')).map((x) => x.trim())) {
+        const line = TRAINS[code.slice(0, 2)];
+        if (line) parts.set(line, [...(parts.get(line) ?? []), HUBS[code] ?? code]);
+      }
+      const last = v.Message?.at(-1);
+      const at = Date.parse(`${last?.CreatedDate?.replace(' ', 'T')}+08:00`);
+      return { at: at || null, says: (last?.Content ?? '').trim().slice(0, 300), parts: [...parts].map(([line, stations]) => ({ line, stations })) };
     }),
     lines: (stop) => keep(`sg/lines/${stop}`, 20, async () => {
       const { Services } = await get<{ Services: LtaLine[] }>(`v3/BusArrival?BusStopCode=${stop}`);

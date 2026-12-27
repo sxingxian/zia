@@ -128,6 +128,7 @@ const told = new Set<() => void>();
 
 export function trialApi<T>(path: string, body?: unknown): T {
   if (path === '/bus/SG/plan') return { version: '0', areas: [{ name: 'trains', file: 'trains.json' }] } as T; // the roads are in the routes already; the trains are the real ones
+  if (path === '/bus/SG/trains') return { alert: null } as T;
   if (path === '/bus/MY/plan') return planned as T;
   if (path.startsWith('/bus/')) return buses(path) as T;
   if (path === '/spaces/trial/pass') return { pass: 'trial', until: Date.now() + PASS_MS } satisfies Pass as T;

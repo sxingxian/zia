@@ -1,6 +1,6 @@
 // The app's one Roads and one Trip, wired to this phone. Where someone goes stays here: nothing of a trip is sent, kept or logged.
 import { useSyncExternalStore } from 'react';
-import { BUS_COUNTRIES, BUS_PLANNED, type LonLat } from '@zia/shared';
+import { BUS_COUNTRIES, BUS_PLANNED, type LonLat, type TrainAlert } from '@zia/shared';
 import { requireOptionalNativeModule } from 'expo';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import * as Location from 'expo-location';
@@ -16,8 +16,8 @@ import { files, path } from './disk';
 import engine from './engine.json';
 import { index, nameAt, type Names } from './names';
 import { forgetPlaces } from './places';
-import { build, type Net, type Stop } from './net';
-import { best, between, door, ideas, join, timed, toAsk, type Hop, type Timed } from './rides';
+import { build, shut, type Gone, type Net, type Stop } from './net';
+import { best, between, door, ideas, join, notice, timed, toAsk, type Hop, type Timed } from './rides';
 import { areaOf, cellsAway, Roads } from './roads';
 import { Trip, type Deps, type Fix } from './trip';
 import { parseWay, point, question, sayable, type Mode, type Way } from './way';
@@ -43,24 +43,30 @@ async function route(mode: Exclude<Mode, 'bus'>, from: LonLat, to: LonLat, turn?
   return parseWay(await native.route(config, question(mode, from, to, turn)), mode);
 }
 // The stops and lines of a country as one net; built again when they are others
-let net: { from: unknown[]; net: Net } | undefined;
-async function netOf(cc: string) {
+let net: { from: unknown[]; net: Net; gone: Gone[] } | undefined;
+async function netOf(cc: string, alert: TrainAlert | null | undefined) {
   await bus.open(cc);
   await bus.route();
   const trains = await bus.trains(cc);
   const { stops, routes, cc: now } = bus.get();
-  const from = now === cc ? [stops, routes, trains] : [trains];
-  if (!net || from.some((x, i) => x !== net!.from[i])) net = { from, net: now === cc ? build(stops, routes ?? [], trains) : build([], [], trains) };
-  return net.net;
+  const from = now === cc ? [stops, routes, trains, JSON.stringify(alert?.parts)] : [trains, JSON.stringify(alert?.parts)];
+  if (!net || from.some((x, i) => x !== net!.from[i])) {
+    const open = trains && alert ? shut(trains, alert.parts) : { trains, gone: [] };
+    net = { from, gone: open.gone, net: now === cc ? build(stops, routes ?? [], open.trains) : build([], [], open.trains) };
+  }
+  return net;
 }
 // By train and bus. The server hears of the stops near this phone, as it does when someone opens "Buses near you", and of
 // nothing else: not where they change, nor where they get off
-async function byRide(from: LonLat, to: LonLat): Promise<Way[]> {
+async function byRide(from: LonLat, to: LonLat): ReturnType<Deps['rides']> {
   const cc = countryAt(from)?.code;
-  if (!cc || !(BUS_COUNTRIES.includes(cc) || BUS_PLANNED.includes(cc))) return [];
+  if (!cc || !(BUS_COUNTRIES.includes(cc) || BUS_PLANNED.includes(cc))) return { ways: [], notice: null };
   bus.around(from);
-  const all = await ideas(await netOf(cc), from, to, new Date(), () => new Promise((r) => setTimeout(r)));
-  if (!all.length) return [];
+  const alert = await bus.alert(cc);
+  const { net: lines, gone } = await netOf(cc, alert);
+  const told = notice(alert, gone);
+  const all = await ideas(lines, from, to, new Date(), () => new Promise((r) => setTimeout(r)));
+  if (!all.length) return { ways: [], notice: told };
   const ask = toAsk(all);
   const times = ask.length ? await bus.timesOf(cc, ask).catch((e: Error) => { console.warn('times:', e.message); return {}; }) : {};
   const now = Date.now();
@@ -78,7 +84,7 @@ async function byRide(from: LonLat, to: LonLat): Promise<Way[]> {
     const y = timed({ hops: x.hops, feet: feet.map((f) => f?.seconds ?? 0) }, now, times, planned);
     if (y) real.push({ x: y, feet: feet as (Way | null)[] });
   }
-  return best(real.map((y) => y.x), now).map((x) => join(cc, x, real.find((y) => y.x === x)!.feet, from, to));
+  return { notice: told, ways: best(real.map((y) => y.x), now).map((x) => join(cc, x, real.find((y) => y.x === x)!.feet, from, to)) };
 }
 const near = (s: Stop, p: LonLat) => door(s, p) ?? s;
 

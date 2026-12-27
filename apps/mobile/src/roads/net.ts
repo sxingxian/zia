@@ -1,13 +1,13 @@
 // Finding a way with changes: the stops and lines of a place as one net, and the quickest way through it with one ride,
 // with two, and with three (after "Round-Based Public Transit Routing", Delling, Pajor and Werneck). Worked out on this
 // phone, with usual waits: when a bus really comes is asked later, for few (rides.ts). Pure, tested in Node.
-import type { BusRoute, BusStop, LonLat } from '@zia/shared';
+import type { BusRoute, BusStop, LonLat, TrainAlert } from '@zia/shared';
 import { km } from '../maps/pack.ts';
 
 // zia-maps, bus/trains.py. Places in hundred-thousandths of a degree; secs: from the first stop to each
 export type Trains = {
   format: 1;
-  stations: [name: string, lon: number, lat: number, exits: [name: string, lon: number, lat: number][]][];
+  stations: [name: string, lon: number, lat: number, exits: [name: string, lon: number, lat: number][], codes?: string[]][];
   lines: { id: string; no: string; name: string; colour: string; stops: number[]; secs: number[]; road?: string }[];
 };
 export type Door = LonLat & { name: string }; // an exit of a station
@@ -25,6 +25,30 @@ const TO_BUS = 0.8; // km someone walks to a stop,
 const TO_TRAIN = 1.5; // to a station,
 const BETWEEN = 0.35; // and from one ride to the next
 const CELL = 0.005; // degrees, some 550 m
+
+// Without the parts where no trains run. gone: those parts, once for both ways
+export type Gone = { name: string; from: string; to: string };
+export function shut(t: Trains, parts: TrainAlert['parts']): { trains: Trains; gone: Gone[] } {
+  const gone = new Map<string, Gone>();
+  const lines = t.lines.flatMap((l) => {
+    const codes = new Set(parts.filter((p) => p.line === l.id).flatMap((p) => p.stations));
+    const hit = l.stops.map((s) => t.stations[s]![4]?.some((c) => codes.has(c)));
+    const out: Trains['lines'] = [];
+    for (let i = 0; i < l.stops.length;) { // runs of stations with trains between all of them, or between none
+      let j = i;
+      const no = hit[i] && hit[i + 1];
+      while (j + 1 < l.stops.length && (hit[j] && hit[j + 1]) === no) j++;
+      if (j === i) break;
+      if (no) {
+        const [from, to] = [t.stations[l.stops[i]!]![0], t.stations[l.stops[j]!]![0]];
+        if (from !== to && !gone.has(`${l.id} ${to} ${from}`)) gone.set(`${l.id} ${from} ${to}`, { name: l.name, from, to });
+      } else out.push({ ...l, stops: l.stops.slice(i, j + 1), secs: l.secs.slice(i, j + 1).map((s) => s - l.secs[i]!) });
+      i = j;
+    }
+    return out;
+  });
+  return { trains: { ...t, lines }, gone: [...gone.values()] };
+}
 
 export function build(stops: BusStop[], routes: BusRoute[], trains: Trains | null): Net {
   const all: Stop[] = [...stops];

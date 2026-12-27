@@ -1,11 +1,11 @@
 // By train and bus, with changes: which ways are worth showing, when each is there, and the whole of it with its walks as one
 // Way. Chosen on this phone. Only the times at stops near this phone are asked for, never those further on. Pure.
-import { BUS_STOPS_AT_ONCE, type BusLine, type BusRoute, type BusTimes, type LonLat } from '@zia/shared';
+import { BUS_STOPS_AT_ONCE, type BusLine, type BusRoute, type BusTimes, type LonLat, type TrainAlert } from '@zia/shared';
 import { onRoad, road } from '../bus/timetable.ts';
-import { byBus } from '../family/say.ts';
+import { byBus, clock } from '../family/say.ts';
 import { km } from '../maps/pack.ts';
 import { choices, departs } from './bybus.ts';
-import { FOOT, IN, OUT, PACE, search, WINDING, type Door, type Line, type Net, type Stop } from './net.ts';
+import { FOOT, IN, OUT, PACE, search, WINDING, type Door, type Gone, type Line, type Net, type Stop } from './net.ts';
 import { nextStep, part, type Ride, type Step, type Way } from './way.ts';
 
 const MIN = 60; // seconds
@@ -147,6 +147,19 @@ export function join(cc: string, x: Timed, feet: (Way | null)[], from: LonLat, t
   }
   steps.push({ turn: 'end', text: 'You arrive', at: at.at(-1)!, seconds: 0, leg: x.hops.length * 2 });
   return { mode: 'bus', points, at, metres: at.at(-1)!, seconds: steps.reduce((n, s) => n + s.seconds, 0), steps, rides };
+}
+
+// What to say about trains that do not run. Undefined: nobody could be asked
+export type Notice = { title: string; text: string };
+export function notice(alert: TrainAlert | null | undefined, gone: Gone[]): Notice | null | undefined {
+  if (!alert) return alert;
+  const by = `says LTA${alert.at ? ` at ${clock(alert.at)}` : ''}`;
+  if (!gone.length) return { title: 'Trains are disrupted', text: alert.says ? `${alert.says.replace(/\.$/, '')}, ${by}.` : `Check before you go, ${by}.` }; // nothing says exactly where
+  const names = [...new Set(gone.map((g) => g.name))];
+  return {
+    title: names.length === 1 ? `${names[0]} is disrupted` : 'Several lines are disrupted',
+    text: `No trains from ${gone.map((g) => `${g.from} to ${g.to}`).join(', and from ')}, ${by}. Zia left ${gone.length > 1 ? 'them' : 'it'} out.`,
+  };
 }
 
 // The ride someone is on, or goes to next; undefined after the last

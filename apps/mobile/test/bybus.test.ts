@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { BusRoute, BusStop, BusTimes, LonLat } from '@zia/shared';
 import { choices, departs } from '../src/roads/bybus.ts';
-import { build, search, type Trains } from '../src/roads/net.ts';
-import { best, ideas, join, timed, timeLeft, toAsk, usual, type Idea } from '../src/roads/rides.ts';
+import { build, search, shut, type Trains } from '../src/roads/net.ts';
+import { best, ideas, join, notice, timed, timeLeft, toAsk, usual, type Idea } from '../src/roads/rides.ts';
 import { Trip, type Fix } from '../src/roads/trip.ts';
 import { nextStep, point, type Way } from '../src/roads/way.ts';
 
@@ -67,7 +67,7 @@ describe('on the way by bus', () => {
   async function setup() {
     const s = { now: 0, said: [] as string[], tell: (_: Fix) => {}, asked: 0 };
     const trip = new Trip({
-      route: async () => { s.asked++; return null; }, rides: async () => { s.asked++; return [w]; }, later: () => () => {}, watch: async (f) => { s.tell = f; return () => {}; },
+      route: async () => { s.asked++; return null; }, rides: async () => { s.asked++; return { ways: [w] }; }, later: () => () => {}, watch: async (f) => { s.tell = f; return () => {}; },
       say: (t) => void (t && s.said.push(t)), awake: () => {}, now: () => s.now,
     });
     const go = (p: LonLat, speed: number) => { s.now += 5_000; s.tell({ ...p, acc: 8, speed }); };
@@ -135,6 +135,18 @@ describe('with changes', () => {
     const owl = { route: { no: 'N213', dir: 1, stops: [] } }; // nobody gave its hours
     expect([usual(owl, NOON), usual(owl, night)]).toEqual([null, 480]);
   });
+  it('leaves out the part of a line where no trains run, and says so', async () => {
+    const coded: Trains = { ...trains, stations: trains.stations.map((s) => [s[0], s[1], s[2], s[3], [`X${s[0]}`]]) };
+    const { trains: open, gone } = shut(coded, [{ line: 'NSL', stations: ['XM', 'XS'] }, { line: 'EWL', stations: ['XM'] }]); // one station alone closes nothing
+    expect(open.lines.map((l) => [l.no, l.stops, l.secs])).toEqual([['NS', [0, 1], [0, 300]], ['NS', [1, 0], [0, 300]], ['EW', [3, 1, 4], [0, 300, 600]], ['EW', [4, 1, 3], [0, 300, 600]]]);
+    expect(gone).toEqual([{ name: 'North South Line', from: 'M', to: 'S' }]);
+    const net = build([], [], open);
+    expect(await ideas(net, spot(0.3, 4), spot(0.3, -4), NOON, rest)).toEqual([]);
+    expect((await ideas(net, spot(0.3, 4), spot(4, 0.2), NOON, rest)).length).toBeGreaterThan(0);
+    const alert = { at: null, says: 'Track fault.', parts: [] };
+    expect(notice(alert, gone)).toEqual({ title: 'North South Line is disrupted', text: 'No trains from M to S, says LTA. Zia left it out.' });
+    expect([notice(alert, [])!.text, notice(null, []), notice(undefined, [])]).toEqual(['Track fault, says LTA.', null, undefined]);
+  });
   it('drops a way whose later bus does not run by the timetable', async () => {
     const [x] = await ideas(both, spot(0.3, 4), spot(8.1, 0), NOON, rest);
     expect(timed(x!, 0, {}, () => null)).toBeNull();
@@ -159,7 +171,7 @@ describe('on the way by train', async () => {
   async function ride() {
     const s = { now: 0, said: [] as string[], tell: (_: Fix) => {}, tick: () => {} };
     const trip = new Trip({
-      route: async () => null, rides: async () => [way], watch: async (f) => { s.tell = f; return () => {}; }, say: (t) => void (t && s.said.push(t)), awake: () => {}, now: () => s.now,
+      route: async () => null, rides: async () => ({ ways: [way] }), watch: async (f) => { s.tell = f; return () => {}; }, say: (t) => void (t && s.said.push(t)), awake: () => {}, now: () => s.now,
       later: (_, f) => { s.tick = f; return () => { s.tick = () => {}; }; },
     });
     const wait = (seconds: number) => { for (let i = 0; i < seconds; i += 5) { s.now += 5_000; s.tick(); } };

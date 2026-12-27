@@ -102,6 +102,18 @@ describe('Hong Kong', () => {
   });
 });
 
+describe('trains in Singapore', () => {
+  const says = (value: unknown) => ltaSource((ask) => ask('secret'), straight, async () => Response.json({ value })).trains();
+  it('says nothing while all is well', async () => expect(await says({ Status: 1, AffectedSegments: [], Message: [] })).toBeNull());
+  it('puts the stations of a disruption by line', async () => {
+    const told = { Content: ' No service. ', CreatedDate: '2026-12-28 07:52:10' };
+    expect(await says({ Status: 2, AffectedSegments: [{ Line: 'NEL', Direction: 'Both', Stations: 'NE17, NE16' }, { Line: 'SLRT', Stations: 'STC,SW1' }, { Line: 'X' }], Message: [told] })).toEqual({
+      at: Date.UTC(2026, 11, 27, 23, 52, 10), says: 'No service.', parts: [{ line: 'NEL', stations: ['NE17', 'NE16'] }, { line: 'SKLRT', stations: ['NE16', 'SW1'] }],
+    });
+    expect(await says([{ Status: 2 }])).toEqual({ at: null, says: '', parts: [] });
+  });
+});
+
 describe('London', () => {
   const london = (answer: () => Response) => { const asked: [string, Headers][] = []; return { asked, gb: tflSource((ask) => ask('secret'), straight, async (u, init) => { asked.push([String(u), new Headers(init?.headers)]); return answer(); }) }; };
   const at = (m: number) => Date.UTC(2026, 11, 26, 12, m);

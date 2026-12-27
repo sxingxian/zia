@@ -109,6 +109,7 @@ export type BusTimes = Record<string, BusLine[]>; // by stop
 // stop codes in driving order; a page may begin or end inside one. road: an encoded polyline. every: usual minutes between two of
 // them, in the morning peak, by day, in the evening peak and at night, 0 where nobody says; hours: the first and last at its
 // first stop, minutes of the day, on weekdays, Saturdays and Sundays, null when it does not run
+export type TrainAlert = { at: number | null; says: string; parts: { line: string; stations: string[] }[] }; // disrupted now; says: in the operator's words; line: its id in trains.json; stations: their codes
 export type BusRoute = { no: string; dir: number; stops: string[]; road?: string; every?: number[]; hours?: ([number, number] | null)[] };
 
 // The bus someone says they are on. Only codes and times: names come from the list of stops, so no text of one

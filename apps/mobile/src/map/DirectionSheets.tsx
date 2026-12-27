@@ -33,6 +33,7 @@ const ICONS = {
   find: 'M11 4a7 7 0 100 14 7 7 0 000-14M16 16l4.5 4.5',
   home: 'M4 11.5L12 5l8 6.5M6.5 10v9h11v-9',
   star: 'M12 4l2.4 5.1 5.6.7-4.1 3.9 1.1 5.5-5-2.8-5 2.800 1.100-5.500L4 9.800l5.600-.7z',
+  warn: 'M12 4L2.8 19.5h18.4zM12 10v4.500M12 17h.01',
   pin: 'M12 21s7-6.2 7-11.5A7 7 0 005 9.5C5 14.8 12 21 12 21zM12 7.2a2.3 2.3 0 100 4.6 2.3 2.3 0 000-4.6',
 };
 // Drawn for the left; the right ones are the same, turned over
@@ -237,6 +238,18 @@ function Options({ now }: { now: number }) {
     </View>
   );
 }
+function Trouble({ title, text }: { title: string; text: string }) {
+  const { c, fonts } = useTheme();
+  return (
+    <View accessible accessibilityRole="alert" style={{ flexDirection: 'row', gap: 12, paddingVertical: 12, paddingHorizontal: 14, borderRadius: 16, backgroundColor: `${c.glow}2E` }}>
+      <Icon name="warn" color={c.ink} />
+      <View style={{ flex: 1, gap: 2 }}>
+        <Text style={{ color: c.ink, fontFamily: fonts.bold, fontSize: 15 }}>{title}</Text>
+        <Text style={{ color: c.ink, fontFamily: fonts.regular, fontSize: 13, lineHeight: 18 }}>{text}</Text>
+      </View>
+    </View>
+  );
+}
 // tells: the family will see the ride by bus; undefined when nobody would
 export function ChooseWay({ person, now, room, tells, onTell, onClose }: { person?: Person; now: number; room: number; tells?: boolean; onTell: () => void; onClose: () => void }) {
   const t = useTrip();
@@ -255,7 +268,7 @@ export function ChooseWay({ person, now, room, tells, onTell, onClose }: { perso
   ].filter(Boolean).join(' ');
   const small = t.mode === 'drive' ? 'The time is for clear roads. Always follow the signs. Worked out on this phone. Zia tells nobody where you are going.'
     : bus && tells ? 'Once you are on the bus, your family sees which one, the next stop and when you get off.'
-    : trains ? `${isLate(new Date(now)) ? 'It is late: check when the last train goes.' : 'Trains come every few minutes, so Zia adds the usual wait.'} Worked out on this phone.`
+    : trains ? `${isLate(new Date(now)) ? 'It is late: check when the last train goes.' : 'Trains come every few minutes, so Zia adds the usual wait.'}${t.notice === undefined ? ' Zia could not check for disruptions.' : ''} Worked out on this phone.`
     : rides ? 'Worked out on this phone. Zia only asks for the bus times near you.' : 'Worked out on this phone. Zia tells nobody where you are going.';
   return (
     <Panel onClose={onClose}>
@@ -277,6 +290,7 @@ export function ChooseWay({ person, now, room, tells, onTell, onClose }: { perso
         })}
       </View>
       <ErrorText>{t.error}</ErrorText>
+      {t.notice && !steps && (t.mode === 'bus' || t.ways.bus === null) && <Trouble {...t.notice} />}
       {rides && !plain && !steps && <Options now={now} />}
       {way && rides && (plain || steps) && <Legs way={way} to={t.goal!.name} now={now} room={room * 1.4} />}
       {steps && way && !rides && <Steps way={way} along={0} room={room} />}

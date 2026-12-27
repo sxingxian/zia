@@ -1,6 +1,6 @@
 // Buses on this phone: the stops of a country, the times at the stops being looked at, and the saved stops.
 // Everything it touches (network, storage, clock) comes in through Deps, so it is tested in Node (test/bus.test.ts).
-import { BUS_PLANNED, BUS_ROADS, BUS_STOPS_AT_ONCE, type BusOff, type LonLat, type BusLine, type BusRoute, type BusStop, type BusTimes } from '@zia/shared';
+import { BUS_PLANNED, BUS_ROADS, BUS_STOPS_AT_ONCE, type BusOff, type LonLat, type BusLine, type BusRoute, type BusStop, type BusTimes, type TrainAlert } from '@zia/shared';
 import type { Trains } from '../roads/net.ts';
 import { LOOK, Plans } from './plans.ts';
 import { road } from './timetable.ts';
@@ -171,6 +171,15 @@ export class Bus {
       void trains.then((t) => { if (!t && this.lines?.trains === trains) this.lines = undefined; }); // asked again the next time
     }
     return this.lines!.trains;
+  }
+  // Where no trains run now. It asks about all lines at once, so nobody learns which one matters. Undefined: could not be asked
+  private told?: { cc: string; at: number; alert: Promise<TrainAlert | null | undefined> };
+  alert(cc: string): Promise<TrainAlert | null | undefined> {
+    if (!BUS_ROADS.includes(cc)) return Promise.resolve(null);
+    if (this.told?.cc !== cc || this.d.now() - this.told.at > 60_000) {
+      this.told = { cc, at: this.d.now(), alert: this.d.api<{ alert: TrainAlert | null }>(`/bus/${cc}/trains`).then((r) => r.alert, () => undefined) };
+    }
+    return this.told.alert;
   }
   private async readTrains(cc: string) {
     const kept = await this.json<{ at: number; trains: Trains }>(`trains-${cc}`);

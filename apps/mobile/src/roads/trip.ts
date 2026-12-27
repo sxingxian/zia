@@ -3,6 +3,7 @@
 import type { LonLat } from '@zia/shared';
 import { km } from '../maps/pack.ts';
 import { heading, locate, nextStep, spoken, STAYS, type Mode, type Ride, type Way } from './way.ts';
+import type { Notice } from './rides.ts';
 
 export type Fix = LonLat & { acc: number; speed: number | null };
 export type Goal = LonLat & { name: string; person?: string }; // person: their id, when the way ends where they are
@@ -10,6 +11,7 @@ export type Snapshot = {
   goal: Goal | null; mode: Mode; here: Fix | null;
   ways: Partial<Record<Mode, Way | null>>; // null: there is none
   rides: Way[]; // by train and bus there may be several; the chosen one is ways.bus
+  notice?: Notice | null; // trains that do not run; undefined: not known
   going: boolean; along: number; // metres
   leg: number; // of a way with rides (way.ts)
   finding: boolean; // looking for a way
@@ -19,7 +21,7 @@ export type Snapshot = {
 };
 export type Deps = {
   route(mode: Exclude<Mode, 'bus'>, from: LonLat, to: LonLat, heading?: number): Promise<Way | null>;
-  rides(from: LonLat, to: LonLat): Promise<Way[]>; // the best first
+  rides(from: LonLat, to: LonLat): Promise<{ ways: Way[]; notice?: Notice | null }>; // the best first
   watch(on: (f: Fix) => void): Promise<() => void>; // throws when the phone's settings forbid it
   say(text: string): void; // '' stops speaking
   awake(on: boolean): void;
@@ -110,12 +112,12 @@ export class Trip {
     this.last = this.d.now();
     this.set({ finding: true });
     const ask = async (m: Mode) => {
-      const rides = m === 'bus' ? await this.d.rides(here, goal).catch((e: Error) => { console.warn('rides:', e.message); return []; }) : [];
+      const { ways: rides, notice } = m === 'bus' ? await this.d.rides(here, goal).catch((e: Error) => { console.warn('rides:', e.message); return { ways: [], notice: null }; }) : { ways: [] };
       const way = m === 'bus' ? rides[0] ?? null : await this.d.route(m, here, goal, turn).catch((e: Error) => { console.warn('way:', e.message); return null; }).then((w) => (w && m === 'walk' && w.metres > WALKS ? null : w));
       if (n !== this.asked) return;
       if (going && !way) return; // stay with the old one
       if (m === this.s.mode) this.fresh();
-      this.set({ ways: { ...this.s.ways, [m]: way }, ...(m === 'bus' && { rides }) });
+      this.set({ ways: { ...this.s.ways, [m]: way }, ...(m === 'bus' && { rides, notice }) });
     };
     for (const m of going ? [mode] : (['walk', 'drive', 'bus'] as const)) await ask(m);
     if (n !== this.asked) return;
