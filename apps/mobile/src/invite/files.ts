@@ -16,7 +16,7 @@ async function jpeg(from: string, name: string) {
   try {
     const made = new File((await image.saveAsync({ compress: 0.86, format: SaveFormat.JPEG })).uri), to = inside(name);
     if (to.exists) to.delete();
-    made.move(to);
+    await made.move(to);
   } finally { image.release(); }
   return inside(name);
 }
@@ -25,7 +25,7 @@ async function jpeg(from: string, name: string) {
 export async function keepMap(dots: Uint8Array, side: number, name: string) {
   const d = folder(), raw = inside('map.bmp');
   if (!d.exists) d.create({ intermediates: true });
-  raw.write(bmp(dots, side));
+  await raw.write(bmp(dots, side));
   try { return (await jpeg(raw.uri, `${name}.jpg`)).uri; } finally { raw.delete(); }
 }
 
