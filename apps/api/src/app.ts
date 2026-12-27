@@ -31,7 +31,7 @@ export type Rooms = {
   message(space: string, user: string, id: string): Promise<{ by: string; at: number; text: string; picture: Uint8Array | null; print: string | null; drawing: string | null } | null>; // a message or a moment that they can read
   keepPicture(space: string, user: string, id: string, small: Uint8Array, big: Uint8Array): Promise<'ok' | 'no' | 'slow' | 'full'>;
   give(space: string, user: string, id: string, ask: string, photo: Uint8Array): Promise<boolean>; // a photo of the chat, from a phone that was asked for it (post.ts)
-  picture(space: string, user: string, id: string, size: 'small' | 'big' | 'full'): Promise<Uint8Array | { name: string } | 'later' | null>; // name: where it is in `photos`
+  picture(space: string, user: string, id: string, size: 'small' | s.Want['size']): Promise<Uint8Array | { name: string } | 'later' | null>; // name: where it is in `photos`
   mayFull(space: string, user: string, id: string): Promise<{ put: string; pixels: number; bytes: number } | 'ok' | 'no' | 'full'>;
   keptFull(space: string, user: string, id: string, bytes: number): Promise<void>;
   asked(space: string, by: string, whom: string): Promise<void>; // to take the space over: a notification
@@ -666,11 +666,12 @@ export function createApp(getDeps: (env: unknown) => Deps) {
   });
   app.get('/spaces/:id/pictures/:picture', async (c) => {
     const size = c.req.query('size');
-    const found = await rooms(c).picture(spaceId(c), c.get('userId'), pictureId(c), size === 'small' || size === 'full' ? size : 'big'); // the room knows who is in it
+    const part = s.partOf(size); // of a file in the chat
+    const found = await rooms(c).picture(spaceId(c), c.get('userId'), pictureId(c), part !== null ? `p${part}` : size === 'small' || size === 'full' ? size : 'big'); // the room knows who is in it
     if (found === 'later') throw new ApiError(409, 'not_yet', 'This photo comes when a phone that has it is online.');
     const data = (found && 'name' in found ? await pictures(c).get(found.name) : found) as Uint8Array<ArrayBuffer> | null;
     if (!data) throw new ApiError(404, 'not_found', 'This photo is not there any more.');
-    c.header('content-type', 'image/jpeg');
+    c.header('content-type', part !== null ? 'application/octet-stream' : 'image/jpeg');
     c.header('cache-control', 'private, no-store'); // the phone keeps its own copy, and forgets it when it is deleted
     return c.body(data);
   });

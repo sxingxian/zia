@@ -58,12 +58,33 @@ export type Note = z.infer<typeof note>;
 // What a photo of the chat must be, so that nobody can pass on another one: SHA-256
 const print = z.string().regex(/^[0-9a-f]{64}$/);
 
+// Another file in the chat, such as a PDF. Like photos it is only on the phones of the family, which hand it to each other
+// in pieces, each with its own print. alone: up to this size it comes by itself, a larger one when someone taps it.
+export const FILE = { piece: 4_000_000, alone: 5_000_000, free: 20_000_000, plus: 100_000_000 } as const;
+export const typeOf = (name: string) => /[^.]\.([a-z0-9]{1,8})$/i.exec(name)?.[1]!.toLowerCase() ?? null;
+// What can run by itself once it is opened, on a phone or a computer. Zia never passes these on
+const RUNS = new Set('apk apks apkm xapk aab ipa app dmg pkg deb rpm run sh bash command jar exe msi msix appx bat cmd com scr pif cpl msc dll sys ps1 psm1 vb vbs vbe js jse mjs wsf wsh ws hta reg lnk url scf inf iso img vhd vhdx html htm xhtml mht mhtml svg docm dotm xlsm xltm xlam xll pptm ppsm potm one'.split(' '));
+const PHOTOS = new Set('jpg jpeg jpe png gif webp heic heif avif bmp tif tiff dng raw'.split(' ')); // they say where they were taken, and that goes only when they are sent as a photo
+export const refused = (name: string) => { const t = typeOf(name); return !t || RUNS.has(t) ? 'kind' as const : PHOTOS.has(t) ? 'photo' as const : null; };
+// A name that is safe on every phone. The end stays, as it says what kind of file it is
+export function fileName(v: string) {
+  const s = clean(v.normalize('NFC')).replace(/[\u0000-\u001F\\/:*?"<>|\u200B-\u200D\u2028\u2029\u2060\uFEFF]/g, ' ').replace(/\s+/g, ' ').replace(/^[. ]+|[. ]+$/g, ''), t = typeOf(s);
+  return t && s.length > 100 ? `${s.slice(0, 99 - t.length).trim()}.${t}` : s;
+}
+const file = z.object({
+  name: z.string().max(400).refine((v) => v === fileName(v) && !refused(v), 'This kind of file cannot be sent.'),
+  bytes: z.number().int().min(1).max(FILE.plus),
+  prints: z.array(print).min(1).max(Math.ceil(FILE.plus / FILE.piece)),
+}).refine((f) => f.prints.length === Math.ceil(f.bytes / FILE.piece));
+export type Papers = z.infer<typeof file>;
+
 export const KINDS = {
   msg: z.object({
     text: z.string().max(2 * MESSAGE_MAX).transform(clean).pipe(z.string().max(MESSAGE_MAX)),
     re: uuid.optional(), // the message it answers
     pic: z.object({ w: side, h: side, print, full: print.optional() }).optional(), // it comes with a photo, which is only on the phones of the family
-  }).refine((m) => m.text || m.pic),
+    file: file.optional(),
+  }).refine((m) => (m.pic && m.file ? false : m.text || m.pic || m.file)),
   react: z.object({ e: z.enum(HEARTS) }),
   seen: z.object({ rev: z.number().int().min(0) }), // everything up to here
   quiet: z.object({ until: z.number().int().min(0).max(1e14) }), // no notifications of messages until then. Only its owner sees it
@@ -102,7 +123,9 @@ export const thingsSaid = z.union([
   z.object({ awake: z.literal(true) }), // a closed phone that was woken to hand photos on, and wants to hear of nothing else
 ]);
 export type ThingsSaid = { since: number } | { older: number } | { put: Put[] } | { have: string } | { lack: string } | { awake: true };
-export type Want = { ask: string; id: string; size: 'big' | 'full' };
+export type Part = `p${number}`; // a piece of a file, counted from 0
+export type Want = { ask: string; id: string; size: 'big' | 'full' | Part };
+export const partOf = (size: unknown) => { const m = /^p(\d{1,2})$/.exec(String(size)); return m ? Number(m[1]) : null; };
 // slow: again in a moment. The others are final.
 export type No = { id: string; why: 'slow' | 'full' | 'no' };
 export type ThingsMessage =

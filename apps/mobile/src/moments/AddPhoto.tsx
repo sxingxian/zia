@@ -1,11 +1,11 @@
-// Where a photo comes from: the camera, or this phone. For moments and for the chat
+// Where a photo comes from: the camera, or this phone. For moments and for the chat, which also takes files
 import { useState } from 'react';
 import { Over } from '../Over';
 import { Line, Lines } from '../parts';
 import { P } from '../paths';
 import { ErrorText, Title } from '../ui';
 
-export function AddPhoto({ title, choose, onDone, onClose }: { title: string; choose: (from: 'camera' | 'photos') => Promise<boolean>; onDone: () => void; onClose: () => void }) {
+export function AddPhoto({ title, choose, onDone, onClose, onFile, room }: { onFile?: () => void; room?: string; title: string; choose: (from: 'camera' | 'photos') => Promise<boolean>; onDone: () => void; onClose: () => void }) {
   const [error, setError] = useState<string | null>(null), [busy, setBusy] = useState(false);
   async function go(from: 'camera' | 'photos') {
     if (busy) return;
@@ -15,7 +15,7 @@ export function AddPhoto({ title, choose, onDone, onClose }: { title: string; ch
   return (
     <Over onClose={onClose}>
       <Title>{title}</Title>
-      <Lines><Line icon={P.camera} title="Take a photo" onPress={() => void go('camera')} /><Line icon={P.photo} title="Choose from this phone" onPress={() => void go('photos')} /></Lines>
+      <Lines><Line icon={P.camera} title="Take a photo" onPress={() => void go('camera')} /><Line icon={P.photo} title={onFile ? 'Choose a photo' : 'Choose from this phone'} onPress={() => void go('photos')} />{onFile && <Line icon={P.file} title="Choose a file" note={room} onPress={onFile} />}</Lines>
       <ErrorText>{error}</ErrorText>
     </Over>
   );

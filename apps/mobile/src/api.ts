@@ -62,11 +62,11 @@ export async function api<T>(path: string, init: { method?: string; body?: unkno
 }
 
 // A large file, as it is
-export async function upload(path: string, file: Blob) {
+export async function upload(path: string, file: Blob | Uint8Array) {
   if (TRIAL) return void (await trialApi(path));
   const stop = new AbortController(), timer = setTimeout(() => stop.abort(), 300_000);
   try {
-    const res = await streamingFetch(`${base}/api/v1${path}`, { method: 'PUT', headers: { 'x-zia-csrf': '1', 'content-type': 'image/jpeg', ...(await auth()) }, credentials: 'same-origin', signal: stop.signal, body: file }).catch(() => { throw offline(); });
+    const res = await streamingFetch(`${base}/api/v1${path}`, { method: 'PUT', headers: { 'x-zia-csrf': '1', 'content-type': file instanceof Uint8Array ? 'application/octet-stream' : 'image/jpeg', ...(await auth()) }, credentials: 'same-origin', signal: stop.signal, body: file as Blob | Uint8Array<ArrayBuffer> }).catch(() => { throw offline(); });
     if (!res.ok) throw refused(res.status, await res.json().catch(() => null));
   } finally { clearTimeout(timer); }
 }

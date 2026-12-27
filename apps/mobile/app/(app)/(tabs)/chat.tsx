@@ -8,6 +8,9 @@ import { useFamily, useLate, useSpace } from '../../../src/family/store';
 import { useKeyboard } from '../../../src/map/FindPlace';
 import { AddPhoto } from '../../../src/moments/AddPhoto';
 import { chooseForChat } from '../../../src/moments/store';
+import { PaperSheet, SendPaper } from '../../../src/papers/Paper';
+import { choosePaper, tap, type Chosen } from '../../../src/papers/store';
+import type { Paper, Why } from '../../../src/papers/papers';
 import { Banner, Head, Round } from '../../../src/parts';
 import { P } from '../../../src/paths';
 import { Bubble, Day, type Who } from '../../../src/things/Bubble';
@@ -52,7 +55,10 @@ function Talk({ space, name }: { space: string; name: string }) {
   const [re, setRe] = useState<Message | null>(null);
   const [held, setHeld] = useState<Message | null>(null);
   const [adding, setAdding] = useState(false);
-  const look = useCallback((m: Message) => router.push(`/chat/photo?space=${space}&id=${m.id}`), [space]);
+  const [sending, setSending] = useState<(Chosen & { why: Why | null }) | null>(null), [paper, setPaper] = useState<string | null>(null);
+  const look = useCallback((m: Message) => { if (!m.file) router.push(`/chat/photo?space=${space}&id=${m.id}`); else if (tap(space, m as Paper)) setPaper(m.id); }, [space]);
+  const plus = !!f.spaces.find((s) => s.id === space)?.plus, shown = all.messages.find((m) => m.id === paper && m.file) as Paper | undefined;
+  const chooseFile = () => { setAdding(false); setSending(null); void choosePaper(plus).then((c) => c && setSending(c), () => undefined); };
   const box = useRef<TextInputInstance>(null), list = useRef<FlatList>(null);
   const who = useCallback((id: string): Who => { const p = members.find((m) => m.id === id); return { id, name: p ? nameOf(p) : 'Someone who left', avatar: p?.avatar ?? null }; }, [members]);
   const rows = useMemo(() => lines(all.messages, f.me).reverse(), [all.messages, f.me]);
@@ -103,7 +109,7 @@ function Talk({ space, name }: { space: string; name: string }) {
           </View>
         )}
         <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8 }}>
-          <Round size={48} path={P.photo} label="Send a photo" onPress={() => setAdding(true)} />
+          <Round size={48} path={P.plus} label="Send a photo or a file" onPress={() => setAdding(true)} />
           <TextInput ref={box} value={text} onChangeText={write} multiline maxLength={MESSAGE_MAX} placeholder={`Message ${name}`} placeholderTextColor={c.mute} accessibilityLabel={`Message to ${name}`}
             onKeyPress={(e) => { const k = e.nativeEvent as { key: string; shiftKey?: boolean }; if (Platform.OS === 'web' && k.key === 'Enter' && !k.shiftKey) { e.preventDefault(); send(); } }}
             {...(Platform.OS === 'web' && { rows: Math.min(5, text.split('\n').length) })}
@@ -111,7 +117,9 @@ function Talk({ space, name }: { space: string; name: string }) {
           <Round main size={48} path={P.up} label="Send" disabled={!text.trim()} onPress={send} />
         </View>
       </View>
-      {adding && <AddPhoto title="Send a photo" choose={(from) => chooseForChat(space, from)} onDone={() => { router.push(`/chat/send${re ? `?re=${re.id}` : ''}`); setRe(null); }} onClose={() => setAdding(false)} />}
+      {adding && <AddPhoto title={`Send to ${name}`} onFile={chooseFile} room={plus ? 'Up to 100 MB' : 'Up to 20 MB'} choose={(from) => chooseForChat(space, from)} onDone={() => { router.push(`/chat/send${re ? `?re=${re.id}` : ''}`); setRe(null); }} onClose={() => setAdding(false)} />}
+      {sending && <SendPaper key={sending.uri} space={space} name={name} c={sending} plus={plus} own={f.spaces.find((s) => s.id === space)?.role === 'owner'} re={re?.id} onOther={chooseFile} onPhoto={() => { setSending(null); setAdding(true); }} onSent={() => { setSending(null); setRe(null); list.current?.scrollToOffset({ offset: 0, animated: true }); }} onClose={() => setSending(null)} />}
+      {shown && <PaperSheet space={space} m={shown} mine={shown.by === f.me} from={shown.by === f.me ? 'you' : who(shown.by).name} onClose={() => setPaper(null)} />}
       {held && <MessageMenu space={space} m={all.messages.find((x) => x.id === held.id) ?? held} all={all} who={who} others={others} onReply={() => { setRe(held); setHeld(null); setTimeout(() => box.current?.focus(), 200); }} onClose={() => setHeld(null)} />}
     </View>
   );

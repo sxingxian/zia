@@ -1,13 +1,13 @@
-// Someone in the family waits for a photo of the chat that this phone has, and Zia is closed here. Our server wakes it for
+// Someone in the family waits for a photo or a file of the chat that this phone has, and Zia is closed here. Our server wakes it for
 // a moment (tasks.ts): it hands on what is asked for and goes back to sleep. It says nothing else, and no place.
 import type { Want } from '@zia/shared';
 
 export type Deps = {
   me(): Promise<string | null>; // whoever is signed in
-  open(me: string): void; // their photos
-  body(space: string, id: string, size: Want['size']): Blob | null;
+  open(me: string): void; // their photos and files
+  body(space: string, id: string, size: Want['size']): Blob | Uint8Array | null;
   line(space: string, on: { open(): void; message(text: string): void; close(): void }): Promise<{ send(text: string): void; close(): void }>;
-  give(space: string, w: Want, body: Blob): Promise<unknown>;
+  give(space: string, w: Want, body: Blob | Uint8Array): Promise<unknown>;
   wait(ms: number, f: () => void): () => void;
 };
 export const QUIET = 8_000, MOST = 25_000; // phones end a closed app that stays up for longer

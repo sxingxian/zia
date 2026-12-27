@@ -2,7 +2,7 @@
 // The rules come from the database (0004_live_location.sql) through `sync`; this room enforces them on every
 // message, because a phone can say anything. Nothing here is ever logged.
 import { DurableObject } from 'cloudflare:workers';
-import { CLOSED, fix, RIDE_DONE_MS, RIDE_MS, RIDE_QUIET_MS, rideSaid, SEND_GAP_MS, sosSaid, STALE_MS, thingsSaid, type Fix, type Live, type Place, type Ride, type Riding, type RoomMessage, type Rules, type Said, type SosAct, type Told } from '@zia/shared';
+import { CLOSED, fix, RIDE_DONE_MS, RIDE_MS, RIDE_QUIET_MS, rideSaid, SEND_GAP_MS, sosSaid, STALE_MS, thingsSaid, type Fix, type Live, type Place, type Ride, type Riding, type RoomMessage, type Rules, type Said, type SosAct, type Told, type Want } from '@zia/shared';
 import type { Rooms } from './app';
 import { photoBucket, type Bucket, type Used } from './bucket';
 import { neonDb } from './db';
@@ -160,11 +160,11 @@ export class FamilyRoom extends DurableObject {
     await this.wakeBy(this.things.due());
     return answer;
   }
-  // 'later': it is a photo of the chat, and no phone that is there now has it
-  async picture(user: string, id: string, size: 'small' | 'big' | 'full', space: string) {
+  // 'later': it is a photo or a piece of a file of the chat, and no phone that is there now has it
+  async picture(user: string, id: string, size: 'small' | Want['size'], space: string) {
     if (!this.rows().some((r) => r.id === user)) return null;
     const chat = size !== 'small' && this.things.chatPhoto(user, id, size);
-    if (!chat) return this.things.pictureFor(user, id, size);
+    if (!chat) return size === 'small' || size === 'big' || size === 'full' ? this.things.pictureFor(user, id, size) : null;
     const phones = [...this.phones(), ...this.phones('awake')].filter((p) => chat.readers.includes(p.user));
     const photo = await this.post.get(id, size, chat.print, [...phones.filter((p) => p.user === chat.by), ...phones.filter((p) => p.user !== chat.by)]);
     if (!photo && user !== chat.by && !phones.some((p) => p.user === chat.by)) this.ctx.waitUntil(this.things.wake(chat.by, space));
