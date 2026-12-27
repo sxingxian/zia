@@ -19,6 +19,7 @@
     "android": {
       "package": "studio.midnightpoetry.zia",
       "edgeToEdgeEnabled": true,
+      "allowBackup": false,
       "permissions": ["android.permission.VIBRATE", "android.permission.SCHEDULE_EXACT_ALARM"],
       "blockedPermissions": ["android.permission.READ_EXTERNAL_STORAGE", "android.permission.WRITE_EXTERNAL_STORAGE"],
       "adaptiveIcon": {

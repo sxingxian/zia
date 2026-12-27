@@ -212,6 +212,13 @@ if [ "$ONLY" = chat ]; then
   [ -z "$(where 'Waiting to be sent')" ] || { echo 'the photo was not sent'; exit 1; }
   adb logcat -d -s ReactNativeJS | grep 'trial: photo sent'; shot
   tap 'Chat settings'; sees 'Quiet for 1 hour'; shot; tap 'Back'
+  # photos of the chat are kept here: told once, and not asked for again after a restart
+  adb logcat -d -s ReactNativeJS | grep 'trial: photos kept.*000000000085'
+  given() { adb logcat -d -s ReactNativeJS | grep -c 'trial: photo given big'; }
+  [ "$(given)" = 1 ] || { echo "asked for $(given) times"; exit 1; }
+  adb shell am force-stop "$app"; page chat; sees 'Dad: Photo.*'; sleep 8; shot
+  [ "$(given)" = 1 ] || { echo 'the photo was not kept'; exit 1; }
+  page account; tap 'Sign out'; sees 'Sign out[?]'; shot; tap 'Stay'
   # and handing the space over: the pretend family says yes, and asks to give it back
   page account; tap 'Hand over The Tans,.*'; sees 'Who takes over.'; shot; tap 'Ask Dad'; sees 'You asked Dad'; tap 'Done$'
   sleep 45; adb shell input keyevent 3; sleep 3; page account; tap 'Take over$'; sees 'Hand over The Tans,.*'; shot

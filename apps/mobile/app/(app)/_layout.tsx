@@ -33,7 +33,7 @@ export default function SignedIn() {
   useEffect(() => (id ? startNoticing(id) : undefined), [id]);
   useEffect(() => (id ? startFamily(id) : undefined), [id]);
   useEffect(() => (id ? startThings(id) : undefined), [id]);
-  useEffect(() => (id ? startMoments() : undefined), [id]);
+  useEffect(() => (id ? startMoments(id) : undefined), [id]);
   useEffect(() => (id ? startPlus() : undefined), [id]);
   useEffect(() => (id ? startRings(id) : undefined), [id]);
   useEffect(() => (id ? startClosed(id, family, { get: ridesClosed, subscribe: onChoice }) : undefined), [id]);

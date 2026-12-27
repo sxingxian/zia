@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
+import { createHash } from 'node:crypto';
 import type { PGlite } from '@electric-sql/pglite';
 import { freshDb } from '../../../db/test/helpers';
 import { createApp, plusByClock, type Deps } from '../src/app';
@@ -27,8 +28,9 @@ const testDb = (pg: PGlite): Db => ({
     }),
 });
 
-let said: { id: string; by: string; text: string } | null = null; // a message in the room
+let said: { id: string; by: string; text: string; print?: string } | null = null; // a message in the room
 
+let got: { user: string; ids: string[] }[], wide: number;
 let full: { id: string; bytes: number }[], asks: { by: string; whom: string }[], bin: Record<string, Uint8Array>;
 let deps: Deps, known: Record<string, Bought>, told: string[], shopDown = false;
 beforeEach(async () => {
@@ -36,7 +38,7 @@ beforeEach(async () => {
   sent = {};
   room = [];
   roomDown = 0;
-  passes = []; full = []; asks = []; bin = {};
+  passes = []; got = []; wide = 1e9; full = []; asks = []; bin = {};
   helped = []; sosDown = 0; shots = [];
   said = null;
   places = {}; ride = undefined;
@@ -56,10 +58,11 @@ beforeEach(async () => {
       live: async () => room.at(-1)!.people.map((p) => ({ ...p, place: p.sharing && !p.pausedUntil ? places[p.id] ?? null : null, ...(ride && places[p.id] && { ride }) })),
       sos: async (space, user, act) => { if (sosDown-- > 0) throw new Error('down'); helped.push({ space, user, act }); return act.do === 'start' ? !act.practice : false; },
       pastSos: async () => [],
-      message: async (_, user, id) => (said && said.id === id && said.by !== user ? { by: said.by, at: 5_000, text: said.text, picture: null, drawing: null } : null),
+      message: async (_, user, id) => (said && said.id === id && said.by !== user ? { by: said.by, at: 5_000, text: said.text, picture: null, print: said.print ?? null, drawing: null } : null),
+      got: async (_, user, ids) => { got.push({ user, ids }); },
       keepPicture: async (space, user, id, small, big) => { shots.push({ space, user, id, small, big }); return 'ok'; },
       picture: async (space, user, id) => (shots.some((x) => x.space === space && x.id === id) && room.at(-1)?.people.some((p) => p.id === user) ? { name: `room/${id}/big` } : null),
-      mayFull: async (_, __, id) => (room.at(-1)?.plan?.plus && room.at(-1)!.plan!.full ? { put: `room/${id}/full` } : 'no'),
+      mayFull: async (_, __, id) => (room.at(-1)?.plan?.plus && room.at(-1)!.plan!.full ? { put: `room/${id}/full`, bytes: 6_000_000, pixels: wide } : 'no'),
       keptFull: async (_, __, id, bytes) => { full.push({ id, bytes }); },
       asked: async (_, by, whom) => { asks.push({ by, whom }); },
       end: async (_, session) => { if (roomDown-- > 0) throw new Error('down'); passes = passes.filter((p) => p.session !== session); },
@@ -618,6 +621,20 @@ describe('reporting a message', () => {
     const { rows } = await pg.query<any>('select text, about, by_user from app.reports');
     expect(rows).toEqual([{ text: 'not nice', about: await me(mum), by_user: await me(gran) }]);
   });
+  it('takes a photo of the chat from the phone that reports it, and only the one that was sent', async () => {
+    const [mum, gran] = [await signIn('mum@x.co'), await signIn('gran@x.co')], space = (await call('/spaces', { token: mum, body: { name: 'The Tans' } })).json.id as string, id = '6f0d6d0e-3e2b-4d53-9e0a-0e9b6f6d2a11';
+    const { code } = (await call(`/spaces/${space}/invites`, { token: mum, body: { role: 'adult' } })).json;
+    await call('/invites/accept', { token: gran, body: { code } });
+    const mumId = (await call('/me', { token: mum })).json.id as string;
+    said = { id, by: mumId, text: '', print: createHash('sha256').update(Buffer.from(PHOTO, 'base64')).digest('hex') };
+    const report = async (picture?: string) => (await call(`/spaces/${space}/reports`, { token: gran, body: { message: id, picture } })).status;
+    expect(await report()).toBe(400);
+    expect(await report(btoa('another one'))).toBe(400);
+    expect(await report(PHOTO)).toBe(201);
+    expect((await pg.query<any>("select encode(picture, 'base64') as p from app.reports")).rows[0].p.replace(/\n/g, '')).toBe(PHOTO);
+    expect((await call(`/spaces/${space}/pictures/got`, { token: gran, body: { ids: [id] } })).status).toBe(200);
+    expect(got).toEqual([{ user: (await call('/me', { token: gran })).json.id, ids: [id] }]);
+  });
   it('takes the picture of a moment from the family only, without what is hidden in it', async () => {
     const [mum, other] = [await signIn('mum@x.co'), await signIn('other@x.co')];
     const space = (await call('/spaces', { token: mum, body: { name: 'The Tans' } })).json.id as string;
@@ -661,6 +678,8 @@ describe('the plan of a space', () => {
     expect(Buffer.from(bin[`room/${id}/full`]!).toString('latin1')).not.toContain('SECRET');
     expect(full).toEqual([{ id, bytes: bin[`room/${id}/full`]!.length }]);
     expect(await put(dad, Buffer.from('<svg/>'))).toBe(400);
+    wide = 100; // the room allows no larger one
+    expect(await put(dad)).toBe(400);
     expect((await call(`/spaces/${space}`, { token: dad, method: 'PATCH', body: { full: false } })).status).toBe(403);
     expect((await call(`/spaces/${space}`, { token: mum, method: 'PATCH', body: { full: false } })).status).toBe(200);
     expect(await put(dad)).toBe(403);

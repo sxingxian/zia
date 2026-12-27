@@ -28,7 +28,8 @@ export const durableRooms = (ns: DurableObjectNamespace<FamilyRoom>): Rooms => (
   sos: async (space, user, act) => ns.get(ns.idFromName(space)).act(user, act),
   pastSos: async (space) => ns.get(ns.idFromName(space)).pastSos(),
   message: async (space, user, id) => ns.get(ns.idFromName(space)).message(user, id),
-  keepPicture: async (space, user, id, small, big) => ns.get(ns.idFromName(space)).keepPicture(user, id, small, big),
+  keepPicture: async (space, user, ...photo) => ns.get(ns.idFromName(space)).keepPicture(user, ...photo),
+  got: async (space, user, ids) => { await ns.get(ns.idFromName(space)).got(user, ids); },
   mayFull: async (space, user, id) => ns.get(ns.idFromName(space)).mayFull(user, id),
   keptFull: async (space, user, id, bytes) => { await ns.get(ns.idFromName(space)).keptFull(user, id, bytes); },
   asked: async (space, by, whom) => { await ns.get(ns.idFromName(space)).asked(by, whom); },
@@ -133,9 +134,9 @@ export class FamilyRoom extends DurableObject {
     await this.wakeBy(this.things.due());
     return true;
   }
-  async keepPicture(user: string, id: string, small: Uint8Array, big: Uint8Array) {
+  async keepPicture(user: string, id: string, small: Uint8Array, big: Uint8Array, chat?: boolean, full?: boolean) {
     if (!this.rows().some((r) => r.id === user)) return 'no' as const;
-    const answer = await this.things.keepPicture(user, id, small, big);
+    const answer = await this.things.keepPicture(user, id, small, big, chat, full);
     await this.wakeBy(this.things.due());
     return answer;
   }
@@ -143,6 +144,10 @@ export class FamilyRoom extends DurableObject {
   mayFull(user: string, id: string) { return this.rows().some((r) => r.id === user) ? this.things.mayFull(user, id) : 'no' as const; }
   async keptFull(user: string, id: string, bytes: number) {
     this.things.keptFull(user, id, bytes);
+    await this.wakeBy(this.things.due());
+  }
+  async got(user: string, ids: string[]) {
+    this.things.got(user, ids);
     await this.wakeBy(this.things.due());
   }
   asked(by: string, whom: string) { return this.things.asked(by, whom); }

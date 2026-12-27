@@ -2,7 +2,8 @@
 // the database so that a message arrives at once and also while the database sleeps, and so that no family's words lie
 // beside another's. Every change gets the next number (rev); a phone that was away asks for what came after its last.
 // What each person may read or change is decided here, on every message. Nothing here is ever logged.
-import { idOf, isOver, KINDS, MESSAGE_KEEP_MS, MOMENT, NOTE, PLAN_KEEP_MS, PUTS, remindAt, thingsSaid, timesOf, type DataOf, type Kind, type No, type Note, type Plan, type Put, type Rules, type Thing, type ThingsMessage } from '@zia/shared';
+import { idOf, isOver, KINDS, MESSAGE_KEEP_MS, MOMENT, MOMENTS, NOTE, PASS_ON_MS, PLAN_KEEP_MS, PUTS, remindAt, thingsSaid, timesOf, type DataOf, type Kind, type No, type Note, type Plan, type Put, type Rules, type Thing, type ThingsMessage } from '@zia/shared';
+import { printOf } from './crypto';
 import { push } from './push';
 
 const DAY = 24 * 3_600_000;
@@ -20,7 +21,8 @@ const OWN: readonly Kind[] = ['quiet', 'hide']; // seen by nobody else
 
 type Row = { id: string; kind: Kind; by: string; at: number; rev: number; data: string | null; gone: number | null };
 type Who = { id: string; name: string | null; role: string; phones: string }; // the table is kept by sos.ts
-const PICTURES = { free: 300e6, plus: 5e9 } as const; // bytes of one family
+const PICTURES = { free: 1e9, plus: 5e9 } as const; // bytes of the moments of one family
+const PASSING = 1e9; // bytes of photos in one family's chat that are still on their way to someone
 const PICTURES_DAY = 500; // of one family: a picture whose message never comes does not count in PER_DAY
 const SWEEP_GAP = 10 * 60_000; // when photos could not be deleted, try again then
 const NEWS = { plan: 'New plan', changed: 'Changed the plans', moment: 'New photo', note: 'New note' } as const; // said about who did it, never what
@@ -30,7 +32,7 @@ export type Phone = { user: string; send: Send };
 // Where the photos of this family are, but for the small ones: a private bucket that only our server opens
 export type Bin = { name(of: string): string; put(of: string, data: Uint8Array): Promise<unknown>; get(of: string): Promise<Uint8Array | null>; drop(of: string[]): Promise<unknown> };
 type Size = 'small' | 'big' | 'full';
-type Pic = { id: string; by: string; bytes: number; ready: number; full: number };
+type Pic = { id: string; by: string; bytes: number; ready: number; full: number; chat: number; more: number; print: string | null }; // ready: 1 it is here, 2 everyone has it, so it is not. more: a larger one follows. print: to know it again when it is reported
 
 export class Things {
   private spent = new Map<string, { left: number; at: number }>();
@@ -46,7 +48,8 @@ export class Things {
       create table if not exists pings (person text primary key, by text not null, n int not null, last int not null, due int) without rowid;
       create table if not exists news (person text, topic text, by text not null, what text not null, due int not null, primary key (person, topic)) without rowid;
       drop table if exists pictures;
-      create table if not exists pics (id text primary key, by text not null, at int not null, bytes int not null, small blob not null, ready int not null, full int not null);
+      create table if not exists pics (id text primary key, by text not null, at int not null, bytes int not null, small blob not null, ready int not null, full int not null, chat int not null, more int not null, print text);
+      create table if not exists waits (pic text, person text, primary key (pic, person)) without rowid;
       create table if not exists drops (name text primary key) without rowid;
       create table if not exists plan (one int primary key check (one = 1), plus int not null, keep int not null, full int not null);
       insert or ignore into plan values (1, 0, 0, 0);
@@ -75,6 +78,7 @@ export class Things {
       this.sql.exec('delete from news where person = ?1 or by = ?1', id);
       this.sql.exec('delete from bells where person = ?', id);
       this.forget('by = ?', id);
+      this.got(id);
     }
     const rev = this.count().rev;
     for (const id of here) if (!known.includes(id)) this.sql.exec('insert into things_since values (?, ?)', id, rev); // reads from here on, not what was said before
@@ -98,7 +102,7 @@ export class Things {
   // What the owner of this space pays for. It ends by the clock, also when nobody tells us
   private plan(now = Date.now()) {
     const p = this.sql.exec<{ plus: number; keep: number; full: number }>('select plus, keep, full from plan').one(), plus = p.plus > now;
-    return { plus, full: plus && !!p.full, until: Math.max(p.plus, p.keep), keep: MESSAGE_KEEP_MS[Math.max(p.plus, p.keep) > now ? 'plus' : 'free'] };
+    return { plus, full: plus && !!p.full, keep: MESSAGE_KEEP_MS[Math.max(p.plus, p.keep) > now ? 'plus' : 'free'] };
   }
 
   // --- who may what ---
@@ -119,9 +123,9 @@ export class Things {
     const guardian = (id: string) => ['owner', 'guardian'].includes(this.who(id)?.role ?? '');
     const other = p.id.slice(p.id.lastIndexOf(':') + 1);
     switch (p.kind) {
-      case 'msg': return this.mayChat(user) && /^[0-9a-f-]{36}$/.test(p.id) && (p.data ? !is && (!p.data.pic || !!this.picture(p.id, user)?.ready) : !is || is.by === user || guardian(user));
+      case 'msg': return this.mayChat(user) && /^[0-9a-f-]{36}$/.test(p.id) && (p.data ? !is && (!p.data.pic || this.has(p.id, user, 1)) : !is || is.by === user || guardian(user));
       case 'plan': return /^[0-9a-f-]{36}$/.test(p.id) && !is?.gone && (!is || is.by === user || this.who(user)?.role !== 'child');
-      case 'moment': return this.mayChat(user) && /^[0-9a-f-]{36}$/.test(p.id) && !is?.gone && (p.data ? (is ? is.by === user : !!this.picture(p.id, user)?.ready) : !is || is.by === user || guardian(user));
+      case 'moment': return this.mayChat(user) && /^[0-9a-f-]{36}$/.test(p.id) && !is?.gone && (p.data ? (is ? is.by === user : this.has(p.id, user, 0)) : !is || is.by === user || guardian(user));
       case 'note': return this.mayChat(user) && /^[0-9a-f-]{36}$/.test(p.id) && !is?.gone && (p.data ? !is || is.by === user : !is || is.by === user || guardian(user));
       case 'tick': { // anyone may tick a line that is there
         const note = this.rows(`id = ? and kind = 'note' and data is not null`, p.id.slice(0, 36))[0];
@@ -186,7 +190,7 @@ export class Things {
   private write(p: Put, user: string, text: string | null, is: Row | undefined, now: number): Row {
     const row: Row = { id: p.id, kind: p.kind, by: is?.by ?? user, at: (SAID.includes(p.kind) || p.kind === 'note') && is ? is.at : now, rev: this.next(), data: text, gone: text === null ? now : null };
     this.sql.exec('insert or replace into things values (?, ?, ?, ?, ?, ?, ?)', row.id, row.kind, row.by, row.at, row.rev, row.data, row.gone);
-    if (p.kind === 'msg') { if (text) this.ping(user, now); else { this.around(p.id); this.forget('id = ?', p.id); } }
+    if (p.kind === 'msg') { if (text) { this.ping(user, now); if (p.data && 'pic' in p.data && p.data.pic) this.passOn(p.id, user); } else { this.around(p.id); this.forget('id = ?', p.id); } }
     if (p.kind === 'moment') {
       if (!text) { this.around(p.id); this.forget('id = ?', p.id); }
       else if (!is) for (const w of this.awake(user, now)) this.news(w.id, 'moments', user, 'moment', now);
@@ -247,21 +251,44 @@ export class Things {
     if (!r?.data || !(SAID.includes(r.kind) || r.kind === 'note')) return;
     this.spread([this.write({ id, kind: r.kind, data: null } as Put, r.by, null, r, Date.now())], all());
   }
-  // A message someone reports: only one they can read themselves, and not their own
+  // A message someone reports: only one they can read themselves, and not their own. A photo from the chat that is no longer
+  // here comes from the phone that reports it: `print` tells whether it is the same one
   async message(user: string, id: string) {
     const r = this.rows('id = ?', id)[0];
     if (!r?.data || !(SAID.includes(r.kind) || r.kind === 'note') || r.by === user || !this.sees(user)(r)) return null;
-    const d = JSON.parse(r.data) as Partial<Note>;
-    return { by: r.by, at: r.at, text: [d.text, ...(d.list ?? []).map((x) => `- ${x.t}`)].filter(Boolean).join('\n'), picture: this.picture(id, r.by)?.ready ? await this.bin.get(`${id}/big`) : null, drawing: d.ink ? JSON.stringify(d.ink) : null };
+    const d = JSON.parse(r.data) as Partial<Note>, pic = this.picture(id, r.by);
+    return { by: r.by, at: r.at, text: [d.text, ...(d.list ?? []).map((x) => `- ${x.t}`)].filter(Boolean).join('\n'), picture: pic?.ready === 1 ? await this.bin.get(`${id}/big`) : null, print: pic?.ready === 2 ? pic.print : null, drawing: d.ink ? JSON.stringify(d.ink) : null };
   }
 
   // --- photos of moments and messages: here before the thing itself, so that nobody sees one without it. The small one is
-  // in this room, the others are in the bucket. ---
+  // in this room, the others are in the bucket. Those of moments stay. Those of the chat live on the phones of the family:
+  // we only pass them on, and forget them once everyone has them, or after 30 days. ---
 
-  private picture(id: string, by: string) { return this.sql.exec<Pic>('select id, by, bytes, ready, full from pics where id = ? and by = ?', id, by).toArray()[0]; }
-  private held() { return this.sql.exec<{ bytes: number }>('select coalesce(sum(bytes), 0) as bytes from pics').one().bytes; }
+  private picture(id: string, by: string) { return this.sql.exec<Pic>('select id, by, bytes, ready, full, chat, more, print from pics where id = ? and by = ?', id, by).toArray()[0]; }
+  private has(id: string, by: string, chat: 0 | 1) { const p = this.picture(id, by); return p?.ready === 1 && p.chat === chat; }
+  private held(chat: number) { return this.sql.exec<{ bytes: number }>('select coalesce(sum(bytes), 0) as bytes from pics where chat = ?', chat).one().bytes; }
+  private room(chat: number) { return (chat ? PASSING : PICTURES[this.plan().plus ? 'plus' : 'free']) - this.held(chat); }
+  // Who does not have this photo yet: everyone else who reads the chat now
+  private passOn(id: string, by: string) {
+    for (const w of this.sql.exec<Who>('select * from who').toArray()) if (w.id !== by && this.mayChat(w.id)) this.sql.exec('insert or ignore into waits values (?, ?)', id, w.id);
+    this.passed('id = ?', id);
+  }
+  // This person's phone has kept them. Without ids: this person is gone
+  got(user: string, ids?: string[]) {
+    const pics = ids ?? this.sql.exec<{ pic: string }>('select pic from waits where person = ?', user).toArray().map((r) => r.pic);
+    for (const id of pics) if (this.sql.exec('delete from waits where pic = ? and person = ? returning pic', id, user).toArray().length) this.passed('id = ?', id);
+  }
+  private passed(where: string, arg: string | number) {
+    for (const { id } of this.sql.exec<{ id: string }>(`select id from pics where chat = 1 and ready = 1 and id in (select id from things) and ${where}`, arg).toArray()) {
+      if (where === 'id = ?' && this.sql.exec('select 1 from waits where pic = ? limit 1', id).toArray().length) continue;
+      this.sql.exec(`insert or ignore into drops values (?1 || '/big'), (?1 || '/full')`, id);
+      this.sql.exec(`update pics set ready = 2, more = 0, bytes = 0, full = 0, small = x'' where id = ?`, id);
+      this.sql.exec('delete from waits where pic = ?', id);
+    }
+  }
   private forget(where: string, arg: string | number) {
     this.sql.exec(`insert or ignore into drops select id || '/big' from pics where ${where} union select id || '/full' from pics where ${where}`, arg, arg);
+    this.sql.exec(`delete from waits where pic in (select id from pics where ${where})`, arg);
     this.sql.exec(`delete from pics where ${where}`, arg);
   }
   // Out of the bucket too. What does not work now stays on the list
@@ -273,40 +300,45 @@ export class Things {
     for (const n of names) this.sql.exec('delete from drops where name = ?', n);
     this.swept = 0;
   }
-  async keepPicture(user: string, id: string, small: Uint8Array, big: Uint8Array): Promise<'ok' | 'no' | 'slow' | 'full'> {
+  async keepPicture(user: string, id: string, small: Uint8Array, big: Uint8Array, chat = false, full = false): Promise<'ok' | 'no' | 'slow' | 'full'> {
     const has = this.picture(id, user);
     if (has?.ready) return 'ok'; // it came before
     if (!has) {
       if (!this.mayChat(user) || this.rows('id = ?', id).length || this.sql.exec('select 1 from pics where id = ?', id).toArray().length) return 'no';
       const now = Date.now(), why = this.limit(user, now, false), bytes = small.length + big.length;
       if (why) return why;
-      if (this.held() + bytes > PICTURES[this.plan(now).plus ? 'plus' : 'free']) return 'full';
+      if (bytes > this.room(chat ? 1 : 0)) return 'full';
       if (this.sql.exec<{ n: number }>('select count(*) as n from pics where at > ?', now - DAY).one().n >= PICTURES_DAY) return 'slow';
-      this.sql.exec('insert into pics values (?, ?, ?, ?, ?, 0, 0)', id, user, now, bytes, small.slice().buffer as ArrayBuffer);
+      const print = chat ? await printOf(big) : null;
+      this.sql.exec('insert or ignore into pics values (?, ?, ?, ?, ?, 0, 0, ?, ?, ?)', id, user, now, bytes, small.slice().buffer as ArrayBuffer, chat ? 1 : 0, chat && full && this.plan(now).full ? 1 : 0, print);
     }
     await this.bin.put(`${id}/big`, big);
-    this.sql.exec('update pics set ready = 1 where id = ?', id);
+    this.sql.exec('update pics set ready = 1 where id = ? and ready = 0', id);
     if (this.picture(id, user)) return 'ok';
     this.sql.exec('insert or ignore into drops values (?)', `${id}/big`); // this person left in the meantime
     return 'no';
   }
-  // The same photo as it was taken. Our server asks here first, puts it into the bucket under that name, and says so (keptFull)
-  mayFull(user: string, id: string): { put: string } | 'ok' | 'no' | 'full' {
-    const p = this.picture(id, user);
-    if (!p?.ready || !this.plan().full) return 'no';
+  // The same photo, larger. Our server asks here first, puts it into the bucket under that name, and says so (keptFull)
+  mayFull(user: string, id: string): { put: string; pixels: number; bytes: number } | 'ok' | 'no' | 'full' {
+    const p = this.picture(id, user), plan = this.plan();
+    if (p?.ready !== 1) return 'no';
     if (p.full) return 'ok';
-    return this.held() + MOMENT.fullBytes > PICTURES.plus ? 'full' : { put: this.bin.name(`${id}/full`) };
+    const most = p.chat ? { pixels: Infinity, bytes: MOMENT.fullBytes } : MOMENTS[plan.plus ? 'plus' : 'free'];
+    const no = p.chat && !(plan.full && p.more) ? 'no' : most.bytes > this.room(p.chat) ? 'full' : null;
+    if (no) this.sql.exec('update pics set more = 0 where id = ?', id); // nobody waits for it
+    return no ?? { put: this.bin.name(`${id}/full`), pixels: most.pixels, bytes: most.bytes };
   }
   keptFull(user: string, id: string, bytes: number) {
-    if (this.picture(id, user)) this.sql.exec('update pics set bytes = bytes - full + ?1, full = ?1 where id = ?2', bytes, id);
+    if (this.picture(id, user)?.ready === 1) this.sql.exec('update pics set bytes = bytes - full + ?1, full = ?1 where id = ?2', bytes, id);
     else this.sql.exec('insert or ignore into drops values (?)', `${id}/full`); // deleted in the meantime
   }
   // The small one itself; of the others, where our server finds it
-  pictureFor(user: string, id: string, size: Size): Uint8Array | { name: string } | null {
+  // 'later': it has not come yet
+  pictureFor(user: string, id: string, size: Size): Uint8Array | { name: string } | 'later' | null {
     const r = this.rows('id = ?', id)[0];
     if (!r?.data || !(r.kind === 'moment' || (r.kind === 'msg' && (JSON.parse(r.data) as DataOf<'msg'>).pic)) || !this.sees(user)(r)) return null;
-    const p = this.sql.exec<{ small: ArrayBuffer; full: number }>('select small, full from pics where id = ? and ready = 1', id).toArray()[0];
-    if (!p || (size === 'full' && !p.full)) return null;
+    const p = this.sql.exec<{ small: ArrayBuffer; full: number; more: number }>('select small, full, more from pics where id = ? and ready = 1', id).toArray()[0];
+    if (!p || (size === 'full' && !p.full)) return p?.more ? 'later' : null;
     return size === 'small' ? new Uint8Array(p.small) : { name: this.bin.name(`${id}/${size}`) };
   }
 
@@ -387,21 +419,19 @@ export class Things {
   due() {
     const now = Date.now();
     const ping = Math.min(...['pings', 'news', 'bells'].map((t) => this.sql.exec<{ due: number | null }>(`select min(due) as due from ${t}`).one().due ?? Infinity));
-    const { keep, until } = this.plan(now);
+    const { keep } = this.plan(now);
     const first = this.rows(`kind = 'msg' and data is not null order by rev limit 1`)[0]?.at ?? Infinity;
     const gone = this.sql.exec<{ gone: number | null }>('select min(gone) as gone from things where gone is not null').one().gone ?? Infinity;
     const plans = this.rows(`kind = 'plan' limit 1`).length ? now + 30 * DAY : Infinity; // to look whether some are over for long
+    const passing = (this.sql.exec<{ at: number | null }>('select min(at) as at from pics where chat = 1 and ready = 1').one().at ?? Infinity) + PASS_ON_MS;
     const loose = this.sql.exec(`select 1 from pics where id not in (select id from things) limit 1`).toArray().length ? now + 2 * DAY : Infinity;
     const drops = this.sql.exec('select 1 from drops limit 1').toArray().length ? Math.max(now, this.swept + SWEEP_GAP) : Infinity;
-    return Math.min(ping, plans, loose, drops, Math.max(Math.min(first + keep, gone + GONE_MS, until > now && first < Infinity ? until : Infinity), now + DAY / 4)); // the old ones not one by one
+    return Math.min(ping, plans, loose, drops, Math.max(Math.min(first + keep, gone + GONE_MS, passing), now + DAY / 4)); // the old ones not one by one
   }
   tidy(now: number) {
-    const { keep, until } = this.plan(now);
+    const { keep } = this.plan(now);
     for (const { id } of this.rows(`kind = 'msg' and at <= ?`, now - keep)) { this.sql.exec('delete from things where id >= ? and id < ?', id, `${id};`); this.forget('id = ?', id); }
-    if (until <= now) { // Zia Plus is over, and so is the time after it: the smaller photo stays
-      this.sql.exec(`insert or ignore into drops select id || '/full' from pics where full > 0`);
-      this.sql.exec('update pics set bytes = bytes - full, full = 0 where full > 0');
-    }
+    this.passed('at <= ?', now - PASS_ON_MS);
     for (const r of this.rows(`kind = 'plan' and at <= ? and data is not null`, now - PLAN_KEEP_MS)) if (isOver(JSON.parse(r.data!) as Plan, now - PLAN_KEEP_MS)) this.sql.exec('delete from things where id = ?', r.id);
     this.forget('at <= ? and id not in (select id from things)', now - DAY); // what it belongs to never came
     const old = this.sql.exec<{ rev: number }>('delete from things where gone <= ? returning rev', now - GONE_MS).toArray();

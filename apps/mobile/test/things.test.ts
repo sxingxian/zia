@@ -5,12 +5,13 @@ import { Things } from '../src/things/things.ts';
 
 const ID = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const S = 's1';
-let disk: Map<string, string>, sent: any[], online: boolean, t: number, timers: { at: number; f: () => void }[], x: Things;
+let gone: string[] = [], disk: Map<string, string>, sent: any[], online: boolean, t: number, timers: { at: number; f: () => void }[], x: Things;
 const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
 const pass = async (ms: number) => { t += ms; const due = timers.filter((q) => q.at <= t); timers = timers.filter((q) => q.at > t); for (const d of due) d.f(); await settle(); };
 const make = () => new Things({
   load: async (n) => disk.get(n) ?? null, save: async (n, v) => void (v === null ? disk.delete(n) : disk.set(n, v)),
   send: (_, text) => { if (online) sent.push(JSON.parse(text)); return online; },
+  gone: (id) => void gone.push(id),
   now: () => t, later: (ms, f) => { const q = { at: t + ms, f }; timers.push(q); return () => { timers = timers.filter((y) => y !== q); }; },
 });
 const msg = (n: number, by: string, text: string, more = {}): Thing => ({ id: ID(n), kind: 'msg', by, at: 1_000 * n, rev: n, data: { text, ...more } });
@@ -195,5 +196,21 @@ describe('the chat', () => {
   it('stands together by day and person', () => {
     const day = 86_400_000, c = chatOf(shelf({ ...msg(1, 'dad', 'a'), at: day }, { ...msg(2, 'dad', 'b'), at: day + 1_000 }, { ...msg(3, 'mum', 'c'), at: day + 2_000 }, { ...msg(4, 'dad', 'd'), at: 3 * day }), 'mum');
     expect(lines(c.messages, 'mum').map((l) => ('day' in l ? 'day' : [l.m.text, l.name, l.face, l.foot]))).toEqual(['day', ['a', true, false, false], ['b', false, true, true], ['c', false, false, true], 'day', ['d', true, true, true]]);
+  });
+});
+
+describe('photos that only phones have', () => {
+  it('go when our server says so, and not while the messages are still coming in', async () => {
+    gone = [];
+    await begin();
+    await hear({ things: [msg(1, 'dad', 'a'), msg(2, 'dad', 'b')], rev: 2 });
+    expect(x.get(S).end).toBe(true);
+    await hear({ things: [{ ...msg(1, 'dad', ''), rev: 3, data: null } as Thing], rev: 3 });
+    expect(gone).toEqual([ID(1)]);
+    await hear({ things: [msg(4, 'dad', 'c')], fresh: true }); // the first part of all
+    expect(x.get(S).end).toBe(false);
+    await hear({ things: [msg(2, 'dad', 'b')], rev: 4, end: true });
+    expect(x.get(S).end).toBe(true);
+    expect(gone).toEqual([ID(1)]);
   });
 });

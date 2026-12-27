@@ -11,6 +11,7 @@ export type Deps = {
   now(): number;
   later(ms: number, f: () => void): () => void;
   keep?(space: string): number; // how long messages stay, in ms
+  gone?(id: string): void; // our server says that this was deleted
 };
 export type Shelf = {
   things: ReadonlyMap<string, Thing>; // with what waits already in place
@@ -96,7 +97,7 @@ export class Things {
     const s = this.all.get(space);
     if ('things' in m) {
       if (!s) return true;
-      if (m.fresh) s.held.clear();
+      if (m.fresh) { s.held.clear(); s.end = false; } // it comes in parts: until the last one, some are missing
       this.keep(s, m.things);
       if (m.end !== undefined) s.end = m.end;
       if (m.rev !== undefined) {
@@ -117,7 +118,7 @@ export class Things {
   }
   private keep(s: State, things: Thing[]) {
     for (const t of things) {
-      if (t.data) { if ((s.held.get(t.id)?.rev ?? -1) <= t.rev) s.held.set(t.id, t); } else if (t.rev === 0 || (s.held.get(t.id)?.rev ?? 0) <= t.rev) s.held.delete(t.id);
+      if (t.data) { if ((s.held.get(t.id)?.rev ?? -1) <= t.rev) s.held.set(t.id, t); } else if (t.rev === 0 || (s.held.get(t.id)?.rev ?? 0) <= t.rev) { s.held.delete(t.id); if (t.kind === 'msg') this.d.gone?.(t.id); }
     }
   }
 

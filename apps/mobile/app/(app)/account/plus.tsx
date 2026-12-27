@@ -55,7 +55,7 @@ export default function ZiaPlus() {
           <Title>More room for your family</Title>
           <Lines>
             <Line icon={P.plus} title={`Up to ${PLUS.most} spaces`} note="Grandparents, the other house" />
-            <Line icon={P.full} title="Photos in full size" note="As sharp as they were taken" />
+            <Line icon={P.full} title="Sharper photos" note="And 5 GB for moments, instead of 1 GB" />
             <Line icon={P.clock} title="Chat kept for 2 years" note="Instead of 6 months" />
           </Lines>
         </>}
@@ -68,8 +68,8 @@ export default function ZiaPlus() {
             </View>
           </View>
           {at.at === 'ended' && <Lines>
-            <Line icon={P.clock} title={`From ${dayOf(keep)}`} note="Chat older than 6 months is deleted. Photos in full size become smaller." />
-            <Line icon={P.full} title="New photos are smaller now" />
+            <Line icon={P.clock} title={`From ${dayOf(keep)}`} note="Chat older than 6 months is deleted" />
+            <Line icon={P.full} title="New photos are smaller now" note="Your moments stay as they are" />
             <Line icon={P.plus} title="Your spaces stay" note="You just can’t start new ones" />
           </Lines>}
           {!!own.length && at.at !== 'ended' && <>

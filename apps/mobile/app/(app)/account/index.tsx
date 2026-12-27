@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Linking } from 'react-native';
+import { Linking, View } from 'react-native';
 import { router } from 'expo-router';
 import { avatarOf } from '../../../src/family/avatars';
 import { Face } from '../../../src/family/Face';
@@ -8,12 +8,15 @@ import { useFamily } from '../../../src/family/store';
 import { useSession } from '../../../src/session';
 import { Line, Lines, Place } from '../../../src/parts';
 import { P } from '../../../src/paths';
-import { Chevron } from '../../../src/ui';
+import { files } from '../../../src/moments/files';
+import { Over } from '../../../src/Over';
+import { Body, Button, Chevron, Title } from '../../../src/ui';
 
 export default function Account() {
   const { me, signOut } = useSession();
   const f = useFamily();
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(false), [ask, setAsk] = useState(false);
+  const out = () => { if (!busy) { setAsk(false); setBusy(true); void signOut(); } };
   if (!me) return null;
   const own = f.spaces.filter((s) => s.role === 'owner' && f.people[s.id]?.some((p) => p.id !== me.id && p.role !== 'child')); // someone could take these over
   const roles = Object.values(f.people).flatMap((p) => p.filter((m) => m.id === me.id).map((m) => m.role));
@@ -32,9 +35,15 @@ export default function Account() {
         <Line icon={P.shield} title="Privacy policy" note="On our website" onPress={() => void Linking.openURL(PRIVACY)} />
       </Lines>
       <Lines>
-        <Line icon={P.out} title="Sign out" note={busy ? 'One moment' : undefined} onPress={() => { if (!busy) { setBusy(true); void signOut(); } }} />
+        <Line icon={P.out} title="Sign out" note={busy ? 'One moment' : undefined} onPress={() => (files.anyKept() ? setAsk(true) : out())} />
         <Line danger icon={P.bin} title="Delete account" end={<Chevron />} onPress={() => router.push('/account/delete')} />
       </Lines>
+      {ask && (
+        <Over onClose={() => setAsk(false)}>
+          <View style={{ gap: 4 }}><Title>Sign out?</Title><Body mute>Photos from your chats are only on your phones. They go from this one.</Body></View>
+          <View style={{ flexDirection: 'row', gap: 10 }}><Button ghost grow={1} title="Stay" onPress={() => setAsk(false)} /><Button danger grow={1.4} title="Sign out" onPress={out} /></View>
+        </Over>
+      )}
     </Place>
   );
 }

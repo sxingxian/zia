@@ -3,6 +3,7 @@ import { useSyncExternalStore } from 'react';
 import * as Crypto from 'expo-crypto';
 import { idOf, MESSAGE_KEEP_MS } from '@zia/shared';
 import { family, useFamily } from '../family/store';
+import { files } from '../moments/files';
 import { chatOf, mayChat, type Chat } from './chat';
 import { shelf } from './disk';
 import { Things, type Shelf } from './things';
@@ -12,6 +13,7 @@ export const things = new Things({
   send: (space, text) => family.sayTo(space, text),
   now: Date.now,
   keep: (space) => { const s = family.get().spaces.find((x) => x.id === space); return MESSAGE_KEEP_MS[!s || s.plus || (s.keep ?? 0) > Date.now() ? 'plus' : 'free']; },
+  gone: (id) => void files.forget(id).catch(() => undefined),
   later: (ms, f) => { const t = setTimeout(f, ms); return () => clearTimeout(t); },
 });
 family.rider = { opened: (space) => void things.opened(space), heard: (space, m) => things.heard(space, m) };

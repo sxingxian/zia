@@ -1,5 +1,5 @@
 // The family's messages, in the real Durable Object in Miniflare.
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { build } from 'esbuild';
@@ -29,8 +29,8 @@ beforeAll(async () => {
     },
     bundle: true, write: false, format: 'esm', external: ['cloudflare:workers'],
     plugins: [{ name: 'faster', setup: (b) => b.onLoad({ filter: /api\/src\/things\.ts$/ }, async ({ path }) => {
-      const code = (await readFile(path, 'utf8')).replace('PING_GAP = 60_000', 'PING_GAP = 600').replace('FIRST = 100', 'FIRST = 5').replace('PAGE = 100', 'PAGE = 4').replace('BURST = 60', 'BURST = 30').replace('REFILL = 4', 'REFILL = 50').replace('free: 300e6, plus: 5e9', 'free: 2_000, plus: 5_000').replaceAll('MOMENT.fullBytes', '1_500').replace('PICTURES_DAY = 500', 'PICTURES_DAY = 6').replace('at > now) return at;', 'at > now) return now + 400;'); // a reminder comes at once
-      if (!['PING_GAP = 600;', 'FIRST = 5;', 'PAGE = 4;', 'BURST = 30, REFILL = 50;', 'return now + 400;', 'free: 2_000, plus: 5_000', '1_500 >', 'PICTURES_DAY = 6;'].every((x) => code.includes(x))) throw new Error('things.ts has other numbers now');
+      const code = (await readFile(path, 'utf8')).replace('PING_GAP = 60_000', 'PING_GAP = 600').replace('FIRST = 100', 'FIRST = 5').replace('PAGE = 100', 'PAGE = 4').replace('BURST = 60', 'BURST = 30').replace('REFILL = 4', 'REFILL = 50').replace('free: 1e9, plus: 5e9', 'free: 2_000, plus: 5_000').replaceAll('MOMENT.fullBytes', '1_500').replace('PICTURES_DAY = 500', 'PICTURES_DAY = 6').replace('at > now) return at;', 'at > now) return now + 400;'); // a reminder comes at once
+      if (!['PING_GAP = 600;', 'FIRST = 5;', 'PAGE = 4;', 'BURST = 30, REFILL = 50;', 'return now + 400;', 'free: 2_000, plus: 5_000', 'PICTURES_DAY = 6;'].every((x) => code.includes(x))) throw new Error('things.ts has other numbers now');
       return { contents: code, loader: 'ts' };
     }) }],
   });
@@ -431,11 +431,25 @@ describe('moments', () => {
     for (let i = 0; i < 5; i++) expect(await send(r, 'mum', randomUUID(), 1, 1)).toBe('ok');
     expect(await send(r, 'mum', randomUUID(), 1, 1)).toBe('slow'); // enough of them for a day
   });
+  it('are kept as large as the plan allows, and stay when Zia Plus ends', async () => {
+    const r = await family(mum, gran), a = await phone(r, 'mum'), id = randomUUID(), now = Date.now(), HOUR = 3_600_000;
+    await send(r, 'mum', id); a.put('moment', id, beach);
+    await until(() => a.things.has(id));
+    expect(await ask(r, 'mayFull', 'mum', id)).toBe('full'); // 2,000 bytes in all here, and one may have 3,000,000
+    await sync(r, 2, [mum, gran], { plus: now + HOUR, keep: now + 2 * HOUR, full: false });
+    await ask(r, 'keptFull', 'mum', id, 1_500);
+    expect(await ask(r, 'mayFull', 'mum', id)).toBe('ok'); // it came before
+    await ask(r, 'got', 'gran', [id]); // means nothing for a moment
+    await sync(r, 3, [mum, gran], { plus: null, keep: null, full: false });
+    await ask(r, 'clock', now + 400 * 24 * HOUR);
+    expect(await ask(r, 'picture', 'gran', id, 'big')).toEqual({ size: 300 });
+    expect(await send(r, 'mum', randomUUID())).toBe('full'); // over the room of the free plan: nothing goes, nothing new comes
+  });
 });
 
 describe('photos in the chat', () => {
   const pic = (n: number) => ({ b64: btoa('x'.repeat(n)) }), P = { w: 1600, h: 1200 }, HOUR = 3_600_000;
-  const send = (r: string, who: string, id: string, big = 300) => ask(r, 'keepPicture', who, id, pic(10), pic(big));
+  const send = (r: string, who: string, id: string, big = 300, full = false) => ask(r, 'keepPicture', who, id, pic(10), pic(big), true, full);
   const soon = async (id: string, is: string[]) => { for (let i = 0; i < 100 && JSON.stringify(await bucket(id)) !== JSON.stringify(is); i++) await wait(20); expect(await bucket(id)).toEqual(is); };
   it('come with words or without, after the photo itself, and go for good', async () => {
     const r = await family(mum, gran), a = await phone(r, 'mum'), g = await phone(r, 'gran'), id = randomUUID();
@@ -444,11 +458,13 @@ describe('photos in the chat', () => {
     a.put('msg', randomUUID(), { text: ' ' });
     await until(() => a.no.length === 2); // neither words nor a photo
     await send(r, 'mum', id);
+    a.put('moment', id, { at: null, taken: 1, w: 1, h: 1 }); // sent for the chat, so it is not one that stays
+    await until(() => a.no.length === 3);
     a.put('msg', id, { text: '', pic: P });
     await until(() => g.things.has(id));
     expect(g.things.get(id)!.data).toEqual({ text: '', pic: P });
     expect(await ask(r, 'picture', 'gran', id, 'big')).toEqual({ size: 300 });
-    expect(await ask(r, 'message', 'gran', id)).toMatchObject({ text: '', picture: 300 });
+    expect(await ask(r, 'message', 'gran', id)).toMatchObject({ text: '', picture: 300, print: null });
     const words = a.write('just words');
     await until(() => g.things.has(words));
     expect(await ask(r, 'picture', 'gran', words, 'big')).toBeNull();
@@ -456,31 +472,59 @@ describe('photos in the chat', () => {
     a.put('msg', id, null);
     await soon(id, []); // out of the bucket too
   });
-  it('are in full size only while the owner has Zia Plus and allows it', async () => {
-    const r = await family(mum, gran), a = await phone(r, 'mum'), id = randomUUID();
-    const may = () => ask(r, 'mayFull', 'mum', id), now = Date.now();
-    expect(await may()).toBe('no');
+  it('are forgotten here once every phone has them, and can still be reported', async () => {
+    const r = await family(mum, gran, dad, kid), a = await phone(r, 'mum'), id = randomUUID();
     await send(r, 'mum', id); a.put('msg', id, { text: '', pic: P });
-    expect(await may()).toBe('no'); // free
+    await until(() => a.things.has(id));
+    await ask(r, 'got', 'gran', [id, randomUUID()]);
+    await ask(r, 'got', 'gran', [id]); // twice is once
+    await ask(r, 'got', 'kid', [id]); // reads no chat, so nobody waits for them
+    expect(await ask(r, 'picture', 'dad', id, 'big')).toEqual({ size: 300 });
+    await ask(r, 'got', 'dad', [id]);
+    await soon(id, []);
+    for (const size of ['small', 'big', 'full']) expect(await ask(r, 'picture', 'dad', id, size)).toBeNull();
+    expect(await ask(r, 'message', 'gran', id)).toMatchObject({ by: 'mum', picture: null, print: createHash('sha256').update('x'.repeat(300)).digest('hex') });
+    expect(await ask(r, 'message', 'kid', id)).toBeNull();
+    expect((await phone(r, 'gran', 0)).things.has(id)).toBe(true); // the message stays
+  });
+  it('do not wait for someone who left, nor longer than 30 days', async () => {
+    const r = await family(mum, gran, dad), a = await phone(r, 'mum'), [one, two] = [randomUUID(), randomUUID()], DAY = 24 * HOUR;
+    await send(r, 'mum', one); a.put('msg', one, { text: '', pic: P });
+    await until(() => a.things.has(one));
+    await ask(r, 'got', 'gran', [one]);
+    await sync(r, 2, [mum, gran]);
+    await soon(one, []);
+    await send(r, 'mum', two); a.put('msg', two, { text: '', pic: P });
+    await until(() => a.things.has(two));
+    await ask(r, 'clock', Date.now() + 29 * DAY);
+    expect(await bucket(two)).toEqual([`${two}/big`]);
+    await ask(r, 'clock', Date.now() + 31 * DAY);
+    expect(await bucket(two)).toEqual([]);
+    expect((await phone(r, 'gran', 0)).things.has(two)).toBe(true);
+  });
+  it('are in full size only while the owner has Zia Plus and allows it', async () => {
+    const r = await family(mum, gran), a = await phone(r, 'mum'), [id, free, off] = [randomUUID(), randomUUID(), randomUUID()], now = Date.now();
+    const may = (x: string) => ask(r, 'mayFull', 'mum', x);
+    const share = async (x: string) => { await send(r, 'mum', x, 300, true); a.put('msg', x, { text: '', pic: { ...P, full: true } }); await until(() => a.things.has(x)); };
+    expect(await may(id)).toBe('no');
+    await share(free);
+    expect(await may(free)).toBe('no');
+    expect(await ask(r, 'picture', 'gran', free, 'full')).toBeNull(); // nothing to wait for
     await sync(r, 2, [mum, gran], { plus: now + HOUR, keep: now + 2 * HOUR, full: false });
-    expect(await may()).toBe('no'); // the owner does not want them
+    await share(off);
+    expect(await may(off)).toBe('no'); // the owner does not want them
     await sync(r, 3, [mum, gran], { plus: now + HOUR, keep: now + 2 * HOUR, full: true });
+    await share(id);
+    expect(await ask(r, 'picture', 'gran', id, 'full')).toBe('later');
     expect(await ask(r, 'mayFull', 'gran', id)).toBe('no'); // it is Mum's
-    expect(await may()).toEqual({ put: `${id}/full` });
-    expect(await ask(r, 'picture', 'gran', id, 'full')).toBeNull();
+    expect(await may(id)).toMatchObject({ put: `${id}/full` });
     await ask(r, 'keptFull', 'mum', id, 1_400);
-    expect(await may()).toBe('ok');
+    expect(await may(id)).toBe('ok');
     expect(await ask(r, 'picture', 'gran', id, 'full')).toEqual({ size: 1 });
     expect(await ask(r, 'picture', 'stranger', id, 'full')).toBeNull();
-    await sync(r, 4, [mum, gran], { plus: null, keep: now + HOUR, full: true }); // it ended: what is there stays for now
-    expect(await ask(r, 'picture', 'gran', id, 'full')).toEqual({ size: 1 });
-    const next = randomUUID();
-    await send(r, 'mum', next);
-    expect(await ask(r, 'mayFull', 'mum', next)).toBe('no');
-    await ask(r, 'clock', now + 2 * HOUR); // the notice is over
-    await soon(id, [`${id}/big`]);
-    expect(await ask(r, 'picture', 'gran', id, 'full')).toBeNull();
-    expect(await ask(r, 'picture', 'gran', id, 'big')).toEqual({ size: 300 });
+    await ask(r, 'got', 'gran', [id]);
+    await soon(id, []);
+    expect(await may(id)).toBe('no');
   });
   it('and the words with them stay for 6 months, or 2 years with Zia Plus', async () => {
     const DAY = 24 * HOUR, now = Date.now(), r = await family(mum, gran), a = await phone(r, 'mum'), id = randomUUID();

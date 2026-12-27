@@ -54,11 +54,11 @@ function Tile({ space, s, side, avatar, name }: { space: string; s: Shot; side: 
   const { c } = useTheme();
   const uri = usePicture(space, s.id, 'small');
   return (
-    <Pressable accessibilityRole="imagebutton" accessibilityLabel={[`Photo from ${name}`, s.text, s.state === 'waiting' ? 'Waiting for internet' : s.state === 'failed' && 'Not sent'].filter(Boolean).join(', ')} onPress={() => router.push(`/moments/${s.id}?space=${space}`)}
+    <Pressable accessibilityRole="imagebutton" accessibilityLabel={[`Photo from ${name}`, s.text, s.state === 'waiting' ? 'Waiting for internet' : s.state !== 'sent' && 'Not sent'].filter(Boolean).join(', ')} onPress={() => router.push(`/moments/${s.id}?space=${space}`)}
       style={({ pressed }) => ({ width: side, height: side, borderRadius: 16, overflow: 'hidden', backgroundColor: c.line, opacity: pressed ? 0.7 : 1 })}>
       {uri && <Image source={{ uri }} style={{ width: side, height: side }} fadeDuration={150} />}
       <View style={{ position: 'absolute', left: 6, bottom: 6, borderRadius: 16, borderWidth: 2, borderColor: '#FFFFFF' }}><Face id={avatar} size={24} /></View>
-      {s.state !== 'sent' && <View style={{ position: 'absolute', right: 6, top: 6, width: 26, height: 26, borderRadius: 13, backgroundColor: 'rgba(10,11,18,0.72)', alignItems: 'center', justifyContent: 'center' }}><Ic path={s.state === 'failed' ? P.close : P.clock} color="#FFB86B" size={16} /></View>}
+      {s.state !== 'sent' && <View style={{ position: 'absolute', right: 6, top: 6, width: 26, height: 26, borderRadius: 13, backgroundColor: 'rgba(10,11,18,0.72)', alignItems: 'center', justifyContent: 'center' }}><Ic path={s.state === 'waiting' ? P.clock : P.close} color="#FFB86B" size={16} /></View>}
     </Pressable>
   );
 }

@@ -61,9 +61,9 @@ export default function MomentPage() {
           <Face id={avatarOf(by ?? { id: s.by, avatar: null })} size={44} />
           <View style={{ flex: 1 }}>
             <Text numberOfLines={1} style={{ color: '#FFFFFF', fontFamily: fonts.bold, fontSize: 16, lineHeight: 21 }}>{mine ? 'You' : by ? nameOf(by) : 'Someone'}</Text>
-            <Text numberOfLines={1} style={{ color: s.state === 'sent' ? '#C9CBD6' : '#FFB86B', fontFamily: fonts.medium, fontSize: 14, lineHeight: 19 }}>{s.state === 'waiting' ? 'Waiting for internet' : s.state === 'failed' ? 'Not sent' : when}</Text>
+            <Text numberOfLines={1} style={{ color: s.state === 'sent' ? '#C9CBD6' : '#FFB86B', fontFamily: fonts.medium, fontSize: 14, lineHeight: 19 }}>{s.state === 'waiting' ? 'Waiting for internet' : s.state === 'full' ? 'Not sent: no room for more photos' : s.state === 'failed' ? 'Not sent' : when}</Text>
           </View>
-          {s.state === 'failed' ? <Button small title="Try again" onPress={() => again(space, s.id)} /> : s.state === 'sent' && (
+          {s.state === 'failed' || s.state === 'full' ? <Button small title="Try again" onPress={() => again(space, s.id)} /> : s.state === 'sent' && (
             <Pressable accessibilityRole="button" accessibilityState={{ selected: loved }} accessibilityLabel={`${loved ? 'Take back your heart' : 'Send a heart'}${s.hearts.length ? `, ${s.hearts.length} so far` : ''}`} onPress={() => chat.react(space, s.id, loved ? null : HEART)}
               style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 7, height: 48, minWidth: 48, paddingHorizontal: 13, borderRadius: 24, backgroundColor: GLASS, justifyContent: 'center', transform: [{ scale: pressed ? 1.08 : 1 }] })}>
               <Ic path={P.heart} color={loved ? '#FF6B7A' : '#FFFFFF'} size={22} width={loved ? 3 : 2} />

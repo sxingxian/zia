@@ -35,10 +35,14 @@ export const moment = z.object({
   w: side, h: side,
 });
 export type Moment = z.infer<typeof moment>;
-// The longest side, and what is taken at most. `full`: as it was taken, only where the owner of the space has Zia Plus
+// The longest side, and what is taken at most. `full`: a moment as large as the plan allows (`pixels`), or a photo in the
+// chat as it was taken, which only a space with Zia Plus passes on
 export const MOMENT = { small: 320, big: 1_600, full: 12_000, smallBytes: 40_000, bigBytes: 600_000, fullBytes: 15_000_000 } as const;
+export const MOMENTS = { free: { pixels: 4_000_000, bytes: 3_000_000 }, plus: { pixels: 8_000_000, bytes: 6_000_000 } } as const; // of one photo
+export const PASS_ON_MS = 30 * 24 * 3_600_000; // a photo in the chat waits this long for phones that were away. Then only the phones that have it keep it
 const jpeg = (bytes: number) => z.string().max(Math.ceil(bytes / 3) * 4).regex(/^[A-Za-z0-9+/]+={0,2}$/, 'This is not a photo.');
-export const momentPicture = z.object({ small: jpeg(MOMENT.smallBytes), big: jpeg(MOMENT.bigBytes) });
+export const momentPicture = z.object({ small: jpeg(MOMENT.smallBytes), big: jpeg(MOMENT.bigBytes), chat: z.boolean().optional(), full: z.boolean().optional() }); // full: a larger one follows
+export const gotPictures = z.object({ ids: z.array(uuid).min(1).max(100) });
 
 // A note on the fridge door: drawn by hand, typed, or a list to tick off (its text is the title then).
 export const PAPERS = ['yellow', 'pink', 'blue', 'green', 'purple'] as const;
@@ -57,7 +61,7 @@ export const KINDS = {
   msg: z.object({
     text: z.string().max(2 * MESSAGE_MAX).transform(clean).pipe(z.string().max(MESSAGE_MAX)),
     re: uuid.optional(), // the message it answers
-    pic: z.object({ w: side, h: side }).optional(), // it comes with a photo, which goes to our server first, like that of a moment
+    pic: z.object({ w: side, h: side, full: z.literal(true).optional() }).optional(), // it comes with a photo, which goes to our server first, like that of a moment
   }).refine((m) => m.text || m.pic),
   react: z.object({ e: z.enum(HEARTS) }),
   seen: z.object({ rev: z.number().int().min(0) }), // everything up to here
@@ -101,9 +105,9 @@ export type ThingsMessage =
   | { older: Thing[]; end: boolean }
   | { ok: string[]; no: No[] }; // what became of each `put`, after the things themselves
 
-// Messages and their photos. Moments, notes and plans to come stay until someone deletes them
+// Messages, and on the phones their photos. Moments, notes and plans to come stay until someone deletes them
 const DAYS = 24 * 3_600_000;
 export const MESSAGE_KEEP_MS = { free: 183 * DAYS, plus: 731 * DAYS } as const;
 export const PLAN_KEEP_MS = 365 * DAYS; // after it is over
 export const ALWAYS = 1e14; // quiet until turned on again
-export const reportMessage = z.object({ message: uuid });
+export const reportMessage = z.object({ message: uuid, picture: jpeg(MOMENT.bigBytes).optional() }); // picture: from the phone, as our server does not keep those of the chat
