@@ -48,6 +48,8 @@ export const files = {
   // Larger ones that our server does not have yet
   unsent: () => all(waits).filter((f) => f.name.endsWith('.full.jpg')).map((f) => f.name.slice(0, 36)),
   body: (id: string, size: Size): Blob | null => found(id, size) as unknown as Blob | null,
+  // One from a backup
+  restore(id: string, size: Size, uri: string, from: From) { if (!found(id, size)) move(new File(uri), from, id, size); },
   // One of the chat of this very space, locked for another phone there
   locked: async (space: string, id: string, size: Size, key: string) => { const f = chat().get(`${id}.${size}`); return f?.exists && f.name.startsWith(`${space}.`) ? pack(f, key, NTH[size]) : null; },
   printLocked: (id: string, size: Size, key: string) => printLocked(found(id, size)!, key, NTH[size]),

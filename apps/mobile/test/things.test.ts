@@ -339,7 +339,7 @@ describe('the lock', () => {
     expect(lines(c.messages, 'mum', c.moved).slice(1)).toMatchObject([{ shut: 2 }, { m: { text: 'c' } }, { note: 'lock:4', by: 'dad' }]);
   });
   it('notices what a new phone lacks, and takes it in page by page', async () => {
-    const stamp = (n: number) => ({ id: ID(n), kind: 'msg' as const, by: 'dad', at: n, rev: n, c: 'c' });
+    const stamp = (n: number) => ({ id: ID(n), kind: 'msg' as const, by: 'mum', at: n, rev: n, c: 'c' });
     await begin(); // it has nothing
     expect(sent.at(-1)).toEqual({ stamps: Number.MAX_SAFE_INTEGER });
     await hear({ things: [msg(9, 'dad', 'new')], rev: 9 });

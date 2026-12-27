@@ -27,7 +27,7 @@ export type Shelf = {
   end: boolean; // these are all messages there are
   loading: boolean; // older ones are on their way
   phones: readonly Card[]; // that can read, this one too
-  lacks: boolean; // there are messages from before that this phone does not have
+  lacks: boolean; // this person wrote here before, on another phone, and this one does not have it
 };
 type Opened = { id: string; kind: string; by: string; at: number; rev: number; data: unknown };
 type Change = { s: string; info: string; turn: number; v: number; tidy: boolean };
@@ -241,7 +241,7 @@ export class Things {
   private async look(space: string, s: State) {
     s.lacks = false;
     const p = await this.stamps(space, s, LATER);
-    s.lacks = p ? p.stamps.some((x) => x.kind === 'msg' && x.rev <= s.rev && s.held.get(x.id)?.kind !== 'msg') : undefined;
+    s.lacks = p ? p.stamps.some((x) => x.kind === 'msg' && x.by === this.me && x.rev <= s.rev && s.held.get(x.id)?.kind !== 'msg') : undefined;
     this.tell(s); this.saveSoon(space, s);
   }
   // What the lock has loaded, as far as our server still has it, word for word. How many messages came

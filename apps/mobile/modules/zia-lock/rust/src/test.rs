@@ -259,7 +259,8 @@ fn the_chat_moves_to_another_phone() {
     let mut later = Hand::new("dad");
     assert_eq!(later.try_ask(json!({ "do": "load", "from": at("b"), "password": "blue teapot" }))["fault"], "password");
     assert_eq!(later.ask(json!({ "do": "load", "from": at("b"), "password": "blue teapot 7" }))["spaces"][0]["messages"], 298);
-    assert!(later.ask(json!({ "do": "save", "to": at("b2") }))["bytes"].as_u64().unwrap() > 0);
+    assert_eq!(later.try_ask(json!({ "do": "save", "to": at("b2") }))["fault"], "no password"); // opening one never changes the lock of the next
+    assert_eq!(new.try_ask(json!({ "do": "save", "to": at("b2"), "user": "mum" }))["fault"], "someone else");
     assert_eq!(Hand::new("mum").try_ask(json!({ "do": "load", "from": at("b"), "password": "blue teapot 7" }))["fault"], "someone else");
     // one byte changed, or the end cut off: nothing of it is taken
     let whole = fs::read(at("b")).unwrap();

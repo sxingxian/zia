@@ -22,6 +22,7 @@ export type Chat = {
   quiet: number; // until then
   hidden: string[];
   children: Record<string, boolean>; // who may use it
+  lacks: boolean; phones: readonly string[]; // that read here now
 };
 
 export function chatOf(shelf: Shelf, me: string | null): Chat {
@@ -56,7 +57,7 @@ export function chatOf(shelf: Shelf, me: string | null): Chat {
   messages.sort((a, b) => a.rev - b.rev || a.at - b.at);
   const mine = me ? seen[me] ?? 0 : 0;
   return {
-    ready: shelf.ready, end: shelf.end, loading: shelf.loading, messages, moved: moved.sort((a, b) => a.rev - b.rev), seen, quiet, hidden, children,
+    ready: shelf.ready, end: shelf.end, loading: shelf.loading, messages, moved: moved.sort((a, b) => a.rev - b.rev), seen, quiet, hidden, children, lacks: shelf.lacks, phones: shelf.phones.map((p) => p.phone),
     unread: messages.filter((m) => m.by !== me && m.rev > mine && !m.shut).length, last: messages.findLast((m) => !m.shut) ?? null,
   };
 }

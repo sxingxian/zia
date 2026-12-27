@@ -65,7 +65,7 @@ export default function DeleteAccount() {
         <Goes first title="Your account">Email, name, phone number, marker, photo and fingerprint sign-in.</Goes>
         <Goes title="Your place">Your last place, and who looked at it. Sharing stops.</Goes>
         <Goes title="SOS">Your alerts, and how you answered others.</Goes>
-        <Goes title="Your messages">Everything you wrote, every photo and every file, for everyone.</Goes>
+        <Goes title="Your messages">Everything you wrote, every photo and every file, for everyone. A backup in your Google Drive is yours to delete.</Goes>
         <Goes title="Your moments">Your photos and your hearts, for everyone.</Goes>
         <Goes title="Your notes">What you put on the fridge door.</Goes>
         <Goes title="Your plans">Plans with others stay with them, without you.</Goes>

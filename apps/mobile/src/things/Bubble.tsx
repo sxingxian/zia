@@ -20,9 +20,10 @@ export const Day = memo(function Day({ name }: { name: string }) {
 });
 
 // What happened, between the messages
-export const Note = memo(function Note({ children }: { children: React.ReactNode }) {
+export const Note = memo(function Note({ children, does, onPress }: { children: React.ReactNode; does?: string; onPress?: () => void }) {
   const { c, fonts } = useTheme();
-  return <Text style={{ color: c.mute, fontFamily: fonts.medium, fontSize: 13, lineHeight: 18, textAlign: 'center', paddingHorizontal: 24, paddingVertical: 8 }}>{children}</Text>;
+  const text = <Text style={{ color: c.mute, fontFamily: fonts.medium, fontSize: 13, lineHeight: 18, textAlign: 'center', paddingHorizontal: 24, paddingVertical: 8 }}>{children}{does && <Text style={{ color: c.accentText, fontFamily: fonts.bold }}>{`\n${does}`}</Text>}</Text>;
+  return onPress ? <Pressable accessibilityRole="button" onPress={onPress} style={({ pressed }) => ({ minHeight: 44, opacity: pressed ? 0.6 : 1 })}>{text}</Pressable> : text;
 });
 
 export function Words({ text, color, link }: { text: string; color: string; link: string }) {

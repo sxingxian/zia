@@ -89,13 +89,12 @@ impl Read for Open {
 pub enum Secret<'a> { Key(&'a str), Password(&'a str) }
 pub struct Reader(DeflateDecoder<Open>);
 impl Reader {
-    /// Also gives what the next backup needs to go on with the same password
-    pub fn new(path: &str, with: Secret) -> Or<(Reader, [u8; 32], [u8; 16])> {
+    pub fn new(path: &str, with: Secret) -> Or<Reader> {
         let mut from = BufReader::new(File::open(path)?);
         let (mut mark, mut salt, mut nonce) = ([0; 5], [0; 16], [0; 7]);
         if from.read_exact(&mut mark).is_err() || &mark != MARK { return fault("no archive") }
         from.read_exact(&mut salt)?; from.read_exact(&mut nonce)?;
-        let (key, wrong) = match with {
+        let (key, wrong): ([u8; 32], _) = match with {
             Secret::Key(k) => (B64.decode(k)?.try_into().map_err(|_| Fault("key".into()))?, "broken"),
             Secret::Password(p) => (slow(p.as_bytes(), &salt)?, "password"),
         };
@@ -104,7 +103,7 @@ impl Reader {
         o.next = o.piece()?;
         let mut first = [0; 1];
         match o.read(&mut first) { Ok(1) => o.held.set_position(0), _ => return fault(wrong) }
-        Ok((Reader(DeflateDecoder::new(o)), key, salt))
+        Ok(Reader(DeflateDecoder::new(o)))
     }
     pub fn row(&mut self) -> Or<Option<Value>> {
         let mut n = [0; 4];

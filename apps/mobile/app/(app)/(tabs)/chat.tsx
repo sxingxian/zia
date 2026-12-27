@@ -11,14 +11,15 @@ import { chooseForChat } from '../../../src/moments/store';
 import { PaperSheet, SendPaper } from '../../../src/papers/Paper';
 import { choosePaper, tap, type Chosen } from '../../../src/papers/store';
 import type { Paper, Why } from '../../../src/papers/papers';
-import { Banner, Head, Round } from '../../../src/parts';
+import { Banner, Head, Line, Lines, Round } from '../../../src/parts';
 import { P } from '../../../src/paths';
 import { Bubble, Day, Note, type Who } from '../../../src/things/Bubble';
 import { dayName, inShort, lines, mayChat, seenBy, type Message } from '../../../src/things/chat';
+import { GiveChat } from '../../../src/things/GiveChat';
 import { MessageMenu } from '../../../src/things/MessageMenu';
 import { SafeFirst, useSafe } from '../../../src/things/SafeFirst';
 import { lock } from '../../../src/things/lock';
-import { chat, useChat } from '../../../src/things/store';
+import { chat, things, useChat } from '../../../src/things/store';
 import { LATER } from '../../../src/things/things';
 import { useTheme } from '../../../src/theme';
 import { Body } from '../../../src/ui';
@@ -80,6 +81,12 @@ function Talk({ space, name }: { space: string; name: string }) {
   useEffect(() => { if (front && active && all.unread && newest > (all.seen[f.me ?? ''] ?? 0)) chat.seen(space, newest); }, [front, active, newest, all.unread]);
 
   const late = useLate(space);
+  const [mine, setMine] = useState<string | null>(null), [give, setGive] = useState<{ phone: string; whose: string } | null>(null);
+  useEffect(() => { void things.myPhone().then(setMine, () => undefined); }, []);
+  const newPhone = (by: string, phone: string) => {
+    const own = by === f.me, can = !!mine && phone !== mine && !all.lacks && all.phones.includes(phone);
+    return <Note {...(can && { does: 'Send the chat to it', onPress: () => setGive({ phone, whose: own ? 'your new phone' : `${who(by).name}’s new phone` }) })}>{own ? 'You use a new phone' : `${who(by).name} uses a new phone`}</Note>;
+  };
 
   const write = (v: string) => { setText(v); drafts.set(space, v); };
   function send() {
@@ -96,6 +103,11 @@ function Talk({ space, name }: { space: string; name: string }) {
     <View style={{ flex: 1, backgroundColor: c.bg, paddingBottom: keyboard }}>
       <Head title="Chat" note={`${name}, ${howMany(members.length)}`} end={<><Round path={P.sticky} label="Fridge door" size={48} onPress={() => router.push('/notes')} /><Round path={P.tune} label="Chat settings" size={48} onPress={() => router.push(`/chat/settings?space=${space}`)} /></>} />
       {late && <View style={{ paddingHorizontal: 16, paddingBottom: 6, width: '100%', maxWidth: 560, alignSelf: 'center' }}><Banner icon={P.off}>No internet. Messages go out by themselves when it is back.</Banner></View>}
+      {all.lacks && (
+        <View style={{ paddingHorizontal: 16, paddingBottom: 6, width: '100%', maxWidth: 560, alignSelf: 'center' }}>
+          <Lines><Line icon={P.get} title="Bring your earlier chats" note="From your old phone, the family or a backup" onPress={() => router.push(`/chat/bring?space=${space}`)} end={<Round path={P.close} label="Not now" onPress={() => things.enough(space)} />} /></Lines>
+        </View>
+      )}
       {!all.messages.length ? (
         <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32, gap: 8 }}>
           {all.ready && <><Text style={{ color: c.ink, fontFamily: fonts.bold, fontSize: 20 }}>Say hello</Text><Body mute>Only {name} can read here.</Body></>}
@@ -105,7 +117,7 @@ function Talk({ space, name }: { space: string; name: string }) {
           contentContainerStyle={{ paddingHorizontal: 16, paddingVertical: 8, width: '100%', maxWidth: 560, alignSelf: 'center' }} onEndReached={() => chat.older(space)} onEndReachedThreshold={1}
           maintainVisibleContentPosition={{ minIndexForVisible: 0, autoscrollToTopThreshold: 120 }}
           renderItem={({ item }) => ('day' in item ? <Day name={dayName(item.day, day)} />
-            : 'note' in item ? <Note>{item.shut ? `${item.shut === 1 ? 'A message' : `${item.shut} messages`} from before this phone was in the chat` : `${who(item.by!).name} uses a new phone`}</Note>
+            : 'note' in item ? item.shut ? <Note>{`${item.shut === 1 ? 'A message' : `${item.shut} messages`} from before this phone was in the chat`}</Note> : newPhone(item.by!, item.phone!)
             : <Bubble space={space} line={item} mine={item.m.by === f.me} who={who} seen={item.m === last && item.m.by === f.me && item.m.state === 'sent' ? seenBy(item.m, all, others).length : 0} of={others.length} onHold={setHeld} onAgain={() => chat.again(space, item.m.id)} onOpen={look} />)} />
       )}
       <View style={{ paddingHorizontal: 16, paddingTop: 6, paddingBottom: 10, gap: 8, width: '100%', maxWidth: 560, alignSelf: 'center' }}>
@@ -130,6 +142,7 @@ function Talk({ space, name }: { space: string; name: string }) {
       {adding && <AddPhoto title={`Send to ${name}`} onFile={chooseFile} room={plus ? 'Up to 100 MB' : 'Up to 20 MB'} choose={(from) => chooseForChat(space, from)} onDone={() => { router.push(`/chat/send${re ? `?re=${re.id}` : ''}`); setRe(null); }} onClose={() => setAdding(false)} />}
       {sending && <SendPaper key={sending.uri} space={space} name={name} c={sending} plus={plus} own={f.spaces.find((s) => s.id === space)?.role === 'owner'} re={re?.id} onOther={chooseFile} onPhoto={() => { setSending(null); setAdding(true); }} onSent={() => { setSending(null); setRe(null); list.current?.scrollToOffset({ offset: 0, animated: true }); }} onClose={() => setSending(null)} />}
       {shown && <PaperSheet space={space} m={shown} mine={shown.by === f.me} from={shown.by === f.me ? 'you' : who(shown.by).name} onClose={() => setPaper(null)} />}
+      {give && <GiveChat space={space} {...give} onClose={() => setGive(null)} />}
       {held && <MessageMenu space={space} m={all.messages.find((x) => x.id === held.id) ?? held} all={all} who={who} others={others} onReply={() => { setRe(held); setHeld(null); setTimeout(() => box.current?.focus(), 200); }} onClose={() => setHeld(null)} />}
     </View>
   );

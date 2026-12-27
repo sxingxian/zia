@@ -88,8 +88,8 @@ enum Ask {
     /// The password of this person's backup. Only what is made from it stays here, for the next ones
     Password { password: String },
     /// Everything this person can read, into one file: with a key for another phone, or locked with the password of the backup.
-    /// files: photos and files that go along, by the name the app gives them
-    Save { to: String, #[serde(default)] space: Option<String>, #[serde(default)] key: Option<String>, #[serde(default)] files: Vec<Along> },
+    /// user: whose backup it must be. files: photos and files that go along, by the name the app gives them
+    Save { to: String, #[serde(default)] user: Option<String>, #[serde(default)] space: Option<String>, #[serde(default)] key: Option<String>, #[serde(default)] files: Vec<Along> },
     /// The way back, first into a place of its own. Files go into the folder `into`, or are left out
     Load { from: String, #[serde(default)] key: Option<String>, #[serde(default)] password: Option<String>, #[serde(default)] into: Option<String> },
     /// Of what was brought, only what our server still has for this person, word for word as it was sent: it was promised (`c`)
@@ -260,7 +260,8 @@ impl Work<'_> {
                 self.keep_key(&salt, &archive::slow(password.as_bytes(), &salt)?)?;
                 Ok(json!({}))
             }
-            Ask::Save { to, space, key, files } => {
+            Ask::Save { to, user, space, key, files } => {
+                if user.is_some_and(|u| self.me().map_or(true, |m| m.user != u)) { return fault("someone else") }
                 let (salt, key): ([u8; 16], [u8; 32]) = match key {
                     Some(k) => ([0; 16], B64.decode(k)?.try_into().map_err(|_| Fault("key".into()))?),
                     None => match self.db.query_row("select salt, key from backup", [], |r| Ok((r.get(0)?, r.get(1)?))).optional()? { Some(b) => b, None => return fault("no password") },
@@ -280,7 +281,7 @@ impl Work<'_> {
             }
             Ask::Load { from, key, password, into } => {
                 self.db.execute("delete from brought", [])?;
-                let (mut read, k, salt) = archive::Reader::new(&from, match (&key, &password) { (Some(k), _) => archive::Secret::Key(k), (_, Some(p)) => archive::Secret::Password(p), _ => return fault("no key") })?;
+                let mut read = archive::Reader::new(&from, match (&key, &password) { (Some(k), _) => archive::Secret::Key(k), (_, Some(p)) => archive::Secret::Password(p), _ => return fault("no key") })?;
                 let Some(head) = read.row()? else { return fault("empty") };
                 if password.is_some() && head["user"] != self.me()?.user.as_str() { return fault("someone else") }
                 let mut files = vec![];
@@ -295,7 +296,6 @@ impl Work<'_> {
                     let t = |n: &str| v[n].as_str().unwrap_or_default();
                     self.db.execute("insert or replace into brought values (?, ?, ?, ?, ?, ?)", params![t("space"), t("id"), t("kind"), t("by"), t("data"), t("k")])?;
                 }
-                if password.is_some() { self.keep_key(&salt, &k)?; } // the next backup goes on with it
                 let spaces: Vec<Value> = self.db.prepare("select space, count(*) from brought where kind = 'msg' group by space")?.query_map([], |r| Ok(json!({ "space": r.get::<_, String>(0)?, "messages": r.get::<_, i64>(1)? })))?.collect::<Result<_, _>>()?;
                 Ok(json!({ "spaces": spaces, "files": files }))
             }

@@ -18,6 +18,7 @@ export const files = {
   unsent: () => [...waits],
   bytes: async (id: string, size: Size) => held.get(`${id}.${size}`)?.data ?? null,
   body: (id: string, size: Size): Blob | null => { const h = held.get(`${id}.${size}`); return h ? new Blob([h.data as Uint8Array<ArrayBuffer>]) : null; },
+  restore(_id: string, _size: Size, _uri: string, _from: From) {},
   // only in trials: a browser has no chat, so there is no lock
   locked: async (_space: string, id: string, size: Size, _key: string) => { const body = files.body(id, size); return body && { body, done() {} }; },
   printLocked: (id: string, size: Size, _key: string) => printOf(held.get(`${id}.${size}`)!.data),

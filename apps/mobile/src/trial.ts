@@ -264,19 +264,23 @@ noted(4, 'lena', 60, { paper: 'yellow', text: 'Shopping', list: [{ k: 'milk', t:
 keep({ id: `${line(74)}:bread`, kind: 'tick', by: 'dad', at: 0, data: { on: true } });
 let talks = 100;
 // Nothing is really locked here: the pretend lock only does as if, in the same words as the real one (modules/zia-lock)
-const PHONE = '0'.repeat(32), opened = new Map<string, Thing>();
+const LATEST = Number.MAX_SAFE_INTEGER, PHONE = '0'.repeat(32), opened = new Map<string, Thing>();
 const locked = (t: Thing): Passed => (isLocked(t.kind) ? { ...t, data: t.data && { s: JSON.stringify(t.data), c: '-' } } as Passed : t as Passed);
 export async function trialLock(question: object): Promise<unknown> {
   const q = question as { do: string; id: string; data: string; before: number; n: number; rows: (Omit<Thing, 'data'> & { s?: string })[] }, lock = { phones: [{ user: 'trial', phone: PHONE }], turn: 0 };
   if (q.do === 'me') return { phone: PHONE };
-  if (q.do === 'phones') return lock;
+  if (q.do === 'phones') return { ...lock, phones: [...lock.phones, { user: 'grandpa', phone: '1'.repeat(32) }] };
+  if (q.do === 'code') return new Promise((go) => setTimeout(() => go({ code: '482913570264' }), 400));
+  if (q.do === 'load') return new Promise((go) => setTimeout(() => go((question as { password?: string }).password === 'wrong password' ? { fault: 'password' } : { spaces: [{ space: 'trial' }], files: [] }), 900));
+  if (q.do === 'merge') return { added: 214 };
+  if (q.do === 'save') return { bytes: 4, messages: 4 };
   if (q.do === 'seal') return { s: q.data, c: '-', turn: 0 };
   if (q.do === 'proof') { const t = opened.get(q.id); return t ? { data: JSON.stringify(t.data), k: KEY } : null; }
   if (q.do === 'hear') {
     const things = q.rows.map(({ s, id, kind, by, at, rev }) => ({ id, kind, by, at, rev, data: s ? JSON.parse(s) : null }) as Thing);
-    if (things.some((t) => t.id === line(2))) things.push({ id: 'lock:1', kind: 'phone', by: 'grandpa', at: Date.now() - 1_480 * 60_000, rev: kept.get(line(3))!.rev - 0.5, data: {} } as never);
+    if (things.some((t) => t.id === line(2))) things.push({ id: 'lock:1', kind: 'phone', by: 'grandpa', at: Date.now() - 1_480 * 60_000, rev: kept.get(line(3))!.rev - 0.5, data: { phone: '1'.repeat(32) } } as never);
     for (const t of things) if (t.data) opened.set(t.id, t); else opened.delete(t.id);
-    return { things, ...lock };
+    return { things, ...lock, phones: [...lock.phones, { user: 'grandpa', phone: '1'.repeat(32) }] };
   }
   if (q.do === 'said') {
     const all = [...opened.values()], msgs = all.filter((t) => t.kind === 'msg' && t.rev < q.before).sort((a, b) => a.rev - b.rev), some = msgs.slice(-q.n);
@@ -284,11 +288,12 @@ export async function trialLock(question: object): Promise<unknown> {
   }
   return {};
 }
-function chat(said: { since: number } | { put: Put[] }, answer: (m: ThingsMessage) => void) {
+function chat(said: { since: number } | { put: Put[] } | { stamps: number }, answer: (m: ThingsMessage) => void) {
+  if ('stamps' in said) return answer({ stamps: said.stamps === LATEST ? [{ id: line(999), kind: 'msg', by: 'trial', at: 0, rev: 0, c: '-' }] : [], end: true });
   const all = [...kept.values()];
   if ('since' in said) {
     answer({ things: (said.since > rev ? all : all.filter((t) => t.rev > said.since)).map(locked), ...(said.since > rev || !said.since ? { fresh: true as const } : {}), rev });
-    return answer({ lock: { turn: 0, v: 0, tidy: false, stay: [{ user: 'trial', phone: PHONE }], people: ['trial', ...family.map((p) => p.id)] } });
+    return answer({ lock: { turn: 0, v: 0, tidy: false, stay: [{ user: 'trial', phone: PHONE }, { user: 'grandpa', phone: '1'.repeat(32) }], people: ['trial', ...family.map((p) => p.id)] } });
   }
   const now = said.put.map((p) => keep({ ...p, ...(isLocked(p.kind) && p.data && { data: JSON.parse((p.data as unknown as { s: string }).s) }), by: p.kind === 'plan' || p.kind === 'note' ? kept.get(p.id)?.by ?? 'trial' : 'trial', at: kept.get(p.id)?.at ?? Date.now() } as Omit<Thing, 'rev'>));
   for (const f of heard) f({ things: now.map(locked), rev });
@@ -311,7 +316,7 @@ export async function trialSocket(on: { open(): void; message(text: string): voi
   told.add(all); heard.add(hears);
   setTimeout(() => { on.open(); all(); }, 100);
   const send = (text: string) => {
-    if (/^\{"(since|put)"/.test(text)) return chat(JSON.parse(text), hears);
+    if (/^\{"(since|put|stamps)"/.test(text)) return chat(JSON.parse(text), hears);
     if (!text.startsWith('{"ride"')) return;
     const { ride } = JSON.parse(text) as { ride: Ride | null };
     mine = ride ? { ...ride, at: Date.now() } : undefined;

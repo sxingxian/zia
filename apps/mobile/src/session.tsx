@@ -8,6 +8,7 @@ import { forgetSos } from './sos/store';
 import { shelf } from './things/disk';
 import { forgetMoments } from './moments/store';
 import { cancelRings } from './plans/rings';
+import { turnOff } from './things/backup';
 import { forgetThings } from './things/store';
 import { api, HttpError, tokenStore } from './api';
 
@@ -60,6 +61,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     await tokenStore.clear();
     await cancelRings();
     await forgetMoments(true);
+    await turnOff();
     await forgetThings(true);
     setMe(null);
     forgetPhotos();
