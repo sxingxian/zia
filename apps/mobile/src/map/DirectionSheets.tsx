@@ -336,7 +336,7 @@ export function NextTurn({ now }: { now: number }) {
     if (more) then = more.change ? `Then change to the ${more.train!.name}` : `Then ${more.train ? `take the ${more.train.name}` : `get on ${byBus(more.no)}`}`;
     else if (r!.train?.exits[1]) then = `Then leave by Exit ${r!.train.exits[1]}`;
   }
-  const badge = r?.train && turn !== 'change' && (s.turn === 'off' || there);
+  const badge = r?.train && turn !== 'change' && (s.turn === 'off' || (s.turn === 'train' && there));
   return (
     <View style={{ backgroundColor: c.card, borderColor: c.line, borderWidth: 1, borderRadius: radius.lg - 4, overflow: 'hidden', maxWidth: 480, width: '100%', alignSelf: 'center' }}>
       <View accessible accessibilityLabel={t.finding ? 'Finding a new way' : `${/^\d.* (m|km)$/.test(big) ? 'In ' : ''}${big}, ${text}`} style={{ flexDirection: 'row', alignItems: 'center', gap: 16, paddingVertical: 14, paddingHorizontal: 18 }}>

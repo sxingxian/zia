@@ -314,8 +314,9 @@ export default function FamilyMap() {
   useEffect(() => {
     if (!scene) return;
     if (way && manifest && !space) {
-      // on the way only the next stretch: further off the line would lie across the skyline
-      const next = (t.there ? [] : drawnWay(way, t.going ? t.along : 0, t.going ? t.along + (fast && t.mode === 'bus' ? (riding1?.train ? 3_000 : 900) : 400) : way.metres)).map((p) => (([x1, y]) => ({ x: x1, y, tint: p.tint }))(spot(manifest, p)));
+      // all that is left of it: towards the horizon the line fades by itself (line.ts). A drive across a country has
+      // tens of thousands of points: far ahead a few will do
+      const next = (t.there ? [] : drawnWay(way, t.going ? t.along : 0, way.metres)).filter((_, i, all) => i < 1_500 || i % 20 === 0 || i === all.length - 1).map((p) => (([x1, y]) => ({ x: x1, y, tint: p.tint }))(spot(manifest, p)));
       return scene.route(next, next.length - 1);
     }
     if (!track || !manifest || space) return scene.route([], -1);

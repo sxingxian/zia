@@ -7,6 +7,7 @@ import { asDrawn } from './drawn.ts';
 export type Point = { x: number; y: number; tint?: string }; // the pack's metres; tint: of the part that ends here, instead of the usual colour
 const STEP = 150; // metres: long parts are cut, so that the band narrows evenly into the distance
 const WIDE = [9, 5.5]; // points: the white edge, and the colour on it
+const FADE = [6, 11]; // times the height of the camera: further off, over a map seen from the side, the band would lie across the skyline
 const DRIVEN = new THREE.Color(0x0e8f79);
 const AHEAD = new THREE.Color(0x9db3ae);
 const EDGE = new THREE.Color(0xffffff);
@@ -15,6 +16,7 @@ export function makeLine() {
   const root = new THREE.Group();
   const material = new THREE.MeshBasicNodeMaterial({ transparent: true, depthTest: false, depthWrite: false, fog: false, side: THREE.DoubleSide });
   material.colorNode = asDrawn(attribute<'vec3'>('tint', 'vec3'));
+  material.opacityNode = attribute<'float'>('seen', 'float');
   let path: (Point & { dx: number; dy: number; wide: number; ink: THREE.Color })[] = []; // dx, dy: which way it goes here
   let bands: THREE.Mesh[] = [];
 
@@ -56,6 +58,7 @@ export function makeLine() {
         const g = new THREE.BufferGeometry();
         g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(path.length * 6), 3).setUsage(THREE.DynamicDrawUsage));
         g.setAttribute('tint', new THREE.BufferAttribute(new Float32Array(path.flatMap((p) => { const c = n ? p.ink : EDGE; return [c.r, c.g, c.b, c.r, c.g, c.b]; })), 3));
+        g.setAttribute('seen', new THREE.BufferAttribute(new Float32Array(path.length * 2).fill(1), 1).setUsage(THREE.DynamicDrawUsage));
         g.setIndex(index);
         const mesh = new THREE.Mesh(g, material);
         mesh.frustumCulled = false;
@@ -72,6 +75,7 @@ export function makeLine() {
       const [along, eye] = [new THREE.Vector3(), new THREE.Vector3()];
       bands.forEach((b, n) => {
         const at = b.geometry.getAttribute('position') as THREE.BufferAttribute;
+        const seen = b.geometry.getAttribute('seen') as THREE.BufferAttribute;
         path.forEach((p, i) => {
           const [x, z] = [p.x - origin.x, origin.y - p.y];
           const d = Math.max(camera.near, -(e[2]! * x + e[10]! * z + e[14]!));
@@ -80,8 +84,10 @@ export function makeLine() {
           const side = along.set(p.dx, 0, -p.dy).cross(eye).setLength((WIDE[n]! / 2) * d * onePoint * p.wide);
           at.setXYZ(2 * i, x + side.x, 1 + side.y, z + side.z);
           at.setXYZ(2 * i + 1, x - side.x, 1 - side.y, z - side.z);
+          const s = 1 - THREE.MathUtils.smoothstep(d / camera.position.y, FADE[0]!, FADE[1]!);
+          seen.setX(2 * i, s); seen.setX(2 * i + 1, s);
         });
-        at.needsUpdate = true;
+        at.needsUpdate = seen.needsUpdate = true;
       });
     },
     dispose() { clear(); material.dispose(); },
