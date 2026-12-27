@@ -47,7 +47,7 @@ describe('when a plan is', () => {
 });
 
 describe('the family’s calendar', () => {
-  const shelf = (...all: Plan[]): Shelf => ({ things: new Map(all.map((data, i) => [`p${i}`, { id: `p${i}`, kind: 'plan', by: 'mum', at: 0, rev: i, data } as Thing])), waiting: [], ready: true, end: true, loading: false });
+  const shelf = (...all: Plan[]): Shelf => ({ things: new Map(all.map((data, i) => [`p${i}`, { id: `p${i}`, kind: 'plan', by: 'mum', at: 0, rev: i, data } as Thing])), waiting: [], ready: true, end: true, loading: false, phones: [], lacks: false });
   const SG = 'Asia/Singapore', now = at('2026-12-28T08:00Z'); // 16:00 there
   it('puts plans on their days, whole days first, longer ones on each day', () => {
     const plans = plansOf(shelf(plan({}), plan({ title: 'Trip', from: null, to: null, days: 3, day: '2026-12-27' }), plan({ title: 'Party', from: '22:00', to: '02:00', day: '2026-12-29' })));

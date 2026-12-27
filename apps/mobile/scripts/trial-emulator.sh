@@ -248,6 +248,10 @@ if [ "$ONLY" = chat ]; then
   adb shell am force-stop "$app"
   page() { adb shell am start -a android.intent.action.VIEW -d "'zia://$1'" "$app" > /dev/null; }
   page chat; sees 'Lena: Dinner.*'; shot
+  adb logcat -d -s ReactNativeJS | grep 'trial: lock works' || { adb logcat -d -s ReactNativeJS | grep 'trial: lock'; exit 1; } # the real one, on a real Android
+  for i in $(seq 30); do adb logcat -d -s ReactNativeJS | grep -q 'trial: video' && break; sleep 2; done # it takes a few seconds
+  adb logcat -d -s ReactNativeJS | grep 'trial: video works' || { adb logcat -d -s ReactNativeJS | grep 'trial: video' || echo 'the video check never ended'; exit 1; }
+  tap 'Chicken rice, 2 votes'; sees 'Chicken rice, 3 votes'; shot # a poll
   tap 'Message to The Tans'; type_in h e l l o; shot # above the keyboard
   tap 'Send$'; adb shell input keyevent 4; sees 'You: hello.*'; sees 'Dad: .*'; shot
   # without internet it waits, also through a restart, and then goes by itself
@@ -264,7 +268,7 @@ if [ "$ONLY" = chat ]; then
   adb push "emulator/${ONLY}1.png" /sdcard/Pictures/walk.png > /dev/null
   adb shell content call --method scan_volume --uri content://media --arg external_primary > /dev/null; sleep 5
   adb shell cmd connectivity airplane-mode enable; sees 'No internet.*'
-  tap 'Send a photo or a file'; tap 'Choose a photo'; sleep 8; tap '.*[Pp]hoto taken.*|.*taken on.*'; sleep 8
+  tap 'Send a photo, a file or a poll'; tap 'Choose a photo or video'; sleep 8; tap '.*[Pp]hoto taken.*|.*taken on.*'; sleep 8
   [ -n "$(where 'To The Tans')" ] || tap 'Done.*|Add.*|Select.*'
   sees 'To The Tans'; shot; tap 'Send$'; sees 'You: Photo.*'; sees 'Waiting to be sent'; shot
   adb shell cmd connectivity airplane-mode disable
@@ -275,7 +279,7 @@ if [ "$ONLY" = chat ]; then
   # a file from Android's own file picker
   printf '%%PDF-1.4\n%%walk\n' > emulator/walk.pdf; adb push emulator/walk.pdf /sdcard/Download/walk.pdf > /dev/null; rm emulator/walk.pdf
   adb shell content call --method scan_volume --uri content://media --arg external_primary > /dev/null; sleep 5
-  tap 'Send a photo or a file'; tap 'Choose a file'; sleep 8; shot; tap 'walk.pdf'; sees 'Send to The Tans.'; shot; tap 'Send$'; sees 'You: File walk,.*'; shot
+  tap 'Send a photo, a file or a poll'; tap 'Choose a file'; sleep 8; shot; tap 'walk.pdf'; sees 'Send to The Tans.'; shot; tap 'Send$'; sees 'You: File walk,.*'; shot
   tap 'Chat settings'; sees 'Quiet for 1 hour'; shot; tap 'Back'
   # photos of the chat are kept here: not asked for again after a restart
   given() { adb logcat -d -s ReactNativeJS | grep -c 'trial: photo given big'; }

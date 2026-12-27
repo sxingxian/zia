@@ -1,11 +1,11 @@
 // The family's messages, in the real Durable Object in Miniflare.
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, createHmac, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { build } from 'esbuild';
 import { convertV4MiniflareOptions, Miniflare } from 'miniflare';
 import { backblaze, type Cloud } from './backblaze';
-import { idOf, type No, type Rules, type Thing, type ThingsMessage } from '@zia/shared';
+import { idOf, isLocked, type LockRow, type LockState, type No, type Rules, type Thing, type ThingsMessage } from '@zia/shared';
 
 type Push = { to: string; title: string; body: string; channelId: string };
 let pushed: Push[] = [];
@@ -25,13 +25,13 @@ beforeAll(async () => {
           const rooms = durableRooms(env.ROOMS), url = new URL(req.url), space = url.pathname;
           if (req.method === 'PUT') { const [what, ...args] = await req.json(); let r = rooms[what] ? await rooms[what](space, ...args.map(bytes)) : await env.ROOMS.get(env.ROOMS.idFromName(space))[what](...args); if (r?.put) { await bucketOf(env).put(r.put, new Uint8Array(1)); r = { put: r.put.split('/').slice(1).join('/') }; } if (r?.name) r = await bucketOf(env).get(r.name); return Response.json(r instanceof Uint8Array ? { size: r.length } : r?.picture ? { ...r, picture: r.picture.length } : r ?? null); }
           if (req.method === 'POST') { await rooms.sync(space, await req.json()); return new Response('ok'); }
-          return rooms.connect(space, url.searchParams.get('as'), req);
+          return rooms.connect(space, url.searchParams.get('as'), url.searchParams.get('session'), req);
         } };`,
     },
     bundle: true, write: false, format: 'esm', external: ['cloudflare:workers', 'node:*'],
     plugins: [{ name: 'faster', setup: (b) => b.onLoad({ filter: /api\/src\/things\.ts$/ }, async ({ path }) => {
-      const code = (await readFile(path, 'utf8')).replace('PING_GAP = 60_000', 'PING_GAP = 600').replace('FIRST = 100', 'FIRST = 5').replace('PAGE = 100', 'PAGE = 4').replace('BURST = 60', 'BURST = 30').replace('REFILL = 4', 'REFILL = 50').replace('free: 1e9, plus: 5e9', 'free: 2_000, plus: 5_000').replace('PICTURES_DAY = 500', 'PICTURES_DAY = 6').replace('at > now) return at;', 'at > now) return now + 400;'); // a reminder comes at once
-      if (!['PING_GAP = 600;', 'FIRST = 5;', 'PAGE = 4;', 'BURST = 30, REFILL = 50;', 'return now + 400;', 'free: 2_000, plus: 5_000', 'PICTURES_DAY = 6;'].every((x) => code.includes(x))) throw new Error('things.ts has other numbers now');
+      const code = (await readFile(path, 'utf8')).replace('PING_GAP = 60_000', 'PING_GAP = 600').replace('PAGE = 100', 'PAGE = 4').replace('BURST = 60', 'BURST = 30').replace('REFILL = 4', 'REFILL = 50').replace('free: 1e9, plus: 5e9', 'free: 2_000, plus: 5_000').replace('PICTURES_DAY = 500', 'PICTURES_DAY = 6').replace('at > now) return at;', 'at > now) return now + 400;'); // a reminder comes at once
+      if (!['PING_GAP = 600;', 'PAGE = 4;', 'BURST = 30, REFILL = 50;', 'return now + 400;', 'free: 2_000, plus: 5_000', 'PICTURES_DAY = 6;'].every((x) => code.includes(x))) throw new Error('things.ts has other numbers now');
       return { contents: code, loader: 'ts' };
     }) }],
   });
@@ -61,48 +61,65 @@ const ask = async (room: string, ...call: unknown[]) => (await mf.dispatchFetch(
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const until = async (ok: () => unknown) => { for (let i = 0; i < 150 && !ok(); i++) await wait(20); expect(ok()).toBeTruthy(); };
 
+// The lock of the app is Rust (apps/mobile/modules/zia-lock) and is tested there. Here is a pretend one: it locks nothing, but
+// makes the same promise about what is inside, comes in, and takes others out when the room asks for it
+const K = Buffer.alloc(32, 7).toString('base64');
+const promise = (id: string, kind: string, by: string, data: string) => createHmac('sha256', Buffer.alloc(32, 7)).update(Buffer.concat([id, kind, by, data].flatMap((p) => { const b = Buffer.from(p), n = Buffer.alloc(4); n.writeUInt32BE(b.length); return [n, b]; }))).digest('base64');
+type Prints = { big?: string; full?: string; parts?: string[] };
+const lockUp = (id: string, kind: string, by: string, data: unknown, p?: Prints) => ({ s: Buffer.from(JSON.stringify(data)).toString('base64'), c: promise(id, kind, by, JSON.stringify(data)), ...(p && { p }) });
+const proofOf = (data: unknown) => ({ data: JSON.stringify(data), k: K });
+const nameOf = (session: string) => createHash('md5').update(session).digest('hex');
+
 // A phone: keeps what it hears, by the same rules as the app
-async function phone(room: string, user: string, since: number | null = 0) {
-  const res = await mf.dispatchFetch(`http://x${room}?as=${user}`, { headers: { upgrade: 'websocket' } });
-  const ws = res.webSocket!;
-  const s = { things: new Map<string, Thing>(), rev: 0, end: undefined as boolean | undefined, fresh: 0, got: 0, no: [] as No[], ok: [] as string[], older: [] as Thing[], olderEnd: false, closed: 0, wants: [] as { ask: string; id: string; size: string }[], back: false };
+async function phone(room: string, user: string, since: number | null = 0, { session = `${user}-${randomUUID()}`, lock = true } = {}) {
+  const res = await mf.dispatchFetch(`http://x${room}?as=${user}&session=${session}`, { headers: { upgrade: 'websocket' } });
+  const ws = res.webSocket!, me = nameOf(session);
+  const s = { things: new Map<string, Thing>(), locks: [] as LockRow[], lock: null as LockState | null, turn: 0, rev: 0, fresh: 0, got: 0, no: [] as No[], ok: [] as string[], closed: 0, wants: [] as { ask: string; id: string; size: string }[], back: false, me, session };
+  const say = (v: unknown) => ws.send(JSON.stringify(v));
   ws.addEventListener('close', (e) => { s.closed = e.code; });
   ws.addEventListener('message', (e) => {
     const m = JSON.parse(String(e.data)) as ThingsMessage;
     if ('want' in m) s.wants.push(m.want);
     if ('back' in m) s.back = true;
     if ('no' in m) { s.no.push(...m.no); s.ok.push(...m.ok); }
-    if ('older' in m) { s.older = m.older; s.olderEnd = m.end; }
+    if ('lock' in m) {
+      s.lock = m.lock; s.turn = m.lock.turn;
+      if (lock && !m.lock.stay.some((p) => p.phone === me)) say({ lock: { s: 'aW4=', info: 'aW5mbw==', turn: m.lock.turn, v: m.lock.v, tidy: false } });
+      else if (lock && m.lock.tidy) say({ lock: { s: 'b3V0', info: 'aW5mbw==', turn: m.lock.turn, v: m.lock.v, tidy: true } });
+    }
     if (!('things' in m)) return;
     s.got++;
-    if (m.fresh) { s.things.clear(); s.fresh++; }
-    for (const t of m.things) if (t.data) s.things.set(t.id, t); else s.things.delete(t.id);
+    if (m.fresh) { for (const [id, t] of s.things) if (!isLocked(t.kind)) s.things.delete(id); s.fresh++; }
+    for (const t of m.things) {
+      if (t.kind === 'lock') { s.locks.push(t); s.turn = t.rev; }
+      else if (!t.data) for (const id of [...s.things.keys()]) { if (id === t.id || id.startsWith(`${t.id}:`)) s.things.delete(id); }
+      else s.things.set(t.id, (isLocked(t.kind) ? { ...t, data: 's' in t.data ? JSON.parse(Buffer.from(t.data.s!, 'base64').toString()) : { text: '(gone)' } } : t) as Thing);
+    }
     if (m.rev !== undefined) s.rev = m.rev;
-    if (m.end !== undefined) s.end = m.end;
   });
   ws.accept();
-  const say = (v: unknown) => ws.send(JSON.stringify(v));
-  const put = (kind: string, id: string, data: unknown) => say({ put: [{ id, kind, data }] });
-  if (since !== null) { say({ since }); if (since === 0) await until(() => s.fresh); }
-  return Object.assign(s, { say, put, close: () => ws.close(), write: (text: string, re?: string) => { const id = randomUUID(); put('msg', id, { text, ...(re && { re }) }); return id; }, texts: () => [...s.things.values()].filter((t) => t.kind === 'msg').map((t) => (t.data as { text: string }).text) });
+  const inside = () => s.lock?.stay.some((p) => p.phone === me);
+  const put = (kind: string, id: string, data: unknown, p?: Prints) => say({ put: [{ id, kind, data: data && isLocked(kind) ? lockUp(id, kind, user, data, p) : data }], turn: s.turn });
+  if (since !== null) { say({ since, phone: me }); await until(() => s.rev || s.got); await wait(20); if (s.lock && lock) await until(() => inside() && !s.lock!.tidy); }
+  return Object.assign(s, { say, put, inside, close: () => ws.close(), write: (text: string, re?: string) => { const id = randomUUID(); put('msg', id, { text, ...(re && { re }) }); return id; }, texts: () => [...s.things.values()].filter((t) => t.kind === 'msg').map((t) => (t.data as { text: string }).text) });
 }
 async function family(...people: P[]) { const r = `/things-${n++}`; await sync(r, 1, people); return r; }
 
 describe('messages', () => {
   it('reach everyone, stamped by the server, and count once', async () => {
     const r = await family(mum, gran), [a, b] = [await phone(r, 'mum'), await phone(r, 'gran')];
-    const id = a.write('  Dinner at 7?\u202E ');
+    const id = a.write('Dinner at 7?');
     await until(() => b.things.get(id) && a.things.get(id));
     expect(b.things.get(id)).toMatchObject({ kind: 'msg', by: 'mum', data: { text: 'Dinner at 7?' } });
     expect(Math.abs(b.things.get(id)!.at - Date.now())).toBeLessThan(5_000);
     expect(b.rev).toBe(a.rev);
     const got = b.got;
     a.put('msg', id, { text: 'Dinner at 7?' }); // sent again after a lost answer
-    a.put('msg', id, { text: 'something else' }); // and nobody changes what was said
+    a.put('msg', id, { text: 'something else' }); // nor does it change what was said: locked again, the same words look different
     await wait(150);
     expect(b.got).toBe(got);
     expect(a.texts()).toEqual(['Dinner at 7?']);
-    expect(a.ok).toEqual([id, id]); // so the phone stops sending it
+    expect(a.ok).toEqual([id, id, id]); // so the phone stops sending it
     b.put('msg', id, { text: 'I am Mum' });
     await until(() => b.no.length);
     expect(b.no).toEqual([{ id, why: 'no' }]);
@@ -117,20 +134,17 @@ describe('messages', () => {
     a.put('msg', one, null);
     for (const t of ['three', 'four', 'five', 'six', 'seven']) a.write(t);
     await until(() => a.things.size === 6);
-    const c = await phone(r, 'gran', b.rev);
-    await until(() => c.rev === a.rev);
+    const c = await phone(r, 'gran', b.rev, { session: b.session });
+    await until(() => c.texts().length === 5);
     expect(c.fresh).toBe(0);
     expect(c.texts()).toEqual(['three', 'four', 'five', 'six', 'seven']);
     expect(c.things.has(two)).toBe(false); // it has that one already
-    // a new phone gets the last ones, and the others when it asks
+    // a new phone could not open what was locked before it came in, so it hears from then on
     const d = await phone(r, 'gran');
-    await until(() => d.rev === a.rev);
-    expect(d.texts()).toEqual(['three', 'four', 'five', 'six', 'seven']);
-    expect(d.end).toBe(false);
-    d.say({ older: Math.min(...[...d.things.values()].map((t) => t.rev)) });
-    await until(() => d.older.length);
-    expect(d.older.map((t) => (t.data as { text: string }).text)).toEqual(['two']);
-    expect(d.olderEnd).toBe(true);
+    expect(d.texts()).toEqual([]);
+    a.write('eight');
+    await until(() => d.texts().length);
+    expect(d.texts()).toEqual(['eight']);
   });
 
   it('are deleted by who wrote them or by a guardian, with the answers', async () => {
@@ -146,9 +160,7 @@ describe('messages', () => {
     await until(() => !g.things.has(m) && !g.things.has(x));
     g.put('react', idOf.react(m, 'gran'), { e: '👍' });
     await until(() => g.no.length === 2);
-    const fresh = await phone(r, 'gran');
-    await until(() => fresh.rev);
-    expect(fresh.things.size).toBe(0);
+    expect(g.things.size).toBe(0);
     g.put('msg', m, { text: 'back again' });
     a.put('msg', m, { text: 'from mum' }); // its own phone was late: it stays deleted
     await wait(150);
@@ -160,15 +172,16 @@ describe('messages', () => {
     const m = a.write('hello');
     await until(() => g.things.has(m));
     g.put('react', idOf.react(m, 'mum'), { e: '❤️' });
-    g.put('react', idOf.react(m, 'gran'), { e: '<script>' });
+    g.put('like', idOf.like(m, 'gran'), { e: '❤️' }); // that is for moments
+    g.put('vote', idOf.vote(m, 'mum'), { of: ['rice'] });
     g.put('react', idOf.react(randomUUID(), 'gran'), { e: '❤️' });
     g.put('seen', idOf.seen('mum'), { rev: 1 });
     g.put('quiet', idOf.quiet('mum'), { until: 1e14 });
     g.put('hide', idOf.hide('mum', 'gran'), {});
     g.put('msg', 'not-an-id', { text: 'x' });
-    g.put('msg', randomUUID(), { text: ' ' });
-    g.put('msg', randomUUID(), { text: 'x'.repeat(2001) });
-    await until(() => g.no.length === 9);
+    g.say({ put: [{ id: randomUUID(), kind: 'msg', data: { text: 'not locked' } }], turn: g.turn });
+    g.put('msg', randomUUID(), { text: 'x'.repeat(20_000) });
+    await until(() => g.no.length === 10);
     expect(a.things.size).toBe(1);
     g.say({ put: [{ id: 'x', kind: 'nothing', data: {} }] });
     g.say({ put: Array.from({ length: 21 }, () => ({ id: randomUUID(), kind: 'msg', data: { text: 'x' } })) });
@@ -195,7 +208,7 @@ describe('messages', () => {
     await until(() => other.things.size === 2); // their other phone knows
     a.write('x');
     await until(() => a.things.size === 1);
-    expect((await phone(r, 'mum')).things.size).toBe(1);
+    expect((await phone(r, 'mum', 1)).things.size).toBe(1);
   });
 
   it('slow someone down who sends too much', async () => {
@@ -226,28 +239,33 @@ describe('who reads the chat', () => {
     await until(() => k.no.length === 2 && g.no.length === 1);
     expect(k.things.size).toBe(0);
     expect(await ask(r, 'message', 'kid', m)).toBeNull();
+    expect(k.lock).toBeNull();
     a.put('chat', idOf.chat('kid'), { on: true });
-    await until(() => k.things.has(m));
+    await until(() => k.inside() && a.turn === k.turn);
+    expect(k.things.has(m)).toBe(false); // from before
+    const n = a.write('now you can');
+    await until(() => k.things.has(n));
     const h = k.write('hi');
     await until(() => a.things.has(h));
     a.put('chat', idOf.chat('kid'), { on: false });
-    await until(() => !k.things.has(m) && k.things.has(idOf.chat('kid')));
+    await until(() => a.lock!.stay.length === 2 && !a.lock!.tidy); // taken out of the lock before anyone writes again
+    const got = k.texts().length;
     a.write('secret');
-    await wait(100);
-    expect(k.texts()).toEqual([]);
+    await until(() => g.texts().includes('secret'));
+    expect(k.texts()).toHaveLength(got);
+    expect(k.texts()).not.toContain('secret');
   });
 
   it('someone new reads from the day they came', async () => {
     const r = await family(mum), a = await phone(r, 'mum'), old = a.write('before');
     await until(() => a.things.size);
     await sync(r, 2, [mum, gran]);
-    const now = a.write('after');
-    await until(() => a.things.has(now));
     const g = await phone(r, 'gran');
-    await until(() => g.rev);
+    await until(() => a.turn === g.turn);
+    a.write('after');
+    await until(() => g.texts().length);
     expect(g.texts()).toEqual(['after']);
-    expect(g.end).toBe(true);
-    expect(await ask(r, 'message', 'gran', old)).toBeNull();
+    expect(await ask(r, 'message', 'gran', old, proofOf({ text: 'before' }))).toBeNull();
     g.put('react', idOf.react(old, 'gran'), { e: '👍' });
     await until(() => g.no.length);
   });
@@ -265,13 +283,15 @@ describe('who reads the chat', () => {
     await sync(r, 2, [mum, gran, kid]);
     await until(() => a.fresh === 2 && g.fresh === 2);
     for (const p of [a, g]) {
-      expect(p.texts()).toEqual(['from mum']);
-      expect(JSON.stringify([...p.things])).not.toMatch(/\bdad\b/); // as a word: a random id can have these letters in it
+      expect(JSON.stringify([...p.things].filter(([, t]) => !isLocked(t.kind)))).not.toMatch(/\bdad\b/); // as a word: a random id can have these letters in it
+      expect(p.lock!.people.sort()).toEqual(['gran', 'kid', 'mum']); // so that the phone lets go of the messages too
+      await until(() => !p.lock!.tidy && p.lock!.stay.every((x) => x.user !== 'dad'));
       expect(p.things.has(idOf.chat('kid'))).toBe(true); // what was allowed stays allowed
     }
     // a phone that was away hears of it too
-    const late = await phone(r, 'gran', a.rev - 1);
+    const late = await phone(r, 'gran', 1);
     await until(() => late.fresh);
+    expect(late.texts()).toEqual(['from mum']);
   });
 });
 
@@ -399,8 +419,8 @@ describe('moments', () => {
     await until(() => g.things.has(id));
     expect(g.things.get(id)).toMatchObject({ kind: 'moment', by: 'mum', data: beach });
     expect([await ask(r, 'picture', 'gran', id, 'small'), await ask(r, 'picture', 'gran', id, 'big'), await ask(r, 'picture', 'stranger', id, 'big')]).toEqual([{ size: 10 }, { size: 300 }, null]);
-    g.put('react', idOf.react(id, 'gran'), { e: '❤️' });
-    await until(() => a.things.has(idOf.react(id, 'gran')));
+    g.put('like', idOf.like(id, 'gran'), { e: '❤️' });
+    await until(() => a.things.has(idOf.like(id, 'gran')));
     g.put('moment', id, { ...beach, text: 'mine' }); // nobody changes another's words
     await until(() => g.no.length);
     expect(await ask(r, 'message', 'gran', id)).toMatchObject({ by: 'mum', text: 'First goal!', picture: 300 }); // for a report
@@ -463,13 +483,13 @@ it('how full the bucket is, is counted once a day', async () => {
 
 describe('photos in the chat', () => {
   const HOUR = 3_600_000, b64 = (s: string) => ({ b64: btoa(s) }), print = (s: string) => createHash('sha256').update(s).digest('hex');
-  const pic = (big: string, full?: string) => ({ w: 1600, h: 1200, print: print(big), ...(full && { full: print(full) }) });
+  const pic = (big: string) => ({ w: 1600, h: 1200, print: print(`open ${big}`), key: K }), of = (big: string, full?: string) => ({ big: print(big), ...(full && { full: print(full) }) }); // of: as they travel, locked
   type Ph = Awaited<ReturnType<typeof phone>>;
   const asked = (p: Ph) => p.wants.at(-1)!;
   const give = (r: string, who: string, id: string, w: { ask: string }, s: string) => ask(r, 'give', who, id, w.ask, b64(s));
   it('go from the phone that has one to the others, and are written down nowhere', async () => {
     const r = await family(mum, gran, dad), a = await phone(r, 'mum'), g = await phone(r, 'gran'), id = randomUUID();
-    a.put('msg', id, { text: '', pic: pic('the photo') });
+    a.put('msg', id, { text: '', pic: pic('the photo') }, of('the photo'));
     await until(() => g.things.has(id));
     const [one, two] = [ask(r, 'picture', 'gran', id, 'big'), ask(r, 'picture', 'dad', id, 'big')]; // two who wait get it from one
     await until(() => a.wants.length);
@@ -485,7 +505,7 @@ describe('photos in the chat', () => {
   });
   it('come from anyone who has them, and only the very same ones', async () => {
     const r = await family(mum, gran, dad), a = await phone(r, 'mum'), g = await phone(r, 'gran'), id = randomUUID();
-    a.put('msg', id, { text: 'x', pic: pic('the photo') });
+    a.put('msg', id, { text: 'x', pic: pic('the photo') }, of('the photo'));
     await until(() => g.things.has(id));
     const d = ask(r, 'picture', 'dad', id, 'big');
     await until(() => a.wants.length);
@@ -504,7 +524,7 @@ describe('photos in the chat', () => {
   });
   it('are for those who read the chat, and wait while nobody has them', async () => {
     const r = await family(mum, gran, kid), a = await phone(r, 'mum'), k = await phone(r, 'kid'), id = randomUUID();
-    a.put('msg', id, { text: '', pic: pic('the photo') });
+    a.put('msg', id, { text: '', pic: pic('the photo') }, of('the photo'));
     await until(() => a.things.has(id));
     expect(await ask(r, 'picture', 'kid', id, 'big')).toBeNull();
     expect(await ask(r, 'picture', 'stranger', id, 'big')).toBeNull();
@@ -514,16 +534,16 @@ describe('photos in the chat', () => {
     const g = await phone(r, 'gran');
     await phone(r, 'mum');
     await until(() => g.back); // so that Gran's phone asks again
-    expect(await ask(r, 'message', 'gran', id)).toMatchObject({ by: 'mum', picture: null, print: print('the photo') });
+    expect(await ask(r, 'message', 'gran', id, proofOf({ text: '', pic: pic('the photo') }))).toMatchObject({ by: 'mum', picture: null, print: print('open the photo') });
     g.put('msg', id, null); // not hers
     const m = await phone(r, 'mum'); m.put('msg', id, null);
-    await until(() => !g.things.has(id));
+    await until(() => m.ok.includes(id)); // a new phone, so it never had the message itself
     expect(await ask(r, 'picture', 'gran', id, 'big')).toBeNull();
   });
   it('wake the closed phone of whoever sent it, which hands it on and hears of nothing else', async () => {
     const mine = () => pushed.filter((p) => p.to === 'ExponentPushToken[sleepy]'); // rooms of other tests ring too
     const r = await family({ ...mum, phones: ['ExponentPushToken[sleepy]'] } as P, gran, dad), a = await phone(r, 'mum'), id = randomUUID();
-    a.put('msg', id, { text: 'Beach', pic: pic('the photo') });
+    a.put('msg', id, { text: 'Beach', pic: pic('the photo') }, of('the photo'));
     await until(() => a.things.has(id));
     const g = await phone(r, 'gran');
     a.say({ lack: 'nothing' });
@@ -547,7 +567,7 @@ describe('photos in the chat', () => {
   });
   it('are in full size only while the owner has Zia Plus and allows it', async () => {
     const r = await family(mum, gran), a = await phone(r, 'mum'), id = randomUUID(), now = Date.now();
-    a.put('msg', id, { text: '', pic: pic('the photo', 'the large photo') });
+    a.put('msg', id, { text: '', pic: pic('the photo') }, of('the photo', 'the large photo'));
     await until(() => a.things.has(id));
     expect(await ask(r, 'picture', 'gran', id, 'full')).toBeNull();
     await sync(r, 2, [mum, gran], { plus: now + HOUR, keep: now + 2 * HOUR, full: false });
@@ -562,10 +582,10 @@ describe('photos in the chat', () => {
   });
   it('files go the same way, piece by piece, and as large as the plan allows', async () => {
     const r = await family(mum, gran), a = await phone(r, 'mum'), g = await phone(r, 'gran'), id = randomUUID();
-    const file = (name: string, bytes: number, n = Math.ceil(bytes / 4_000_000)) => ({ text: '', file: { name, bytes, prints: Array.from({ length: n }, (_, i) => print(`piece ${i}`)) } });
-    const refused = async (data: unknown) => { const x = randomUUID(); a.put('msg', x, data); await until(() => a.no.some((n) => n.id === x)); };
-    await refused(file('game.apk', 10)); await refused(file('photo.jpg', 10)); await refused(file('../form.pdf', 10)); await refused(file('form.pdf', 10, 2)); await refused(file('film.mp4', 20_000_001));
-    a.put('msg', id, file('Trip form.pdf', 5_000_000));
+    const parts = (n: number) => ({ parts: Array.from({ length: n }, (_, i) => print(`piece ${i}`)) }), form = { text: '', file: { name: 'Trip form.pdf', bytes: 5_000_000, key: K } };
+    const refused = async (p: object) => { const x = randomUUID(); a.put('msg', x, form, p as Prints); await until(() => a.no.some((n) => n.id === x)); };
+    await refused(parts(6)); await refused(parts(0)); await refused({ ...parts(2), full: print('x') }); // 20 MB is five pieces
+    a.put('msg', id, form, parts(2));
     await until(() => g.things.has(id));
     expect(await ask(r, 'picture', 'gran', id, 'big')).toBeNull();
     expect(await ask(r, 'picture', 'gran', id, 'p2')).toBeNull();
@@ -575,20 +595,29 @@ describe('photos in the chat', () => {
     a.say({ have: asked(a).ask });
     expect(await give(r, 'mum', id, asked(a), 'piece 1')).toBe(true);
     expect(await two).toEqual({ size: 7 });
-    expect(await ask(r, 'message', 'gran', id)).toMatchObject({ text: 'File: Trip form.pdf', picture: null, print: null });
+    expect(await ask(r, 'message', 'gran', id, proofOf(form))).toMatchObject({ text: 'File: Trip form.pdf', picture: null, print: null });
     expect([...cloud.keys()].some((k) => k.includes(id))).toBe(false);
   });
-  it('need words or a photo, and say which photo', async () => {
-    const r = await family(mum), a = await phone(r, 'mum');
-    a.put('msg', randomUUID(), { text: ' ' });
-    a.put('msg', randomUUID(), { text: '', pic: { w: 1, h: 1 } });
-    await until(() => a.no.length === 2);
+  it('a video brings its first picture along, and may be 100 MB for everyone', async () => {
+    const r = await family(mum, gran), a = await phone(r, 'mum'), g = await phone(r, 'gran'), id = randomUUID();
+    const film = { text: '', pic: pic('first'), video: { ms: 6_000, bytes: 90_000_000, key: K } }, p = (n: number) => ({ big: print('first'), parts: Array.from({ length: n }, (_, i) => print(`piece ${i}`)) });
+    a.put('msg', id, film, p(22));
+    await until(() => g.things.has(id));
+    const large = randomUUID(); a.put('msg', large, film, p(27)); await until(() => a.no.some((n) => n.id === large));
+    const one = ask(r, 'picture', 'gran', id, 'p21');
+    await until(() => a.wants.length);
+    expect(asked(a)).toMatchObject({ id, size: 'p21' });
+    a.say({ have: asked(a).ask });
+    expect(await give(r, 'mum', id, asked(a), 'piece 21')).toBe(true);
+    expect(await one).toEqual({ size: 8 });
+    expect(await ask(r, 'message', 'gran', id, proofOf(film))).toMatchObject({ text: 'A video. This is its first picture', print: film.pic.print });
+    expect([...cloud.keys()].some((k) => k.includes(id))).toBe(false);
   });
   it('and the words with them stay for 6 months, or 2 years with Zia Plus', async () => {
     const DAY = 24 * HOUR, now = Date.now(), r = await family(mum, gran), a = await phone(r, 'mum'), id = randomUUID();
-    a.put('msg', id, { text: 'First goal!', pic: pic('the photo') });
+    a.put('msg', id, { text: 'First goal!', pic: pic('the photo') }, of('the photo'));
     await until(() => a.things.has(id));
-    const there = async () => { const p = await phone(r, 'gran', 0); const has = p.things.has(id); p.close(); return has; };
+    const there = async () => { const p = await phone(r, 'gran', 1, { lock: false }); const has = p.things.has(id); p.close(); return has; };
     const far = now + 10_000 * DAY;
     await sync(r, 2, [mum, gran], { plus: far, keep: far, full: true });
     await ask(r, 'clock', now + 700 * DAY);
@@ -598,9 +627,80 @@ describe('photos in the chat', () => {
     const free = await family(mum, gran), b = await phone(free, 'mum'), one = b.write('hello');
     await until(() => b.things.has(one));
     await ask(free, 'clock', now + 182 * DAY);
-    expect((await phone(free, 'gran')).things.has(one)).toBe(true);
+    expect((await phone(free, 'gran', 1, { lock: false })).things.has(one)).toBe(true);
     await ask(free, 'clock', now + 184 * DAY);
-    expect((await phone(free, 'gran')).things.has(one)).toBe(false);
+    expect((await phone(free, 'gran', 1, { lock: false })).things.has(one)).toBe(false);
+  });
+});
+
+describe('the lock', () => {
+  const name = (c: string) => c.repeat(32), lock = (p: { turn: number; lock: LockState | null }, more: object = {}) => ({ lock: { s: 'eA==', info: 'aW5mbw==', turn: p.turn, v: p.lock!.v, tidy: false, ...more } });
+  it('takes changes in one order, and a message only from who knows the last one', async () => {
+    const r = await family(mum, gran), a = await phone(r, 'mum'), g = await phone(r, 'gran');
+    await until(() => a.turn === g.turn);
+    const old = a.turn;
+    a.say(lock(a)); g.say(lock(a)); // both renew their keys at once: the first counts
+    await until(() => a.turn > old && a.turn === g.turn && a.lock!.turn === a.turn);
+    await wait(100);
+    expect(a.locks.filter((l) => l.rev > old)).toHaveLength(1);
+    const id = randomUUID();
+    a.say({ put: [{ id, kind: 'msg', data: lockUp(id, 'msg', 'mum', { text: 'x' }) }], turn: old });
+    await until(() => a.no.length);
+    expect(a.no).toEqual([{ id, why: 'late' }]);
+    expect(g.things.size).toBe(0);
+    a.put('msg', id, { text: 'x' }); // locked again
+    await until(() => g.things.has(id));
+    a.say({ door: true }); // what a new phone needs
+    await wait(50);
+  });
+  it('lets nobody in as someone else, and nobody without the chat', async () => {
+    const r = await family(mum, gran, kid), a = await phone(r, 'mum'), g = await phone(r, 'gran', 0, { lock: false }), k = await phone(r, 'kid');
+    const before = a.turn;
+    g.say({ since: 0, phone: a.me }); await wait(50); g.say(lock(a)); // with the name of Mum's phone
+    k.say({ lock: { s: 'eA==', info: 'eA==', turn: before, v: a.lock!.v, tidy: false } });
+    const id = randomUUID();
+    g.say({ put: [{ id, kind: 'msg', data: lockUp(id, 'msg', 'gran', { text: 'x' }) }], turn: a.turn });
+    await until(() => g.no.length);
+    expect(g.no[0]!.why).toBe('late');
+    expect([a.turn, k.lock, a.lock!.stay]).toEqual([before, null, [{ user: 'mum', phone: a.me }]]);
+    expect(name('a')).toHaveLength(32);
+  });
+  it('has to be tidied after a sign-in ended, before anyone writes', async () => {
+    const r = await family(mum, gran), a = await phone(r, 'mum'), lost = await phone(r, 'mum'), g = await phone(r, 'gran', 0, { lock: false });
+    await until(() => a.turn === lost.turn);
+    g.say(lock(g)); await until(() => g.inside() && a.turn === g.turn);
+    a.close(); await wait(50);
+    await ask(r, 'end', lost.session);
+    await until(() => lost.closed === 4000 && g.lock!.tidy);
+    expect(g.lock!.stay.map((p) => p.phone).sort()).toEqual([a.me, g.me].sort());
+    const id = g.write('not yet');
+    await until(() => g.no.length);
+    expect(g.no).toEqual([{ id, why: 'late' }]);
+    g.say(lock(g, { tidy: true, v: g.lock!.v - 1 })); // by an older list
+    await wait(80); expect(g.lock!.tidy).toBe(true);
+    g.say(lock(g, { tidy: true }));
+    await until(() => !g.lock!.tidy);
+    const b = await phone(r, 'mum', a.rev, { session: a.session });
+    expect(b.locks.length).toBeGreaterThan(0); // hears what it missed
+    g.write('now'); await until(() => b.texts().includes('now'));
+  });
+  it('forgets the words after 30 days, but not what proves a report', async () => {
+    const DAY = 86_400_000, now = Date.now(), r = await family(mum, gran), a = await phone(r, 'mum'), id = a.write('something bad');
+    await until(() => a.things.has(id));
+    expect(await ask(r, 'message', 'gran', id)).toBe('unproven');
+    expect(await ask(r, 'message', 'gran', id, proofOf({ text: 'something worse' }))).toBe('unproven');
+    expect(await ask(r, 'message', 'mum', id, proofOf({ text: 'something bad' }))).toBeNull(); // her own
+    await ask(r, 'clock', now + 29 * DAY);
+    expect((await phone(r, 'gran', 1, { lock: false })).texts()).toEqual(['something bad']);
+    await ask(r, 'clock', now + 31 * DAY);
+    const g = await phone(r, 'gran', 1, { lock: false });
+    expect(g.texts()).toEqual(['(gone)']);
+    expect(g.lock!.stay).toEqual([]); // away for too long: in anew
+    expect(await ask(r, 'message', 'gran', id, proofOf({ text: 'something bad' }))).toMatchObject({ by: 'mum', text: 'something bad' });
+  });
+  it('makes the same promise as the phone', () => {
+    expect(createHmac('sha256', Buffer.alloc(32, 7)).digest('base64')).toHaveLength(44);
+    expect(promise('a', 'msg', 'dad', '{"text":"é"}')).toBe('jg+U/4tUuxxQKyXwOOWc9W+MNP1Wg/1VoHXIZlwLXBs='); // src/test.rs
   });
 });
 
@@ -654,7 +754,6 @@ describe('decided in the admin portal', () => {
     await until(() => !b.things.has(bad) && !a.things.has(bad));
     expect(a.texts()).toEqual(['good']);
     expect(a.things.has(good)).toBe(true);
-    expect((await phone(r, 'gran')).texts()).toEqual(['good']);
     expect(await ask(r, 'grant', 'gran', 's', 'pass', Date.now() + 60_000)).toBe(true);
     await ask(r, 'signOut', 'gran');
     await until(() => b.closed === 4000);
@@ -686,7 +785,7 @@ describe('events', () => {
   it('stop showing anybody when they end, and keep what was said to read', async () => {
     const r = `/event-${n++}`, ends = soon();
     await sync(r, 1, [mum, gran], undefined, { ends });
-    const m = await phone(r, 'mum');
+    const m = await phone(r, 'mum'), was = await phone(r, 'gran'), before = was.rev; was.close(); // away while it is said
     m.say(place); const id = m.write('Bye all'); await until(() => m.things.has(id));
     expect(await ask(r, 'grant', 'mum', 's', 'p1', Date.now() + 60_000)).toBe(true);
     expect((await live(r)).find((p) => p.id === 'mum')?.place).toBeTruthy();
@@ -696,7 +795,7 @@ describe('events', () => {
     expect(await ask(r, 'report', 'p1', place)).toBeNull();
     expect(await ask(r, 'grant', 'mum', 's', 'p2', Date.now() + 60_000)).toBe(false);
     expect(await ask(r, 'keepPicture', 'mum', randomUUID(), { b64: btoa('x') }, { b64: btoa('y') })).toBe('no');
-    const g = await phone(r, 'gran'); expect(g.texts()).toEqual(['Bye all']);
+    const g = await phone(r, 'gran', before, { session: was.session }); await until(() => g.texts().length); expect(g.texts()).toEqual(['Bye all']);
     m.put('msg', id, null); await until(() => !g.things.has(id)); // one may still take back what one said
     expect((await live(r)).every((p) => p.place === null)).toBe(true);
   });
@@ -719,6 +818,6 @@ describe('events', () => {
     expect(await gone()).toBe(true);
     const one = await phone(f, 'mum'); one.write('Dinner'); await until(() => one.texts().length);
     await ask(f, 'clear'); await wait(50);
-    expect((await phone(f, 'mum')).texts()).toEqual(['Dinner']);
+    const two = await phone(f, 'mum', 1, { session: one.session }); await until(() => two.texts().length); expect(two.texts()).toEqual(['Dinner']);
   });
 });

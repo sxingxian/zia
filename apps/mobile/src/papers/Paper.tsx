@@ -92,12 +92,13 @@ export function SendPaper({ space, name, c: chosen, plus, own, re, onOther, onPh
     big: ['This file is too large', `${titleOf(chosen.name)} is ${mb(chosen.bytes)}. A file here can be up to ${plus ? 100 : 20} MB.`],
     kind: ['This kind of file can’t be sent', 'Files that run by themselves can harm a phone, so Zia never passes them on.'],
     photo: ['Send this as a photo', 'Then it is shown in the chat, and where it was taken is removed.'],
+    video: ['Send this as a video', 'Then it plays in the chat, and where it was taken is removed.'],
     empty: ['This file is empty', 'Try another one.'],
   }[why] as [string, string];
   return (
     <Over onClose={onClose}>
       <View style={{ gap: 4 }}><Title>{title}</Title><Body mute>{text}</Body></View>
-      {why === 'photo' ? <Button title="Choose a photo" onPress={onPhoto} /> : <Button title="Choose another file" onPress={onOther} />}
+      {why === 'photo' || why === 'video' ? <Button title={why === 'photo' ? 'Choose a photo' : 'Choose a video'} onPress={onPhoto} /> : <Button title="Choose another file" onPress={onOther} />}
       {why === 'big' && !plus && own && <Button ghost title="See Zia Plus" onPress={() => { onClose(); router.push('/account/plus'); }} />}
     </Over>
   );

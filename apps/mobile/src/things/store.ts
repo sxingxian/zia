@@ -1,16 +1,18 @@
 // The app's one Things, on the live line of each family
 import { useSyncExternalStore } from 'react';
 import * as Crypto from 'expo-crypto';
-import { idOf, MESSAGE_KEEP_MS, type Want } from '@zia/shared';
+import { idOf, MESSAGE_KEEP_MS, type Poll, type Want } from '@zia/shared';
 import { family, useFamily } from '../family/store';
 import { files } from '../moments/files';
 import { papers } from '../papers/disk';
-import { chatOf, mayChat, type Chat } from './chat';
+import { chatOf, choose, mayChat, type Chat, type Message } from './chat';
+import { lock } from './lock';
+import { TRIAL } from '../trial';
 import { shelf } from './disk';
 import { Things, type Shelf } from './things';
 
 export const things = new Things({
-  load: shelf.load, save: shelf.save,
+  load: shelf.load, save: shelf.save, lock,
   send: (space, text) => family.sayTo(space, text),
   now: Date.now,
   keep: (space) => { const s = family.get().spaces.find((x) => x.id === space); return MESSAGE_KEEP_MS[!s || s.plus || (s.keep ?? 0) > Date.now() ? 'plus' : 'free']; },
@@ -18,20 +20,22 @@ export const things = new Things({
   later: (ms, f) => { const t = setTimeout(f, ms); return () => clearTimeout(t); },
 });
 // Photos and files of the chat, which phones hand to each other (moments/store.ts)
-export const post = { want: (_space: string, _w: Want) => {}, back: (_space: string) => {}, say: (space: string, m: { have: string } | { lack: string }) => family.sayTo(space, JSON.stringify(m)) };
+export const post = { want: async (_space: string, _w: Want) => {}, back: (_space: string) => {}, say: (space: string, m: { have: string } | { lack: string }) => family.sayTo(space, JSON.stringify(m)) };
 family.rider = {
   opened: (space) => { void things.opened(space); post.back(space); },
-  heard: (space, m) => { if ('want' in m) post.want(space, m.want as Want); else if ('back' in m) post.back(space); else return things.heard(space, m); return true; },
+  heard: (space, m) => { if ('want' in m) void post.want(space, m.want as Want); else if ('back' in m) post.back(space); else return things.heard(space, m); return true; },
 };
 
 // Runs while someone is signed in
 export function startThings(me: string) {
+  if (TRIAL) void import('./lockTest').then((t) => t.tryLock()).then(() => import('../videos/filmTest')).then((t) => t.tryFilm());
   things.start(me);
   const go = () => { const f = family.get(); if (f.ready && f.me === me) things.spaces(f.spaces.map((s) => s.id)); };
   go();
   return family.subscribe(go);
 }
-export async function forgetThings() { things.forget(); await shelf.clear().catch(() => undefined); }
+// all: this person signs out. When only the session has ended, their messages wait for them: they are nowhere else
+export async function forgetThings(all: boolean) { things.forget(); if (all) await lock?.({ do: 'forget' }).catch(() => undefined); await shelf.clear().catch(() => undefined); }
 
 export const useShelf = (space: string | undefined) => useSyncExternalStore(things.subscribe, () => things.get(space ?? ''), () => things.get(space ?? ''));
 export function useChat(space: string | undefined) {
@@ -48,9 +52,14 @@ function chatFor(all: Shelf, me: string | null) {
 
 export const chat = {
   write: (space: string, text: string, re?: string) => things.put(space, 'msg', Crypto.randomUUID(), { text, ...(re && { re }) }),
+  ask: (space: string, text: string, poll: Poll) => things.put(space, 'msg', Crypto.randomUUID(), { text, poll }),
   remove: (space: string, id: string) => things.put(space, 'msg', id, null),
   again: (space: string, id: string) => things.again(space, id),
   react: (space: string, id: string, e: string | null) => { const me = family.get().me; if (me) things.put(space, 'react', idOf.react(id, me), e as never && { e: e as never }); },
+  // chosen, or taken back. over: whoever asked closes it, or opens it again
+  vote: (space: string, m: Message, k: string) => { const me = family.get().me; if (me && m.poll && !m.poll.over) things.put(space, 'vote', idOf.vote(m.id, me), { of: choose(m.poll, k) }); },
+  close: (space: string, m: Message, over: boolean) => { const me = family.get().me; if (me && m.poll && m.by === me) things.put(space, 'vote', idOf.vote(m.id, me), { of: m.poll.mine, ...(over && { over: true as const }) }); },
+  like: (space: string, id: string, e: string | null) => { const me = family.get().me; if (me) things.put(space, 'like', idOf.like(id, me), e as never && { e: e as never }); },
   seen: (space: string, rev: number) => { const me = family.get().me; if (me) things.put(space, 'seen', idOf.seen(me), { rev }); },
   quiet: (space: string, until: number) => { const me = family.get().me; if (me) things.put(space, 'quiet', idOf.quiet(me), { until }); },
   hide: (space: string, person: string, on: boolean) => { const me = family.get().me; if (me) things.put(space, 'hide', idOf.hide(me, person), on ? {} : null); },
@@ -62,7 +71,7 @@ export const chat = {
 let counted: Record<string, number> = {};
 function count() {
   const { me, spaces } = family.get();
-  const next = Object.fromEntries(spaces.map((s) => { const all = chatFor(things.get(s.id), me); return [s.id, mayChat(s.role, all, me) ? all.unread : 0]; }));
+  const next = Object.fromEntries(spaces.map((s) => { const all = chatFor(things.get(s.id), me); return [s.id, lock && mayChat(s.role, all, me) ? all.unread : 0]; }));
   if (JSON.stringify(next) !== JSON.stringify(counted)) counted = next;
   return counted;
 }
