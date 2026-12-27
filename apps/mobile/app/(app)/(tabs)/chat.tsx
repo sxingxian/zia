@@ -1,0 +1,116 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AppState, FlatList, Platform, Text, TextInput, View, type TextInputInstance } from 'react-native';
+import { router, useIsFocused } from 'expo-router';
+import { MESSAGE_MAX } from '@zia/shared';
+import { NoLine } from '../../../src/family/NoLine';
+import { nameOf, people as howMany } from '../../../src/family/say';
+import { useFamily, useSpace } from '../../../src/family/store';
+import { useKeyboard } from '../../../src/map/FindPlace';
+import { Banner, Head, Round } from '../../../src/parts';
+import { P } from '../../../src/paths';
+import { Bubble, Day, type Who } from '../../../src/things/Bubble';
+import { dayName, lines, mayChat, seenBy, type Message } from '../../../src/things/chat';
+import { MessageMenu } from '../../../src/things/MessageMenu';
+import { SafeFirst, useSafe } from '../../../src/things/SafeFirst';
+import { chat, useChat } from '../../../src/things/store';
+import { LATER } from '../../../src/things/things';
+import { useTheme } from '../../../src/theme';
+import { Body } from '../../../src/ui';
+
+const PATIENCE = 4_000; // a line that is only being opened is no trouble yet
+
+export default function ChatTab() {
+  const { c } = useTheme();
+  const space = useSpace(), f = useFamily(), all = useChat(space?.id), safe = useSafe(f.me);
+  if (!space) return <Page title="Chat"><View style={{ padding: 20, gap: 14 }}><NoLine /></View></Page>;
+  const people = f.people[space.id] ?? [], me = people.find((p) => p.id === f.me);
+  const may = mayChat(space.role, all, f.me);
+  if (!may) return (
+    <Page title="Chat" note={space.name}>
+      <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32, gap: 8 }}>
+        <Text accessibilityRole="header" style={{ color: c.ink, fontSize: 20, fontFamily: 'PlusJakartaSans_700Bold', textAlign: 'center' }}>{all.ready ? 'The chat is off for you' : 'One moment'}</Text>
+        {all.ready && <Body mute>A guardian can turn it on.</Body>}
+      </View>
+    </Page>
+  );
+  if (space.role === 'child' && safe.read === false) return <SafeFirst me={me} onDone={safe.done} />;
+  return <Talk key={space.id} space={space.id} name={space.name} />;
+}
+
+function Page({ title, note, end, children }: { title: string; note?: string; end?: React.ReactNode; children: React.ReactNode }) {
+  const { c } = useTheme();
+  return <View style={{ flex: 1, backgroundColor: c.bg }}><Head title={title} note={note} end={end} />{children}</View>;
+}
+
+const drafts = new Map<string, string>(); // what was being written, while Zia is open
+
+function Talk({ space, name }: { space: string; name: string }) {
+  const { c, fonts } = useTheme();
+  const f = useFamily(), all = useChat(space), keyboard = useKeyboard(), front = useIsFocused();
+  const members = f.people[space] ?? [];
+  const [text, setText] = useState(() => drafts.get(space) ?? '');
+  const [re, setRe] = useState<Message | null>(null);
+  const [held, setHeld] = useState<Message | null>(null);
+  const box = useRef<TextInputInstance>(null), list = useRef<FlatList>(null);
+  const who = useCallback((id: string): Who => { const p = members.find((m) => m.id === id); return { id, name: p ? nameOf(p) : 'Someone who left', avatar: p?.avatar ?? null }; }, [members]);
+  const rows = useMemo(() => lines(all.messages, f.me).reverse(), [all.messages, f.me]);
+  const others = useMemo(() => members.filter((p) => p.id !== f.me && (p.role !== 'child' || all.children[p.id])).map((p) => p.id), [members, all.children, f.me]);
+
+  // everything on the screen counts as seen while someone looks at it
+  const [active, setActive] = useState(AppState.currentState !== 'background');
+  useEffect(() => { const s = AppState.addEventListener('change', (a) => setActive(a === 'active')); return () => s.remove(); }, []);
+  const newest = all.messages.reduce((n, m) => (m.rev !== LATER && m.rev > n ? m.rev : n), 0);
+  useEffect(() => { if (front && active && all.unread && newest > (all.seen[f.me ?? ''] ?? 0)) chat.seen(space, newest); }, [front, active, newest, all.unread]);
+
+  const open = !!f.open[space];
+  const [late, setLate] = useState(false);
+  useEffect(() => { setLate(false); if (open) return; const t = setTimeout(() => setLate(true), PATIENCE); return () => clearTimeout(t); }, [open]);
+
+  const write = (v: string) => { setText(v); drafts.set(space, v); };
+  function send() {
+    const said = text.trim();
+    if (!said) return;
+    chat.write(space, said, re?.id);
+    write(''); setRe(null);
+    list.current?.scrollToOffset({ offset: 0, animated: true });
+  }
+  const last = all.messages.at(-1);
+  const day = Date.now();
+
+  return (
+    <View style={{ flex: 1, backgroundColor: c.bg, paddingBottom: keyboard }}>
+      <Head title="Chat" note={`${name}, ${howMany(members.length)}`} end={<Round path={P.tune} label="Chat settings" size={48} onPress={() => router.push(`/chat/settings?space=${space}`)} />} />
+      {late && <View style={{ paddingHorizontal: 16, paddingBottom: 6, width: '100%', maxWidth: 560, alignSelf: 'center' }}><Banner icon={P.off}>No internet. Messages go out by themselves when it is back.</Banner></View>}
+      {!all.messages.length ? (
+        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32, gap: 8 }}>
+          {all.ready && <><Text style={{ color: c.ink, fontFamily: fonts.bold, fontSize: 20 }}>Say hello</Text><Body mute>Only {name} can read here.</Body></>}
+        </View>
+      ) : (
+        <FlatList ref={list} inverted data={rows} keyExtractor={(l) => ('day' in l ? l.day : l.m.id)} style={{ flex: 1 }} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive"
+          contentContainerStyle={{ paddingHorizontal: 16, paddingVertical: 8, width: '100%', maxWidth: 560, alignSelf: 'center' }} onEndReached={() => chat.older(space)} onEndReachedThreshold={1}
+          maintainVisibleContentPosition={{ minIndexForVisible: 0, autoscrollToTopThreshold: 120 }}
+          renderItem={({ item }) => ('day' in item ? <Day name={dayName(item.day, day)} />
+            : <Bubble line={item} mine={item.m.by === f.me} who={who} seen={item.m === last && item.m.by === f.me && item.m.state === 'sent' ? seenBy(item.m, all, others).length : 0} of={others.length} onHold={setHeld} onAgain={() => chat.again(space, item.m.id)} />)} />
+      )}
+      <View style={{ paddingHorizontal: 16, paddingTop: 6, paddingBottom: 10, gap: 8, width: '100%', maxWidth: 560, alignSelf: 'center' }}>
+        {re && (
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, borderLeftWidth: 3, borderColor: c.accent, paddingLeft: 12 }}>
+            <View style={{ flex: 1 }}>
+              <Text style={{ color: c.ink, fontFamily: fonts.bold, fontSize: 13 }}>{re.by === f.me ? 'You' : who(re.by).name}</Text>
+              <Text numberOfLines={1} style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 14 }}>{re.text}</Text>
+            </View>
+            <Round path={P.close} label="Do not answer this message" onPress={() => setRe(null)} />
+          </View>
+        )}
+        <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8 }}>
+          <TextInput ref={box} value={text} onChangeText={write} multiline maxLength={MESSAGE_MAX} placeholder={`Message ${name}`} placeholderTextColor={c.mute} accessibilityLabel={`Message to ${name}`}
+            onKeyPress={(e) => { const k = e.nativeEvent as { key: string; shiftKey?: boolean }; if (Platform.OS === 'web' && k.key === 'Enter' && !k.shiftKey) { e.preventDefault(); send(); } }}
+            {...(Platform.OS === 'web' && { rows: Math.min(5, text.split('\n').length) })}
+            style={{ flex: 1, minHeight: 48, maxHeight: 132, backgroundColor: c.card, borderColor: c.line, borderWidth: 1, borderRadius: 24, paddingHorizontal: 18, paddingTop: 12, paddingBottom: 12, color: c.ink, fontFamily: fonts.medium, fontSize: 16, lineHeight: 22, outlineColor: c.accent }} />
+          <Round main size={48} path={P.up} label="Send" disabled={!text.trim()} onPress={send} />
+        </View>
+      </View>
+      {held && <MessageMenu space={space} m={all.messages.find((x) => x.id === held.id) ?? held} all={all} who={who} others={others} onReply={() => { setRe(held); setHeld(null); setTimeout(() => box.current?.focus(), 200); }} onClose={() => setHeld(null)} />}
+    </View>
+  );
+}

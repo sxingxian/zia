@@ -22,7 +22,7 @@ export default function Rides() {
   const [error, setError] = useState<string | null>(null);
   const space = f.spaces.find((s) => s.id === id) ?? f.spaces[0];
   if (!f.ready || !ready) return null;
-  if (!space) return <Redirect href="/home" />;
+  if (!space) return <Redirect href="/map" />;
   const people = f.people[space.id] ?? [];
   const others = people.filter((p) => p.id !== f.me);
   const told = others.filter((p) => choices.tell.includes(p.id));
@@ -47,7 +47,7 @@ export default function Rides() {
   }
 
   return (
-    <Screen footer={<Button ghost grow={1} title="Done" onPress={() => (router.canGoBack() ? router.back() : router.replace('/map'))} />}>
+    <Screen footer={<Button ghost grow={1} title="Done" onPress={() => (router.canGoBack() ? router.back() : router.dismissTo('/map'))} />}>
       <Label>{space.name}</Label>
       <Title>Bus rides</Title>
       {kept && <Row title="Your bus rides are shared" note="A guardian set this. Zia tells you each time, and asks you when it is not sure." />}

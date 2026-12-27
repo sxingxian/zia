@@ -31,7 +31,7 @@ export default function DeleteAccount() {
   const mine = owned(f.spaces, f.people, me.id);
   const ask = mine.filter((o) => o.others.length); // a family of one goes without a question
   const at = ask[step - 1];
-  const back = () => { setError(null); if (step) setStep(step - 1); else if (router.canGoBack()) router.back(); else router.replace('/home'); };
+  const back = () => { setError(null); if (step) setStep(step - 1); else if (router.canGoBack()) router.back(); else router.dismissTo('/map'); };
 
   async function go(what: () => Promise<void>) {
     setBusy(true); setError(null);
@@ -50,7 +50,7 @@ export default function DeleteAccount() {
   });
 
   if (at) return <Handover key={at.space.id} of={at} busy={busy} error={error} onBack={back} onChoose={(id) => { setHeirs({ ...heirs, [at.space.id]: id }); void next(); }} />;
-  if (step) return <Code email={me.email} busy={busy} error={error} onAgain={() => go(async () => { await send(); })} onKeep={() => router.replace('/home')} onDelete={(c) => void finish(c)} />;
+  if (step) return <Code email={me.email} busy={busy} error={error} onAgain={() => go(async () => { await send(); })} onKeep={() => router.dismissTo('/map')} onDelete={(c) => void finish(c)} />;
 
   const alone = mine.filter((o) => !o.others.length).map((o) => o.space);
   const left = f.spaces.filter((s) => !alone.includes(s)).map((s) => s.name);

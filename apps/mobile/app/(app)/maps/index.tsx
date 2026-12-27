@@ -59,7 +59,7 @@ export default function MapsOnThisPhone() {
   }
 
   return (
-    <Screen footer={<Button ghost grow={1} title="Done" onPress={() => router.replace('/home')} />}>
+    <Screen footer={<Button ghost grow={1} title="Done" onPress={() => router.dismissTo('/map')} />}>
       <Label>Settings</Label>
       <Title>Maps on this phone</Title>
       <Card>

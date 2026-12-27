@@ -35,7 +35,7 @@ export default function SignIn() {
     try {
       const r = await api<{ token?: string }>('/auth/verify', { body: { email, code, device: Platform.OS } });
       await signedIn(r.token);
-      router.replace(to === 'delete' ? '/account/delete' : '/home');
+      router.replace(to === 'delete' ? '/account/delete' : '/map');
     } catch (e) {
       setError(e instanceof HttpError ? e.message : 'Something went wrong.');
       setBusy(false);

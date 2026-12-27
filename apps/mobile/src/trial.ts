@@ -1,6 +1,6 @@
 // Trial builds (EXPO_PUBLIC_MAP_TRIAL=1) work before our own server exists: nobody signs in, the family is made up, and the
 // maps come straight from the public releases of zia-maps. Every other build never runs this and only talks to our server.
-import { PASS_MS, type BusLine, type BusRoute, type BusStop, type BusTimes, type Live, type LonLat, type Me, type Member, type Pass, type Place, type Ride, type Riding, type RoomMessage, type Sos, type SosAct, type Space, type Told } from '@zia/shared';
+import { PASS_MS, type BusLine, type BusRoute, type BusStop, type BusTimes, type Live, type LonLat, type Me, type Member, type Pass, type Place, type Put, type Ride, type Riding, type RoomMessage, type Sos, type SosAct, type Space, type Thing, type ThingsMessage, type Told } from '@zia/shared';
 import * as Network from 'expo-network';
 import { onRoad, road } from './bus/timetable';
 import { newer } from './maps/pack';
@@ -189,18 +189,50 @@ export function trialApi<T>(path: string, body?: unknown): T {
   return (answers[path] ?? { ok: true }) as T;
 }
 
-export async function trialSocket(on: { open(): void; message(text: string): void }) {
+// A pretend chat: Dad answers what you write. Its line breaks in flight mode, so that waiting messages can be tried
+let rev = 0;
+const kept = new Map<string, Thing>();
+const heard = new Set<(m: ThingsMessage) => void>();
+const keep = (t: Omit<Thing, 'rev'>) => { const x = { ...t, rev: ++rev } as Thing; kept.set(x.id, x); return x; };
+const line = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+const wrote = (n: number, by: string, minutes: number, text: string, re?: number) => keep({ id: line(n), kind: 'msg', by, at: Date.now() - minutes * 60_000, data: { text, ...(re && { re: line(re) }) } });
+wrote(1, 'aiden', 1_500, 'Can we have pancakes tomorrow?'); wrote(2, 'lena', 1_496, 'Only if you help me cook 😄');
+wrote(3, 'aiden', 34, 'I’m on the bus now'); wrote(4, 'dad', 30, 'See you soon! Coach says well done today.');
+keep({ id: `${line(4)}:lena`, kind: 'react', by: 'lena', at: 0, data: { e: '❤️' } }); keep({ id: `${line(4)}:aiden`, kind: 'react', by: 'aiden', at: 0, data: { e: '❤️' } });
+keep({ id: 'chat:aiden', kind: 'chat', by: 'dad', at: 0, data: { on: true } });
+keep({ id: 'seen:trial', kind: 'seen', by: 'trial', at: 0, data: { rev } });
+wrote(5, 'lena', 22, 'Dinner at 7? Bring an umbrella, it looks like rain.');
+let talks = 100;
+function chat(said: { since: number } | { older: number } | { put: Put[] }, answer: (m: ThingsMessage) => void) {
+  const all = [...kept.values()];
+  if ('since' in said) return answer({ things: said.since > rev ? all : all.filter((t) => t.rev > said.since), ...(said.since > rev || !said.since ? { fresh: true as const } : {}), rev, end: true });
+  if ('older' in said) return answer({ older: [], end: true });
+  const now = said.put.map((p) => keep({ ...p, by: 'trial', at: kept.get(p.id)?.at ?? Date.now() } as Omit<Thing, 'rev'>));
+  for (const f of heard) f({ things: now, rev });
+  answer({ ok: said.put.map((p) => p.id), no: [] });
+  if (!now.some((t) => t.kind === 'msg' && t.data)) return;
+  const tell = (x: Thing) => { for (const f of heard) f({ things: [x], rev }); };
+  setTimeout(() => tell(keep({ id: 'seen:dad', kind: 'seen', by: 'dad', at: 0, data: { rev } })), 2_500);
+  setTimeout(() => tell(keep({ id: line(++talks), kind: 'msg', by: 'dad', at: Date.now(), data: { text: ['Got it 👍', 'On my way', 'Sounds good!'][talks % 3]! } })), 6_000);
+}
+
+export async function trialSocket(on: { open(): void; message(text: string): void; close(code: number): void }) {
+  if (!(await Network.getNetworkStateAsync()).isConnected) throw new Error('offline');
   const all = () => on.message(JSON.stringify({ all: family.map(seen) } satisfies RoomMessage));
-  told.add(all);
+  const hears = (m: ThingsMessage) => on.message(JSON.stringify(m));
   const walk = setInterval(() => { step++; on.message(JSON.stringify({ one: seen(family[2]!) } satisfies RoomMessage)); }, 5_000);
+  const close = () => { told.delete(all); heard.delete(hears); clearInterval(walk); net.remove(); };
+  const net = Network.addNetworkStateListener((n) => { if (!n.isConnected) { close(); on.close(1006); } });
+  told.add(all); heard.add(hears);
   setTimeout(() => { on.open(); all(); }, 100);
   const send = (text: string) => {
+    if (/^\{"(since|older|put)"/.test(text)) return chat(JSON.parse(text), hears);
     if (!text.startsWith('{"ride"')) return;
     const { ride } = JSON.parse(text) as { ride: Ride | null };
     mine = ride ? { ...ride, at: Date.now() } : undefined;
     all();
   };
-  return { send, close: () => { told.delete(all); clearInterval(walk); } };
+  return { send, close };
 }
 
 // Grandpa chose a photo of the beach

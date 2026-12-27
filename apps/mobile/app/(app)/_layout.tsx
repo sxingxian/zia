@@ -6,10 +6,11 @@ import { startRides } from '../../src/bus/rider';
 import { Arrivals } from '../../src/family/Arrivals';
 import { startMaps } from '../../src/maps/maps';
 import { startClosed } from '../../src/family/closedStore';
-import { family, startFamily } from '../../src/family/store';
+import { family, pickSpace, startFamily } from '../../src/family/store';
 import { SosBar } from '../../src/sos/Alarm';
-import { onAlarm } from '../../src/sos/push';
+import { onAlarm, onMessage } from '../../src/sos/push';
 import { startSos } from '../../src/sos/store';
+import { startThings } from '../../src/things/store';
 import { goodbye } from '../../src/goodbye';
 import { useSession } from '../../src/session';
 
@@ -21,10 +22,18 @@ export default function SignedIn() {
   useEffect(() => (id ? startRides() : undefined), [id]);
   useEffect(() => (id ? startNoticing(id) : undefined), [id]);
   useEffect(() => (id ? startFamily(id) : undefined), [id]);
+  useEffect(() => (id ? startThings(id) : undefined), [id]);
   useEffect(() => (id ? startClosed(id, family, { get: ridesClosed, subscribe: onChoice }) : undefined), [id]);
   useEffect(() => (id ? startSos(id) : undefined), [id]);
   // the alarm on the phone was tapped, perhaps while Zia was closed
-  useEffect(() => (id ? onAlarm((person) => router.navigate(`/map?sos=${encodeURIComponent(person)}`)) : undefined), [id]);
+  useEffect(() => (id ? onAlarm((person) => router.dismissTo(`/map?sos=${encodeURIComponent(person)}`)) : undefined), [id]);
+  // a message was tapped: its family's chat
+  useEffect(() => (id ? onMessage((person) => {
+    const { spaces, people } = family.get();
+    const of = spaces.find((s) => people[s.id]?.some((p) => p.id === person));
+    if (of) pickSpace(of.id);
+    router.dismissTo('/chat');
+  }) : undefined), [id]);
   if (me === null) return <Redirect href={goodbye.now ? '/deleted' : path === '/account/delete' ? '/sign-in?to=delete' : '/sign-in'} />;
   if (me === undefined) return null;
   return (

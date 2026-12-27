@@ -18,6 +18,7 @@ async function channels() {
     audioAttributes: { usage: Usage.ALARM, contentType: Kind.SONIFICATION, flags: { enforceAudibility: false, requestHardwareAudioVideoSynchronization: false } },
     vibrationPattern: [0, 800, 300, 800, 300, 800], enableVibrate: true, bypassDnd: true, lockscreenVisibility: Seen.PUBLIC,
   });
+  await Notifications.setNotificationChannelAsync('chat', { name: 'Messages', description: 'Someone in your family wrote', importance: Level.HIGH, lockscreenVisibility: Seen.PUBLIC }); // it says who, never what
   await Notifications.setNotificationChannelAsync('sos-over', { name: 'An SOS is over', importance: Level.HIGH, lockscreenVisibility: Seen.PUBLIC });
 }
 
@@ -57,11 +58,13 @@ export function startPush() {
   return () => { sub.remove(); moved.remove(); };
 }
 // An alarm that was tapped, now or to open Zia: whose it is
-export function onAlarm(f: (person: string) => void) {
+export const onAlarm = (f: (person: string) => void) => onTap('sos', f);
+export const onMessage = (f: (person: string) => void) => onTap('chat', f); // who wrote
+function onTap(what: 'sos' | 'chat', f: (person: string) => void) {
   if (!canPush) return () => undefined;
-  const heard = (r: Notifications.NotificationResponse | null) => { const p = r?.notification.request.content.data; if (typeof p?.sos === 'string' && typeof p.person === 'string') f(p.person); };
+  const heard = (r: Notifications.NotificationResponse | null) => { const p = r?.notification.request.content.data; if (p?.[what] && typeof p.person === 'string') f(p.person); };
   const first = Notifications.getLastNotificationResponse();
-  if (first?.notification.request.content.data?.sos) { Notifications.clearLastNotificationResponse(); setTimeout(() => heard(first), 0); } // once the screens are there
+  if (first?.notification.request.content.data?.[what]) { Notifications.clearLastNotificationResponse(); setTimeout(() => heard(first), 0); } // once the screens are there
   const sub = Notifications.addNotificationResponseReceivedListener(heard);
   return () => sub.remove();
 }

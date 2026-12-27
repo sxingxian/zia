@@ -135,6 +135,12 @@ export function Chevron() {
   return <Svg width={20} height={20} viewBox="0 0 24 24"><Path d="M9 5l7 7-7 7" stroke={c.mute} strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round" fill="none" /></Svg>;
 }
 
+export function Switcher({ label, value, onChange }: { label: string; value: boolean; onChange: (v: boolean) => void }) {
+  const { c } = useTheme();
+  return <Switch accessibilityLabel={label} value={value} onValueChange={onChange} trackColor={{ true: c.accent, false: c.mute }} thumbColor="#FFFFFF"
+    {...{ activeThumbColor: '#FFFFFF' } /* react-native-web has its own default */} />;
+}
+
 export function Toggle({ label, note, value, onChange }: { label: string; note?: string; value: boolean; onChange: (v: boolean) => void }) {
   const { c, fonts } = useTheme();
   return (
@@ -143,8 +149,7 @@ export function Toggle({ label, note, value, onChange }: { label: string; note?:
         <Text style={{ color: c.ink, fontFamily: fonts.semibold, fontSize: 15 }}>{label}</Text>
         {!!note && <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 13 }}>{note}</Text>}
       </View>
-      <Switch accessibilityLabel={label} value={value} onValueChange={onChange} trackColor={{ true: c.accent, false: c.mute }} thumbColor="#FFFFFF"
-        {...{ activeThumbColor: '#FFFFFF' } /* react-native-web has its own default */} />
+      <Switcher label={label} value={value} onChange={onChange} />
     </View>
   );
 }

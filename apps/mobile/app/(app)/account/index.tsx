@@ -19,7 +19,7 @@ export default function Account() {
   const face = avatarOf(me);
   const marker = () => router.push('/family/marker');
   return (
-    <Screen footer={<Button ghost grow={1} title="Done" onPress={() => (router.canGoBack() ? router.back() : router.replace('/home'))} />}>
+    <Screen footer={<Button ghost grow={1} title="Done" onPress={() => (router.canGoBack() ? router.back() : router.dismissTo('/map'))} />}>
       <Label>Zia</Label>
       <Title>Your account</Title>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>

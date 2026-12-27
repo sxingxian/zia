@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
-import { Animated, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Animated, BackHandler, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { router, useIsFocused, useLocalSearchParams } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -14,8 +14,9 @@ import { bus, useBus } from '../bus/store';
 import { BACKGROUND } from '../background';
 import { avatarOf } from '../family/avatars';
 import { useClosed } from '../family/closedStore';
-import { bearing, far, isOld, list, nameOf, paused, status } from '../family/say';
-import { family, useFamily, useNow } from '../family/store';
+import { bearing, far, isOld, list, nameOf, paused, shown as seenHow, status } from '../family/say';
+import { SpacesSheet } from '../family/Spaces';
+import { family, pickSpace, useFamily, useNow, useSpace } from '../family/store';
 import { byCode, countryAt, full, landing as landAt, type Listed } from '../maps/countries';
 import { maps, useMaps } from '../maps/maps';
 import { stateAt } from '../maps/states';
@@ -30,6 +31,7 @@ import { SosButton } from '../sos/SosButton';
 import { arrange, SOS_ROOM } from './arrange';
 import { useAlarms } from '../sos/store';
 import { AlarmAsk, useAlarmAsk } from '../sos/AlarmAsk';
+import { useUnread } from '../things/store';
 import { TRIAL } from '../trial';
 import { Row, TextButton } from '../ui';
 import { onRoad, road } from '../bus/timetable';
@@ -38,7 +40,8 @@ import { ChooseWay, GetRoads, NextTurn, OnTheWay, There, useReady } from './Dire
 import { FindPlace, useKeyboard } from './FindPlace';
 import { Arriving, Below, Edge, NewMap, Opening, Sheet, Update } from './Sheets';
 import { updates } from '../maps/engine';
-import { Face, FamilyRow, FarAway, OnlyWhileOpen, otherApp, PauseSheet, PersonCard } from './FamilySheets';
+import { HomeCard } from './HomeCard';
+import { Face, FarAway, OnlyWhileOpen, otherApp, PauseSheet, PersonCard } from './FamilySheets';
 import { BoardSheet, RideCard } from './RideSheets';
 import { gestures } from './gestures';
 import { space as earthPictures } from '../maps/space';
@@ -106,15 +109,17 @@ export default function FamilyMap() {
   // --- the family ---
   const f = useFamily();
   const now = useNow();
-  const { space: asked, sos: whose } = useLocalSearchParams<{ space?: string; sos?: string }>();
-  const group = f.spaces.find((x) => x.id === asked) ?? f.spaces[0];
+  const { space: asked, sos: whose, who: wanted, n: again } = useLocalSearchParams<{ space?: string; sos?: string; who?: string; n?: string }>();
+  useEffect(() => { if (asked) pickSpace(asked); }, [asked, whose]);
+  const group = useSpace();
+  const [switching, setSwitching] = useState(false);
   const people = (group && f.people[group.id]) || [];
   const chosen = people.find((p) => p.id === picked);
   // someone needs help: that comes before everything else here. The one that was tapped, or the newest
   const all = useAlarms();
   const alarm = all.find((a) => a.person.id === whose) ?? all[0];
   const help = !!alarm && alarm.sos.ended === null;
-  useEffect(() => { if (alarm && alarm.space !== group?.id) router.setParams({ space: alarm.space }); }, [alarm?.sos.id, group?.id]);
+  useEffect(() => { if (alarm && alarm.space !== group?.id) pickSpace(alarm.space); }, [alarm?.sos.id, group?.id]);
   const askAlarm = useAlarmAsk();
   // sharing while Zia is closed: everyone who shares is asked once for each family
   const shut = useClosed();
@@ -160,6 +165,7 @@ export default function FamilyMap() {
     return () => { gone = true; clearTimeout(wait); live.current?.stop(); live.current = null; };
   }, []);
   const front = useIsFocused();
+  const news = Object.entries(useUnread()).some(([id, n]) => n && id !== group?.id); // in another family
   useEffect(() => scene?.rest(!front), [scene, front]);
 
   useEffect(() => {
@@ -253,7 +259,7 @@ export default function FamilyMap() {
   const met = people.find((p) => p.id === t.goal?.person)?.place;
   useEffect(() => { if (met) trip.follow(met); }, [met?.lon, met?.lat, t.goal?.person]);
   const typing = useKeyboard();
-  const below = Math.max(inset.bottom, typing) + 12;
+  const below = typing + 12; // the bottom bar stands below the map, and makes room for the keyboard
   const covered = sheet && sheet + below; // by the card at the bottom
   const stand = arrange(covered, t.going ? 0 : tools, f.ready && !f.spaces.length ? 0 : SOS_ROOM, size.current.height - inset.top - 76);
   const hidden = stand === 'hidden', beside = stand !== 'above';
@@ -390,6 +396,9 @@ export default function FamilyMap() {
     const [x, y] = spot(manifest!, to);
     scene?.fly({ x, y, distance: Math.min(view?.distance ?? 900, 900) });
   }
+  // chosen on another screen
+  useEffect(() => { if (wanted && manifest && scene && people.length) show(wanted); }, [wanted, again, !!manifest, !!scene, !people.length]);
+  useEffect(() => { setPicked(null); setFollow(false); }, [group?.id]);
   // go to whoever needs help, once: then the map is free to be moved. Again when their first place comes
   const spotted = !!alarm?.person.place;
   useEffect(() => {
@@ -399,6 +408,13 @@ export default function FamilyMap() {
     show(alarm.person.id);
   }, [help && alarm.sos.id, spotted, group?.id, !!manifest, !!scene]);
   useEffect(() => { if (follow && at && manifest) fly(at); }, [follow, at?.lon, at?.lat]);
+  const back = useRef((): boolean => false);
+  back.current = () => {
+    if (switching) setSwitching(false); else if (choosing) setChoosing(false); else if (seeking) setSeeking(null); else if (want) setWant(null); else if (t.goal) endTrip();
+    else if (boarding) setBoarding(null); else if (stop) bus.pick(null); else if (chosen) show(null); else if (buses) showBuses(false); else return false;
+    return true;
+  };
+  useEffect(() => { if (!front) return; const sub = BackHandler.addEventListener('hardwareBackPress', () => back.current()); return () => sub.remove(); }, [front]);
   const tapRef = useRef((_x: number, _y: number) => {});
   tapRef.current = (x, y) => {
     if (t.goal || want) return;
@@ -537,13 +553,30 @@ export default function FamilyMap() {
       <View pointerEvents="box-none" style={[s1.top, { paddingTop: inset.top + 12 }]}>
         {help && !t.going && <SosTop alarm={alarm} />}
         {t.going ? <NextTurn now={now} /> : (!help || t.goal || want) && <View style={[s1.bar, card]}>
-          <Icon label="Back" path="M15 5l-7 7 7 7" onPress={() => { if (seeking) setSeeking(null); else if (want) setWant(null); else if (t.goal) endTrip(); else router.replace('/home'); }} />
-          <View style={{ flex: 1 }}>
-            <Text accessibilityRole="header" numberOfLines={1} style={{ color: c.ink, fontFamily: fonts.bold, fontSize: 16 }}>{seeking ? 'Find a place' : want ? 'Directions' : t.goal ? (t.there ? t.goal.name : `To ${t.goal.name}`) : space ? 'Earth' : group?.name ?? place ?? country?.name}</Text>
-            {(seeking || want || t.goal) ? <Text numberOfLines={1} style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 13 }}>{seeking ? seeking.name : want ? want.area.name : t.there ? 'You are there' : 'From where you are'}</Text>
-              : (space || !!group || !!place || !!fps) && <Text numberOfLines={1} style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 13 }}>{[space ? 'As it is right now' : group && place, !space && (group || place) && country?.name, fps && `${fps}, map ${manifest?.version}`].filter(Boolean).join(', ')}</Text>}
-          </View>
-          {many > 1 && !t.goal && !want && <TextButton title={choosing ? 'Close' : 'Maps'} onPress={() => setChoosing(!choosing)} />}
+          {seeking || want || t.goal ? (
+            <>
+              <Icon label="Back" path="M15 5l-7 7 7 7" onPress={() => back.current()} />
+              <View style={{ flex: 1, paddingRight: 12 }}>
+                <Text accessibilityRole="header" numberOfLines={1} style={{ color: c.ink, fontFamily: fonts.bold, fontSize: 17 }}>{seeking ? 'Find a place' : want ? 'Directions' : t.there ? t.goal!.name : `To ${t.goal!.name}`}</Text>
+                <Text numberOfLines={1} style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 13 }}>{seeking ? seeking.name : want ? want.area.name : t.there ? 'You are there' : 'From where you are'}</Text>
+              </View>
+            </>
+          ) : (
+            <>
+              <Pressable accessibilityRole="button" accessibilityLabel={space ? 'Earth' : `${group?.name ?? 'Zia'}. Change space`} disabled={space || !group} onPress={() => setSwitching(true)} style={({ pressed }) => ({ flex: 1, minHeight: 58, justifyContent: 'center', paddingLeft: 12, opacity: pressed ? 0.6 : 1 })}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                  <Text accessibilityRole="header" numberOfLines={1} style={{ color: c.ink, fontFamily: fonts.bold, fontSize: 17, flexShrink: 1 }}>{space ? 'Earth' : group?.name ?? place ?? country?.name}</Text>
+                  {!space && !!group && <Svg width={18} height={18} viewBox="0 0 24 24"><Path d="M6 9l6 6 6-6" stroke={c.mute} strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round" fill="none" /></Svg>}
+                  {news && !space && <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: c.accent }} />}
+                </View>
+                <Text numberOfLines={1} style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 13 }}>{[space ? 'As it is right now' : cc === s.home || !group ? seenHow(people.find((p) => p.id === f.me), now) || country?.name : [place, country?.name].filter(Boolean).join(', '), fps && `${fps}, map ${manifest?.version}`].filter(Boolean).join(', ')}</Text>
+              </Pressable>
+              {many > 1 && (space || choosing) && <TextButton title={choosing ? 'Close' : 'Maps'} onPress={() => setChoosing(!choosing)} />}
+              <Pressable accessibilityRole="button" accessibilityLabel="Your account" onPress={() => router.push('/account')} hitSlop={4} style={({ pressed }) => ({ padding: 8, opacity: pressed ? 0.6 : 1 })}>
+                <Face id={avatarOf(people.find((p) => p.id === f.me) ?? { id: f.me ?? '', avatar: null })} size={42} />
+              </Pressable>
+            </>
+          )}
         </View>}
         {choosing && Object.entries(s.countries).map(([code, k]) => (
           <View key={code} style={s1.wide}>
@@ -613,11 +646,12 @@ export default function FamilyMap() {
           : arrived.length && kept !== arrived.join() ? <NewMap names={arrived.map((x) => s.countries[x]!.name)} onLater={() => setKept(arrived.join())} />
           : <>
               <Arriving place={place ?? country?.name ?? ''} onStop={() => { if (view) setStopped({ x: view.x, y: view.y }); void maps.stopLooking(); }} />
-              {!!group && <FamilyRow spaces={f.spaces} space={group} people={people} me={f.me} says={says} onPick={show} />}
+              {!!group && <HomeCard space={group} people={people} me={f.me} now={now} says={says} onPick={show} />}
             </>}
         <Text style={[s1.credit, { fontFamily: fonts.medium }]}>{space ? 'Earth pictures: NASA' : view?.parts.some((p) => p.cc === 'SG') ? '© OpenStreetMap contributors, LTA, HDB' : '© OpenStreetMap contributors'}</Text>
         </View>
       </View>
+      {switching && <SpacesSheet onClose={() => setSwitching(false)} />}
     </View>
   );
 }
@@ -634,7 +668,7 @@ function Icon({ label, path, onPress, on }: { label: string; path: string; onPre
 
 const s1 = StyleSheet.create({
   top: { position: 'absolute', top: 0, left: 0, right: 0, paddingHorizontal: 16, gap: 8 },
-  bar: { flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 60, paddingLeft: 6, paddingRight: 18, borderWidth: 1, maxWidth: 480, width: '100%', alignSelf: 'center' },
+  bar: { flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 60, paddingHorizontal: 6, borderWidth: 1, maxWidth: 480, width: '100%', alignSelf: 'center' },
   wide: { maxWidth: 480, width: '100%', alignSelf: 'center' },
   bottom: { position: 'absolute', bottom: 0, left: 0, right: 0, paddingHorizontal: 16, gap: 10 },
   away: { flexDirection: 'row', alignItems: 'center', gap: 8, alignSelf: 'center', borderWidth: 1, borderRadius: 24, paddingVertical: 5, paddingLeft: 6, paddingRight: 14 },

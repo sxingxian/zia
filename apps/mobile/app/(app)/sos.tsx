@@ -14,7 +14,7 @@ import { useTheme } from '../../src/theme';
 import { Body, Button, Card, Screen, Title } from '../../src/ui';
 
 const PATIENCE = 5_000; // then other ways to get help are shown, whatever the reason
-const leave = () => (router.canGoBack() ? router.back() : router.replace('/home'));
+const leave = () => (router.canGoBack() ? router.back() : router.dismissTo('/map'));
 
 export default function SosScreen() {
   const { c, fonts, scheme } = useTheme();

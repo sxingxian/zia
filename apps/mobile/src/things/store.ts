@@ -3,7 +3,7 @@ import { useMemo, useSyncExternalStore } from 'react';
 import * as Crypto from 'expo-crypto';
 import { idOf } from '@zia/shared';
 import { family, useFamily } from '../family/store';
-import { chatOf } from './chat';
+import { chatOf, mayChat } from './chat';
 import { shelf } from './disk';
 import { Things } from './things';
 
@@ -41,3 +41,14 @@ export const chat = {
   allow: (space: string, child: string, on: boolean) => things.put(space, 'chat', idOf.chat(child), { on }),
   older: (space: string) => things.older(space),
 };
+
+// New messages in each family, for the numbers on the bottom bar and in the list of spaces
+let counted: Record<string, number> = {};
+function count() {
+  const { me, spaces } = family.get();
+  const next = Object.fromEntries(spaces.map((s) => { const all = chatOf(things.get(s.id), me); return [s.id, mayChat(s.role, all, me) ? all.unread : 0]; }));
+  if (JSON.stringify(next) !== JSON.stringify(counted)) counted = next;
+  return counted;
+}
+const both = (f: () => void) => { const off = [things.subscribe(f), family.subscribe(f)]; return () => off.forEach((x) => x()); };
+export const useUnread = () => useSyncExternalStore(both, count, count);

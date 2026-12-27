@@ -51,3 +51,20 @@ export function useNow(every = 30_000) {
   useEffect(() => { const t = setInterval(() => set(Date.now()), every); return () => clearInterval(t); }, [every]);
   return now;
 }
+
+// The family that every tab shows. Remembered on this phone; the first one until another is chosen
+let chosen: string | null = null;
+const told = new Set<() => void>();
+void shelf.load('space').then((v) => { if (v && !chosen) { chosen = v; for (const f of told) f(); } }).catch(() => undefined);
+export function pickSpace(id: string) {
+  if (id === chosen) return;
+  chosen = id;
+  for (const f of told) f();
+  void shelf.save('space', id).catch(() => undefined);
+}
+export function useSpace() {
+  const id = useSyncExternalStore((f) => { told.add(f); return () => void told.delete(f); }, () => chosen, () => chosen);
+  const { spaces } = useFamily();
+  return spaces.find((s) => s.id === id) ?? spaces[0];
+}
+export const guards = (role: string | undefined) => role === 'owner' || role === 'guardian';

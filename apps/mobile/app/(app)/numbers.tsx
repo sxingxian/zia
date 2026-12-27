@@ -18,7 +18,7 @@ export default function Numbers() {
   const alone = lines.filter((l) => !l.text).length === 1;
   return (
     <Screen>
-      <View style={{ alignSelf: 'flex-start' }}><TextButton plain title="Back" onPress={() => (router.canGoBack() ? router.back() : router.replace('/home'))} /></View>
+      <View style={{ alignSelf: 'flex-start' }}><TextButton plain title="Back" onPress={() => (router.canGoBack() ? router.back() : router.dismissTo('/map'))} /></View>
       <View style={{ gap: 8 }}>
         <Title>{at?.abroad ? `You are in ${at.name}` : 'Emergency numbers'}</Title>
         <Body mute>{!at ? 'Choose your home country first. Its numbers are shown here.' : at.abroad ? 'Zia shows the numbers that work where you are.' : home ? `Your home country is ${at.name}.` : `You are in ${at.name}.`}</Body>

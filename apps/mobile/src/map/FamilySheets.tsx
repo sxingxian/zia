@@ -46,41 +46,6 @@ function Head({ person, title, note }: { person: Person; title: string; note: st
   );
 }
 
-// Everyone, always in reach: what the markers do, without having to find them on the map
-export function FamilyRow({ spaces, space, people, me, says, onPick }: { spaces: Space[]; space: Space; people: Person[]; me: string | null; says: (id: string) => string; onPick: (id: string) => void }) {
-  const { c, fonts, radius } = useTheme();
-  const mine = people.find((p) => p.id === me);
-  const all = [...(mine ? [mine] : []), ...people.filter((p) => p !== mine)];
-  return (
-    <Panel>
-      {spaces.length > 1 && (
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
-          {spaces.map((s) => (
-            <Pressable key={s.id} accessibilityRole="button" accessibilityState={{ selected: s === space }} onPress={() => router.setParams({ space: s.id })}
-              style={{ minHeight: 44, justifyContent: 'center', borderWidth: 1, borderColor: s === space ? c.accent : c.line, borderRadius: radius.pill, paddingHorizontal: 14 }}>
-              <Text style={{ color: c.ink, fontFamily: fonts.semibold, fontSize: 14 }}>{s.name}</Text>
-            </Pressable>
-          ))}
-        </ScrollView>
-      )}
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -10 }} contentContainerStyle={{ flexGrow: 1, justifyContent: 'space-between' }}>
-        {all.map((p) => {
-          const name = p === mine ? 'You' : nameOf(p);
-          const says1 = paused(p, Date.now()) ? 'Paused' : p === mine && p.sharing && !p.ride ? 'Sharing' : says(p.id); // short: until when is on the card
-          return (
-            <Pressable key={p.id} accessibilityRole="button" accessibilityLabel={`${name}, ${says1}`} onPress={() => onPick(p.id)}
-              style={({ pressed }) => ({ width: 72, alignItems: 'center', gap: 2, paddingVertical: 4, opacity: pressed ? 0.6 : p.place ? 1 : 0.7 })}>
-              <Face id={avatarOf(p)} size={46} />
-              <Text numberOfLines={1} style={{ color: c.ink, fontFamily: fonts.bold, fontSize: 13, marginTop: 2 }}>{name}</Text>
-              <Text numberOfLines={1} style={{ color: c.mute, fontFamily: fonts.medium, fontSize: 11 }}>{says1}</Text>
-            </Pressable>
-          );
-        })}
-      </ScrollView>
-    </Panel>
-  );
-}
-
 const Fact = ({ label, value }: { label: string; value: string }) => {
   const { c, fonts } = useTheme();
   return (

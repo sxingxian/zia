@@ -40,6 +40,21 @@ export function status(p: Person, home: LonLat | null, now: number, abroad?: str
   return p.place.moving && now - p.place.at < MOVING ? 'Moving' : ago(now - p.place.at);
 }
 
+// The same with room for a few words more
+export function longStatus(p: Person, home: LonLat | null, now: number, abroad?: string) {
+  const short = status(p, home, now, abroad);
+  if (p.sos && p.sos.ended === null && !p.sos.practice) return short;
+  if (paused(p, now)) return short.replace('Paused to', 'Paused until');
+  if (!p.sharing || !p.place) return short;
+  if (p.ride && !p.ride.done) return `On ${byBus(p.ride.no)}${p.ride.offAt && p.ride.offAt > now ? `, off at about ${clock(p.ride.offAt)}` : ''}`;
+  const since = ago(now - p.place.at);
+  return short === since ? `Seen ${since.toLowerCase()}` : `${short}, ${since === 'Now' ? 'just now' : since}`;
+}
+// Whether and how this person is seen by their family
+export const shown = (me: Person | undefined, now: number) =>
+  !me ? '' : !me.sharing ? 'You’re not sharing' : paused(me, now) ? `You paused until ${clock(paused(me, now)!)}` : 'Everyone can see you';
+export const people = (n: number) => (n === 1 ? 'Only you' : `${n} people`);
+
 export const nameOf = (p: { displayName: string | null }) => p.displayName ?? 'No name yet';
 export const list = (names: string[]) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);
 

@@ -11,7 +11,7 @@ export default function Stops() {
   const [q, setQ] = useState('');
   const found = useMemo(() => find(stops, q), [stops, q]);
   const mine = stops.filter((s) => saved.includes(s.code));
-  const leave = () => (router.canGoBack() ? router.back() : router.replace('/map'));
+  const leave = () => (router.canGoBack() ? router.back() : router.dismissTo('/map'));
   const row = (s: BusStop) => <Row key={s.code} title={s.name} note={planned ? s.road || 'Bus stop' : `${s.road}, stop ${s.code}`} onPress={() => { bus.pick(s.code); leave(); }} />;
   return (
     <Screen footer={<Button ghost grow={1} title="Back to the map" onPress={leave} />}>

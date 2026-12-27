@@ -19,7 +19,7 @@ export default function Child() {
   const space = f.spaces.find((s) => s.id === id);
   const child = f.people[id]?.find((p) => p.id === user);
   if (!f.ready) return null;
-  if (!space || child?.role !== 'child' || !['owner', 'guardian'].includes(space.role)) return <Redirect href="/home" />;
+  if (!space || child?.role !== 'child' || !['owner', 'guardian'].includes(space.role)) return <Redirect href="/map" />;
   const name = nameOf(child);
   const until = paused(child, now);
 
@@ -33,7 +33,7 @@ export default function Child() {
     : ['Your location is on', 'You can pause it for up to 8 hours.'];
 
   return (
-    <Screen footer={<Button ghost grow={1} title="Done" onPress={() => (router.canGoBack() ? router.back() : router.replace('/map'))} />}>
+    <Screen footer={<Button ghost grow={1} title="Done" onPress={() => (router.canGoBack() ? router.back() : router.dismissTo('/map'))} />}>
       <Label>{space.name}</Label>
       <Title>{`${name}’s sharing`}</Title>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>

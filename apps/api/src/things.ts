@@ -198,7 +198,7 @@ export class Things {
   async ring() {
     const now = Date.now(), due = this.sql.exec<{ person: string; by: string; n: number }>('update pings set due = null, last = ?1 where due <= ?1 returning person, by, n', now).toArray();
     const notes = due.flatMap(({ person, by, n }) => (JSON.parse(this.who(person)?.phones ?? '[]') as string[]).map((to) => ({
-      to, title: this.who(by)?.name ?? 'Your family', body: n === 1 ? 'New message' : `${n} new messages`, data: { chat: true },
+      to, title: this.who(by)?.name ?? 'Your family', body: n === 1 ? 'New message' : `${n} new messages`, data: { chat: true, person: by },
       channelId: 'chat', sound: 'default', tag: 'chat', collapseId: 'chat', ttl: DAY / 1000,
     })));
     if (notes.length && !(await push(notes, this.token))) for (const { person } of due) this.sql.exec('update pings set due = ? where person = ? and due is null', now + PING_GAP, person);
