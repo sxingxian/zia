@@ -224,7 +224,7 @@ export function createApp(getDeps: (env: unknown) => Deps) {
     const wrong = () => new ApiError(400, 'unknown_passkey', 'That didn’t work. Sign in with your email.');
     const id = hex(unb64(answer.id));
     const [k] = await db.run<{ user: string; key: string; counter: number }>(null, `select user_id as "user", encode(public_key, 'hex') as key, counter::float8 as counter from app.passkey(decode($1, 'hex'))`, [id]);
-    const good = k && (await signedBy(c.req.url, await signers(c), pepper, answer, { ...k, key: bytes(k.key) }));
+    const good = k && (await signedBy(c.req.url, await signers(c), pepper, { ...answer, rawId: answer.id }, { ...k, key: bytes(k.key) }));
     if (!good) throw wrong();
     const token = newToken();
     const [r] = await db.run<{ status: string }>(null, `select app.auth_passkey(decode($1, 'hex'), $2, decode($3, 'hex'), decode($4, 'hex'), $5) as status`, [id, good.counter, good.ask, hex(await sha256(token)), device ?? null]);
@@ -435,7 +435,7 @@ export function createApp(getDeps: (env: unknown) => Deps) {
   });
   app.post('/me/passkeys', async (c) => {
     const { answer, name } = await body(c, s.addPasskey);
-    const made = await madeBy(c.req.url, await signers(c), c.get('deps').pepper, c.get('userId'), answer);
+    const made = await madeBy(c.req.url, await signers(c), c.get('deps').pepper, c.get('userId'), { ...answer, rawId: answer.id });
     if (!made) throw new ApiError(400, 'bad_passkey', 'That didn’t work. Please try again.');
     await run(c, `select app.add_passkey(decode($1, 'hex'), decode($2, 'hex'), $3, $4, decode($5, 'hex'), decode($6, 'hex'))`, [hex(unb64(made.id)), hex(made.publicKey), made.counter, name, made.ask, c.get('tokenHash')]);
     return c.json(await myKeys(c));

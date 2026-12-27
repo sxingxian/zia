@@ -3,7 +3,7 @@
 import { HttpError } from './api';
 import { trialPlus } from './plus/trialShop';
 import { SHOTS } from './trialShots';
-import { dayAt, hasPlus, timeAt, PASS_MS, type BusLine, type BusRoute, type BusStop, type BusTimes, type Live, type LonLat, type Me, type Member, type Pass, type Place, type Note, type Plan, type Put, type Ride, type Riding, type RoomMessage, type Sos, type SosAct, type Space, type Thing, type ThingsMessage, type Told } from '@zia/shared';
+import { dayAt, hasPlus, timeAt, PASS_MS, type BusLine, type BusRoute, type BusStop, type BusTimes, type Live, type LonLat, type Me, type Member, type Pass, type Passkey, type Place, type Note, type Plan, type Put, type Ride, type Riding, type RoomMessage, type Sos, type SosAct, type Space, type Thing, type ThingsMessage, type Told } from '@zia/shared';
 import * as Network from 'expo-network';
 import { onRoad, road } from './bus/timetable';
 import { newer } from './maps/pack';
@@ -176,6 +176,7 @@ function asked({ person, yes }: { person?: string | null; yes?: boolean }) {
   if (person) setTimeout(() => { if (space.offer !== person) return; own(person); space.offer = null; setTimeout(() => { space.offer = 'trial'; }, 20_000); }, 20_000);
 }
 
+const keys: Passkey[] = [{ id: 'tab', name: 'Galaxy Tab', usedAt: Date.now() - 15 * 86_400_000, here: false }]; // may sign in with a fingerprint
 export function trialApi<T>(path: string, body?: unknown): T {
   if (path === '/me/plus') { const p = trialPlus(!!body); space.plus = hasPlus(p, Date.now()); return p as T; }
   if (path === '/bus/SG/plan') return { version: '0', areas: [] } as T; // the roads are in the routes already
@@ -205,7 +206,11 @@ export function trialApi<T>(path: string, body?: unknown): T {
   if (path === '/spaces/trial' && body) space.full = (body as { full: boolean }).full;
   if (path === '/spaces/trial/offer') asked((body as { person?: string | null; yes?: boolean }));
   if (body) for (const f of told) f();
+  if (path === '/me/passkeys' && body) keys.push({ id: 'mine', name: 'This phone', usedAt: Date.now(), here: true });
+  if (path.startsWith('/me/passkeys/') && path !== '/me/passkeys/start') { keys.splice(keys.findIndex((k) => path.endsWith(k.id)), 1); return [...keys] as T; }
   const answers: Record<string, unknown> = {
+    '/me/passkeys': [...keys], '/auth/passkey/start': { challenge: 'AAAA', rpId: 'localhost' },
+    '/me/passkeys/start': { challenge: 'AAAA', rp: { id: 'localhost', name: 'Zia' }, user: { id: 'dHJpYWw', name: 'you@family.com', displayName: 'You' }, pubKeyCredParams: [{ type: 'public-key', alg: -7 }], authenticatorSelection: { residentKey: 'required', userVerification: 'required' } },
     '/me': { ...me }, '/spaces': [space], '/spaces/trial/members': family.map((p) => ({ ...p })),
     '/me/niko': body ? { code: 'M4HT9WKC' } : { linkedAt: null, may: true },
     '/spaces/trial/looks': [{ viewerId: 'lena', at: Date.now() - 10 * 60_000 }],

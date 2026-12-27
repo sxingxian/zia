@@ -18,7 +18,7 @@ export const verifySignIn = z.object({ email, code: emailCode, device: z.string(
 // Passkeys: what the phone or browser answers, by the names of the WebAuthn standard. What is in it is checked on the server.
 const b64url = (max: number) => z.string().min(1).max(max).regex(/^[A-Za-z0-9_-]+$/);
 export const passkeyId = b64url(1364);
-const passkeyAnswer = { id: passkeyId, rawId: passkeyId, type: z.literal('public-key'), clientExtensionResults: z.object({}).default({}) };
+const passkeyAnswer = { id: passkeyId, rawId: passkeyId.optional(), type: z.literal('public-key').default('public-key'), clientExtensionResults: z.object({}).default({}) };
 export const passkeySignIn = z.object({
   answer: z.object({ ...passkeyAnswer, response: z.object({ clientDataJSON: b64url(4000), authenticatorData: b64url(4000), signature: b64url(2000), userHandle: b64url(200).nullish().transform((v) => v ?? undefined) }) }),
   device: z.string().trim().max(80).optional(),
