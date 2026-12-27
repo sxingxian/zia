@@ -9,11 +9,14 @@ import { closed, useClosed } from '../family/closedStore';
 import { Face } from '../family/Face';
 import type { Person } from '../family/family';
 import { ago, clock, far, list, nameOf, paused } from '../family/say';
+import { Sure } from '../events/Sure';
 import { family } from '../family/store';
 import { firstTown, groupOf, type Listed } from '../maps/countries';
 import { maps, useMaps } from '../maps/maps';
 import { mb } from '../maps/pack';
 import { useTheme } from '../theme';
+import { ShareSheet, useMayShare } from '../trips/Sharing';
+import { useShare } from '../trips/store';
 import { Button, ErrorText, TextButton } from '../ui';
 export { Face };
 
@@ -66,6 +69,7 @@ export function PersonCard({ space, person: p, says, from, now, guardian, follow
   const { c, fonts } = useTheme();
   const until = paused(p, now);
   const name = nameOf(p);
+  const [out, setOut] = useState(false); // really take them out?
   return (
     <Panel onClose={onClose}>
       <Head person={p} title={name} note={!p.sharing ? `${name} has not turned on sharing with ${space.name}.` : until ? `Paused. Sharing starts again at ${clock(until)}.` : says} />
@@ -84,6 +88,8 @@ export function PersonCard({ space, person: p, says, from, now, guardian, follow
         </>
       )}
       {guardian && p.role === 'child' && <TextButton title={`${name}’s sharing`} onPress={() => router.push(`/family/child?space=${space.id}&user=${p.id}`)} />}
+      {space.ends && space.role === 'owner' && <TextButton plain title="Take out of the event" onPress={() => setOut(true)} />}
+      {out && <Sure title={`Take ${name} out?`} note="They can’t come back to this event." yes="Take out" onYes={async () => { await family.leave(space.id, p.id); onClose(); }} onClose={() => setOut(false)} />}
     </Panel>
   );
 }
@@ -138,6 +144,8 @@ export function PauseSheet({ space, me, people, now, onClose }: { space: Space; 
   const [error, setError] = useState<string | null>(null);
   const [looks, setLooks] = useState<Look[] | null>(null);
   const [asking, setAsking] = useState(false); // really leave?
+  const [linking, setLinking] = useState(false);
+  const link = useMayShare(), linked = useShare();
   const until = paused(me, now);
   const others = people.filter((p) => p !== me);
   const whenClosed = useClosed().on.includes(space.id);
@@ -151,9 +159,10 @@ export function PauseSheet({ space, me, people, now, onClose }: { space: Space; 
     setBusy(true); setError(null);
     try { await what(); done?.(); } catch (e) { setError(why(e)); } finally { setBusy(false); }
   }
+  const they = space.ends ? 'Everyone here sees' : 'Your family sees';
   const title = !me.sharing ? 'You’re not sharing' : until ? `Paused until ${clock(until)}` : me.pauseLocked ? 'Your location is on' : 'Pause sharing';
-  const note = !me.sharing ? `${space.name} can’t see where you are.` : until ? 'Your family sees that you paused, and until when. Then it starts again by itself.'
-    : me.pauseLocked ? 'A guardian keeps it on for you. Ask them if you need a break.' : 'Your family sees that you paused, and until when. Then it starts again by itself.';
+  const note = !me.sharing ? `${space.name} can’t see where you are.` : until ? `${they} that you paused, and until when. Then it starts again by itself.`
+    : me.pauseLocked ? 'A guardian keeps it on for you. Ask them if you need a break.' : `${they} that you paused, and until when. Then it starts again by itself.`;
 
   return (
     <Panel onClose={onClose}>
@@ -180,13 +189,15 @@ export function PauseSheet({ space, me, people, now, onClose }: { space: Space; 
         </View>
       )}
       <View style={[line, { flexDirection: 'row', flexWrap: 'wrap', columnGap: 22 }]}>
+        {link && !linked.on && !until && <TextButton title="Share a live link" onPress={() => setLinking(true)} />}
         <TextButton title="Your marker" onPress={() => router.push('/family/marker')} />
         <TextButton title="Bus rides" onPress={() => router.push(`/family/rides?space=${space.id}`)} />
         {BACKGROUND && me.sharing && <TextButton title={whenClosed ? 'Share only while Zia is open' : 'Keep sharing when closed'}
           onPress={() => (whenClosed ? void go(() => closed.answer(me.id, space.id, false)) : router.push(`/family/closed?space=${space.id}`))} />}
-        {guardian && me.place && <TextButton title={space.home ? 'Move home here' : 'Home is here'} onPress={() => void go(() => family.setHome(space.id, me.place!), onClose)} />}
-        {(space.role === 'adult' || space.role === 'guardian') && <TextButton plain title={asking ? `Yes, leave ${space.name}` : 'Leave this family'} onPress={() => (asking ? void go(() => family.leave(space.id, me.id), onClose) : setAsking(true))} />}
+        {guardian && !space.ends && me.place && <TextButton title={space.home ? 'Move home here' : 'Home is here'} onPress={() => void go(() => family.setHome(space.id, me.place!), onClose)} />}
+        {(space.role === 'adult' || space.role === 'guardian') && <TextButton plain title={asking ? `Yes, leave ${space.name}` : space.ends ? 'Leave the event' : 'Leave this family'} onPress={() => (asking ? void go(() => family.leave(space.id, me.id), onClose) : setAsking(true))} />}
       </View>
+      {linking && <ShareSheet onClose={() => setLinking(false)} />}
       <ErrorText>{error}</ErrorText>
       <View style={{ flexDirection: 'row', gap: 10 }}>
         <Button ghost grow={1} title={me.pauseLocked || until ? 'Close' : 'Cancel'} onPress={onClose} />

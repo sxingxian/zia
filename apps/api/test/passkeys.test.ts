@@ -133,7 +133,7 @@ describe('signing in with a fingerprint or a face', () => {
   it('reads fingerprints, and tells Android about them', () => {
     expect(printsIn(` ${PRINT.toLowerCase()},\n${PRINT}`)).toEqual([PRINT, PRINT]);
     for (const no of ['', 'AB:CD', `${PRINT} x`]) expect(printsIn(no)).toBeNull();
-    expect(assetLinks('a.b', [PRINT])).toEqual([{ relation: ['delegate_permission/common.get_login_creds'], target: { namespace: 'android_app', package_name: 'a.b', sha256_cert_fingerprints: [PRINT] } }]);
+    expect(assetLinks('a.b', [PRINT])).toEqual([{ relation: ['delegate_permission/common.get_login_creds', 'delegate_permission/common.handle_all_urls'], target: { namespace: 'android_app', package_name: 'a.b', sha256_cert_fingerprints: [PRINT] } }]);
     expect(assetLinks('a.b', [])).toEqual([]);
   });
 });

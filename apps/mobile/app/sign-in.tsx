@@ -4,6 +4,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { email as emailSchema, emailCode } from '@zia/shared';
 import { api, HttpError } from '../src/api';
 import { PRIVACY, TERMS } from '../src/links';
+import { invited } from '../src/events/store';
 import { enter, offer, question, says, type Asked } from '../src/passkeys/passkeys';
 import { P } from '../src/paths';
 import { useSession } from '../src/session';
@@ -41,7 +42,7 @@ export default function SignIn() {
     try {
       const r = await api<{ token?: string }>('/auth/verify', { body: { email, code, device: Platform.OS } });
       await signedIn(r.token);
-      router.replace(to === 'delete' ? '/account/delete' : (await offer()) ? '/touch' : '/map');
+      router.replace(to === 'delete' ? '/account/delete' : invited.get() ? '/family/join' : (await offer()) ? '/touch' : '/map');
     } catch (e) {
       setError(e instanceof HttpError ? e.message : 'Something went wrong.');
       setBusy(false);
@@ -52,7 +53,7 @@ export default function SignIn() {
     setBusy(true); setError(null);
     try {
       await signedIn(await enter(asked!));
-      router.replace(to === 'delete' ? '/account/delete' : '/map');
+      router.replace(to === 'delete' ? '/account/delete' : invited.get() ? '/family/join' : '/map');
     } catch (e) { setError(says(e)); setBusy(false); void question().then(setAsked); }
   }
 

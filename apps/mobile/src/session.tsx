@@ -2,10 +2,12 @@ import { createContext, useCallback, useContext, useEffect, useState, type React
 import type { Me } from '@zia/shared';
 import { forgetClosed } from './bus/pocketStore';
 import { forgetPhotos } from './family/photos';
+import { forgetInvite } from './invite/files';
 import { maps } from './maps/maps';
 import { forgetRoads } from './roads/store';
 import { forgetSos } from './sos/store';
 import { shelf } from './things/disk';
+import { share } from './trips/store';
 import { forgetMoments } from './moments/store';
 import { cancelRings } from './plans/rings';
 import { forgetThings } from './things/store';
@@ -34,6 +36,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         await tokenStore.clear();
         await forgetClosed();
         await forgetSos();
+        await share.forget();
         await cancelRings();
         await forgetMoments(false);
         await forgetThings();
@@ -57,18 +60,21 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const forget = useCallback(async () => {
     await forgetClosed();
     await forgetSos();
+    await share.forget();
     await tokenStore.clear();
     await cancelRings();
     await forgetMoments(true);
     await forgetThings();
     setMe(null);
     forgetPhotos();
+    forgetInvite();
     await forgetRoads().catch((e) => console.warn('roads:', e));
     await maps.clear().catch((e) => console.warn('maps:', e));
   }, []);
 
   const signOut = useCallback(async () => {
     await forgetSos();
+    await share.forget();
     await forgetClosed(); // first, so that no place is sent while the server hears of it
     await api('/auth/sign-out', { body: {} }).catch(() => undefined);
     await forget();

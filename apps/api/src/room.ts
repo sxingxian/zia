@@ -2,7 +2,7 @@
 // The rules come from the database (0004_live_location.sql) through `sync`; this room enforces them on every
 // message, because a phone can say anything. Nothing here is ever logged.
 import { DurableObject } from 'cloudflare:workers';
-import { CLOSED, fix, RIDE_DONE_MS, RIDE_MS, RIDE_QUIET_MS, rideSaid, SEND_GAP_MS, sosSaid, STALE_MS, thingsSaid, type Fix, type Live, type Place, type Ride, type Riding, type RoomMessage, type Rules, type Said, type SosAct, type Told, type Want } from '@zia/shared';
+import { CLOSED, EVENT_KEEP_MS, fix, RIDE_DONE_MS, RIDE_MS, RIDE_QUIET_MS, rideSaid, SEND_GAP_MS, sosSaid, STALE_MS, thingsSaid, type Fix, type Live, type Place, type Ride, type Riding, type RoomMessage, type Rules, type Said, type SosAct, type Told, type Want } from '@zia/shared';
 import type { Rooms } from './app';
 import { photoBucket, type Bucket, type Used } from './bucket';
 import { neonDb } from './db';
@@ -38,6 +38,7 @@ export const durableRooms = (ns: DurableObjectNamespace<FamilyRoom>): Rooms => (
   keptFull: async (space, user, id, bytes) => { await ns.get(ns.idFromName(space)).keptFull(user, id, bytes); },
   asked: async (space, by, whom) => { await ns.get(ns.idFromName(space)).asked(by, whom); },
   picture: async (space, user, id, size) => ns.get(ns.idFromName(space)).picture(user, id, size, space),
+  clear: async (space) => { await ns.get(ns.idFromName(space)).clear(); },
   end: async (space, session) => { await ns.get(ns.idFromName(space)).end(session); },
 });
 
@@ -69,17 +70,19 @@ export class FamilyRoom extends DurableObject {
   }
 
   private tables() {
-    this.sql.exec(`create table if not exists people (id text primary key, sharing int not null, paused_until int, place text);
+    this.sql.exec(`create table if not exists event (one int primary key check (one = 1), ends int not null);
+      create table if not exists people (id text primary key, sharing int not null, paused_until int, place text);
       create table if not exists rules (one int primary key check (one = 1), rev int not null);
       create table if not exists passes (pass text primary key, person text not null, session text not null, until int not null);
       create table if not exists rides (id text primary key, ride text not null, ride_until int not null);`);
   }
 
   // The rules as the database has them. Older than what is known here: ignored.
-  async sync({ rev, people, plan }: Rules) {
+  async sync({ rev, people, plan, ends }: Rules) {
     const known = this.sql.exec<{ rev: number }>('select rev from rules').toArray()[0]?.rev ?? 0;
     if (rev <= known) return;
     this.sql.exec('insert into rules values (1, ?) on conflict (one) do update set rev = excluded.rev', rev);
+    if (ends) this.sql.exec('insert into event values (1, ?) on conflict (one) do update set ends = excluded.ends', ends);
     const here = new Set(people.map((p) => p.id));
     for (const { id } of this.rows()) {
       if (here.has(id)) continue;
@@ -97,8 +100,27 @@ export class FamilyRoom extends DurableObject {
     }
     this.sos.know(people);
     const left = this.things.know(people, plan);
+    if (this.over()) this.close();
+    await this.wakeBy(this.wakeEvent());
     this.tell({ all: this.all() });
     if (left) for (const p of this.phones()) this.things.catchUp(p, 0);
+    await this.wakeBy(this.things.due());
+  }
+
+  // --- an event (0020_events.sql): after its end nobody is on the map, and later nothing is left ---
+
+  private ends() { return this.sql.exec<{ ends: number }>('select ends from event').toArray()[0]?.ends ?? null; }
+  private over() { const e = this.ends(); return e !== null && e <= Date.now(); }
+  private wakeEvent() { const e = this.ends(); return e === null ? Infinity : e > Date.now() ? e : e + EVENT_KEEP_MS; }
+  private close() { for (const t of ['rides', 'passes']) this.sql.exec(`delete from ${t}`); this.sql.exec('update people set place = null'); }
+  async clear() {
+    if (!this.over()) return; // never a family
+    for (const ws of this.ctx.getWebSockets()) this.shut(ws, CLOSED.out);
+    const photos = await this.things.leave();
+    await this.ctx.storage.deleteAlarm();
+    await this.ctx.storage.deleteAll();
+    this.tables(); this.sos.tables(); this.things.tables(); // empty, for as long as this object is awake
+    this.things.later(photos); // Backblaze did not answer, or there are many: the alarm tries again
     await this.wakeBy(this.things.due());
   }
 
@@ -156,6 +178,7 @@ export class FamilyRoom extends DurableObject {
   }
   async keepPicture(user: string, id: string, small: Uint8Array, big: Uint8Array) {
     if (!this.rows().some((r) => r.id === user)) return 'no' as const;
+    if (this.over()) return 'no' as const;
     const answer = await this.things.keepPicture(user, id, small, big);
     await this.wakeBy(this.things.due());
     return answer;
@@ -171,7 +194,7 @@ export class FamilyRoom extends DurableObject {
     return photo ?? 'later' as const;
   }
   give(user: string, id: string, ask: string, photo: Uint8Array) { return this.rows().some((r) => r.id === user) && this.post.give(user, id, ask, photo); }
-  mayFull(user: string, id: string) { return this.rows().some((r) => r.id === user) ? this.things.mayFull(user, id) : 'no' as const; }
+  mayFull(user: string, id: string) { return !this.over() && this.rows().some((r) => r.id === user) ? this.things.mayFull(user, id) : 'no' as const; }
   async keptFull(user: string, id: string, bytes: number) {
     this.things.keptFull(user, id, bytes);
     await this.wakeBy(this.things.due());
@@ -205,7 +228,7 @@ export class FamilyRoom extends DurableObject {
 
   // false: it does not count here (another family's SOS, one that is over, or not theirs to end)
   async act(user: string, act: SosAct) {
-    if (!this.rows().some((r) => r.id === user)) return false;
+    if (this.ends() !== null || !this.rows().some((r) => r.id === user)) return false; // an event is full of others
     const person = this.sos.act(user, act);
     if (!person) return false;
     if (act.do === 'start' && act.place && this.sos.on(user)) await this.put(user, act.place);
@@ -224,7 +247,7 @@ export class FamilyRoom extends DurableObject {
   // --- sharing passes: places and rides from phones where Zia is closed ---
 
   grant(user: string, session: string, pass: string, until: number) {
-    if (!this.rows().some((r) => r.id === user && (r.sharing || this.sos.on(user)))) return false;
+    if (this.over() || !this.rows().some((r) => r.id === user && (r.sharing || this.sos.on(user)))) return false;
     this.sql.exec('delete from passes where until < ?', Date.now());
     this.sql.exec('insert into passes values (?, ?, ?, ?)', pass, user, session, until);
     this.sql.exec('delete from passes where session = ?1 and pass not in (select pass from passes where session = ?1 order by until desc, rowid desc limit ?2)', session, PASSES);
@@ -246,7 +269,7 @@ export class FamilyRoom extends DurableObject {
   private async put(user: string, said: Fix) {
     const now = Date.now();
     const row = this.rows().find((r) => r.id === user);
-    if (!row || (!this.sos.on(user) && (!row.sharing || (row.paused_until ?? 0) > now))) return;
+    if (!row || this.over() || (!this.sos.on(user) && (!row.sharing || (row.paused_until ?? 0) > now))) return;
     if (row.place && now - (JSON.parse(row.place) as Place).at < SEND_GAP_MS) return;
     const place: Place = { ...said, at: now };
     this.sql.exec('update people set place = ? where id = ?', JSON.stringify(place), user);
@@ -264,7 +287,7 @@ export class FamilyRoom extends DurableObject {
       this.sql.exec('delete from rides where id = ?', user);
       return this.tell({ one: this.shown({ ...row, ride: null }) });
     }
-    if (!row.sharing || (row.paused_until ?? 0) > now || now - (this.rode.get(user) ?? 0) < RIDE_GAP_MS) return;
+    if (!row.sharing || this.over() || (row.paused_until ?? 0) > now || now - (this.rode.get(user) ?? 0) < RIDE_GAP_MS) return;
     if (said.on > now + 60_000 || said.on < now - RIDE_MS) return;
     this.rode.set(user, now);
     const until = said.done ? now + RIDE_DONE_MS : Math.min(said.on + RIDE_MS, Math.max(now + RIDE_QUIET_MS, (said.offAt ?? 0) + RIDE_DONE_MS));
@@ -285,12 +308,13 @@ export class FamilyRoom extends DurableObject {
 
   // Alarms go out. Places older than a day and rides that are over are deleted, whether or not anyone looks
   override async alarm() {
+    if (this.over()) { if (this.wakeEvent() <= Date.now()) return this.clear(); this.close(); }
     await Promise.all([this.sos.ring(), this.things.ring()]);
     const now = Date.now();
     this.things.tidy(now);
     await this.things.sweep();
     for (const person of this.sos.tidy(now)) this.afterSos(person);
-    let next = Math.min(this.sos.next(), this.things.due());
+    let next = Math.min(this.sos.next(), this.things.due(), this.wakeEvent());
     this.sql.exec('delete from rides where ride_until <= ?', now);
     for (const { id, place, ride_until } of this.rows()) {
       if (ride_until) next = Math.min(next, ride_until);
@@ -319,8 +343,8 @@ export class FamilyRoom extends DurableObject {
   private shown(r: Row): Live {
     const now = Date.now();
     const pausedUntil = (r.paused_until ?? 0) > now ? r.paused_until : null;
-    const place = r.place && ((r.sharing && !pausedUntil) || this.sos.on(r.id)) ? (JSON.parse(r.place) as Place) : null;
-    const ride = r.ride && r.sharing && !pausedUntil && r.ride_until! > now ? (JSON.parse(r.ride) as Riding) : null;
+    const place = r.place && !this.over() && ((r.sharing && !pausedUntil) || this.sos.on(r.id)) ? (JSON.parse(r.place) as Place) : null;
+    const ride = r.ride && !this.over() && r.sharing && !pausedUntil && r.ride_until! > now ? (JSON.parse(r.ride) as Riding) : null;
     const sos = this.sos.of(r.id, now);
     return { id: r.id, sharing: !!r.sharing, pausedUntil, place: place && now - place.at < STALE_MS ? place : null, ...(ride && { ride }), ...(sos && { sos }) };
   }

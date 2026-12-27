@@ -28,11 +28,13 @@ function Bar({ now, go }: { now: string; go: (name: string) => void }) {
   const { c, fonts } = useTheme();
   const bottom = useSafeAreaInsets().bottom;
   const space = useSpace(), unread = useUnread();
+  const tabs = space?.ends && space.role === 'child' ? TABS.slice(0, 2) : TABS; // a child at an event is on its map and nowhere else
   const n = (space && unread[space.id]) || 0;
   if (useKeyboard()) return null; // its place is needed
   return (
     <View accessibilityRole="tablist" style={{ backgroundColor: c.card, borderTopWidth: 1, borderColor: c.line, paddingBottom: Math.max(bottom, 8), flexDirection: 'row', justifyContent: 'center' }}>
-      {TABS.map(([name, title, path]) => {
+      {tabs.map(([name, of, path]) => {
+        const title = name === 'family' && space?.ends ? 'People' : of;
         const on = name === now, ink = on ? c.accentText : c.mute;
         return (
           <Pressable key={name} accessibilityRole="tab" accessibilityState={{ selected: on }} accessibilityLabel={name === 'chat' && n ? `${title}, ${n} new` : title} onPress={() => go(name)}

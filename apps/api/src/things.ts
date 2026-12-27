@@ -39,8 +39,9 @@ export class Things {
   private spent = new Map<string, { left: number; at: number }>();
   private swept = 0;
 
-  constructor(private sql: SqlStorage, private bin: Bin, private token?: string) {
-    sql.exec(`create table if not exists things (id text primary key, kind text not null, by text not null, at int not null, rev int not null, data text, gone int) without rowid;
+  constructor(private sql: SqlStorage, private bin: Bin, private token?: string) { this.tables(); }
+  tables() {
+    this.sql.exec(`create table if not exists things (id text primary key, kind text not null, by text not null, at int not null, rev int not null, data text, gone int) without rowid;
       create unique index if not exists things_rev on things (rev);
       create index if not exists things_gone on things (gone) where gone is not null;
       create table if not exists things_count (one int primary key check (one = 1), rev int not null, floor int not null, day int not null, day_rev int not null);
@@ -55,6 +56,11 @@ export class Things {
       insert or ignore into plan values (1, 0, 0, 0);
       create table if not exists bells (plan text, person text, due int not null, primary key (plan, person)) without rowid;`);
   }
+
+  // over: an event that has ended. What was said can be read for a while, and nothing new comes
+  private stage(): 'family' | 'event' | 'over' { const e = this.sql.exec<{ ends: number }>('select ends from event').toArray()[0]; return !e ? 'family' : e.ends > Date.now() ? 'event' : 'over'; }
+  // A child at an event is on the map and nowhere else: whoever else is there, no guardian chose them
+  private onlyMap(user: string) { return this.who(user)?.role === 'child' && this.stage() !== 'family'; }
 
   private count() { return this.sql.exec<{ rev: number; floor: number; day: number; day_rev: number }>('select * from things_count').one(); }
   private next() { return this.sql.exec<{ rev: number }>('update things_count set rev = rev + 1 returning rev').one().rev; }
@@ -110,20 +116,21 @@ export class Things {
     const who = this.who(user);
     if (!who) return false;
     if (who.role !== 'child') return true;
+    if (this.onlyMap(user)) return false;
     const said = this.rows('id = ?', idOf.chat(user))[0]?.data;
     return !!said && (JSON.parse(said) as { on: boolean }).on;
   }
   // For one person: which rows they may have
   private sees(user: string) {
-    const chat = this.mayChat(user), since = this.sql.exec<{ rev: number }>('select rev from things_since where person = ?', user).toArray()[0]?.rev ?? Infinity;
-    return (r: Row) => (OWN.includes(r.kind) ? r.by === user : !CHAT.includes(r.kind) || (chat && (!SAID.includes(r.kind) || r.rev > since)));
+    const chat = this.mayChat(user), map = this.onlyMap(user), since = this.sql.exec<{ rev: number }>('select rev from things_since where person = ?', user).toArray()[0]?.rev ?? Infinity;
+    return (r: Row) => (OWN.includes(r.kind) ? r.by === user : !map && (!CHAT.includes(r.kind) || (chat && (!SAID.includes(r.kind) || r.rev > since))));
   }
   private may(user: string, p: Put, is: Row | undefined) {
     const guardian = (id: string) => ['owner', 'guardian'].includes(this.who(id)?.role ?? '');
     const other = p.id.slice(p.id.lastIndexOf(':') + 1);
     switch (p.kind) {
       case 'msg': return this.mayChat(user) && /^[0-9a-f-]{36}$/.test(p.id) && (p.data ? !is && (p.data.file?.bytes ?? 0) <= FILE[this.plan().plus ? 'plus' : 'free'] : !is || is.by === user || guardian(user));
-      case 'plan': return /^[0-9a-f-]{36}$/.test(p.id) && !is?.gone && (!is || is.by === user || this.who(user)?.role !== 'child');
+      case 'plan': return !this.onlyMap(user) && /^[0-9a-f-]{36}$/.test(p.id) && !is?.gone && (!is || is.by === user || this.who(user)?.role !== 'child');
       case 'moment': return this.mayChat(user) && /^[0-9a-f-]{36}$/.test(p.id) && !is?.gone && (p.data ? (is ? is.by === user : !!this.picture(p.id, user)?.ready) : !is || is.by === user || guardian(user));
       case 'note': return this.mayChat(user) && /^[0-9a-f-]{36}$/.test(p.id) && !is?.gone && (p.data ? !is || is.by === user : !is || is.by === user || guardian(user));
       case 'tick': { // anyone may tick a line that is there
@@ -137,7 +144,7 @@ export class Things {
       case 'seen': return this.mayChat(user) && p.id === idOf.seen(user) && !!p.data;
       case 'quiet': return p.id === idOf.quiet(user);
       case 'hide': return p.id === idOf.hide(user, other) && other !== user && !!this.who(other);
-      case 'chat': return p.id === idOf.chat(other) && this.who(other)?.role === 'child' && guardian(user) && !!p.data;
+      case 'chat': return this.stage() === 'family' && p.id === idOf.chat(other) && this.who(other)?.role === 'child' && guardian(user) && !!p.data;
     }
   }
 
@@ -169,6 +176,7 @@ export class Things {
       if (!is && !text) { again.push({ id: p.id, kind: p.kind, by: me.user, at: now, rev: 0, data: null, gone: now }); ok.push(p.id); continue; } // nothing there to delete
       if (p.kind === 'seen' && is?.data && p.data && (JSON.parse(is.data) as { rev: number }).rev >= p.data.rev) { again.push(is); ok.push(p.id); continue; }
       if (!this.may(me.user, p, is)) { no.push({ id: p.id, why: 'no' }); continue; }
+      if (p.data && !(['seen', 'quiet', 'hide'] as Kind[]).includes(p.kind) && this.stage() === 'over') { no.push({ id: p.id, why: 'no' }); continue; }
       const why = this.limit(me.user, now, text === null) ?? (p.kind === 'note' && text && !is && this.rows(`kind = 'note' and data is not null`).length >= NOTE.each ? 'full' : null);
       if (why) { no.push({ id: p.id, why }); continue; }
       done.push(this.write(p, me.user, text, is, now));
@@ -278,6 +286,9 @@ export class Things {
     this.sql.exec(`insert or ignore into drops select id from pics where ${where}`, arg);
     this.sql.exec(`delete from pics where ${where}`, arg);
   }
+  // All of the photos are to go, as the event is over for good. What this answers is still in the bucket: `later` keeps it on the list
+  async leave(): Promise<string[]> { this.forget('at >= ?', 0); await this.sweep(); return this.sql.exec<{ name: string }>('select name from drops').toArray().map((r) => r.name); }
+  later(names: string[]) { for (const n of names) this.sql.exec('insert or ignore into drops values (?)', n); }
   // Out of the bucket too. What does not work now stays on the list
   async sweep() {
     this.swept = Date.now();

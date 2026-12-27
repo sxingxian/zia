@@ -15,6 +15,7 @@ import { roads, trip, useRoads, useTrip } from '../roads/store';
 import type { Goal } from '../roads/trip';
 import { metres, minutes, nextStep, type Mode, type Step, type Turn, type Way } from '../roads/way';
 import { useTheme } from '../theme';
+import { ShareLine } from '../trips/Sharing';
 import { Button, ErrorText } from '../ui';
 import { BUS_PATH, Number as BusNumber } from './BusSheets';
 import { Panel } from './FamilySheets';
@@ -274,6 +275,7 @@ export function OnTheWay({ person, now, room, onEnd }: { person?: Person; now: n
   return (
     <Panel>
       {steps && <Steps way={way} along={t.along} room={room} />}
+      <ShareLine eta={now + time * 1000} />
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingTop: 8 }}>
         <View style={{ flex: 1 }}>
           <Text style={{ color: c.accentText, fontFamily: fonts.bold, fontSize: 24, letterSpacing: -0.4 }}>{minutes(time)}</Text>

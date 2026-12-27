@@ -15,6 +15,7 @@ import { startPlus } from '../../src/plus/store';
 import { startRings } from '../../src/plans/store';
 import { startSos } from '../../src/sos/store';
 import { startThings } from '../../src/things/store';
+import { startTrips } from '../../src/trips/store';
 import { goodbye } from '../../src/goodbye';
 import { useSession } from '../../src/session';
 
@@ -38,6 +39,7 @@ export default function SignedIn() {
   useEffect(() => (id ? startRings(id) : undefined), [id]);
   useEffect(() => (id ? startClosed(id, family, { get: ridesClosed, subscribe: onChoice }) : undefined), [id]);
   useEffect(() => (id ? startSos(id) : undefined), [id]);
+  useEffect(() => (id ? startTrips(id) : undefined), [id]);
   // the alarm on the phone was tapped, perhaps while Zia was closed
   useEffect(() => (id ? onAlarm((person) => router.dismissTo(`/map?sos=${encodeURIComponent(person)}`)) : undefined), [id]);
   // a message was tapped: its family's chat

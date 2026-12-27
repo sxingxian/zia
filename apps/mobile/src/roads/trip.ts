@@ -116,6 +116,8 @@ export class Trip {
   sound(loud: boolean) { this.set({ loud }); if (!loud) this.d.say(''); }
   private tell(text: string) { if (this.s.loud) this.d.say(text); }
 
+  // A place that came in while Zia is behind other apps (trips/store.ts)
+  seen(f: Fix) { if (this.s.going) this.at(f); }
   private at(f: Fix) {
     if (this.s.there) return;
     const first = !this.s.here;

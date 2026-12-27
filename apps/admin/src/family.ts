@@ -98,7 +98,10 @@ ${closed.length ? html`<h2>Closed accounts</h2><ul class="card">${closed.map((p)
     if (!r) return c.redirect('/admin/reports?did=gone', 303);
     // The report is closed last: if anything before fails, it is still here and can be decided again
     if (what !== 'keep') await rooms.remove(r.space_id, r.message);
-    if (what === 'close') await Promise.all((await db.run<Room>(null, 'select * from app.close_account($1)', [r.message])).map((x) => rooms.signOut(x.space, x.person, x.rules)));
+    if (what === 'close') {
+      await Promise.all((await db.run<Room>(null, 'select * from app.close_account($1)', [r.message])).map((x) => rooms.signOut(x.space, x.person, x.rules)));
+      await Promise.all((await db.run<{ h: string }>(null, 'select app.trips_of($1) as h', [r.message])).map(({ h }) => rooms.endTrip(h))); // links to follow them
+    }
     await db.run(null, 'select app.decide_report($1, $2, $3)', [r.message, WHAT[what as What], c.get('email')]);
     return c.redirect(`/admin/reports?did=${what}`, 303);
   });

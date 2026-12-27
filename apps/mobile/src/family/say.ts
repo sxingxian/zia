@@ -1,5 +1,6 @@
 // What to say about someone on the map. Pure, tested in Node.
 import type { LonLat } from '@zia/shared';
+import type { Spot } from '../events/events.ts';
 import { km } from '../maps/pack.ts';
 import type { Person } from './family.ts';
 
@@ -27,7 +28,7 @@ export const isHome = (p: Person, home: LonLat | null) =>
   !!home && !!p.place && km(p.place, home) < HOME + Math.min(p.place.acc, 100) / 1000;
 
 // A word or two. `abroad`: the country's name when they are not in the one at home.
-export function status(p: Person, home: LonLat | null, now: number, abroad?: string) {
+export function status(p: Person, home: Spot | null, now: number, abroad?: string) {
   const until = paused(p, now);
   if (p.sos && p.sos.ended === null && !p.sos.practice) return 'Needs help';
   if (!p.sharing) return 'Not sharing';
@@ -36,12 +37,12 @@ export function status(p: Person, home: LonLat | null, now: number, abroad?: str
   if (!p.place) return 'No place yet';
   if (abroad) return abroad;
   if (isOld(p, now)) return ago(now - p.place.at);
-  if (isHome(p, home)) return 'At home';
+  if (isHome(p, home)) return home!.event ? 'There' : 'At home';
   return p.place.moving && now - p.place.at < MOVING ? 'Moving' : ago(now - p.place.at);
 }
 
 // The same with room for a few words more
-export function longStatus(p: Person, home: LonLat | null, now: number, abroad?: string) {
+export function longStatus(p: Person, home: Spot | null, now: number, abroad?: string) {
   const short = status(p, home, now, abroad);
   if (p.sos && p.sos.ended === null && !p.sos.practice) return short;
   if (paused(p, now)) return short.replace('Paused to', 'Paused until');
@@ -51,8 +52,8 @@ export function longStatus(p: Person, home: LonLat | null, now: number, abroad?:
   return short === since ? (since === 'Now' ? 'Seen just now' : `Seen ${since}`) : `${short}, ${since === 'Now' ? 'just now' : since}`;
 }
 // Whether and how this person is seen by their family
-export const shown = (me: Person | undefined, now: number) =>
-  !me ? '' : !me.sharing ? 'You’re not sharing' : paused(me, now) ? `You paused until ${clock(paused(me, now)!)}` : 'Everyone can see you';
+export const shown = (me: Person | undefined, now: number, event = false) =>
+  !me ? '' : !me.sharing ? 'You’re not sharing' : paused(me, now) ? `You paused until ${clock(paused(me, now)!)}` : event ? 'Everyone here can see you' : 'Everyone can see you';
 export const people = (n: number) => (n === 1 ? 'Only you' : `${n} people`);
 
 export const nameOf = (p: { displayName: string | null }) => p.displayName ?? 'No name yet';
