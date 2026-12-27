@@ -73,7 +73,7 @@ export function Button({ title, onPress, busy, ghost, danger, disabled, grow, sm
       })}
     >
       {busy ? <ActivityIndicator color={ghost ? c.ink : ink} /> : (
-        <Text style={{ color: ghost ? c.ink : ink, fontFamily: fonts.bold, fontSize: small ? 15 : 16 }}>{title}</Text>
+        <Text style={{ color: ghost ? c.ink : ink, fontFamily: fonts.bold, fontSize: small ? 15 : 16, textAlign: 'center' }}>{title}</Text>
       )}
     </Pressable>
   );
