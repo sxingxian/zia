@@ -6,7 +6,8 @@ import { useFamily } from '../../../src/family/store';
 import { nameOf } from '../../../src/family/say';
 import { LIMITS, UNUSED_DAYS, WHOLE_MAX, updates, type Country } from '../../../src/maps/engine';
 import { maps, useMaps } from '../../../src/maps/maps';
-import { amount, mb } from '../../../src/maps/pack';
+import { amount, made, mb } from '../../../src/maps/pack';
+import { APP } from '../../../src/version';
 import { AREAS } from '../../../src/roads/roads';
 import { roads, useRoads } from '../../../src/roads/store';
 import { useTheme } from '../../../src/theme';
@@ -122,6 +123,7 @@ export default function MapsOnThisPhone() {
       <Toggle label="Download on Wi-Fi only" note="Mobile data is used only when you say so" value={s.prefs.wifiOnly} onChange={(wifiOnly) => void maps.setPrefs({ wifiOnly })} />
       <Toggle label="Keep maps up to date" note="New versions come by themselves" value={s.prefs.autoUpdate} onChange={(autoUpdate) => void maps.setPrefs({ autoUpdate })} />
       <Body mute>A map you don’t open for {UNUSED_DAYS} days is removed. Your home map stays.</Body>
+      <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 12, lineHeight: 18 }}>{[APP, ...list.flatMap(([, k]) => (k.version ? [`${k.name}: map of ${made(k.version)}`] : []))].join('. ')}.</Text>
       <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 12, lineHeight: 18 }}>Map data © OpenStreetMap contributors. Town names from GeoNames.</Text>
       {!!s.countries.SG?.version && ( // the notice this licence asks for; a map's version starts with the day its data was fetched
         <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 12, lineHeight: 18 }}>

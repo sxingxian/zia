@@ -19,7 +19,8 @@ import { family, useFamily, useNow } from '../family/store';
 import { byCode, countryAt, full, landing as landAt, type Listed } from '../maps/countries';
 import { maps, useMaps } from '../maps/maps';
 import { stateAt } from '../maps/states';
-import { km, spot, unproject, type Manifest } from '../maps/pack';
+import { km, made, spot, unproject, type Manifest } from '../maps/pack';
+import { BUILD } from '../version';
 import { useTheme } from '../theme';
 import { areaToSearch, roadsFor, type Area } from '../roads/roads';
 import { canRoute, roads, spotName, trip, useRoads, useTrip } from '../roads/store';
@@ -566,7 +567,7 @@ export default function FamilyMap() {
           <View style={{ flex: 1 }}>
             <Text accessibilityRole="header" numberOfLines={1} style={{ color: c.ink, fontFamily: fonts.bold, fontSize: 16 }}>{seeking ? 'Find a place' : want ? 'Directions' : t.goal ? (t.there ? t.goal.name : `To ${t.goal.name}`) : space ? 'Earth' : group?.name ?? place ?? country?.name}</Text>
             {(seeking || want || t.goal) ? <Text numberOfLines={1} style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 13 }}>{seeking ? seeking.name : want ? want.area.name : t.there ? 'You are there' : 'From where you are'}</Text>
-              : (space || !!group || !!place || !!fps) && <Text numberOfLines={1} style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 13 }}>{[space ? 'As it is right now' : group && place, !space && (group || place) && country?.name, fps && `${fps}, map ${manifest?.version}`].filter(Boolean).join(', ')}</Text>}
+              : (space || !!group || !!place || TRIAL) && <Text numberOfLines={1} style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 13 }}>{[TRIAL && `Test ${BUILD ?? ''}${manifest ? `, map of ${made(manifest.version)}` : ''}`, space ? 'As it is right now' : group && place, !space && (group || place) && country?.name, fps].filter(Boolean).join(', ')}</Text>}
           </View>
           {many > 1 && !t.goal && !want && <TextButton title={choosing ? 'Close' : 'Maps'} onPress={() => setChoosing(!choosing)} />}
         </View>}

@@ -4,6 +4,7 @@
 # With ONLY=ride it rides a pretend bus with Zia closed instead.
 # With ONLY=look it stops at the globe; with ONLY=directions it walks a pretend way to someone, and stops there;
 # with ONLY=sos it sends an SOS, without internet first, and answers a pretend one;
+# with ONLY=over it is installed over an older app with an old map, which must become the new one;
 # with ONLY=malaysia or hongkong it finds a place there and drives to it.
 # Keeps screenshots and the log. Fails if the app crashed or the map did not open.
 set -euo pipefail
@@ -107,6 +108,49 @@ notices 'on bus 7' && echo 'the notice is still there after the ride'
 adb logcat -d > emulator/ridelog.txt
 if [ -z "$asked" ] || [ "$before" != 0 ] || [ "$rides" -lt 2 ]; then echo 'the bus ride was not noticed, or shared too early'; exit 1; fi
 clean emulator/ridelog.txt ''
+exit
+fi
+
+# --- Installed over an older app, with an old map on the phone: ONLY=over ---
+if [ "$ONLY" = over ]; then
+page() { adb shell am start -a android.intent.action.VIEW -d "'zia://$1'" "$app" > /dev/null; }
+notes() { adb shell cat "/data/data/$app/files/maps.json"; }
+ask() { notes | python3 -c "import json,sys; s=json.load(sys.stdin); c=s['countries'].get('SG',{}); print($1)" 2> /dev/null || true; }
+newest=$(gh api "repos/$GITHUB_REPOSITORY_OWNER/zia-maps/git/matching-refs/tags/sg-" --jq '.[].ref' | sed 's/.*sg-//' | sort -V | tail -1)
+adb root; sleep 5; adb wait-for-device
+adb uninstall "$app"
+gh release download look-trial --pattern zia-map-trial.apk --dir old
+adb install old/zia-map-trial.apk
+for p in ACCESS_FINE_LOCATION ACCESS_COARSE_LOCATION ACCESS_BACKGROUND_LOCATION POST_NOTIFICATIONS; do adb shell pm grant "$app" "android.permission.$p"; done
+adb shell monkey -p "$app" -c android.intent.category.LAUNCHER 1 > /dev/null
+tap 'Choose your home country|Change home country'
+tap 'Country, state or city'
+adb shell input text Singapore; sleep 2
+adb shell input keyevent 4
+tap '.*City centre first'
+tap 'Download, '
+for _ in $(seq 60); do [ "$(ask "bool(c.get('version')) and bool(s['queue']) and all(i.get('done') for i in s['queue'])")" != True ] || break; sleep 5; done
+adb shell am force-stop "$app"
+mkdir -p phone; adb pull "/data/data/$app/files/maps.json" phone/ > /dev/null; adb pull "/data/data/$app/cache/maps" phone/ > /dev/null
+python3 apps/mobile/scripts/age-map.py phone
+owner=$(adb shell stat -c %U:%G "/data/data/$app/files/maps.json" | tr -d '\r')
+adb shell rm -r "/data/data/$app/cache/maps"
+adb push phone/maps "/data/data/$app/cache/" > /dev/null; adb push phone/maps.json "/data/data/$app/files/" > /dev/null
+adb shell "chown -R $owner /data/data/$app/cache/maps /data/data/$app/files/maps.json; restorecon -R /data/data/$app"
+echo "before: $(ask "c['version']"), and the newest is $newest"
+adb install -r apk/*.apk # as a person does it
+page map
+[ -z "$(where 'Keep sharing$')" ] || tap 'Keep sharing$'
+for _ in $(seq 40); do
+  [ "$(ask "c['version']")" != "$newest" ] || break
+  [ -z "$(where 'Show it$')" ] || { shot; tap 'Show it$'; } # it came while the map was open
+  sleep 5
+done
+echo "after: $(ask "c['version']")"; sleep 20; shot
+page maps; sleep 10; adb shell input swipe 500 1900 500 300; sleep 5; shot
+[ "$(ask "c['version']")" = "$newest" ] || { echo 'the new map did not come'; exit 1; }
+adb logcat -d > emulator/overlog.txt
+clean emulator/overlog.txt '|ReactNativeJS.*(map:|map tile)'
 exit
 fi
 
