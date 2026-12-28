@@ -1,21 +1,25 @@
 ---
 import '@fontsource/plus-jakarta-sans/latin-400.css';
-import '@fontsource/plus-jakarta-sans/latin-500.css';
 import '@fontsource/plus-jakarta-sans/latin-600.css';
-import '@fontsource/plus-jakarta-sans/latin-700.css';
 import '@fontsource/plus-jakarta-sans/latin-800.css';
 import '../styles/landing.css';
-import body from '../landing/body.html?raw';
+import Compare from '../components/Compare.astro';
+import Inside from '../components/Inside.astro';
+import pin from '../assets/pin.webp';
 
-const title = 'Zia: your family, close and safe';
+const title = 'Zia: your family, live in 3D';
 const description =
-  'Zia is a private family app: see that everyone got home, share plans, photos and notes, and send an SOS that alerts your whole family at once. No ads, no selling data.';
+  'Zia is one private app for your family: a live 3D map, locked chat, a shared calendar, photos where they happened, and an SOS that alerts everyone. No ads. Coming to Android first.';
+
+const pals = ['cat', 'panda', 'koala', 'penguin', 'frog', 'dino', 'unicorn', 'otter', 'guitar', 'kopi'];
+const people = [['mum', 'bunny', 'Mum'], ['dad', 'bear', 'Dad'], ['aiden', 'fox', 'Aiden'], ['grandpa', 'owl', 'Grandpa'], ['you', 'cat', 'You']];
+const photos = [['trees', 'Lights with Grandpa'], ['dome', 'Rainy day, dry flowers'], ['wheel', 'Aiden was not scared']];
 ---
 <!doctype html>
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>{title}</title>
     <meta name="description" content={description} />
     <link rel="canonical" href={Astro.site} />
@@ -25,22 +29,122 @@ const description =
     <meta property="og:title" content={title} />
     <meta property="og:description" content={description} />
     <meta property="og:url" content={Astro.site} />
-    <meta property="og:image" content={new URL('/map/dusk.webp', Astro.site)} />
+    <meta property="og:image" content={new URL('/share.jpg', Astro.site)} />
+    <meta name="twitter:card" content="summary_large_image" />
     <link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <script is:inline src="/theme.js"></script>
   </head>
   <body>
-    <Fragment set:html={body} />
-    <script>
-      import Lenis from 'lenis';
-      import 'lenis/dist/lenis.css';
-      import '../scripts/landing.js';
+    <a class="skip" href="#main">Skip to the page</a>
+    <div class="city" id="city" aria-hidden="true">
+      <canvas></canvas>
+      <div class="scrim"></div>
+      <div class="pins">
+        {people.map(([id, pal, name]) => (
+          <div class="pin" data-pin={id}>
+            <span class="say"><b>{name}</b> <i></i></span>
+            <span class="drop"><img src={pin.src} width="121" height="161" alt="" /><img class="pal" src={`/pals/${pal}.svg`} width="60" height="60" alt="" /></span>
+          </div>
+        ))}
+        {photos.map(([id, words]) => (
+          <figure class="photo" data-photo={id}><img src={`/photos/${id}.webp`} width="320" height="240" alt="" loading="lazy" /><figcaption>{words}</figcaption></figure>
+        ))}
+        <div class="stop" data-stop><b>3 min</b> to Bayfront Avenue</div>
+        <div class="stop" data-goal><b>6 min</b> by car</div>
+      </div>
+    </div>
 
-      // smooth scrolling, off for people who ask for less motion
-      if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
-        new Lenis({ autoRaf: true, anchors: true });
-      }
+    <header class="nav">
+      <a class="logo" href="#main"><img src="/zia-mark.webp" width="34" height="34" alt="" />Zia</a>
+      <nav aria-label="On this page"><a href="#tour">Tour</a><a href="#inside">Inside</a><a href="#compare">Compare</a><a href="#privacy">Privacy</a></nav>
+      <button class="round" id="theme" type="button" aria-label="Switch between day and night">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g class="sun"><circle cx="12" cy="12" r="4.5" /><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4" /></g><path class="moon" d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5Z" /></svg>
+      </button>
+    </header>
+
+    <main id="main">
+      <section class="hero sky" data-step="0">
+        <div class="words">
+          <h1>Your family, live in&nbsp;3D.</h1>
+          <p>One private app for the map, the chat, the calendar, the photos and the SOS button.</p>
+          <div class="do"><a class="btn" href="#tour">Take the tour</a><span>Coming to Android first</span></div>
+        </div>
+        <fieldset class="pick" id="pick">
+          <legend>Pick your pal. It comes along.</legend>
+          <div>
+            {pals.map((p, i) => (
+              <label><input type="radio" name="pal" value={p} checked={i === 0} /><img src={`/pals/${p}.svg`} width="60" height="60" alt={p[0].toUpperCase() + p.slice(1)} /></label>
+            ))}
+          </div>
+        </fieldset>
+      </section>
+
+      <div id="tour" class="tour sky">
+        <section class="step" data-step="1"><div class="words">
+          <h2>There you are. And there’s everyone else.</h2>
+          <p>Each person is a pal on a map of real buildings. Turn it, tilt it, fly across town. 270 maps cover the world, and your phone keeps only the ones you need.</p>
+          <p class="fine">This is Marina Bay from Zia’s own map, running in your browser.</p>
+        </div></section>
+        <section class="step" data-step="2"><div class="words">
+          <h2>Aiden is on the bus. You can see which one.</h2>
+          <p>Share a ride and the family sees the stop, the time and the moment you get off. Bus times work in Singapore, Hong Kong, Taipei, London and much of Malaysia.</p>
+        </div></section>
+        <section class="step" data-step="3"><div class="words">
+          <h2>Photos stay where they happened.</h2>
+          <p>Drop a photo on the map and it hangs there for your family. Come back in a year and it’s still on that corner.</p>
+        </div></section>
+        <section class="step" data-step="4"><div class="words">
+          <h2>“Where are you?” now comes with directions.</h2>
+          <p>Tap someone and go: on foot, by car, or by train and bus. In Singapore, Malaysia, Brunei, Hong Kong and Taiwan your own phone works out the way, so nobody learns where you’re going.</p>
+        </div></section>
+        <section class="step sos" data-step="5"><div class="words">
+          <h2>One second calls everyone.</h2>
+          <p>Hold SOS and Zia alerts your family’s phones. They see where you are and tell you who’s coming. It’s free, for every member. Try it.</p>
+          <div class="hold">
+            <button type="button" id="sos" aria-describedby="sosnote"><svg viewBox="0 0 120 120" aria-hidden="true"><circle cx="60" cy="60" r="55" pathLength="1" /></svg><span>SOS</span></button>
+            <p id="sosnote" role="status">Hold for one second. This is a demo, nothing is sent.</p>
+          </div>
+        </div></section>
+      </div>
+
+      <Inside />
+      <Compare />
+
+      <section class="privacy" id="privacy">
+        <div class="wrap">
+          <h2>You can always see who sees you.</h2>
+          <dl>
+            <div><dt>Looks leave a trace</dt><dd>Zia lists who looked at your place in the last 30 days.</dd></div>
+            <div><dt>No trail of your life</dt><dd>We keep your latest place only. It’s gone after 24 hours.</dd></div>
+            <div><dt>Pausing is allowed</dt><dd>Adults can pause for up to 8 hours, and the family sees that they did. Guardians decide for children.</dd></div>
+            <div><dt>The chat is locked</dt><dd>Only your family’s phones can open it. We can’t.</dd></div>
+          </dl>
+          <p class="big">No ads. We never sell where you are.</p>
+        </div>
+      </section>
+
+      <section class="plans" id="plans">
+        <div class="wrap">
+          <h2>Safety is free. It stays free.</h2>
+          <div class="two">
+            <div><h3>Zia</h3><p>Everything on this page, for a family space of your own. Join as many others as invite you.</p></div>
+            <div><h3>Zia Plus</h3><p>Up to 10 spaces of your own, two years of chat instead of six months, bigger photos, and files up to 100&nbsp;MB. The price comes with the launch.</p></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="end sky" data-step="6">
+        <div class="words"><h2>Everyone’s home.</h2><p>Zia is nearly ready. Android comes first, iPhone after that.</p><a class="btn" href="#main">Fly again</a></div>
+      </section>
+    </main>
+    <footer>
+      <p>Zia by Midnight Poetry Studio, Singapore</p>
+      <p><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="/delete-account">Delete account</a></p>
+      <p>The people and photos on this page are made up. Map data © <a href="https://www.openstreetmap.org/copyright" rel="noopener">OpenStreetMap contributors</a>, LTA, HDB.</p>
+    </footer>
+    <script>
+      import '../scripts/page.js';
     </script>
   </body>
 </html>
