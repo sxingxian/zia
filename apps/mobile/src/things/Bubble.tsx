@@ -7,6 +7,7 @@ import { isHere, useChatPicture } from '../moments/store';
 import { PaperIn } from '../papers/Paper';
 import { kindOf, mb, titleOf } from '../papers/papers';
 import { P } from '../paths';
+import { PlanIn } from '../plans/PlanIn';
 import { Ic } from '../sos/parts';
 import { useTheme } from '../theme';
 import { length } from '../videos/cut';
@@ -15,6 +16,7 @@ import { FilmIn } from '../videos/Film';
 import type { Line, Message } from './chat';
 import { pieces, type Spot } from './mentions';
 import { PollIn } from './Poll';
+import { wide } from './wide';
 
 export type Who = { id: string; name: string; avatar: string | null };
 const FACE = 34;
@@ -43,7 +45,7 @@ export function Words({ text, names = [], color, link, plain }: { text: string; 
 
 // What was written: the bubble alone, also shown above the choices when it is held
 export function Said({ m, mine: own, who, space, of = 0, onHold }: { m: Message; mine: boolean; who: (id: string) => Who; space: string; of?: number; onHold?: () => void }) {
-  const { c, fonts } = useTheme(), mine = own && !m.poll;
+  const { c, fonts } = useTheme(), mine = own && !m.poll && !m.plan;
   const ink = mine ? c.accentInk : c.ink;
   if (m.video?.round && !m.re) return <FilmIn m={m} v={m.video} from={own ? null : who(m.by).name} />; // it has no bubble around it
   return (
@@ -57,7 +59,8 @@ export function Said({ m, mine: own, who, space, of = 0, onHold }: { m: Message;
       {m.video ? <FilmIn m={m} v={m.video} from={mine ? null : who(m.by).name} /> : m.pic && <Photo m={m} ink={ink} from={mine ? null : who(m.by).name} />}
       {m.file && <PaperIn m={m} f={m.file} mine={mine} from={who(m.by).name} />}
       {m.poll && <PollIn space={space} m={m} p={m.poll} of={of} who={who} onHold={onHold} />}
-      {!!m.text && !m.poll && <View style={m.pic && { paddingHorizontal: 10, paddingBottom: 5 }}><Words text={m.text} names={m.names} plain={mine} color={ink} link={mine ? c.accentInk : c.accentText} /></View>}
+      {m.plan && <PlanIn space={space} plan={m.plan} text={m.text} />}
+      {!!m.text && !m.poll && !m.plan && <View style={m.pic && { paddingHorizontal: 10, paddingBottom: 5 }}><Words text={m.text} names={m.names} plain={mine} color={ink} link={mine ? c.accentInk : c.accentText} /></View>}
     </View>
   );
 }
@@ -66,7 +69,6 @@ function Made({ id }: { id: string }) { return `Sending, ${Math.round((useDone(i
 
 // As wide as a bubble may be, and not taller than half a screen
 const WIDE = 244;
-export const wide = (screen: number) => Math.floor((Math.min(screen, 560) - 32) * 0.8); // of a whole bubble
 function Photo({ m, ink, from }: { m: Message; ink: string; from: string | null }) {
   const { c, fonts } = useTheme();
   const { uri, waits } = useChatPicture(m.id), { w, h } = m.pic!, width = Math.min(WIDE, wide(useWindowDimensions().width) - 10);
@@ -85,8 +87,8 @@ export const Bubble = memo(function Bubble({ space, line, mine, who, seen, of, o
       {!mine && <View style={{ width: FACE, alignSelf: 'flex-end', marginBottom: line.foot ? 20 : 0 }}>{line.face && <Face id={avatarOf(by)} size={FACE} />}</View>}
       <View style={{ maxWidth: '80%', alignItems: mine ? 'flex-end' : 'flex-start' }}>
         {line.name && <Text numberOfLines={1} style={{ ...small, fontFamily: fonts.semibold, fontSize: 13, paddingLeft: 4, paddingBottom: 3 }}>{by.name}</Text>}
-        <Pressable accessible={!m.poll} accessibilityRole="button" accessibilityLabel={`${mine ? 'You' : by.name}: ${m.video ? `${m.video.round ? 'Video note' : 'Video'}, ${length(m.video.ms)}. ${m.text}` : m.pic ? `Photo. ${m.text}` : m.poll ? `Poll: ${m.text}` : m.file ? `File ${titleOf(m.file.name)}, ${kindOf(m.file.name)}, ${mb(m.file.bytes)}` : m.text}. ${foot}${marks.length ? `. Reactions: ${marks.join(', ')}` : ''}`} accessibilityHint="Hold for choices" delayLongPress={280} onLongPress={() => onHold(m)}
-          accessibilityActions={[{ name: 'longpress', label: 'Choices' }]} onAccessibilityAction={() => onHold(m)} onPress={failed ? onAgain : m.video ? () => onOpen(m) : m.pic ? () => { if (isHere(m.id)) onOpen(m); } : m.file || m.poll ? () => onOpen(m) : undefined}
+        <Pressable accessible={!m.poll} accessibilityRole="button" accessibilityLabel={`${mine ? 'You' : by.name}: ${m.video ? `${m.video.round ? 'Video note' : 'Video'}, ${length(m.video.ms)}. ${m.text}` : m.pic ? `Photo. ${m.text}` : m.poll ? `Poll: ${m.text}` : m.plan ? `Plan: ${m.text}` : m.file ? `File ${titleOf(m.file.name)}, ${kindOf(m.file.name)}, ${mb(m.file.bytes)}` : m.text}. ${foot}${marks.length ? `. Reactions: ${marks.join(', ')}` : ''}`} accessibilityHint="Hold for choices" delayLongPress={280} onLongPress={() => onHold(m)}
+          accessibilityActions={[{ name: 'longpress', label: 'Choices' }]} onAccessibilityAction={() => onHold(m)} onPress={failed ? onAgain : m.video ? () => onOpen(m) : m.pic ? () => { if (isHere(m.id)) onOpen(m); } : m.file || m.poll || m.plan ? () => onOpen(m) : undefined}
           style={({ pressed }) => ({ opacity: pressed ? 0.8 : 1 })}>
           <Said space={space} m={m} mine={mine} who={who} of={of + 1} onHold={() => onHold(m)} />
         </Pressable>

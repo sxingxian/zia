@@ -284,7 +284,8 @@ plan(1, 'lena', 1, { title: 'Dentist', from: '09:00', to: '09:45', who: ['trial'
 plan(2, 'dad', 1, { title: 'Football', from: '17:00', to: '18:30', who: ['aiden', 'dad'], every: 'week', remind: 60, place: 'Sports hall', note: 'Bring both shirts' });
 plan(3, 'lena', 2, { title: 'Library books due', who: ['lena'], remind: 1_440 });
 plan(4, 'grandpa', 4, { title: 'Dinner at Grandpa’s', from: '19:30', note: 'Bring the cake' });
-plan(5, 'dad', 9, { title: 'Camping', days: 3, who: ['trial', 'aiden', 'dad'], place: 'East Coast Park', remind: 1_440 });
+plan(5, 'dad', 3, { title: 'Camping', from: '15:00', to: '11:00', days: 3, who: ['trial', 'aiden', 'dad'], place: 'East Coast Park', remind: 120, also: [1_440] });
+plan(7, 'trial', 5, { title: 'Piano', from: '16:00', to: '17:00', who: ['aiden'], every: 'week', step: 2, on: [0, 2], remind: 60 });
 const tea = Date.now() + 20 * 60_000; // so that a reminder can be seen: it rings ten minutes after Zia first opened
 plan(6, 'lena', 0, { title: 'Tea with Lena', day: dayAt(tea, zone), from: timeAt(tea, zone), who: ['trial', 'lena'], remind: 10 });
 // and pretend photos

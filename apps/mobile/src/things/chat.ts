@@ -1,5 +1,5 @@
 // The chat, from everything a family keeps. Pure, tested in Node.
-import { idOf, POLL, type Papers, type Poll, type Space, type Thing, type Video } from '@zia/shared';
+import { idOf, POLL, type DataOf, type Papers, type Poll, type Space, type Thing, type Video } from '@zia/shared';
 import { spotsOf, type Spot } from './mentions.ts';
 import { LATER, type Shelf } from './things.ts';
 
@@ -10,6 +10,7 @@ export type Message = {
   pic: { w: number; h: number; print: string; full?: string; key: string } | null;
   file: Papers | null;
   poll?: Asked;
+  plan?: DataOf<'msg'>['plan'];
   video?: Video;
   names?: Spot[]; // whom it mentions
   re: { id: string; by: string | null; text: string } | null; // by null: it is not here any more
@@ -68,6 +69,7 @@ export function chatOf(shelf: Shelf, me: string | null): Chat {
       id: t.id, by: t.by, at: t.at, rev: t.rev, text: t.data.text, pic: t.data.pic ?? null, file: t.data.file ?? null, reactions: on.get(t.id) ?? [], state: waits.get(t.id) ?? 'sent',
       ...(names.length && { names }),
       ...(t.data.video && { video: t.data.video }),
+      ...(t.data.plan && { plan: t.data.plan }),
       ...(t.data.poll && { poll: asked(t.data.poll, t.by, (votes.get(t.id) ?? []).filter((v) => !hidden.includes(v.by)).sort((a, b) => a.rev - b.rev), me) }),
       re: t.data.re ? { id: t.data.re, by: known?.by ?? null, text: known?.data ? inShort(known.data) : '' } : null,
     });

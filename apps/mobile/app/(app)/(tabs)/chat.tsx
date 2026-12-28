@@ -77,7 +77,7 @@ function Talk({ in: { id: space, name, ...of } }: { in: Space }) {
   const [held, setHeld] = useState<Message | null>(null);
   const [adding, setAdding] = useState(false);
   const [sending, setSending] = useState<(Chosen & { why: Why | null }) | null>(null), [paper, setPaper] = useState<string | null>(null), [votes, setVotes] = useState<string | null>(null);
-  const look = useCallback((m: Message) => { if (m.poll) setVotes(m.id); else if (m.video && !m.pic?.print) stop(m.id); else if (m.video && !touch(space, m)) return; else if (!m.file) router.push(`/chat/photo?space=${space}&id=${m.id}`); else if (tap(space, m as Paper)) setPaper(m.id); }, [space]);
+  const look = useCallback((m: Message) => { if (m.plan) router.push(`/plans/${m.plan.id}?space=${space}&day=${m.plan.day}`); else if (m.poll) setVotes(m.id); else if (m.video && !m.pic?.print) stop(m.id); else if (m.video && !touch(space, m)) return; else if (!m.file) router.push(`/chat/photo?space=${space}&id=${m.id}`); else if (tap(space, m as Paper)) setPaper(m.id); }, [space]);
   const plus = !!f.spaces.find((s) => s.id === space)?.plus, asked = all.messages.find((m) => m.id === votes), shown = all.messages.find((m) => m.id === paper && m.file) as Paper | undefined;
   const chooseFile = () => { setAdding(false); setSending(null); void choosePaper(plus).then((c) => c && setSending(c), () => undefined); };
   const list = useRef<FlatList>(null);
