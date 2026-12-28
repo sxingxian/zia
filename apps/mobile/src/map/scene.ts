@@ -6,6 +6,7 @@ import type { RNCanvasContext } from 'react-native-webgpu';
 import * as THREE from 'three/webgpu';
 import { context, mix, normalWorldGeometry, renderOutput, smoothstep, texture, vec4 } from 'three/tsl';
 import { unproject, type Archive, type Lod, type Manifest } from '../maps/pack.ts';
+import { closeRenderer, direct, openRenderer } from './chip.ts';
 import { degrees, FAR, LAND, makeGlobe, NEAR, whole, type Globe, type GlobeView, type Sharp } from './globe.ts';
 import { clearTip, FURTHEST, Land, lean, NEAREST, pieces, reach, tipped, walk, type Piece, type View } from './levels.ts';
 import { Cover, makeMaterials, night } from './materials.ts';
@@ -66,24 +67,15 @@ const ABOVE = 4; // metres the camera keeps over a roof
 export type Still = { x: number; y: number; distance: number; turn: number; tip: number }; // where a film has the camera
 export type Drive = { right: number; ahead: number; turn: number; zoom: number }; // held keys, each -1 to 1
 
-// The graphics chip as the map has opened it. A second scene beside it, the picture of an invitation, uses the same one: opening
-// it twice costs memory and time.
-type Chip = GPUDevice & { lost: Promise<unknown> };
-let chip: Chip | null = null;
-
 export async function startScene(screen: RNCanvasContext, deps: Deps) {
   const canvas = screen.canvas as unknown as HTMLCanvasElement;
-  const renderer = new THREE.WebGPURenderer({ canvas, context: screen, antialias: true, ...(chip && { device: chip }) });
-  await renderer.init();
-  const own = chip ? null : (renderer.backend as unknown as { device: Chip }).device;
-  if (own) { chip = own; void own.lost.then(() => { if (chip === own) chip = null; }); }
+  const renderer = await openRenderer(screen);
   const light3 = !!deps.light;
   const [coarsest, keep, tall] = light3 ? [COARSEST.light, LIGHT_KEEP, 'area' as const] : [COARSEST.full, KEEP, 'street' as const]; // tall: the level that knows how high the roofs are
   let dots = Math.min(PixelRatio.get(), light3 ? 1.5 : 2); // of the screen to a point
   renderer.setPixelRatio(dots);
-  // Each thing is drawn in its final colours straight onto the screen. three.js's usual way, a large picture in half floats that
-  // is copied over at the end, costs a phone more than the whole town. Only the globe, which adds light on light, takes it.
-  const [plain, final] = [renderer.contextNode, context({ getOutput: (out: THREE.Node<'vec4'>, b: THREE.NodeBuilder) => (b.renderer.getRenderTarget() ? out : renderOutput(out, THREE.ACESFilmicToneMapping, THREE.SRGBColorSpace)) })];
+  // Straight onto the screen (chip.ts). Only the globe, which adds light on light, takes three.js's usual way.
+  const [plain, final] = [renderer.contextNode, direct()];
   let paper: THREE.RenderTarget | null = null; // a picture for a file, in its final colours too; shadows are pictures as well and stay as they are
   const onPaper = context({ getOutput: (out: THREE.Node<'vec4'>, b: THREE.NodeBuilder) => (b.renderer.getRenderTarget() === paper ? renderOutput(out, THREE.ACESFilmicToneMapping, THREE.SRGBColorSpace) : out) });
   function straight(on: boolean) {
@@ -920,8 +912,7 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
       rails.dispose();
       leafy.near.geometry.dispose(); (leafy.near.material as THREE.Material).dispose(); leafy.near.dispose(); sea.geometry.dispose();
       material.dispose();
-      if (chip === own) chip = null; // it goes with the renderer that opened it
-      renderer.dispose();
+      closeRenderer(renderer);
     },
   };
   api.resize();

@@ -5,7 +5,7 @@ const HOLD = 550; // ms
 
 // As in Zorix: one finger looks around, two fingers move and zoom in on the point between them. A flick lets the map
 // glide on, a tap picks, holding still asks for the way there. `slide`: one finger moves instead, for a mouse with Shift held.
-export function gestures(scene: () => MapScene | null, size: () => { width: number; height: number }, onTap: (x: number, y: number) => void, onMoved: () => void, slide: () => boolean, onHold: (x: number, y: number) => void) {
+export function gestures(scene: () => Pick<MapScene, 'pan' | 'pinch' | 'look' | 'fling' | 'swing'> | null, size: () => { width: number; height: number }, onTap: (x: number, y: number) => void, onMoved: () => void, slide: () => boolean, onHold: (x: number, y: number) => void) {
   let began = { t: 0, x: 0, y: 0, still: false }; // to tell a tap from a move
   let hold: ReturnType<typeof setTimeout> | undefined; // a finger that stays where it is for a moment
   let count = 0, x = 0, y = 0, span = 1;

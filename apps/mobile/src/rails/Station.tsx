@@ -12,6 +12,7 @@ import { P } from '../paths';
 import { Ic } from '../sos/parts';
 import { useTheme } from '../theme';
 import { Button } from '../ui';
+import { levelsOf } from './levels';
 import { gap, going, often, station, type Mark } from './rails';
 import { asks, board } from './live';
 import { rails, useRails, useTimes } from './store';
@@ -49,6 +50,7 @@ export function StationSheet({ i, here, room, onWay, onClose }: { i: number; her
     key: `${g.way.id} ${n}`, mark: g.way, to: g.loop ? `By ${g.next}` : `To ${g.to}`, note: g.loop ? 'Goes in a circle' : g.next === g.to ? 'Last stop' : `Next stop ${g.next}`,
     first: often(gap(g.way, new Date(now))), then: '', wayId: g.way.id,
   }));
+  const deep = !!levelsOf(r, i);
   const at = { cc, name: s.name, lon: s.lon, lat: s.lat }, saved = rails.isSaved(at);
   return (
     <Panel onClose={onClose}>
@@ -84,15 +86,21 @@ export function StationSheet({ i, here, room, onWay, onClose }: { i: number; her
         ))}
       </ScrollView>
       <View style={{ flexDirection: 'row', gap: 10 }}>
+        {deep && <Button ghost grow={1} title="Levels" onPress={() => router.push('/trains/inside')} />}
         <Button ghost grow={1} title={saved ? 'Saved' : 'Save'} onPress={() => rails.star(at)} />
         {onWay && <Button grow={1.4} title="Directions" onPress={onWay} />}
       </View>
-      {live && (
-        <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 12, lineHeight: 17 }}>
-          Train times from MTR via DATA.GOV.HK, under its{' '}
-          <Text accessibilityRole="link" onPress={() => void Linking.openURL('https://data.gov.hk/en/terms-and-conditions').catch(() => undefined)} style={{ color: c.accentText, fontFamily: fonts.semibold }}>terms of use</Text>.
-        </Text>
-      )}
+      {live && <Source />}
     </Panel>
+  );
+}
+
+export function Source() {
+  const { c, fonts } = useTheme();
+  return (
+    <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 12, lineHeight: 17 }}>
+      Train times from MTR via DATA.GOV.HK, under its{' '}
+      <Text accessibilityRole="link" onPress={() => void Linking.openURL('https://data.gov.hk/en/terms-and-conditions').catch(() => undefined)} style={{ color: c.accentText, fontFamily: fonts.semibold }}>terms of use</Text>.
+    </Text>
   );
 }

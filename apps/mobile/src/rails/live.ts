@@ -2,6 +2,7 @@
 // It is asked only for the station that is open on the screen. Pure, tested in Node.
 import type { BusLine, BusTimes } from '@zia/shared';
 import { coming, sorted, STALE, when } from '../bus/say.ts';
+import type { Side } from './levels.ts';
 import { station, waysAt, type Mark, type Rails, type Way } from './rails.ts';
 
 // The stations as the MTR writes them in its lists, opendata.mtr.com.hk, 28 Dec 2026: its three letters and the name
@@ -27,8 +28,14 @@ export function board(r: Rails, i: number, got: { times: BusTimes; at: number } 
   return sorted(Object.values(got.times).flat(), now).sort((a, b) => ways.findIndex((w) => w.no === a.no) - ways.findIndex((w) => w.no === b.no)).flatMap((l: BusLine) => {
     const its = ways.filter((w) => w.no === l.no), to = NAME.get(l.to) ?? l.to;
     if (!its[0]) return [];
-    const way = its.find((w) => w.stops.slice(w.stops.indexOf(i) + 1).some((s) => r.stations[s]![0] === to)); // it may end before the line does
+    const way = wayOf(r, i, its, to);
     const { first, then } = when(l, now);
     return coming(l, now).length ? [{ key: `${l.no} ${l.to} ${l.says}`, mark: its[0], to: to === 'TSW Circular' ? 'Goes in a circle' : `To ${to}`, note: l.says ?? '', first, then, way }] : [];
   });
+}
+const wayOf = (r: Rails, i: number, its: Way[], to: string) => its.find((w) => w.stops.slice(w.stops.indexOf(i) + 1).some((s) => r.stations[s]![0] === to)); // it may end before the line does
+// Those of them that leave from one side of a platform. The way decides, not the number: the map may have an older one
+export function ofSide(r: Rails, i: number, side: Side, times: BusTimes): BusLine[] {
+  const ways = waysAt(r, i);
+  return Object.values(times).flat().filter((l) => { const way = wayOf(r, i, ways.filter((w) => w.no === l.no), NAME.get(l.to) ?? l.to); return !!way && side.ways.includes(way.id); });
 }

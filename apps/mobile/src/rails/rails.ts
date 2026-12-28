@@ -9,8 +9,9 @@ import { usual } from '../roads/rides.ts';
 export type Way = {
   id: string; no: string; name: string; kind: 'metro' | 'light' | 'mono' | 'tram'; colour: string; stops: number[]; secs: number[]; line: number;
   every?: [peak: number, other: number]; from?: number; road?: string; pieces?: string[]; as?: number;
+  deep?: number[]; plats?: string[]; // at each stop: how high the track lies, 0 is the ground, and the platform
 };
-export type Rails = { format: 1; stations: [name: string, lon: number, lat: number, exits: unknown[], codes?: string[]][]; lines: Way[] };
+export type Rails = { format: 1; stations: [name: string, lon: number, lat: number, exits: [id: string, lon: number, lat: number, at?: string][], codes?: string[]][]; lines: Way[] };
 export type Mark = { line: number; no: string; name: string; colour: string }; // a line as its badge shows it
 export type Station = LonLat & { i: number; name: string; marks: Mark[] };
 export type Going = { way: Way; at: number; to: string; next: string; loop: boolean }; // at: which of its stops this is

@@ -12,6 +12,7 @@ import { rider, useRider, wayOf } from '../bus/rider';
 import { coming, nearest, rowOf, sorted } from '../bus/say';
 import { bus, useBus } from '../bus/store';
 import { codeOf } from '../rails/kept';
+import { levelsOf } from '../rails/levels';
 import { dots, inSight, near as stationsNear, same, SEEN_FROM, station as stationOf } from '../rails/rails';
 import { StationSheet } from '../rails/Station';
 import { rails, useRails } from '../rails/store';
@@ -532,7 +533,7 @@ export default function FamilyMap() {
     // a station on the lines, as near to the finger as it can be meant
     const tap = !id && lines && view && view.distance < 9_000 && (!code || own1) && (tracks.length || (own1 && own1.kind === 'station')) ? scene?.at(x, y) : null;
     const hit1 = tap ? own1 && own1.kind === 'station' ? same(lines!, tap, own1.name) : own1 ? null : stationsNear(lines!, tap, 1, Math.max(0.02, (view!.distance * 0.83 * 24) / size.current.height / 1000))[0]?.i ?? null : null;
-    if (hit1 !== null && !(scene?.hitShot(x, y)?.length)) { const { name, lon: lon1, lat: lat1 } = stationOf(lines!, hit1); bus.pick(null); return rails.pick({ cc: tr.cc!, name, lon: lon1, lat: lat1 }); }
+    if (hit1 !== null && !(scene?.hitShot(x, y)?.length)) { const { name, lon: lon1, lat: lat1 } = stationOf(lines!, hit1); bus.pick(null); rails.pick({ cc: tr.cc!, name, lon: lon1, lat: lat1 }); if (levelsOf(lines!, hit1)) router.push('/trains/inside'); return; }
     if (own1) {
       const [lon1, lat1] = unproject(manifest!.origin, own1.x, own1.y);
       const at1 = { lon: lon1, lat: lat1, name: own1.kind === 'halt' ? own1.name || 'Bus stop' : /station/i.test(own1.name) ? own1.name : `${own1.name} station` };
