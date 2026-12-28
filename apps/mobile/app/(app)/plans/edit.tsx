@@ -1,11 +1,8 @@
-import { useMemo, useState } from 'react';
-import { Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { useState } from 'react';
+import { Platform, ScrollView, TextInput, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { dayAt, timeAt, type Plan } from '@zia/shared';
-import { avatarOf } from '../../../src/family/avatars';
-import { Face } from '../../../src/family/Face';
-import { nameOf } from '../../../src/family/say';
 import { useFamily, useNow } from '../../../src/family/store';
 import { useKeyboard } from '../../../src/map/FindPlace';
 import { Head, Line, Lines } from '../../../src/parts';
@@ -14,6 +11,7 @@ import { changed, dayOnly, dayShort, EVERY, hours, reminders, remindSays } from 
 import { DaySheet, RemindSheet, RepeatSheet, TimeSheet } from '../../../src/plans/sheets';
 import { change, here, newId, usePlans } from '../../../src/plans/store';
 import { Which } from '../../../src/plans/Which';
+import { Who } from '../../../src/plans/Who';
 import { askToRing, canPush, mayRing } from '../../../src/sos/push';
 import { Ic } from '../../../src/sos/parts';
 import { useTheme } from '../../../src/theme';
@@ -34,7 +32,7 @@ export default function EditPlan() {
   const [draft, setDraft] = useState<Plan>(() => (old ? { ...old, day: asked ?? old.day } : first(asked ?? today, now, zone)));
   const [open, setOpen] = useState<'day' | 'time' | 'repeat' | 'remind' | 'which' | null>(null);
   const keyboard = useKeyboard(), bottom = useSafeAreaInsets().bottom;
-  const people = useMemo(() => { const all = f.people[of] ?? []; return [...all.filter((p) => p.id === f.me), ...all.filter((p) => p.id !== f.me)]; }, [f.people, of, f.me]);
+  const people = f.people[of] ?? [];
   const back = () => (router.canGoBack() ? router.back() : router.dismissTo('/plans'));
   const set = (p: Partial<Plan>) => setDraft((d) => {
     const n = { ...d, ...p };
@@ -43,10 +41,6 @@ export default function EditPlan() {
     if (n.until && n.until < n.day) n.until = null;
     return n;
   });
-  const pick = (person: string) => {
-    const who = draft.who.includes(person) ? draft.who.filter((x) => x !== person) : [...draft.who, person];
-    set({ who: who.length === people.length && people.length > 1 ? [] : who });
-  };
   const title = draft.title.trim();
   const ready: Plan = { ...draft, title, place: draft.place?.trim() || undefined, note: draft.note?.trim() || undefined };
   function put(only: boolean) {
@@ -57,28 +51,13 @@ export default function EditPlan() {
   if (!space || (id && !old && plans.ready)) return <View style={{ flex: 1, backgroundColor: c.bg }}><Head title="" onBack={back} /><View style={{ padding: 20 }}><Body mute>This plan is not there any more.</Body></View></View>;
   const box = { color: c.ink, fontFamily: fonts.semibold, fontSize: 16, paddingVertical: 8, flex: 1, outlineColor: 'transparent' } as const;
   const icon = (path: string) => <View style={{ width: 40, height: 40, borderRadius: 20, borderWidth: 1, borderColor: c.line, alignItems: 'center', justifyContent: 'center' }}><Ic path={path} color={c.ink} size={20} /></View>;
-  const face = (key: string, name: string, on: boolean, picture: React.ReactNode, onPress: () => void) => (
-    <Pressable key={key} accessibilityRole="checkbox" accessibilityState={{ checked: on }} accessibilityLabel={name} onPress={onPress} style={({ pressed }) => ({ width: 66, alignItems: 'center', gap: 4, opacity: pressed ? 0.6 : 1 })}>
-      <View style={{ width: 58, height: 58, borderRadius: 29, borderWidth: 3, borderColor: on ? c.accent : 'transparent', alignItems: 'center', justifyContent: 'center', opacity: on ? 1 : 0.55 }}>{picture}</View>
-      <Text numberOfLines={1} maxFontSizeMultiplier={1.3} style={{ color: on ? c.ink : c.mute, fontFamily: on ? fonts.bold : fonts.semibold, fontSize: 13, lineHeight: 18 }}>{name}</Text>
-    </Pressable>
-  );
   return (
     <View style={{ flex: 1, backgroundColor: c.bg, paddingBottom: keyboard }}>
       <Head title={id ? 'Change plan' : 'New plan'} note={space.name} onBack={back} />
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 6, paddingBottom: 16, gap: 16, width: '100%', maxWidth: 560, alignSelf: 'center' }}>
         <TextInput value={draft.title} onChangeText={(v) => set({ title: v })} maxLength={80} autoFocus={!id} placeholder="What is planned?" placeholderTextColor={c.mute} accessibilityLabel="What is planned?" returnKeyType="done"
           style={{ backgroundColor: c.card, borderColor: c.line, borderWidth: 1, borderRadius: radius.md, paddingHorizontal: 18, paddingVertical: 15, color: c.ink, fontFamily: fonts.bold, fontSize: 18, outlineColor: c.accent }} />
-        {people.length > 1 && (
-          <View style={{ gap: 8 }}>
-            <Text style={{ color: c.mute, fontFamily: fonts.semibold, fontSize: 14, paddingHorizontal: 4 }}>Who is it for?</Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ marginHorizontal: -20 }} contentContainerStyle={{ paddingHorizontal: 16, gap: 4 }}>
-              {face('all', 'Everyone', !draft.who.length, <View style={{ width: 48, height: 48, borderRadius: 24, backgroundColor: c.card, borderWidth: 1, borderColor: c.line, alignItems: 'center', justifyContent: 'center' }}><Ic path={P.family} color={c.ink} size={24} /></View>, () => set({ who: [] }))}
-              {people.map((p) => face(p.id, p.id === f.me ? 'You' : nameOf(p), draft.who.includes(p.id), <Face id={avatarOf(p)} size={48} />, () => pick(p.id)))}
-            </ScrollView>
-            {!!draft.who.length && <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 13, paddingHorizontal: 4 }}>The whole family can see it.</Text>}
-          </View>
-        )}
+        <Who title="Who is it for?" people={people} me={f.me} who={draft.who} onChange={(who) => set({ who })} />
         <Lines>
           <Line icon={P.day} title="Day" value={dayShort(draft.day, today)} onPress={() => setOpen('day')} />
           <Line icon={P.clock} title="Time" value={hours(draft)} onPress={() => setOpen('time')} />
