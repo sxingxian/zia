@@ -15,7 +15,7 @@ import { Things, type Shelf } from './things';
 export const things = new Things({
   load: shelf.load, save: shelf.save, lock,
   send: (space, text) => family.sayTo(space, text),
-  now: Date.now,
+  now: Date.now, id: () => Crypto.randomUUID(),
   keep: (space) => { const s = family.get().spaces.find((x) => x.id === space); return MESSAGE_KEEP_MS[!s || s.plus || (s.keep ?? 0) > Date.now() ? 'plus' : 'free']; },
   gone: (id) => { papers.forget(id); void files.forget(id).catch(() => undefined); },
   later: (ms, f) => { const t = setTimeout(f, ms); return () => clearTimeout(t); },

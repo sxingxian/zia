@@ -4,9 +4,10 @@ import { Redirect, router, useLocalSearchParams } from 'expo-router';
 import * as Crypto from 'expo-crypto';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { NOTE, PAPERS, type Note } from '@zia/shared';
+import { useOver } from '../../../src/events/store';
 import { useFamily, useSpace } from '../../../src/family/store';
 import { useKeyboard } from '../../../src/map/FindPlace';
-import { full, type Ink } from '../../../src/notes/notes';
+import { full, type Ink, type Put1 } from '../../../src/notes/notes';
 import { Pad } from '../../../src/notes/Pad';
 import { Box, INK, Paper, PAPER, PEN_NAMES, PENS } from '../../../src/notes/Paper';
 import { notes, useNotes } from '../../../src/notes/store';
@@ -25,13 +26,15 @@ const line = (): Item => ({ k: Crypto.randomUUID().slice(0, 8), t: '' });
 export default function EditNote() {
   const { id } = useLocalSearchParams<{ id?: string }>();
   const f = useFamily(), space = useSpace(), all = useNotes(space?.id), chat = useChat(space?.id);
-  const old = all.all.find((x) => x.id === id);
+  const seen = useRef<Put1 | undefined>(undefined), over = useOver(space);
+  seen.current ??= all.all.find((x) => x.id === id); // as it was when this screen opened: someone may change it or take it down now
   if (!f.ready || (id && !all.ready)) return null;
-  if (!space || !mayChat(space.role, chat, f.me) || (id && old?.by !== f.me)) return <Redirect href="/notes" />;
-  return <Write key={id ?? 'new'} space={space} id={id} old={old?.note} />;
+  if (!space || !mayChat(space.role, chat, f.me) || over || (id && !seen.current)) return <Redirect href="/notes" />;
+  return <Write key={id ?? 'new'} space={space} id={id} old={seen.current} />;
 }
 
-function Write({ space, id, old }: { space: { id: string; name: string }; id?: string; old?: Note }) {
+function Write({ space, id, old: from }: { space: { id: string; name: string }; id?: string; old?: Put1 }) {
+  const old = from?.note;
   const { c, fonts } = useTheme();
   const { width, height } = useWindowDimensions(), inset = useSafeAreaInsets(), keyboard = useKeyboard();
   const [way, setWay] = useState<(typeof WAYS)[number][0]>(old ? (old.ink ? 'ink' : old.list ? 'list' : 'text') : 'ink');
@@ -57,7 +60,7 @@ function Write({ space, id, old }: { space: { id: string; name: string }; id?: s
   );
   return (
     <View style={{ flex: 1, backgroundColor: c.bg, paddingBottom: keyboard }}>
-      <Head title={old ? 'Change note' : 'New note'} note={space.name} onBack={back} />
+      <Head title={old ? 'Edit note' : 'New note'} note={space.name} onBack={back} />
       <ScrollView scrollEnabled={way !== 'ink'} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 6, paddingBottom: 20, gap: 14, alignItems: 'center' }}>
         <View style={{ flexDirection: 'row', width: '100%', maxWidth: 480, backgroundColor: c.card, borderColor: c.line, borderWidth: 1, borderRadius: 26, padding: 3 }}>
           {WAYS.map(([k, name, icon]) => (
@@ -86,7 +89,7 @@ function Write({ space, id, old }: { space: { id: string; name: string }; id?: s
         </View>
       </ScrollView>
       <View style={{ paddingHorizontal: 20, paddingTop: 8, paddingBottom: keyboard ? 10 : Math.max(inset.bottom, 8) + 8, width: '100%', maxWidth: 560, alignSelf: 'center' }}>
-        <Button title={old ? 'Save' : 'Put it up'} disabled={!note} onPress={() => { notes.save(space.id, id ?? Crypto.randomUUID(), note!); back(); }} />
+        <Button title={old ? 'Save' : 'Put it up'} disabled={!note} onPress={() => { if (id && from) notes.change(space.id, id, note!, { rev: from.rev, note: from.note }); else notes.add(space.id, Crypto.randomUUID(), note!); back(); }} />
       </View>
     </View>
   );
