@@ -39,7 +39,9 @@ const room = (more: Partial<LockState> = {}): LockState => ({ turn: turn ?? 0, v
 let gone: string[] = [], disk: Map<string, string>, sent: any[], online: boolean, t: number, timers: { at: number; f: () => void }[], x: Things;
 const settle = async () => { for (let i = 0; i < 400; i++) await Promise.resolve(); };
 const pass = async (ms: number) => { t += ms; const due = timers.filter((q) => q.at <= t); timers = timers.filter((q) => q.at > t); for (const d of due) d.f(); await settle(); };
+let ids = 900;
 const make = () => new Things({
+  id: () => ID(++ids),
   load: async (n) => disk.get(n) ?? null, save: async (n, v) => void (v === null ? disk.delete(n) : disk.set(n, v)),
   send: (_, text) => { if (online) sent.push(JSON.parse(text)); return online; },
   gone: (id) => void gone.push(id), lock,
@@ -372,5 +374,57 @@ describe('the lock', () => {
     kept.set(ID(7), msg(7, 'dad', 'old'));
     await hear({ stamps: [stamp(7)], end: true });
     expect([await done, texts(), x.get(S).lacks]).toEqual([2, ['old', 'new'], false]);
+  });
+});
+
+describe('a note that others change too', () => {
+  const list = (...t: string[]) => ({ paper: 'yellow' as const, list: t.map((x) => ({ k: x.padEnd(4, '0'), t: x })) });
+  const note = (rev: number, data: object | null): Thing => ({ id: ID(1), kind: 'note', by: 'dad', at: 5, rev, data }) as Thing;
+  const last = () => puts().at(-1)! as (Put & { was?: number })[];
+  it('stays whose it is, and says what it was made from', async () => {
+    await begin(); await hear({ things: [note(3, list('milk'))], rev: 3 });
+    x.put(S, 'note', ID(1), list('milk', 'eggs'), false, undefined, { rev: 3, note: list('milk') });
+    expect(x.get(S).things.get(ID(1))).toMatchObject({ by: 'dad', at: 5, data: { last: 'mum' } });
+    await settle();
+    expect(last()).toEqual([{ id: ID(1), kind: 'note', data: list('milk', 'eggs'), was: 3 }]);
+  });
+  it('gets both changes when someone was faster', async () => {
+    await begin(); await hear({ things: [note(3, list('milk'))], rev: 3 });
+    x.put(S, 'note', ID(1), list('milk', 'eggs'), false, undefined, { rev: 3, note: list('milk') });
+    await settle();
+    await hear({ things: [note(4, { ...list('milk', 'rice'), last: 'gran' })], rev: 4 }); await hear({ ok: [], no: [{ id: ID(1), why: 'old' }] });
+    expect(last()).toEqual([{ id: ID(1), kind: 'note', data: list('milk', 'rice', 'eggs'), was: 4 }]);
+    await hear({ things: [note(5, { ...list('milk', 'rice', 'eggs'), last: 'mum' })], rev: 5 }); await hear({ ok: [ID(1)], no: [] });
+    expect(x.get(S).waiting).toEqual([]);
+  });
+  it('is put together after a time without internet, and changed twice in that time', async () => {
+    await begin(); await hear({ things: [note(3, list('milk'))], rev: 3 });
+    online = false;
+    x.put(S, 'note', ID(1), list('milk', 'eggs'), false, undefined, { rev: 3, note: list('milk') });
+    x.put(S, 'note', ID(1), list('milk', 'eggs', 'tea'), false, undefined, { rev: 9e15, note: list('milk', 'eggs') });
+    await settle();
+    x = make(); x.start('mum'); x.spaces([S]); await settle(); online = true;
+    await x.opened(S); await hear({ things: [note(8, list('milk', 'rice'))], rev: 8 }); await hear({ lock: room() });
+    expect(last()).toEqual([{ id: ID(1), kind: 'note', data: list('milk', 'rice', 'eggs', 'tea'), was: 8 }]);
+  });
+  it('becomes a note of its own when it was taken down, or when both wrote other words', async () => {
+    await begin(); await hear({ things: [note(3, list('milk')), { id: idOf.spot(ID(1)), kind: 'spot', by: 'dad', at: 5, rev: 4, data: { x: 100, y: 100 } }], rev: 4 });
+    online = false;
+    x.put(S, 'note', ID(1), { paper: 'pink', text: 'Mine' }, false, undefined, { rev: 3, note: list('milk') });
+    await settle(); online = true;
+    await x.opened(S); await hear({ things: [note(8, { paper: 'pink', text: 'Theirs' })], rev: 8 }); await hear({ lock: room() });
+    const [a, b] = last();
+    expect(a).toEqual({ id: expect.not.stringMatching(ID(1)), kind: 'note', data: { paper: 'pink', text: 'Mine' } });
+    expect(b).toEqual({ id: idOf.spot(a!.id), kind: 'spot', data: { x: 40, y: 190 } });
+    expect(x.get(S).things.get(ID(1))!.data).toMatchObject({ text: 'Theirs' });
+  });
+  it('waits for a change of this phone that is still on its way', async () => {
+    await begin();
+    x.put(S, 'note', ID(1), list('milk')); await settle();
+    x.put(S, 'note', ID(1), list('milk', 'eggs'), false, undefined, { rev: 9e15, note: list('milk') });
+    await x.opened(S); await hear({ things: [], rev: 0 }); await hear({ lock: room() }); // the line broke before the answer came
+    expect(last()).toEqual([{ id: ID(1), kind: 'note', data: list('milk') }]);
+    await hear({ things: [{ ...note(6, list('milk')), by: 'mum' } as Thing], rev: 6 }); await hear({ ok: [ID(1)], no: [] });
+    expect(last()).toEqual([{ id: ID(1), kind: 'note', data: list('milk', 'eggs'), was: 6 }]);
   });
 });

@@ -714,7 +714,49 @@ describe('the lock', () => {
 
 describe('notes on the fridge door', () => {
   const list = { paper: 'yellow', text: 'Shopping', list: [{ k: 'milk', t: 'milk' }, { k: 'bread', t: 'bread' }] };
-  it('are changed by who wrote them, and ticked by anyone', async () => {
+  it('are changed by anyone, taken down by who put them up, and nothing is written over', async () => {
+    const r = await family(mum, gran, kid), a = await phone(r, 'mum'), g = await phone(r, 'gran'), k = await phone(r, 'kid'), id = randomUUID();
+    a.put('note', id, list);
+    await until(() => g.things.has(id));
+    const { rev, at } = g.things.get(id)!, change = (p: typeof a, text: string, was: number) => p.say({ put: [{ id, kind: 'note', data: { ...list, text, last: 'dad' }, was }] });
+    change(g, 'From Gran', rev);
+    await until(() => (a.things.get(id)?.data as { text: string }).text === 'From Gran');
+    expect(a.things.get(id)).toMatchObject({ by: 'mum', at, data: { last: 'gran' } }); // our server says who, not the phone
+    change(a, 'From Mum', rev); // made from the note as it was before
+    await until(() => a.no.length === 1);
+    expect(a.no[0]).toEqual({ id, why: 'old' });
+    change(g, 'From Gran', rev); // its answer got lost, so it comes again
+    await until(() => g.ok.length === 2);
+    expect(await ask(r, 'message', 'gran', id)).toBeNull(); // her own words now
+    expect(await ask(r, 'message', 'mum', id)).toMatchObject({ by: 'gran', text: expect.stringContaining('Someone else put this note up') });
+    g.put('note', id, null);
+    await until(() => g.no.length === 1);
+    change(k, 'From Kid', a.things.get(id)!.rev); // no chat yet
+    await until(() => k.no.length === 1);
+    expect(k.no[0]!.why).toBe('no'); expect(k.things.has(id)).toBe(false);
+    a.put('note', id, null);
+    await until(() => !g.things.has(id));
+    change(g, 'Too late', rev);
+    await until(() => g.no.length === 2);
+    expect(g.no[1]!.why).toBe('old'); expect(g.things.has(id)).toBe(false);
+  });
+  it('hang where anyone put them, also after that person left', async () => {
+    const r = await family(mum, gran), a = await phone(r, 'mum'), g = await phone(r, 'gran'), id = randomUUID(), spot = idOf.spot(id);
+    g.put('spot', spot, { x: 1, y: 1 });
+    await until(() => g.no.length === 1); // no such note
+    a.put('note', id, list);
+    await until(() => g.things.has(id));
+    g.put('spot', spot, { x: 10, y: 20 }); g.put('spot', spot, { x: 10, y: -1 }); g.put('note', id, { ...list, text: 'Gran was here' });
+    await until(() => a.things.has(spot) && (a.things.get(id)!.data as { last?: string }).last === 'gran' && g.no.length === 2);
+    await sync(r, 2, [mum]);
+    const n = await phone(r, 'mum');
+    expect(n.things.get(spot)).toMatchObject({ by: 'mum', data: { x: 10, y: 20 } });
+    expect(n.things.get(id)!.data).toEqual({ ...list, text: 'Gran was here' });
+    n.put('note', id, null);
+    await until(() => !n.things.has(id));
+    expect((await phone(r, 'mum')).things.has(spot)).toBe(false);
+  });
+  it('are ticked by anyone, and only what is there', async () => {
     const r = await family(mum, gran), a = await phone(r, 'mum'), g = await phone(r, 'gran'), id = randomUUID();
     a.put('note', id, list);
     await until(() => g.things.has(id));
@@ -723,8 +765,6 @@ describe('notes on the fridge door', () => {
     await until(() => a.things.has(idOf.tick(id, 'milk')) && g.things.has(idOf.tick(id, 'bread')));
     g.put('tick', idOf.tick(id, 'gold'), { on: true });
     await until(() => g.no.length === 1);
-    g.put('note', id, { ...list, text: 'Mine' });
-    await until(() => g.no.length === 2);
     expect(await ask(r, 'message', 'gran', id)).toMatchObject({ by: 'mum', text: 'Shopping\n- milk\n- bread', drawing: null });
     const at = g.things.get(id)!.at;
     a.put('note', id, { ...list, text: 'Shop' });

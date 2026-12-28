@@ -44,13 +44,14 @@ export const momentPicture = z.object({ small: jpeg(MOMENT.smallBytes), big: jpe
 
 // A note on the fridge door: drawn by hand, typed, or a list to tick off (its text is the title then).
 export const PAPERS = ['yellow', 'pink', 'blue', 'green', 'purple'] as const;
-export const NOTE = { side: 1_000, points: 6_000, strokes: 400, items: 30, each: 100 } as const; // each: notes of one family
+export const NOTE = { side: 1_000, points: 6_000, strokes: 400, items: 30, each: 100, wide: 1_000, deep: 40_000 } as const; // each: notes of one family. The door is `wide` on every phone, so it looks the same on all
 const spot = z.number().int().min(0).max(NOTE.side);
 export const note = z.object({
   paper: z.enum(PAPERS),
   text: words(300).optional(),
   list: z.array(z.object({ k: z.string().regex(/^[a-z0-9]{4,12}$/), t: words(60) })).min(1).max(NOTE.items).optional(), // k: its name, for `tick`
   ink: z.array(z.object({ c: z.number().int().min(0).max(3), p: z.array(spot).min(2).max(4_000).refine((p) => p.length % 2 === 0) })).min(1).max(NOTE.strokes).optional(), // c: which pen. p: x, y, x, y
+  last: person.optional(), // who changed it last, when that is not who put it up. Our server says so, never a phone
 }).refine((n) => (n.ink ? !n.text && !n.list && n.ink.reduce((s, x) => s + x.p.length, 0) <= 2 * NOTE.points : !!n.text || !!n.list), 'This note is empty.')
   .refine((n) => new Set(n.list?.map((x) => x.k)).size === (n.list?.length ?? 0));
 export type Note = z.infer<typeof note>;
@@ -128,6 +129,7 @@ export const KINDS = {
   plan,
   moment,
   note,
+  spot: z.object({ x: z.number().int().min(0).max(NOTE.wide), y: z.number().int().min(0).max(NOTE.deep) }), // where a note hangs. By itself, so that moving it and writing on it do not get in each other's way. The one moved last lies on top
   tick: z.object({ on: z.boolean() }), // one line of a list. By itself, so that two people can tick at the same time
   chat: z.object({ on: z.boolean() }), // whether this child may use the chat: off until a guardian turns it on
 } as const;
@@ -147,13 +149,14 @@ export const idOf = {
   vote: (message: string, me: string) => `${message}:${me}:vote`,
   like: (moment: string, me: string) => `${moment}:${me}`,
   tick: (note: string, line: string) => `${note}:${line}`,
+  spot: (note: string) => `${note}:@`, // never the name of a line
   seen: (me: string) => `seen:${me}`,
   quiet: (me: string) => `quiet:${me}`,
   hide: (me: string, person: string) => `hide:${me}:${person}`,
   chat: (child: string) => `chat:${child}`,
 };
 
-export const put = z.object({ id: z.string().min(1).max(90), kind: z.enum(Object.keys(KINDS) as [Kind, ...Kind[]]), data: z.unknown() }); // data null: delete it
+export const put = z.object({ id: z.string().min(1).max(90), kind: z.enum(Object.keys(KINDS) as [Kind, ...Kind[]]), data: z.unknown(), was: z.number().int().min(0).optional() }); // data null: delete it. was: the rev of the note that this one was made from, as anyone may change it
 export type Put = { [K in Kind]: { id: string; kind: K; data: DataOf<K> | null } }[Kind];
 export const PUTS = 20, PUT_LETTERS = 90_000; // at once
 export const thingsSaid = z.union([
@@ -166,12 +169,13 @@ export const thingsSaid = z.union([
   z.object({ lack: z.string().max(40) }), // or it is not on this phone
   z.object({ awake: z.literal(true) }), // a closed phone that was woken to hand photos on, and wants to hear of nothing else
 ]);
-export type ThingsSaid = { since: number; afresh?: true; phone?: string } | { put: (Omit<Put, 'data'> & { data: unknown })[]; turn?: number } | { stamps: number } | { door: true } | { lock: { s: string; info: string; turn: number; v: number; tidy: boolean } } | { have: string } | { lack: string } | { awake: true };
+export type ThingsSaid = { since: number; afresh?: true; phone?: string } | { put: (Omit<Put, 'data'> & { data: unknown; was?: number })[]; turn?: number } | { stamps: number } | { door: true } | { lock: { s: string; info: string; turn: number; v: number; tidy: boolean } } | { have: string } | { lack: string } | { awake: true };
 export type Part = `p${number}`; // a piece of a file, counted from 0
 export type Want = { ask: string; id: string; size: 'big' | 'full' | Part };
 export const partOf = (size: unknown) => { const m = /^p(\d{1,2})$/.exec(String(size)); return m ? Number(m[1]) : null; };
 // slow: again in a moment. late: locked before the last change of the lock, so lock it again. The others are final.
-export type No = { id: string; why: 'slow' | 'full' | 'late' | 'no' };
+// old: someone else changed that note first, so put the two together (it comes along)
+export type No = { id: string; why: 'slow' | 'full' | 'late' | 'old' | 'no' };
 // The lock as the room knows it. turn: its last change. stay: the phones that may read. tidy: others have to be taken out
 // before anyone may write. people: the family, so that nothing is kept of who left
 export type Stamped = Stamp & { kind: 'msg' | 'react' | 'vote'; c: string };

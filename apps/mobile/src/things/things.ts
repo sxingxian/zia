@@ -3,15 +3,18 @@
 // Messages and their reactions are locked on the way (modules/zia-lock): the lock opens them once and keeps them, so the
 // history is there and nowhere else. All that comes in is worked through in its order, one after the other (`next`).
 // Everything it touches comes in through Deps, so it is tested without a phone (test/things.test.ts).
-import { idOf, isLocked, KINDS, MESSAGE_KEEP_MS, PUTS, PUT_LETTERS, type Card, type DataOf, type Kind, type LockState, type No, type Passed, type Put, type Sealed, type Stamped, type Thing, type ThingsMessage } from '@zia/shared';
+import { merge } from '../notes/merge.ts';
+import { idOf, isLocked, KINDS, MESSAGE_KEEP_MS, PUTS, PUT_LETTERS, type Card, type DataOf, type Kind, type LockState, type No, type Note, NOTE, type Passed, type Put, type Sealed, type Stamped, type Thing, type ThingsMessage } from '@zia/shared';
 
-export type Waiting = Put & { at: number; way?: Way; failed?: true | 'full'; held?: true }; // failed: our server does not take it, or has no room for its photo. held: its photo has to go first
+export type Waiting = Put & { at: number; way?: Way; failed?: true | 'full'; held?: true; was?: Was }; // failed: our server does not take it, or has no room for its photo. held: its photo has to go first. was: of a note, what it was changed from
+export type Was = { rev: number; note: Note };
 type Way = Pick<Sealed, 'p' | 'to'>; // what our server has to know of something locked
 export type Deps = {
   load(name: string): Promise<string | null>;
   save(name: string, text: string | null): Promise<void>;
   send(space: string, text: string): boolean; // false: no line now
   now(): number;
+  id(): string; // a new one
   later(ms: number, f: () => void): () => void;
   keep?(space: string): number; // how long messages stay, in ms
   gone?(id: string): void; // our server says that this was deleted
@@ -59,7 +62,8 @@ export class Things {
     if (!s.shown) {
       const things = new Map(s.held);
       for (const w of s.out) {
-        if (w.data) things.set(w.id, { id: w.id, kind: w.kind, by: this.me, at: w.at, rev: LATER, data: w.data } as Thing); else things.delete(w.id);
+        const is = s.held.get(w.id), other = w.kind === 'note' && is; // who put it up, and when, stays
+        if (w.data) things.set(w.id, { id: w.id, kind: w.kind, by: is?.by ?? this.me, at: other ? is.at : w.at, rev: LATER, data: other && is.by !== this.me ? { ...w.data, last: this.me } : w.data } as Thing); else things.delete(w.id);
       }
       s.shown = { things, waiting: s.out, ready: s.ready, end: s.end, loading: s.loading, phones: s.phones, lacks: !!s.lacks };
     }
@@ -281,7 +285,7 @@ export class Things {
       if (why === 'no') {
         // a message stays, so that nothing someone wrote disappears without a word; anything else goes back to what it was
         if ((w.kind === 'msg' || w.kind === 'moment' || w.kind === 'note') && w.data) { s.flying.delete(w); s.out = s.out.map((x) => (x === w ? { ...w, failed: true } : x)); } else drop(w);
-      } else { s.flying.delete(w); wait = Math.max(wait, why === 'late' ? LATE : why === 'slow' ? SLOW : FULL); }
+      } else { s.flying.delete(w); wait = Math.max(wait, why === 'old' ? 0 : why === 'late' ? LATE : why === 'slow' ? SLOW : FULL); }
     }
     this.saveOut(space, s);
     if (wait) { s.again?.(); s.again = this.d.later(wait, () => void this.flush(space, s)); } else void this.flush(space, s);
@@ -289,19 +293,36 @@ export class Things {
 
   private goes(w: Waiting) { return !w.failed && !w.held; }
   private flush(space: string, s: State) { return this.next(space, s, () => this.fly(space, s)); }
+  // Notes that someone else changed or took down in the meantime: both changes go together on one note. Where they do not fit
+  // together, this one is put up as a note of its own, so that nothing is lost.
+  private together(space: string, s: State) {
+    const before = s.out;
+    for (const w of before) {
+      if (w.kind !== 'note' || !w.data || !w.was || !this.goes(w) || before.find((o) => o.id === w.id) !== w) continue;
+      const is = s.held.get(w.id), now = is?.kind === 'note' ? is.data : null;
+      if (now && is!.rev === w.was.rev) continue;
+      const both = now && merge(w.was.note, w.data, now);
+      if (both) { s.out = s.out.map((o) => (o === w ? { ...w, data: both, was: { rev: is!.rev, note: now } } : o)); continue; }
+      const id = this.d.id(), at = this.d.now(), hung = s.held.get(idOf.spot(w.id)), { was, ...rest } = w;
+      s.out = s.out.flatMap((o): Waiting[] => (o !== w ? [o] : [{ ...rest, id, at }, ...(hung?.kind === 'spot' && hung.data ? [{ id: idOf.spot(id), kind: 'spot' as const, at, data: { x: Math.max(0, hung.data.x - 60), y: Math.min(NOTE.deep, hung.data.y + 90) } }] : [])]));
+    }
+    if (s.out !== before) { this.saveOut(space, s); this.tell(s); }
+  }
   private async fly(space: string, s: State) {
     if (!s.caught || s.flying.size) return; // one batch after the other keeps the order
+    this.together(space, s);
     const open = this.unlocked(s), batch: Waiting[] = [], put: object[] = [];
     let turn: number | undefined, letters = 0;
     for (const w of s.out) {
       if (batch.length >= PUTS) break;
+      if (w.kind === 'note' && w.was && batch.some((b) => b.id === w.id)) continue; // made from the one before it
       if (!this.goes(w) || (isLocked(w.kind) && w.data && !open)) continue; // the rest need not wait for the lock
       let data: unknown = w.data;
       if (isLocked(w.kind) && w.data) {
         const x = await this.ask<{ s: string; c: string; turn: number }>({ do: 'seal', space, id: w.id, kind: w.kind, data: JSON.stringify(w.data) });
         turn = x.turn; data = { s: x.s, c: x.c, ...w.way };
       }
-      const one = { id: w.id, kind: w.kind, data };
+      const one = { id: w.id, kind: w.kind, data, ...(w.data && w.was && { was: w.was.rev }) };
       if ((letters += JSON.stringify(one).length) > PUT_LETTERS && batch.length) break; // drawings are long
       batch.push(w); put.push(one);
     }
@@ -313,12 +334,12 @@ export class Things {
 
   // --- what people do ---
 
-  put<K extends Kind>(space: string, kind: K, id: string, data: DataOf<K> | null, held = false, way?: Way) {
+  put<K extends Kind>(space: string, kind: K, id: string, data: DataOf<K> | null, held = false, way?: Way, was?: Was) {
     const s = this.open(space);
     // changed again before it was sent: only the last one counts
     const before = s.out.find((w) => w.id === id && !s.flying.has(w));
     const never = !!before && !s.held.has(id) && !s.out.some((w) => w.id === id && s.flying.has(w)); // our server has not heard of it at all
-    const w = { id, kind, data, at: before?.at ?? this.d.now(), ...(data && (held || before?.held) && { held: true }), ...(way && { way }) } as Waiting;
+    const w = { id, kind, data, at: (kind !== 'spot' && before?.at) || this.d.now(), ...(data && (held || before?.held) && { held: true }), ...(way && { way }), ...(data && (before ? before.was : was) && { was: before ? before.was : was }) } as Waiting;
     if (before && data === null && never) s.out = s.out.filter((x) => x !== before);
     else s.out = before ? s.out.map((x) => (x === before ? w : x)) : [...s.out, w];
     this.saveOut(space, s);
