@@ -93,7 +93,7 @@ main { position: relative; }
 #sos svg { position: absolute; inset: -12px; transform: rotate(-90deg); fill: none; stroke: var(--sos); stroke-width: 7; stroke-linecap: round; }
 #sos circle { stroke-dasharray: 1; stroke-dashoffset: 1; transition: stroke-dashoffset .2s; }
 #sos.held { transform: scale(1.08); } #sos.held circle { stroke-dashoffset: 0; transition: stroke-dashoffset 1s linear; }
-#sos.sent { background: var(--teal); color: var(--onTeal); font-size: 22px; }
+#sos.sent { background: var(--teal); color: var(--onTeal); font-size: 22px; } #sos:not(.held) circle { opacity: 0; }
 
 /* ---------- inside ---------- */
 .inside, .compare, .privacy, .plans { position: relative; padding: clamp(88px, 11vw, 160px) 0; background: var(--bg); }
