@@ -72,6 +72,11 @@ it('hands out timetables, fetching each file once', async () => {
   expect((await get('/MY/plan/2026.12.25-1/none.json')).status).toBe(503);
   expect((await get('/MY/plan/..%2F/x.json')).status).toBe(404);
   expect((await get('/FR/plan')).status).toBe(404);
+  const train = (path: string) => app.request('/api/v1/trains' + path, { headers: { authorization: 'Bearer plans' } });
+  expect(await (await train('/HK')).json()).toEqual({ version: '2026.12.25-1' });
+  expect(await (await train('/HK/2026.12.25-1')).json()).toEqual({ format: 1 });
+  expect(asked).toContain('trains-HK/2026.12.25-1/trains.json');
+  expect([(await train('/HK/..%2F')).status, (await train('/GB')).status]).toEqual([404, 404]);
 });
 
 describe('places an admin turned off', () => {

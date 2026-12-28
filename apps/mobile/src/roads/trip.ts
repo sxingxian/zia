@@ -62,6 +62,7 @@ export class Trip {
   private unwatch?: () => void;
   private away = 0;
   private last = -Infinity;
+  private from?: LonLat; // where the last search began
   private began = 0;
   private walked = 0;
   private said = new Set<string>();
@@ -110,6 +111,7 @@ export class Trip {
     if (!goal || !here) return;
     const n = ++this.asked;
     this.last = this.d.now();
+    this.from = here;
     this.set({ finding: true });
     const ask = async (m: Mode) => {
       const { ways: rides, notice } = m === 'bus' ? await this.d.rides(here, goal).catch((e: Error) => { console.warn('rides:', e.message); return { ways: [], notice: null }; }) : { ways: [] };
@@ -149,10 +151,11 @@ export class Trip {
     const first = !this.s.here;
     if (this.s.going && f.acc > VAGUE) return;
     const before = this.s.here;
-    this.set({ here: f, error: null });
+    this.set({ here: f, ...(first && { error: null }) });
     if (first) return void this.find();
     const w = this.way;
-    if (!this.s.going) { if (w && !this.s.finding && km(f, w.points[0]!) > 0.1) void this.find(); return; }
+    // also when there was no way: the first position may be an old one, from before a flight
+    if (!this.s.going) { if (!this.s.finding && km(f, this.from!) > 0.1) void this.find(); return; }
     if (!w) return;
     if (f.acc <= ABOARD.vague) this.seen = this.d.now();
     const leg = this.legAt(w, f);

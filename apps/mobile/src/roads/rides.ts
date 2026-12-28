@@ -18,14 +18,14 @@ const PEAK = [[7 * 60, 9 * 60], [17 * 60, 19 * 60 + 30]] as const;
 
 const minuteOf = (d: Date) => d.getHours() * 60 + d.getMinutes();
 export const isLate = (d: Date) => minuteOf(d) >= TRAINS.late;
-export const isNight = (d: Date) => minuteOf(d) < TRAINS.from; // no trains
+export const isNight = (d: Date, from = TRAINS.from) => minuteOf(d) < from; // no trains
 const within = (m: number, from: number, to: number) => (from <= to ? m >= from && m <= to : m >= from || m <= to); // it may run past midnight
 
 // The usual wait for a line, half the time between two of them; null: it does not run now
-export function usual(l: { train?: unknown; route?: BusRoute }, d: Date): number | null {
+export function usual(l: { train?: { every?: [number, number]; from?: number }; route?: BusRoute }, d: Date): number | null {
   const [m, day] = [minuteOf(d), d.getDay()];
   const peak = day > 0 && day < 6 ? PEAK.findIndex(([a, b]) => m >= a && m < b) : -1;
-  if (l.train) return isNight(d) ? null : peak < 0 ? 3 * MIN : 1.5 * MIN;
+  if (l.train) return isNight(d, l.train.from) ? null : ((l.train.every ?? [3, 6])[peak < 0 ? 1 : 0] * MIN) / 2;
   const [hours, every] = [l.route?.hours?.[day === 0 ? 2 : day === 6 ? 1 : 0], l.route?.every];
   if (hours === null || (hours && !within(m, hours[0], hours[1]))) return null;
   if (!hours && m >= DAY[0] && m < DAY[1] && /^N\d/.test(l.route?.no ?? '')) return null; // N213 runs at night

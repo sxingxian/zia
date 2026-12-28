@@ -194,8 +194,9 @@ function asked({ person, yes }: { person?: string | null; yes?: boolean }) {
 
 const keys: Passkey[] = [{ id: 'tab', name: 'Galaxy Tab', usedAt: Date.now() - 15 * 86_400_000, here: false }]; // may sign in with a fingerprint
 export function trialApi<T>(path: string, body?: unknown): T {
+  if (path.startsWith('/trains/')) return { version: '0' } as T; // the real ones: the newest, see trialUrl
   if (path === '/me/plus') { const p = trialPlus(!!body); space.plus = hasPlus(p, Date.now()); return p as T; }
-  if (path === '/bus/SG/plan') return { version: '0', areas: [{ name: 'trains', file: 'trains.json' }] } as T; // the roads are in the routes already; the trains are the real ones
+  if (path === '/bus/SG/plan') return { version: '0', areas: [] } as T; // the roads are in the routes already
   if (path === '/bus/SG/trains') return { alert: null } as T;
   if (path === '/bus/MY/plan') return planned as T;
   if (path.startsWith('/bus/')) return buses(path) as T;
@@ -385,7 +386,7 @@ async function newest(name: string, signal: AbortSignal) {
 // Our server's path -> where the same bytes are on GitHub
 export async function trialUrl(path: string, signal: AbortSignal): Promise<{ url: string; headers?: Record<string, string> } | { json: unknown } | { bytes: Uint8Array }> {
   if (path.startsWith('/photos/')) return { bytes: Uint8Array.from(atob(BEACH), (x) => x.charCodeAt(0)) };
-  if (path === '/bus/SG/plan/0/trains.json') return { url: `https://github.com/${REPO}/releases/download/bus-sg-${await newest('bus-sg', signal)}/trains.json` };
+  if (path.startsWith('/trains/')) { const name = `trains-${path.split('/')[2]!.toLowerCase()}`; return { url: `https://github.com/${REPO}/releases/download/${name}-${await newest(name, signal)}/trains.json` }; }
   if (path.includes(line(86))) throw new HttpError(409, 'not_yet', '');
   if (path.includes('size=p') && path.includes(line(92))) throw new HttpError(409, 'not_yet', '');
   if ([90, 91, 92].some((n) => path.includes(line(n)))) return { bytes: Uint8Array.from(atob(FILM[path.includes('size=p') ? 'mp4' : 'jpg']), (x) => x.charCodeAt(0)) };

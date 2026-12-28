@@ -332,10 +332,10 @@ export function createApp(getDeps: (env: unknown) => Deps) {
   });
 
   // Timetables for countries without a service that tells the times (see plans.ts)
-  const plan = async <T>(c: Context<Env>, ask: (p: Plans, cc: string) => Promise<T | null>) => {
+  const plan = async <T>(c: Context<Env>, ask: (p: Plans, cc: string) => Promise<T | null>, known: readonly string[] = [...s.BUS_PLANNED, ...s.BUS_ROADS]) => {
     const cc = c.req.param('country') ?? '';
     const p = c.get('deps').plans;
-    if (![...s.BUS_PLANNED, ...s.BUS_ROADS].includes(cc)) throw new ApiError(404, 'no_buses', 'No bus times for this country yet.');
+    if (!known.includes(cc)) throw new ApiError(404, 'no_buses', 'No bus times for this country yet.');
     const got = p && (await ask(p, cc).catch((e) => { console.error('timetables:', (e as Error).message); return null; }));
     if (!got) throw new ApiError(503, 'bus_down', 'The timetables can’t be reached. Try again in a moment.');
     return got;
@@ -350,6 +350,15 @@ export function createApp(getDeps: (env: unknown) => Deps) {
     if (!VERSION.test(version) || !PLAN_FILE.test(file)) throw new ApiError(404, 'not_found', 'No such timetable.');
     await refuseIfOff(c, file.replace(/\.json$/, ''));
     const f = await plan(c, (p, cc) => p.file(cc, version, file));
+    return c.body(f.body!, 200, { 'content-type': 'application/json', 'cache-control': 'private, max-age=604800, immutable' });
+  });
+
+  // The train lines of a country: the whole of them, so nobody learns where someone goes
+  app.get('/trains/:country', async (c) => c.json({ version: (await plan(c, (p, cc) => p.index(cc, 'trains'), Object.keys(s.TRAINS))).version }));
+  app.get('/trains/:country/:version', async (c) => {
+    const { version } = c.req.param();
+    if (!VERSION.test(version)) throw new ApiError(404, 'not_found', 'No such file.');
+    const f = await plan(c, (p, cc) => p.file(cc, version, 'trains.json', 'trains'), Object.keys(s.TRAINS));
     return c.body(f.body!, 200, { 'content-type': 'application/json', 'cache-control': 'private, max-age=604800, immutable' });
   });
 

@@ -78,6 +78,9 @@ tap() {
   echo "never saw: $1"; return 1
 }
 
+# They may arrive just before the touch lands
+leave() { tap 'End$|Done$'; sleep 5; [ -z "$(where 'Done$')" ] || tap 'Done$'; }
+
 # Letter by letter, once the keyboard is up: Android drops keys that a busy app does not take within seconds
 type_in() { sleep 20; for k in "$@"; do adb shell input text "$k"; sleep 4; done; }
 
@@ -176,7 +179,7 @@ fi
 hold() { local at; for _ in $(seq 60); do at=$(where 'SOS$'); [ -z "$at" ] || break; sleep 2; done; [ -n "$at" ] || { echo 'no SOS button'; return 1; }; echo "hold at $at for $1 ms"; adb shell input swipe $at $at "$1"; }
 sees() { for _ in $(seq 30); do alive; [ -z "$(where "$1")" ] || { echo "saw: $1"; return; }; sleep 2; done; echo "never saw: $1"; return 1; }
 
-if [ "$ONLY" = directions ]; then # trains do not run at night: here it is ten in the morning, whatever the time
+if [[ "$ONLY" =~ ^(directions|malaysia|hongkong)$ ]]; then # trains do not run at night: here it is ten in the morning, whatever the time
   h=$(( (34 - $(date -u +%-H)) % 24 )); if [ $h -le 12 ]; then h=-$h; else h=+$((24 - h)); fi # this kind of name counts the other way
   adb shell settings put global auto_time_zone 0; adb shell cmd alarm set-timezone "Etc/GMT$h" || adb shell service call alarm 3 s16 "Etc/GMT$h"
   adb shell date
@@ -184,8 +187,8 @@ fi
 adb shell monkey -p "$app" -c android.intent.category.LAUNCHER 1 > /dev/null
 abroad='' home=Singapore first='City centre first'
 case "$ONLY" in
-  malaysia) abroad='101.7117 3.1579' home=Malaysia first='Kuala Lumpur first' word='b a t u %s c a v e s' goal='Batu Caves.*' ;; # from beside the Petronas towers
-  hongkong) abroad='114.1582 22.2820' home='Hong%sKong' word='f e r r y' goal='.*Ferry.*' ;; # from Central
+  malaysia) abroad='101.7117 3.1579' home=Malaysia first='Kuala Lumpur first' word='b a t u %s c a v e s' goal='Batu Caves.*' far='k l %s s e n t r a l' station='.*KL Sentral.*' ;; # from beside the Petronas towers
+  hongkong) abroad='114.1582 22.2820' home='Hong%sKong' word='f e r r y' goal='.*Ferry.*' far='n e w %s t o w n %s p l a z a' station='.*New Town Plaza.*' ;; # from Central
 esac
 open_map() {
   tap 'Get the map'
@@ -211,7 +214,8 @@ open_map() {
   tap 'Allow$' # the notice
   sleep 60; shot
   # whether this phone rings for an SOS: the question covers the family. A busy screen gives no answer at first
-  for _ in $(seq 10); do if [ -n "$(where 'Not now$')" ]; then tap 'Not now$'; break; fi; done
+  # and may drop the touch: it is over once the question was seen and then is gone twice in a row
+  local gone=-9; for _ in $(seq 20); do if [ -n "$(where 'Not now$')" ]; then tap 'Not now$' || true; gone=0; sleep 3; elif [ $((++gone)) -ge 2 ]; then break; fi; done
 }
 # Ending an app that draws a map can take the emulator down, so the walks that end it do so before there is a map
 case "$ONLY" in
@@ -240,6 +244,11 @@ if [ -n "$abroad" ]; then
   tap "$goal"; adb emu geo fix $abroad; tap 'Drive, [0-9].*'; sleep 30; shot
   tap 'Steps'; sleep 5; shot
   tap 'Hide steps'; tap 'Start$'; sleep 60; shot
+  leave; tap 'Find a place'
+  # shellcheck disable=SC2086
+  type_in $far; sleep 20; shot
+  tap "$station"; tap 'M?T.* and bus, [0-9].*'; sleep 30; shot # by train
+  tap 'Steps$'; sleep 5; shot
   adb shell pidof "$app"
   adb logcat -d > emulator/log.txt
   clean emulator/log.txt '|ReactNativeJS.*(map:|map tile|way:|places:|roads:)'
@@ -491,7 +500,7 @@ if [ "${ONLY:-}" = directions ]; then
   tap 'Hide steps'
   tap 'Start$'; sleep 45; shot
   sleep 60; shot
-  tap 'End$'; tap 'Find a place'
+  leave; tap 'Find a place'
   type_in l i b r a r y; sleep 10; shot # above the keyboard
   tap '.*Library.*'; tap 'Save to your places'; sleep 30; shot
   tap 'Back'; tap 'Find a place'; type_in u e %s s q; sleep 10; shot
@@ -503,7 +512,7 @@ if [ "${ONLY:-}" = directions ]; then
   for _ in 1 2 3 4 5 6 7 8; do if tap 'I.m on the train'; then break; fi; done # once the pretend walk is at the station
   sleep 30; shot
   tap 'I.m at .*'; sleep 30; shot # changing trains, or out in the street
-  tap 'End$'
+  leave
   for _ in 1 2 3 4 5 6 7 8 9; do if [ -n "$(where 'Earth$')" ]; then break; fi; tap 'Zoom out'; done # a place can be looked for from the globe too
   sleep 30; shot
   tap 'Find a place'; type_in l i b r a r y; sleep 10; shot

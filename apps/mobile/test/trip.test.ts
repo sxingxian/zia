@@ -63,6 +63,16 @@ describe('on the way', () => {
     expect(trip.get()).toMatchObject({ going: false, there: expect.objectContaining({ metres: expect.closeTo(walk.metres, -2) }) });
     expect([w.awake, w.watching, w.asked.length]).toEqual([false, 0, 2]); // and nothing goes on after it
   });
+  it('searches again when the first position was an old one, with no way from there', async () => {
+    const { w, trip, go } = setup();
+    w.none = true;
+    await trip.open(lena, { lon: 114.16, lat: 22.28, acc: 5, speed: 0 }); await tick();
+    go({ lon: 114.16, lat: 22.28 }); await tick();
+    expect([w.asked.length, trip.get().finding, trip.get().error]).toEqual([2, false, 'No way was found from here.']);
+    w.none = false;
+    go(start); await tick();
+    expect(trip.get()).toMatchObject({ finding: false, error: null, mode: 'walk', ways: { walk } });
+  });
   it('finds a new way after leaving the old one, not for one bad position', async () => {
     const { w, trip, go } = setup();
     await trip.open(lena, start); await tick();
