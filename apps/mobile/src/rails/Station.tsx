@@ -1,8 +1,8 @@
 // What a station says: its lines, where they go, and how sure the times are
-import { Pressable, ScrollView, Text, View } from 'react-native';
+import { Linking, Pressable, ScrollView, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import type { LonLat } from '@zia/shared';
-import { walk } from '../bus/say';
+import { fresh, walk } from '../bus/say';
 import { far } from '../family/say';
 import { useNow } from '../family/store';
 import { inkOn } from '../map/labels';
@@ -13,7 +13,8 @@ import { Ic } from '../sos/parts';
 import { useTheme } from '../theme';
 import { Button } from '../ui';
 import { gap, going, often, station, type Mark } from './rails';
-import { rails, useRails } from './store';
+import { asks, board } from './live';
+import { rails, useRails, useTimes } from './store';
 
 // A line by its number, in its own colour. A line without a number shows a train
 export function Badge({ mark, small }: { mark: Mark; small?: boolean }) {
@@ -39,46 +40,59 @@ export function Badges({ marks, most = 3 }: { marks: Mark[]; most?: number }) {
 export function StationSheet({ i, here, room, onWay, onClose }: { i: number; here: LonLat | null; room: number; onWay?: () => void; onClose: () => void }) {
   const { c, fonts } = useTheme();
   const { rails: r, cc } = useRails();
-  const now = new Date(useNow(30_000));
+  const now = useNow(10_000);
+  const got = useTimes(cc, r && cc && r.stations[i] ? asks(cc, r, i) : []);
   if (!r || !cc || !r.stations[i]) return null;
   const s = station(r, i), all = going(r, i), known = all.some((g) => g.way.every);
+  const next = board(r, i, got, now), live = !!next?.length;
+  const list = next?.length ? next.map((x) => ({ ...x, wayId: x.way?.id })) : all.map((g, n) => ({
+    key: `${g.way.id} ${n}`, mark: g.way, to: g.loop ? `By ${g.next}` : `To ${g.to}`, note: g.loop ? 'Goes in a circle' : g.next === g.to ? 'Last stop' : `Next stop ${g.next}`,
+    first: often(gap(g.way, new Date(now))), then: '', wayId: g.way.id,
+  }));
   const at = { cc, name: s.name, lon: s.lon, lat: s.lat }, saved = rails.isSaved(at);
   return (
     <Panel onClose={onClose}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
         <View style={{ flex: 1, gap: 2 }}>
           <Text accessibilityRole="header" numberOfLines={2} style={{ color: c.ink, fontFamily: fonts.bold, fontSize: 19 }}>{s.name}</Text>
-          <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 13, lineHeight: 18 }}>{here ? `${far(here, s)}, ${walk(km(here, s))}` : known ? 'How often trains usually come' : 'No times for this station yet'}</Text>
+          <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 13, lineHeight: 18 }}>{here ? `${far(here, s)}, ${walk(km(here, s))}` : live ? fresh(got!.at, now) : known ? 'How often trains usually come' : 'No times for this station yet'}</Text>
         </View>
-        {known && (
+        {(live || known) && (
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-            <Ic path={P.clock} color={c.mute} size={16} />
-            <Text style={{ color: c.mute, fontFamily: fonts.bold, fontSize: 13 }}>Usual times</Text>
+            {live ? <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: c.accent }} /> : <Ic path={P.clock} color={c.mute} size={16} />}
+            <Text style={{ color: live ? c.accentText : c.mute, fontFamily: fonts.bold, fontSize: 13 }}>{live ? 'Live' : 'Usual times'}</Text>
           </View>
         )}
       </View>
       <ScrollView style={{ maxHeight: room, flexGrow: 0 }}>
-        {all.map((g, n) => {
-          const how = often(gap(g.way, now));
-          const to = g.loop ? `By ${g.next}` : `To ${g.to}`;
-          const note = g.loop ? 'Goes in a circle' : g.next === g.to ? 'Last stop' : `Next stop ${g.next}`;
-          return (
-            <Pressable key={`${g.way.id} ${n}`} accessibilityRole="button" accessibilityLabel={[g.way.no || g.way.name, to, note, how].filter(Boolean).join(', ')} onPress={() => router.push(`/trains/${g.way.line}?way=${g.way.id}&from=${i}`)}
-              style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 58, paddingVertical: 8, borderTopWidth: n ? 1 : 0, borderColor: c.line, opacity: pressed ? 0.6 : 1 })}>
-              <Badge mark={g.way} />
-              <View style={{ flex: 1, gap: 2 }}>
-                <Text numberOfLines={1} style={{ color: c.ink, fontFamily: fonts.bold, fontSize: 15 }}>{to}</Text>
-                <Text numberOfLines={1} style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 13 }}>{note}</Text>
+        {list.map((x, n) => (
+          <Pressable key={x.key} accessibilityRole="button" accessibilityLabel={[x.mark.no || x.mark.name, x.to, x.note, x.first, x.then && `${x.then} minutes`].filter(Boolean).join(', ')}
+            onPress={() => router.push(`/trains/${x.mark.line}?from=${i}${x.wayId ? `&way=${x.wayId}` : ''}`)}
+            style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 58, paddingVertical: 8, borderTopWidth: n ? 1 : 0, borderColor: c.line, opacity: pressed ? 0.6 : 1 })}>
+            <Badge mark={x.mark} />
+            <View style={{ flex: 1, gap: 2 }}>
+              <Text numberOfLines={1} style={{ color: c.ink, fontFamily: fonts.bold, fontSize: 15 }}>{x.to}</Text>
+              <Text numberOfLines={1} style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 13 }}>{x.note}</Text>
+            </View>
+            {x.first ? (
+              <View style={{ alignItems: 'flex-end' }}>
+                <Text style={{ color: x.first === 'Not now' ? c.mute : c.ink, fontFamily: live ? fonts.heavy : fonts.bold, fontSize: live ? 19 : 15, fontVariant: ['tabular-nums'] }}>{x.first}</Text>
+                {!!x.then && <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 13, fontVariant: ['tabular-nums'] }}>{x.then}</Text>}
               </View>
-              {how ? <Text style={{ color: how === 'Not now' ? c.mute : c.ink, fontFamily: fonts.bold, fontSize: 15, fontVariant: ['tabular-nums'] }}>{how}</Text> : <Ic path={P.next} color={c.mute} size={18} width={2.4} />}
-            </Pressable>
-          );
-        })}
+            ) : <Ic path={P.next} color={c.mute} size={18} width={2.4} />}
+          </Pressable>
+        ))}
       </ScrollView>
       <View style={{ flexDirection: 'row', gap: 10 }}>
         <Button ghost grow={1} title={saved ? 'Saved' : 'Save'} onPress={() => rails.star(at)} />
         {onWay && <Button grow={1.4} title="Directions" onPress={onWay} />}
       </View>
+      {live && (
+        <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 12, lineHeight: 17 }}>
+          Train times from MTR via DATA.GOV.HK, under its{' '}
+          <Text accessibilityRole="link" onPress={() => void Linking.openURL('https://data.gov.hk/en/terms-and-conditions').catch(() => undefined)} style={{ color: c.accentText, fontFamily: fonts.semibold }}>terms of use</Text>.
+        </Text>
+      )}
     </Panel>
   );
 }

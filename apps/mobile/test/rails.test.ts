@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Kept } from '../src/rails/kept.ts';
+import { asks, board } from '../src/rails/live.ts';
 import { around, dots, entry, gap, going, inSight, near, often, rhythm, same, search, station, stopsOf, toOf, type Rails, type Way } from '../src/rails/rails.ts';
 
 // About 1.1 km between two stations along the equator; a tram stop beside the first; a ring; a branch; another city
@@ -98,5 +99,24 @@ describe('the lines on this phone', () => {
     expect([b.k.get().on, b.k.get().saved.map((s) => s.name)]).toEqual([false, ['Outram']]);
     b.k.star({ cc: 'SG', name: 'Outram', lon: 0.01, lat: 0 });
     expect(b.k.get().saved).toEqual([]);
+  });
+});
+
+describe('the next trains', () => {
+  const line = (id: string, kind: Way['kind'], stops: number[]): Way => ({ id, no: id, name: id, kind, colour: '#123456', stops, secs: stops.map((_, n) => n * 60), line: stops[0]! });
+  const hk: Rails = { format: 1, stations: [['Admiralty', 11416500, 2227900, []], ['Central', 11415800, 2228200, []], ['Kennedy Town', 11412800, 2228100, []], ['Tuen Mun', 11397300, 2239500, []], ['Shan King', 11396700, 2240000, []]],
+    lines: [line('ISL', 'metro', [0, 1, 2]), line('TML', 'metro', [3, 0]), line('505', 'light', [4, 3])] };
+  it('asks for the lines and stops of a station', () => {
+    expect(asks('HK', hk, 0)).toEqual(['TISL-ADM', 'TTML-ADM']);
+    expect(asks('HK', hk, 3)).toEqual(['TTML-TUM', 'L295']);
+    expect(asks('HK', hk, 4)).toHaveLength(2);
+    expect(asks('SG', hk, 0)).toEqual([]);
+  });
+  it('says where they go, until the times are old', () => {
+    const now = 1_000_000_000, t = (m: number) => ({ at: now + m * 60_000 + 1, live: true, load: null, place: null });
+    const got = { at: now, times: { 'TISL-ADM': [{ no: 'ISL', to: 'CEN', says: 'Platform 2', times: [t(-3), t(0), t(5)] }, { no: 'ISL', to: 'KET', says: 'Platform 2', times: [t(-3)] }, { no: 'XXX', to: 'KET', times: [t(1)] }] } };
+    expect(board(hk, 0, got, now)!.map((x) => [x.to, x.note, x.first, x.then, x.way?.id])).toEqual([['To Central', 'Platform 2', 'Now', 'then 5', 'ISL']]);
+    expect(board(hk, 0, got, now + 100_000)).toBeNull();
+    expect(board(hk, 0, undefined, now)).toBeNull();
   });
 });

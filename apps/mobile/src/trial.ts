@@ -35,7 +35,14 @@ function along(n: number): LonLat {
 const seven: BusStop[] = Array.from({ length: 14 }, (_, i) => ({ code: `888${10 + i}`, name: `Test stop ${i + 1}`, road: 'Test Road', lon: 103.83 + i * 0.004, lat: 1.33 })); // far from the others, which are looked for by name
 let pocket: LonLat | null = null;
 export const trialHere = (h: LonLat) => { pocket = { lon: h.lon, lat: h.lat }; };
+// pretend trains of Hong Kong: "TISL-ADM" goes to both ends of its line
+const ENDS: Record<string, string[]> = { AEL: ['AWE', 'HOK'], TCL: ['TUC', 'HOK'], TML: ['TUM', 'WKS'], TKL: ['POA', 'NOP'], EAL: ['LOW', 'ADM'], SIL: ['SOH', 'ADM'], TWL: ['TSW', 'CEN'], ISL: ['CHW', 'KET'], KTL: ['TIK', 'WHA'], DRL: ['SUN', 'DIS'] };
+function trains(code: string): BusLine[] {
+  const no = code.slice(1, 4), gap = 4 * 60_000;
+  return (ENDS[no] ?? []).flatMap((to, n) => to === code.slice(5) ? [] : [{ no, to, says: `Platform ${n + 1}`, times: [0, 1, 2].map((k) => ({ at: Date.now() + gap - ((Date.now() + n * 90_000) % gap) + k * gap, live: true, load: null, place: null })) }]);
+}
 function lines(code: string): BusLine[] {
+  if (/^[TL]/.test(code)) return trains(code);
   if (seven.some((s) => s.code === code)) return pocket ? [{ no: '7', to: seven.at(-1)!.code, times: [{ at: Date.now() + 60_000, live: true, load: 'seats', place: pocket }] }] : [];
   const i = stops.findIndex((s) => s.code === code);
   const at = stops[i];

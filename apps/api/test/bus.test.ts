@@ -97,6 +97,20 @@ describe('Hong Kong', () => {
     expect(next!.times.map((x) => [Math.round((x.at - t) / 1000), x.live, x.place])).toEqual([[60, false, null], [355, true, { lon: 114, lat: 22.4 }]]);
     await expect(hk.lines('MK99-D010')).rejects.toThrow(/^hk M 500$/);
   });
+  it('reads the trains of the MTR and the Light Rail', async () => {
+    const asked: string[] = [];
+    const says = (body: unknown) => hkSource(straight, async (u) => { asked.push(String(u)); return Response.json(body); });
+    const t = (dest: string, plat: string, m: number) => ({ seq: '1', dest, plat, time: `2026-12-25 13:${m}:00`, ttnt: '1', valid: 'Y' });
+    expect(await says({ status: 1, data: { 'TKL-TIK': { UP: [t('POA', '1', 20), t('LHP', '1', 24), t('POA', '1', 28)], DOWN: [t('NOP', '2', 21), t('TIK', '2', 26)] } } }).lines('TTKL-TIK')).toEqual([
+      { no: 'TKL', to: 'POA', says: 'Platform 1', times: [bus(20, true), bus(28, true)] }, { no: 'TKL', to: 'LHP', says: 'Platform 1', times: [bus(24, true)] }, { no: 'TKL', to: 'NOP', says: 'Platform 2', times: [bus(21, true)] },
+    ]);
+    await expect(says({ status: 0, message: 'Special train service', url: 'https://x' }).lines('TTKL-TIK')).rejects.toThrow(/^hk T: no list$/);
+    const l = (route_no: string, dest_en: string, time_en: string, stop = 0) => ({ route_no, dest_en, time_en, stop });
+    const now = Date.now();
+    const light = await says({ status: 1, platform_list: [{ platform_id: 2, route_list: [l('507', 'Tin King', '-'), l('507', 'Tin King', '14 mins'), l('505', 'Siu Hong', '3 mins', 1)] }, { platform_id: 3 }] }).lines('L295');
+    expect(light.map((x) => [x.no, x.to, x.says, x.times.map((y) => Math.round((y.at - now) / 60_000))])).toEqual([['507', 'Tin King', 'Platform 2', [0, 14]]]);
+    expect(asked).toEqual([...Array(2).fill('https://rt.data.gov.hk/v1/transport/mtr/getSchedule.php?line=TKL&sta=TIK'), 'https://rt.data.gov.hk/v1/transport/mtr/lrt/getSchedule?station_id=295']);
+  });
   it('does not name the stop when it fails', async () => {
     await expect(hkSource(straight, async () => new Response('', { status: 429 })).lines('C001027')).rejects.toThrow(/^hk C 429$/);
   });
@@ -174,7 +188,8 @@ describe('bus routes', () => {
     expect((await get('/HK/times/C001027')).status).toBe(503);
     for (const bad of ['490015832e', 'A', Array(4).fill('490015832E').join()]) expect((await get(`/GB/times/${bad}`)).status).toBe(400);
     expect((await get('/HK/times/G20003337,MK12-U010.K52-nD120.506-U050')).status).toBe(200);
-    for (const bad of ['MK12', 'MK12-U010.', 'G1', '03031', 'K..', 'KA3ADFCDF8487ADB9,', 'X1', Array(16).fill('N1').join()]) expect((await get(`/HK/times/${bad}`)).status).toBe(400);
+    expect((await get('/HK/times/TISL-ADM,TTWL-ADM,L295')).status).toBe(200);
+    for (const bad of ['MK12', 'MK12-U010.', 'G1', '03031', 'K..', 'KA3ADFCDF8487ADB9,', 'X1', 'TISL', 'Tisl-adm', 'L', 'L2950', Array(16).fill('N1').join()]) expect((await get(`/HK/times/${bad}`)).status).toBe(400);
     expect((await get('/HK/stops/0')).status).toBe(404); // they come in a file
   });
   it('says so when bus times are off, down or asked too often', async () => {

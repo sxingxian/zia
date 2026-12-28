@@ -24,7 +24,7 @@ const markOf = (w: Way): Mark => ({ line: w.line, no: w.no, name: w.name, colour
 
 // The ways through each station; worked out once for a file
 const through = new WeakMap<Rails, Map<number, Way[]>>();
-function waysAt(r: Rails, i: number): Way[] {
+export function waysAt(r: Rails, i: number): Way[] {
   let all = through.get(r);
   if (!all) {
     through.set(r, (all = new Map()));
