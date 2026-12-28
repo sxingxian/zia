@@ -20,6 +20,7 @@ import { Body } from '../../../src/ui';
 
 const WAITS = 6_000; // ms: until the real times are here no train comes, so that none has to go again
 const TYPICAL = 'Halls and stairs are typical, not the real plan.';
+const says = (s: Side) => s.no || s.marks[0]!.no;
 const numbers = (l: Level) => l.rows.flat().filter((s): s is Side => !!s);
 
 // The station picked on the map, level by level: a model that turns, with the trains coming in when they really do
@@ -61,7 +62,7 @@ export default function InsideStation() {
       {l.kind === 'hall' && <Body mute>Gates, tickets and shops</Body>}
       {l.kind === 'street' && !l.exits.length && !l.rows.length && <Body mute>The way in</Body>}
       {numbers(l).map(train)}
-      {l.exits.map((e) => (
+      {l.exits.map(({ id, at }) => ({ id, at: at === id ? '' : at })).map((e) => (
         <View key={e.id} accessible accessibilityLabel={`Exit ${e.id}${e.at ? `, ${e.at}` : ''}`} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 38 }}>
           <View style={{ minWidth: 34, minHeight: 26, paddingHorizontal: 6, borderRadius: 8, alignItems: 'center', justifyContent: 'center', backgroundColor: c.glow }}><Text style={{ color: inkOn(c.glow), fontFamily: fonts.heavy, fontSize: 13 }}>{e.id}</Text></View>
           <Text numberOfLines={2} style={{ flex: 1, color: e.at ? c.ink : c.mute, fontFamily: fonts.medium, fontSize: 14, lineHeight: 19 }}>{e.at || `Exit ${e.id}`}</Text>
@@ -81,18 +82,18 @@ export default function InsideStation() {
   const l = levels[on];
   return (
     <View style={{ flex: 1, backgroundColor: c.bg }}>
-      <Inside name={name} levels={levels} on={on} room={{ top: head, bottom: card }} due={(s) => (asked.length && !got && Date.now() - opened < WAITS ? [] : due(r, i, s, got, Date.now()))} onPick={(n) => setOn(n === on ? -1 : n)} onFail={() => setFailed(true)}>
+      <Inside name={name} levels={levels} on={on} room={{ top: head, bottom: card, right: 64 }} due={(s) => (asked.length && !got && Date.now() - opened < WAITS ? [] : due(r, i, s, got, Date.now()))} onPick={(n) => setOn(n === on ? -1 : n)} onFail={() => setFailed(true)}>
         <View pointerEvents="box-none" style={{ position: 'absolute', left: 0, right: 0, top: 0 }} onLayout={(e) => setHead(e.nativeEvent.layout.height)}>
           <Head title={name} onBack={() => (router.canGoBack() ? router.back() : router.dismissTo('/map'))} />
         </View>
         <View pointerEvents="box-none" style={{ position: 'absolute', right: 12, top: head + 6, bottom: card + 6 }}>
           <ScrollView accessibilityRole="radiogroup" accessibilityLabel="Levels" style={{ flexGrow: 0, borderRadius: 24, borderWidth: 1, borderColor: c.line, backgroundColor: c.card }} contentContainerStyle={{ padding: 4, gap: 2 }} showsVerticalScrollIndicator={false}>
             {[undefined, ...levels].map((x, k) => {
-              const n = k - 1, mine = n === on, ink = mine ? c.accentInk : c.ink, its = x ? numbers(x).filter((s) => s.no || s.marks[0]!.no).slice(0, 4) : [];
+              const n = k - 1, mine = n === on, ink = mine ? c.accentInk : c.ink, its = x ? [...new Map(numbers(x).filter(says).map((s) => [`${says(s)} ${s.marks[0]!.colour}`, s])).values()].slice(0, 4) : [];
               return (
                 <Pressable key={n} accessibilityRole="radio" accessibilityState={{ checked: mine }} accessibilityLabel={x ? x.title : 'All levels'} onPress={() => setOn(n)}
                   style={({ pressed }) => ({ minWidth: 54, minHeight: 44, padding: 6, borderRadius: 20, flexDirection: 'row', flexWrap: 'wrap', maxWidth: 88, alignItems: 'center', alignContent: 'center', justifyContent: 'center', gap: 4, backgroundColor: mine ? c.accent : 'transparent', opacity: pressed ? 0.6 : 1 })}>
-                  {its.length ? its.map((s, q) => <View key={q} style={{ minWidth: 24, height: 26, paddingHorizontal: 4, borderRadius: 8, alignItems: 'center', justifyContent: 'center', backgroundColor: s.marks[0]!.colour }}><Text numberOfLines={1} style={{ color: inkOn(s.marks[0]!.colour), fontFamily: fonts.heavy, fontSize: 12 }}>{s.no || s.marks[0]!.no}</Text></View>)
+                  {its.length ? its.map((s, q) => <View key={q} style={{ minWidth: 24, height: 26, paddingHorizontal: 4, borderRadius: 8, alignItems: 'center', justifyContent: 'center', borderWidth: mine ? 1.5 : 0, borderColor: '#FFFFFF', backgroundColor: s.marks[0]!.colour }}><Text numberOfLines={1} style={{ color: inkOn(s.marks[0]!.colour), fontFamily: fonts.heavy, fontSize: 12 }}>{says(s)}</Text></View>)
                     : <Text style={{ color: ink, fontFamily: fonts.bold, fontSize: 13 }}>{!x ? 'All' : x.kind === 'street' ? 'Street' : x.kind === 'hall' ? 'Hall' : 'Trains'}</Text>}
                 </Pressable>
               );

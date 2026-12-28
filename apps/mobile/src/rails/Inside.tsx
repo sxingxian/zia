@@ -9,7 +9,7 @@ import type { Due } from './arrive';
 import type { Level, Side } from './levels';
 import type { Stage } from './stage';
 
-export function Inside({ name, levels, on, room, due, onPick, onFail, children }: { name: string; levels: Level[]; on: number; room: { top: number; bottom: number }; due: (s: Side) => Due; onPick: (level: number) => void; onFail: () => void; children?: ReactNode }) {
+export function Inside({ name, levels, on, room, due, onPick, onFail, children }: { name: string; levels: Level[]; on: number; room: { top: number; bottom: number; right: number }; due: (s: Side) => Due; onPick: (level: number) => void; onFail: () => void; children?: ReactNode }) {
   const { c, scheme } = useTheme();
   const canvas = useRef<CanvasRef>(null), stage = useRef<Stage | null>(null), box = useRef<ViewInstance>(null);
   const [size, setSize] = useState({ width: 0, height: 0 }), sized = useRef(size), seen = useRef(new Animated.Value(0)).current;
@@ -37,7 +37,7 @@ export function Inside({ name, levels, on, room, due, onPick, onFail, children }
     return () => { gone = true; mine?.dispose(); if (stage.current === mine) stage.current = null; };
   }, [laid, name, levels, scheme]);
   useEffect(() => { if (ready) Animated.timing(seen, { toValue: 1, duration: 320, useNativeDriver: Platform.OS !== 'web' }).start(); }, [ready]); // only now: drawing the screen anew stops it
-  useEffect(() => { if (laid) stage.current?.resize(size, room); }, [size, room.top, room.bottom]);
+  useEffect(() => { if (laid) stage.current?.resize(size, room); }, [size, room.top, room.bottom, room.right]);
   useEffect(() => stage.current?.go(on), [on]);
   useEffect(() => {
     if (Platform.OS !== 'web') return;

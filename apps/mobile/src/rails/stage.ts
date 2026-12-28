@@ -30,7 +30,7 @@ export async function startStage(screen: RNCanvasContext, o: { name: string; lev
   renderer.setClearColor(new THREE.Color().setStyle(o.ground, THREE.LinearSRGBColorSpace), 1); // as it is: this is no part of the lit scene
 
   const berths = new Map(model.floors.flatMap((f) => f.trains.map((t) => [t.side, new Berth()] as const)));
-  let size = { width: 1, height: 1 }, room = { top: 0, bottom: 0 }; // what lies over the picture
+  let size = { width: 1, height: 1 }, room = { top: 0, bottom: 0, right: 0 }; // what lies over the picture
   let on = -1, turn = 0.9, tip = 1.2, zoom = 1, spin = o.still ? 0 : 0.00006, fast = 0; // radians a ms
   let aim = { y: 0, far: 300 }, from: { t: number; up: number[]; y: number; far: number; tip: number } | null = null;
   let last = 0, drawn = 0, busy = 0, gone = false, shown = false;
@@ -40,7 +40,7 @@ export async function startStage(screen: RNCanvasContext, o: { name: string; lev
   function fit() { // so that it fills the free part of the screen
     const free = Math.max(160, size.height - room.top - room.bottom), v = Math.tan((FOV / 2) * (Math.PI / 180)), f = model.floors[on];
     const tall = f ? f.half * 1.3 + 12 : model.top - model.foot + model.half + 12, across = f ? 62 : wide + 4;
-    return Math.max((tall * size.height) / free / 2 / v, across / 2 / ((v * size.width) / size.height));
+    return Math.max((tall * size.height) / free / 2 / v, across / 2 / ((v * (size.width - room.right)) / size.height));
   }
   function look() {
     const far = aim.far * zoom;
@@ -48,7 +48,7 @@ export async function startStage(screen: RNCanvasContext, o: { name: string; lev
     camera.lookAt(0, aim.y, 0);
     camera.near = Math.max(1, far - 90); camera.far = far + 260;
     camera.aspect = size.width / size.height;
-    camera.setViewOffset(size.width, size.height, 0, (room.bottom - room.top) / 2, size.width, size.height);
+    camera.setViewOffset(size.width, size.height, room.right / 2, (room.bottom - room.top) / 2, size.width, size.height);
   }
   function frame(t: number) {
     if (gone || (!from && t - busy > 250 && t - drawn < IDLE)) return;
