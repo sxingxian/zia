@@ -548,7 +548,7 @@ tap 'Yes, share ride'
 sleep 45; shot
 tap 'I got off'
 tap 'Hide buses'
-tap 'Lena, (?!.*Open the chat)' # not her last message, which stands above the family; she is on a pretend bus most of the time
+tap 'Lena, (?!.*Open the chat|\d+:\d\d)' # not her last message, which stands above the family; she is on a pretend bus most of the time
 sleep 60; shot
 tap 'Close'
 adb shell input swipe 540 1500 540 700 3000 # one finger up: look towards the horizon
