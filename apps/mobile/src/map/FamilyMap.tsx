@@ -33,7 +33,7 @@ import { heading, point } from '../roads/way';
 import { SosSheet, SosTop } from '../sos/Alarm';
 import { SosButton } from '../sos/SosButton';
 import { useBar } from '../TabBar';
-import { arrange, SOS_ROOM } from './arrange';
+import { column, fitting, GAP } from './arrange';
 import { useAlarms } from '../sos/store';
 import { AlarmAsk, useAlarmAsk } from '../sos/AlarmAsk';
 import { files } from '../moments/files';
@@ -111,7 +111,6 @@ export default function FamilyMap() {
   const [boarding, setBoarding] = useState<BusLine | null>(null); // asked whether they are on it
   const [plain, setPlain] = useState(false); // the usual card in place of the ride
   const [sheet, setSheet] = useState(0); // how high the card at the bottom is, without the buttons above it
-  const [tools, setTools] = useState(0); // and the buttons above it
   const busy = useRef(false);
   const middle = useRef<Spot>({ lon: 0, lat: 0 });
   const landing = useRef<Spot | null>(null); // where to come down once the country's map is open
@@ -281,8 +280,7 @@ export default function FamilyMap() {
   const typing = useKeyboard(), bar = useBar();
   const below = bar || typing + 12; // on the bottom bar, or on the keyboard while someone types
   const covered = sheet && sheet + below; // by the card at the bottom
-  const stand = arrange(covered, t.going ? 0 : tools, f.ready && !families(f.spaces).length ? 0 : SOS_ROOM, size.current.height - inset.top - 76);
-  const hidden = stand === 'hidden', beside = stand !== 'above';
+  const sosHere = !f.ready || !!families(f.spaces).length; // as SosButton: nobody to tell, no button
   const lane = way && (way.line ?? way); // as drawn: in the lane or on the pavement, and the person with it
   const onWay = t.going && lane ? point(lane, t.along) : null;
   useEffect(() => { // on the way: from behind, along the next stretch; far enough ahead that a small kink does not swing the map
@@ -594,6 +592,15 @@ export default function FamilyMap() {
 
   const card = { backgroundColor: c.card, borderColor: c.line, borderRadius: radius.md };
   const home = country?.places[0];
+  // `keep`: what stays longest when the card needs the room (arrange.ts)
+  const tools = failed || !manifest || t.going ? [] : fitting([
+    ...(canRoute && !t.goal && !want && !seeking && !placing ? [{ keep: 4, label: 'Find a place', path: 'M11 4a7 7 0 100 14 7 7 0 000-14M16 16l4.5 4.5', onPress: seek }] : []),
+    ...(!space && !placing ? [{ keep: 5, label: buses ? 'Hide buses' : 'Buses', on: buses, path: BUS_PATH, onPress: () => showBuses(!buses) }] : []),
+    { keep: 3, label: 'Zoom in', path: 'M12 5v14M5 12h14', onPress: () => scene?.zoom(1.8) },
+    { keep: 3, label: 'Zoom out', path: 'M5 12h14', onPress: () => scene?.zoom(1 / 1.8) },
+    { keep: 2, label: 'Face north', path: 'M12 4l5 15-5-3.5L7 19z', onPress: () => scene?.north() },
+    { keep: 1, label: `Go to ${home?.name}`, path: 'M4 11.5L12 5l8 6.5M6.5 10v9h11v-9', onPress: () => { if (home && space) scene?.turnTo(home); else if (home) { const [x, y] = spot(manifest, home); scene?.fly({ x, y, distance: 900 }); } } },
+  ], covered, sosHere, size.current.height - inset.top - 76);
 
   // what is written beside a beacon, or a bus
   const naming = (ids: string[]) => {
@@ -621,7 +628,7 @@ export default function FamilyMap() {
       <View ref={area} style={[StyleSheet.absoluteFill, Platform.OS === 'web' && ({ touchAction: 'none', cursor: 'grab' } as object)]} {...touch.panHandlers} onTouchStart={() => { hands.current = Date.now(); }} onTouchEnd={() => { hands.current = Date.now(); }}
         accessible accessibilityLabel={`3D map of ${place ?? country?.name}. One finger looks around, two fingers move and zoom. There are buttons to zoom and to face north.`} />
 
-      {!space && !quietMap && <Names moved={moved} naming={naming} area={() => ({ width: size.current.width, top: inset.top + 80, bottom: size.current.height - covered, tools })} />}
+      {!space && !quietMap && <Names moved={moved} naming={naming} area={() => ({ width: size.current.width, top: inset.top + 80, bottom: size.current.height - covered, tools: column(tools.length, sosHere) })} />}
 
       {placing && !space && !!covered && (
         <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, top: middleY() - 88, alignItems: 'center' }}>
@@ -681,18 +688,9 @@ export default function FamilyMap() {
       </View>
 
       <View pointerEvents="box-none" style={[s1.bottom, { paddingBottom: below }]}>
-        <View pointerEvents="box-none" style={{ gap: 10, zIndex: 5 }}>
-          {!failed && manifest && !t.going && (
-            <View onLayout={(e) => setTools(e.nativeEvent.layout.height + 10)} {...(hidden && { pointerEvents: 'none' as const, accessibilityElementsHidden: true, importantForAccessibility: 'no-hide-descendants' as const })} style={[s1.tools, card, beside && { marginRight: SOS_ROOM }, hidden && { opacity: 0 }]}>
-              {canRoute && !t.goal && !want && !seeking && !placing && <Icon label="Find a place" path="M11 4a7 7 0 100 14 7 7 0 000-14M16 16l4.5 4.5" onPress={seek} />}
-              {!space && !placing && <Icon label={buses ? 'Hide buses' : 'Buses'} on={buses} path={BUS_PATH} onPress={() => showBuses(!buses)} />}
-              <Icon label="Zoom in" path="M12 5v14M5 12h14" onPress={() => scene?.zoom(1.8)} />
-              <Icon label="Zoom out" path="M5 12h14" onPress={() => scene?.zoom(1 / 1.8)} />
-              <Icon label="Face north" path="M12 4l5 15-5-3.5L7 19z" onPress={() => scene?.north()} />
-              <Icon label={`Go to ${home?.name}`} path="M4 11.5L12 5l8 6.5M6.5 10v9h11v-9" onPress={() => { if (home && space) scene?.turnTo(home); else if (home) { const [x, y] = spot(manifest, home); scene?.fly({ x, y, distance: 900 }); } }} />
-            </View>
-          )}
-          <View pointerEvents="box-none" style={beside && !t.going && { position: 'absolute', left: 0, right: 0, bottom: 0 }}><SosButton /></View>
+        <View pointerEvents="box-none" style={{ gap: GAP, zIndex: 5 }}>
+          {!!tools.length && <View style={[s1.tools, card]}>{tools.map(({ keep: _, ...b }) => <Icon key={b.path} {...b} />)}</View>}
+          <SosButton />
         </View>
         <View pointerEvents="box-none" onLayout={(e) => setSheet(e.nativeEvent.layout.height)} style={{ gap: 10 }}>
         {alarm && !t.goal && !want && !seeking ? <SosSheet key={alarm.sos.id} alarm={alarm} people={f.people[alarm.space] ?? []} me={f.me} from={f.here ?? people.find((p) => p.id === f.me)?.place ?? null}

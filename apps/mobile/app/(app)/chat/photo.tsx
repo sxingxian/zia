@@ -46,7 +46,7 @@ function Photo({ space, m, f, back }: { space: string; m: Message; f: ReturnType
           <Text numberOfLines={1} style={{ color: '#FFFFFF', fontFamily: fonts.medium, fontSize: 14, lineHeight: 19 }}>{dayName(new Date(m.at).toDateString(), Date.now())}, {clock(m.at)}</Text>
         </View>
         {Platform.OS !== 'web' && <Glass path={P.share} label="Save or send" onPress={() => void save()} />}
-        <SosButton size={48} />
+        <SosButton head={48} />
       </View>
       {!!m.text && <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, bottom: 0, paddingHorizontal: 24, paddingTop: 16, paddingBottom: Math.max(inset.bottom, 12) + 14, backgroundColor: OVER }}><Text numberOfLines={6} style={words}>{m.text}</Text></View>}
     </View>
