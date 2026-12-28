@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { dayAt, daysOf, isOver, mayEdit, momentOf, nextReminder, plan as schema, remindsAt, timeAt, timesOf, type Plan, type Thing } from '@zia/shared';
-import { after, byDay, changed, ends, everySays, fit, lastDay, monthOf, monthsOn, nextOf, noteOf, plansOf, remindSays, RING_MOST, rings, starts, weekOf, whenSays } from '../src/plans/plans.ts';
+import { after, allDay, byDay, changed, dayNow, editors, ends, everySays, fit, handed, lastDay, monthOf, monthsOn, nextOf, noteOf, plansOf, remindSays, RING_MOST, rings, starts, weekOf, whenSays } from '../src/plans/plans.ts';
 import type { Shelf } from '../src/things/things.ts';
 
 const plan = (p: Partial<Plan>): Plan => ({ title: 'Football', day: '2026-12-28', from: '17:00', to: '18:30', zone: 'Asia/Singapore', who: [], every: null, until: null, remind: null, ...p });
@@ -98,6 +98,26 @@ describe('the family’s calendar', () => {
     expect(short(ends(plan({}), 99, '18:00'))[2]).toBe(60);
     expect(short(ends(plan({ days: 2 }), 1, null))).toEqual(['17:00', null, undefined, '2026-12-28']);
     expect(short(ends(plan({ from: null, to: null }), 2, null))).toEqual([null, null, 3, '2026-12-30']);
+  });
+  it('becomes one for the whole day and back, with reminders that go with it', () => {
+    const p = plan({ from: '15:00', to: '11:00', days: 3, remind: 60, also: [1_440] }), day = allDay(p, true, '09:00');
+    expect(day).toMatchObject({ from: null, to: null, days: 3, remind: 1_440, also: undefined });
+    expect(allDay(day, false, '09:00')).toMatchObject({ from: '09:00', to: '10:00', days: 3, remind: 1_440 });
+    expect([allDay(plan({ remind: 60 }), true, '09:00').remind, allDay(plan({}), true, '09:00').remind, allDay(plan({ from: null, to: null, remind: 2_880 }), false, '09:00').remind]).toEqual([1_440, null, 2_880]);
+    expect(allDay(plan({}), false, '09:00')).toEqual(plan({}));
+  });
+  it('knows who may change it, and keeps its planner among them', () => {
+    const people = [{ id: 'mum', role: 'owner' }, { id: 'gran', role: 'adult' }, { id: 'kid', role: 'child' }, { id: 'lena', role: 'adult' }];
+    expect(editors(plan({}), 'mum', people, ['gran', 'lena'])).toBeUndefined(); // as it is anyway
+    expect(editors(plan({}), 'mum', people, ['mum', 'kid'])).toEqual(['kid']);
+    expect(editors(plan({ who: ['kid'], edit: [] }), 'gran', people, ['kid', 'lena'])).toBeUndefined();
+    expect(handed(plan({}), 'kid', 'lena', people).edit).toEqual(['mum', 'gran', 'kid', 'lena']);
+    expect(handed(plan({ edit: ['lena'] }), 'gran', 'lena', people).edit).toEqual(['mum', 'gran', 'lena']);
+    expect([handed(plan({}), 'gran', 'lena', people).edit, handed(plan({}), 'left', 'lena', people).edit]).toEqual([undefined, undefined]);
+  });
+  it('is found again where someone pointed at it', () => {
+    const weekly = plan({ every: 'week', skip: ['2027-01-04'], until: '2027-01-12' });
+    expect([dayNow(plan({}), '2026-12-01'), dayNow(weekly, '2026-12-28'), dayNow(weekly, '2027-01-04'), dayNow(weekly, '2027-01-18')]).toEqual(['2026-12-28', '2026-12-28', '2027-01-11', null]);
   });
   it('drops what does not belong together', () => {
     expect(fit(plan({ on: [1], step: 2, until: '2027-01-01' }))).toEqual(plan({}));

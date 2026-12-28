@@ -1,4 +1,5 @@
 import { Pressable, Text, View } from 'react-native';
+import { dayAt } from '@zia/shared';
 import { avatarOf } from '../family/avatars';
 import { Face } from '../family/Face';
 import type { Person } from '../family/family';
@@ -28,11 +29,13 @@ export function Faces({ who, people, size = 32 }: { who: string[]; people: Perso
 export function PlanRow({ e, day, zone, people, me, onPress }: { e: Entry; day: string; zone: string; people: Person[]; me: string | null; onPress: () => void }) {
   const { c, fonts } = useTheme();
   const amber = c.glowText, note = noteOf(e, day, zone);
-  const starts = e.p.from ? new Date(e.start).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : 'All day';
+  const at = (t: number) => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  // of one that lasts several days: when it starts, the whole day, when it ends
+  const starts = !e.p.from ? 'All day' : dayAt(e.start, zone) === day ? at(e.start) : dayAt(e.end - 1, zone) === day ? `Until\n${at(e.end)}` : 'All day';
   return (
     <Pressable accessibilityRole="button" onPress={onPress} accessibilityLabel={[e.p.title, e.p.from ? hours(e.p) : 'All day', note, whoSays(e.p.who, people, me), e.waiting && 'Waiting for internet'].filter(Boolean).join(', ')}
       style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 64, paddingVertical: 12, opacity: pressed ? 0.6 : 1 })}>
-      <Text numberOfLines={1} adjustsFontSizeToFit maxFontSizeMultiplier={1.2} style={{ width: WIDE, color: c.ink, fontFamily: fonts.bold, fontSize: 15, lineHeight: 20 }}>{starts}</Text>
+      <Text numberOfLines={starts.includes('\n') ? 2 : 1} adjustsFontSizeToFit maxFontSizeMultiplier={1.2} style={{ width: WIDE, color: c.ink, fontFamily: fonts.bold, fontSize: 15, lineHeight: 20 }}>{starts}</Text>
       <View style={{ width: 3, alignSelf: 'stretch', borderRadius: 2, backgroundColor: c.accent }} />
       <View style={{ flex: 1, gap: 1 }}>
         <Text numberOfLines={2} style={{ color: c.ink, fontFamily: fonts.bold, fontSize: 16, lineHeight: 22 }}>{e.p.title}</Text>

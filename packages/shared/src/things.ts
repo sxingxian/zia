@@ -122,7 +122,8 @@ export const KINDS = {
     file: file.optional(),
     video: video.optional(),
     poll: poll.optional(),
-  }).refine((m) => (m.video ? !!m.pic && !m.file && !m.poll : m.poll ? !!m.text && !m.pic && !m.file : m.pic && m.file ? false : m.text || m.pic || m.file)),
+    plan: z.object({ id: uuid, day }).optional(), // a plan of the family, and which day of it. The text says it too, for when it is gone
+  }).refine((m) => (m.plan ? !!m.text && !m.pic && !m.file && !m.video && !m.poll : m.video ? !!m.pic && !m.file && !m.poll : m.poll ? !!m.text && !m.pic && !m.file : m.pic && m.file ? false : m.text || m.pic || m.file)),
   react: z.object({ e: z.enum(HEARTS) }), // to a message
   vote: z.object({ of: z.array(choice).max(POLL.most), over: z.literal(true).optional() }), // over: whoever asked has closed it. From anyone else it says nothing
   hand: z.object({ to: phoneName, key, inner: key, bytes: z.number().int().min(1).max(FILE.plus) }), // the chat so far, for a new phone: a file that goes from phone to phone (key: of its pieces, inner: of itself)
