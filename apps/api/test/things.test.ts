@@ -286,6 +286,7 @@ describe('who reads the chat', () => {
     await until(() => a.fresh === 2 && g.fresh === 2);
     for (const p of [a, g]) {
       expect(JSON.stringify([...p.things].filter(([, t]) => !isLocked(t.kind)))).not.toMatch(/\bdad\b/); // as a word: a random id can have these letters in it
+      await until(() => p.lock!.people.length === 3); // it comes just after the rest
       expect(p.lock!.people.sort()).toEqual(['gran', 'kid', 'mum']); // so that the phone lets go of the messages too
       await until(() => !p.lock!.tidy && p.lock!.stay.every((x) => x.user !== 'dad'));
       expect(p.things.has(idOf.chat('kid'))).toBe(true); // what was allowed stays allowed
