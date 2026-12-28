@@ -70,7 +70,7 @@ export function Lines({ children }: { children: ReactNode }) {
     </View>
   );
 }
-export function Line({ face, icon, title, tag, note, end, onPress, danger, label, checked, value }: { value?: string; face?: ReactNode; icon?: string; title: string; tag?: string; note?: string; end?: ReactNode; onPress?: () => void; danger?: boolean; label?: string; checked?: boolean }) {
+export function Line({ face, icon, title, tag, note, end, onPress, danger, label, checked, box, value }: { value?: string; box?: boolean;  face?: ReactNode; icon?: string; title: string; tag?: string; note?: string; end?: ReactNode; onPress?: () => void; danger?: boolean; label?: string; checked?: boolean }) {
   const { c, fonts } = useTheme();
   const inside = (
     <>
@@ -88,8 +88,8 @@ export function Line({ face, icon, title, tag, note, end, onPress, danger, label
     </>
   );
   const row = { flexDirection: 'row', alignItems: 'center', gap: 13, paddingVertical: 11, minHeight: 60 } as const;
-  return onPress ? (
-    <Pressable accessibilityRole={checked === undefined ? 'button' : 'radio'} accessibilityState={checked === undefined ? undefined : { checked }} accessibilityLabel={label ?? [title, tag, note, value].filter(Boolean).join(', ')} onPress={onPress} style={({ pressed }) => [row, { opacity: pressed ? 0.6 : 1 }]}>{inside}</Pressable>
+  return onPress ? ( // box: one of several that can be checked at once
+    <Pressable accessibilityRole={checked === undefined ? 'button' : box ? 'checkbox' : 'radio'} accessibilityState={checked === undefined ? undefined : { checked }} accessibilityLabel={label ?? [title, tag, note, value].filter(Boolean).join(', ')} onPress={onPress} style={({ pressed }) => [row, { opacity: pressed ? 0.6 : 1 }]}>{inside}</Pressable>
   ) : <View style={row}>{inside}</View>;
 }
 

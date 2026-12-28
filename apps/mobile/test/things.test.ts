@@ -263,6 +263,11 @@ describe('the chat', () => {
     const m = chatOf(shelf(msg(1, 'dad', '', { pic, video }), msg(2, 'mum', 'Nice', { re: ID(1) })), 'mum').messages;
     expect([m[0]!.video, inShort(m[0]!)]).toEqual([video, 'Video note']);
   });
+  it('carries a plan with its words, and nothing else beside it', () => {
+    const plan = { id: '00000000-0000-4000-8000-000000000001', day: '2027-01-02' }, ok = (d: object) => KINDS.msg.safeParse(d).success;
+    expect([ok({ text: 'Camping', plan }), ok({ text: '', plan }), ok({ text: 'Camping', plan: { ...plan, day: 'monday' } }), ok({ text: 'Camping', plan, poll: { of: [{ k: 'rice', t: 'Rice' }, { k: 'soup', t: 'Soup' }], many: false } })]).toEqual([true, false, false, false]);
+    expect(chatOf(shelf({ id: ID(1), kind: 'msg', by: 'dad', at: 1, rev: 1, data: { text: 'Camping', plan } }), 'mum').messages[0]).toMatchObject({ text: 'Camping', plan });
+  });
   it('counts votes: one each unless more are allowed, only answers that are there, and closed only by who asked', () => {
     const vote = (by: string, of: string[], rev: number, over?: true): Thing => ({ id: idOf.vote(ID(1), by), kind: 'vote', by, at: 0, rev, data: { of, ...(over && { over }) } });
     const poll = (many: boolean, ...votes: Thing[]) => chatOf(shelf({ id: ID(1), kind: 'msg', by: 'dad', at: 1, rev: 1, data: { text: 'Dinner?', poll: { of: [{ k: 'rice', t: 'Rice' }, { k: 'soup', t: 'Soup' }], many } } }, ...votes), 'mum').messages[0]!.poll!;

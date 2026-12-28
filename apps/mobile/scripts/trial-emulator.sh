@@ -345,7 +345,10 @@ if [ "$ONLY" = plans ]; then
   # without internet it waits, also through a restart, and then goes by itself
   adb shell cmd connectivity airplane-mode enable; sees 'No internet.*'
   tap 'New plan'; tap 'What is planned.'; type_in s w i m; adb shell input keyevent 4; tap 'Aiden$'; shot
-  tap 'Time,.*'; sees 'What time.*'; shot; at=$(where '09|1[0-9]|2[0-3]|0[0-8]' last); adb shell input swipe $at ${at% *} $((${at#* } - 300)) 600; sleep 3; shot; tap 'Done$'
+  tap 'Repeat, .*'; tap 'Every week$'; tap 'Wednesday'; tap 'Friday'; tap 'Less often'; shot; tap 'Done$'
+  tap 'Remind, .*'; tap '1 day before'; shot; tap 'Done$'
+  tap 'Can edit, .*'; tap 'Aiden'; shot; tap 'Done$'
+  tap 'Starts at, .*'; sees 'Starts at.$'; shot; at=$(where '([01][0-9]|2[0-3])$' last); adb shell input swipe $at ${at% *} $((${at#* } - 300)) 600; sleep 3; shot; tap 'Done$'
   tap 'Save$'; sees 'Swim,.*|swim,.*'; shot
   adb shell am force-stop "$app"; page plans; sees 'swim,.*Waiting for internet|Swim,.*Waiting for internet'; shot
   adb shell cmd connectivity airplane-mode disable
@@ -358,6 +361,16 @@ if [ "$ONLY" = plans ]; then
   grep -q 'Tea with Lena' emulator/notices.txt || { echo 'no reminder'; exit 1; }
   adb shell cmd statusbar expand-notifications; sleep 5; shot; tap 'Tea with Lena.*'; sees 'Planned by Lena'; shot
   page plans; tap 'Football,.*'; sees 'Bring both shirts'; shot
+  # into the chat, and back from there
+  tap 'Send to the chat'; sees 'Send to the chat.$'; shot; tap 'Send$'; sees 'You: Plan: Football.*'; sleep 3; shot
+  tap 'You: Plan: Football.*'; sees 'Planned by Dad'
+  # from outside: a shortcut's link, another app that adds to a calendar, and the icon's own menu. Nothing is there before Save
+  page 'plan?title=Camp%20fire&day=tomorrow&from=20:00'; sees 'From outside Zia'; shot
+  adb shell am start -a android.intent.action.INSERT -t vnd.android.cursor.dir/event -p "$app" --es title Haircut --es eventLocation Salon --el beginTime "$(date -d 'tomorrow 02:00 UTC' +%s)000" --el endTime "$(date -d 'tomorrow 02:45 UTC' +%s)000"
+  sees 'Haircut'; shot; page plans; sees 'Football,.*'; [ -z "$(where 'Haircut,.*|Camp fire,.*')" ] || { echo 'saved by itself'; exit 1; }
+  adb shell am start -a android.intent.action.INSERT -t vnd.android.cursor.dir/event -p "$app" --es title Haircut --el beginTime "$(date -d 'tomorrow 02:00 UTC' +%s)000"
+  sees 'Haircut'; tap 'Save$'; sees 'Haircut,.*'; shot
+  adb shell dumpsys shortcut | grep -A3 "$app" | grep -q 'id=plan' || adb shell dumpsys shortcut | grep -q 'id=plan' || { echo 'no shortcut'; exit 1; }
   adb shell pidof "$app"
   adb logcat -d > emulator/log.txt
   clean emulator/log.txt '|ReactNativeJS.*(map:|map tile|push:|plans:)'

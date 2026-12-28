@@ -6,7 +6,8 @@ import { Over } from '../Over';
 import { Above, Line, Lines } from '../parts';
 import { useTheme } from '../theme';
 import { Body, Button, Tick, Title } from '../ui';
-import { wide, type Who } from './Bubble';
+import type { Who } from './Bubble';
+import { wide } from './wide';
 import type { Asked, Message } from './chat';
 import { chat } from './store';
 

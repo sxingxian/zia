@@ -13,15 +13,20 @@ const clean = (v: string) => v.replace(/[\u0000-\u0008\u000B-\u001F\u007F\u200E\
 const words = (max: number) => z.string().max(max * 2).transform(clean).pipe(z.string().min(1).max(max));
 
 const person = z.string().min(1).max(40);
+export const PLAN = { days: 60, step: 99, reminders: 5 } as const;
+const minutes = z.number().int().min(0).max(20_160);
 export const REPEATS = ['day', 'week', 'month', 'year'] as const;
 export const plan = z.object({
   title: words(80),
   day, from: clockTime.nullable(), to: clockTime.nullable(), // from null: the whole day. `to` before `from`: it ends on the next day
-  days: z.number().int().min(1).max(60).optional(), // of a plan for whole days
+  days: z.number().int().min(1).max(PLAN.days).optional(), // how many days it lasts, the first and the last included. With a time it ends on the last one, at `to`
   zone: zoneName, // where that clock stands
   who: z.array(person).max(30), // nobody named: everyone
   every: z.enum(REPEATS).nullable(), until: day.nullable(), skip: z.array(day).max(200).optional(), // days it does not happen
-  remind: z.number().int().min(0).max(20_160).nullable(), // minutes before
+  step: z.number().int().min(1).max(PLAN.step).optional(), // 2: every other day, week, month or year
+  on: z.array(z.number().int().min(0).max(6)).min(1).max(7).refine((a) => a.every((n, i) => !i || n > a[i - 1]!)).optional(), // the days of the week, Monday is 0. Without it: that of `day`
+  remind: minutes.nullable(), also: z.array(minutes).max(PLAN.reminders - 1).optional(), // before. also: more of them
+  edit: z.array(person).max(30).optional(), // who may change it (mayEdit)
   place: words(80).optional(), note: words(500).optional(),
 });
 export type Plan = z.infer<typeof plan>;
@@ -117,7 +122,8 @@ export const KINDS = {
     file: file.optional(),
     video: video.optional(),
     poll: poll.optional(),
-  }).refine((m) => (m.video ? !!m.pic && !m.file && !m.poll : m.poll ? !!m.text && !m.pic && !m.file : m.pic && m.file ? false : m.text || m.pic || m.file)),
+    plan: z.object({ id: uuid, day }).optional(), // a plan of the family, and which day of it. The text says it too, for when it is gone
+  }).refine((m) => (m.plan ? !!m.text && !m.pic && !m.file && !m.video && !m.poll : m.video ? !!m.pic && !m.file && !m.poll : m.poll ? !!m.text && !m.pic && !m.file : m.pic && m.file ? false : m.text || m.pic || m.file)),
   react: z.object({ e: z.enum(HEARTS) }), // to a message
   vote: z.object({ of: z.array(choice).max(POLL.most), over: z.literal(true).optional() }), // over: whoever asked has closed it. From anyone else it says nothing
   hand: z.object({ to: phoneName, key, inner: key, bytes: z.number().int().min(1).max(FILE.plus) }), // the chat so far, for a new phone: a file that goes from phone to phone (key: of its pieces, inner: of itself)
