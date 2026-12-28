@@ -10,6 +10,7 @@ import { P } from '../../../src/paths';
 import { whoSays } from '../../../src/plans/PlanRow';
 import { allDay, changed, clockOf, dayOnly, dayShort, ends, everySays, fit, handed, lastDay, later, remindSays, starts } from '../../../src/plans/plans';
 import { blank, filled, saidIn } from '../../../src/plans/link';
+import { canBring } from '../../../src/plans/phone';
 import { DaySheet, EditSheet, RemindSheet, RepeatSheet, TimeSheet } from '../../../src/plans/sheets';
 import { change, here, newId, usePlans } from '../../../src/plans/store';
 import { Which } from '../../../src/plans/Which';
@@ -59,6 +60,7 @@ export default function EditPlan() {
         {outside && <Lines><Line icon={P.link} title="From outside Zia" note="Check it, then save" /></Lines>}
         <TextInput value={draft.title} onChangeText={(v) => set({ title: v })} maxLength={80} autoFocus={!id && !draft.title} placeholder="What is planned?" placeholderTextColor={c.mute} accessibilityLabel="What is planned?" returnKeyType="done"
           style={{ backgroundColor: c.card, borderColor: c.line, borderWidth: 1, borderRadius: radius.md, paddingHorizontal: 18, paddingVertical: 15, color: c.ink, fontFamily: fonts.bold, fontSize: 18, outlineColor: c.accent }} />
+        {!id && !outside && !draft.title && canBring && <Button small ghost icon={P.day} title="Choose from this phone’s calendar" onPress={() => router.push(`/plans/bring?space=${of}`)} />}
         <Who title="Who is it for?" people={people} me={f.me} who={draft.who} onChange={(who) => set({ who })} />
         <Lines>
           <Line icon={P.clock} title="All day" end={<Switcher label="All day" value={!draft.from} onChange={(v) => setDraft((d) => allDay(d, v, blank(d.day, now, zone).from!))} />} />
