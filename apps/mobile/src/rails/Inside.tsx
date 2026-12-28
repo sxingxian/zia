@@ -28,7 +28,7 @@ export function Inside({ name, levels, on, room, due, onPick, onFail, children }
       const [{ startStage }, still] = await Promise.all([import('./stage'), AccessibilityInfo.isReduceMotionEnabled()]);
       if (gone) return;
       const made = await startStage(screen, { name, levels, ground: c.bg, dark: scheme === 'dark', still, due: (s) => now.current.due(s), onTap: (i) => now.current.onPick(i),
-        onDrawn: () => { if (gone) return; setReady(true); Animated.timing(seen, { toValue: 1, duration: 320, useNativeDriver: Platform.OS !== 'web' }).start(); } });
+        onDrawn: () => { if (!gone) setReady(true); } });
       if (gone) return made.dispose();
       stage.current = mine = made;
       if (now.current.on >= 0) made.go(now.current.on);
@@ -36,6 +36,7 @@ export function Inside({ name, levels, on, room, due, onPick, onFail, children }
     })().catch((e) => { console.warn('station:', e); if (!gone) now.current.onFail(); });
     return () => { gone = true; mine?.dispose(); if (stage.current === mine) stage.current = null; };
   }, [laid, name, levels, scheme]);
+  useEffect(() => { if (ready) Animated.timing(seen, { toValue: 1, duration: 320, useNativeDriver: Platform.OS !== 'web' }).start(); }, [ready]); // only now: drawing the screen anew stops it
   useEffect(() => { if (laid) stage.current?.resize(size, room); }, [size, room.top, room.bottom]);
   useEffect(() => stage.current?.go(on), [on]);
   useEffect(() => {

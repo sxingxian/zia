@@ -197,7 +197,7 @@ fi
 hold() { local at; for _ in $(seq 60); do at=$(where 'SOS$'); [ -z "$at" ] || break; sleep 2; done; [ -n "$at" ] || { echo 'no SOS button'; return 1; }; echo "hold at $at for $1 ms"; adb shell input swipe $at $at "$1"; }
 sees() { for _ in $(seq 30); do alive; [ -z "$(where "$1")" ] || { echo "saw: $1"; return; }; sleep 2; done; echo "never saw: $1"; return 1; }
 
-if [[ "$ONLY" =~ ^(directions|malaysia|hongkong)$ ]]; then # trains do not run at night: here it is ten in the morning, whatever the time
+if [[ "$ONLY" =~ ^(directions|malaysia|hongkong|station|flat)$ ]]; then # trains do not run at night: here it is ten in the morning, whatever the time
   h=$(( (34 - $(date -u +%-H)) % 24 )); if [ $h -le 12 ]; then h=-$h; else h=+$((24 - h)); fi # this kind of name counts the other way
   adb shell settings put global auto_time_zone 0; adb shell cmd alarm set-timezone "Etc/GMT$h" || adb shell service call alarm 3 s16 "Etc/GMT$h"
   adb shell date
@@ -205,6 +205,7 @@ fi
 adb shell monkey -p "$app" -c android.intent.category.LAUNCHER 1 > /dev/null
 abroad='' home=Singapore first='City centre first'
 case "$ONLY" in
+  station) home='Hong%sKong' ;;
   malaysia) abroad='101.7117 3.1579' home=Malaysia first='Kuala Lumpur first' word='b a t u %s c a v e s' goal='Batu Caves.*' far='k l %s s e n t r a l' station='.*KL Sentral.*' ;; # from beside the Petronas towers
   hongkong) abroad='114.1582 22.2820' home='Hong%sKong' word='f e r r y' goal='.*Ferry.*' far='n e w %s t o w n %s p l a z a' station='.*New Town Plaza.*' ;; # from Central
 esac
@@ -251,6 +252,25 @@ case "$ONLY" in
 esac
 # The question about a bus slides in at the top of any screen, and would take the next touch there
 case "$ONLY" in chat | plans | calendar | notes | moments) adb shell am start -a android.intent.action.VIEW -d "'zia://family/rides?space=trial'" "$app" > /dev/null; tap 'Share my bus rides' last; sleep 3 ;; esac
+# A station from inside: found by its name, opened, turned, and one level by itself. On the 2D map the same page is a list
+look_inside() { # what to type, its name
+  page stops; tap 'Name, .*number|Name or number'; type_in $1; adb shell input keyevent 4; tap "$2.*"; sleep 10; shot
+  tap 'Levels$'; sees 'Street'; sleep 25; shot
+  if [ "$ONLY" = flat ]; then sees 'Ticket hall'; tap 'Back'; return; fi
+  adb shell input swipe 300 1000 700 1050 900; sleep 6; shot
+  adb shell input swipe 540 1000 540 700 900; sleep 6; shot
+  tap 'Ticket hall$'; sees 'Gates, tickets and shops'; sleep 6; shot
+  tap 'Platforms? .*|.* Line.*'; sees 'To .*|Trains end here'; sleep 6; shot; sleep 25; shot; sleep 25; shot # a train comes and goes
+  tap 'Back'; sees 'Levels$'; sleep 10; shot # the map is still there
+  tap 'Levels$'; sleep 20; shot; tap 'Back' # and it opens again
+}
+if [ "$ONLY" = station ]; then
+  look_inside 'a d m i r a l t y' 'Admiralty'
+  adb shell pidof "$app"
+  adb logcat -d > emulator/log.txt
+  clean emulator/log.txt '|ReactNativeJS.*(map:|map tile|station:)'
+  exit
+fi
 if [ -n "$abroad" ]; then
   tap 'Find a place'; sleep 5; shot
   tap 'Get them, '
@@ -573,15 +593,16 @@ tap 'Grandpa, ' # the pretend family: fly to him, with his card open. He has a p
 sleep 60; shot
 if [ "$ONLY" = flat ]; then
   tap 'Close'; sleep 20; shot
+  look_inside 'd h o b y' 'Dhoby Ghaut'
   tap 'Zoom in'; sleep 20; shot
   for _ in 1 2 3 4 5; do tap 'Zoom out'; done; sleep 30; shot
   adb shell input swipe 700 1100 300 900 1500; sleep 20; shot # one finger moves it
-  tap 'Buses'; sleep 45
+  tap 'Buses$|Trains and buses$'; sleep 45
   [ -z "$(where 'Not on it')" ] || tap 'Not on it'
-  if [ -z "$(where 'Buses near you')" ]; then tap 'Buses'; sleep 45; fi
+  if [ -z "$(where 'Buses near you|Trains and buses near you')" ]; then tap 'Buses$|Trains and buses$'; sleep 45; fi
   shot
   tap 'Opposite High Street Centre'; sleep 45; shot
-  tap 'Hide buses'
+  tap 'Hide buses|Hide trains and buses'
   tap 'Grandpa, '; sleep 20
   tap 'Directions$'; sleep 5; tap 'Get them, '
   for _ in 1 2 3 4 5; do if tap 'Walk, [0-9]'; then break; fi; if [ -n "$(where 'Try again')" ]; then tap 'Try again'; fi; done
@@ -635,11 +656,11 @@ fi
 tap 'Close'
 tap 'Zoom out'; tap 'Zoom out'
 sleep 30; shot
-tap 'Buses' # the pretend ones: the nearest stops, then the times at one
+tap 'Buses$|Trains and buses$' # the pretend ones: the nearest stops, then the times at one
 sleep 45
 [ -z "$(where 'Not on it')" ] || tap 'Not on it' # Zia may have noticed the pretend bus, and its question covers the list
 # the question whether you are on a bus leaves by itself, and the buttons move down with it: the tap may have missed
-if [ -z "$(where 'Buses near you')" ]; then tap 'Buses'; sleep 45; fi
+if [ -z "$(where 'Buses near you|Trains and buses near you')" ]; then tap 'Buses$|Trains and buses$'; sleep 45; fi
 shot
 tap 'Opposite High Street Centre'
 sleep 45; shot
@@ -647,7 +668,7 @@ tap 'I.m on bus' # share a ride, look at it, and end it
 tap 'Yes, share ride'
 sleep 45; shot
 tap 'I got off'
-tap 'Hide buses'
+tap 'Hide buses|Hide trains and buses'
 tap 'Lena, (?!.*Open the chat|\d+:\d\d)' # not her last message, which stands above the family; she is on a pretend bus most of the time
 sleep 60; shot
 tap 'Close'
@@ -657,7 +678,7 @@ shot
 # To the globe. A card that says what is being downloaded comes and goes, and moves the buttons: a tap may land on the buses
 for _ in $(seq 12); do
   if [ -n "$(where 'Earth$')" ]; then break; fi
-  if [ -n "$(where 'Hide buses')" ]; then tap 'Hide buses'; fi
+  if [ -n "$(where 'Hide buses|Hide trains and buses')" ]; then tap 'Hide buses|Hide trains and buses'; fi
   tap 'Zoom out'
 done
 sees 'Earth$'
