@@ -6,6 +6,7 @@
 # With ONLY=look it stops at the globe, after changing to Light 3D and back; with ONLY=directions it walks a pretend way to someone, and stops there;
 # with ONLY=chat it writes messages, also without internet;
 # with ONLY=plans it plans something, also without internet, and waits for a reminder;
+# with ONLY=calendar it brings events in from the phone's own calendar;
 # with ONLY=moments it looks at photos, adds one without internet, and puts it on the map;
 # with ONLY=notes it draws a note and ticks a list, also without internet, and gets Zia Plus;
 # with ONLY=sos it sends an SOS, without internet first, and answers a pretend one;
@@ -244,12 +245,12 @@ open_map() {
 }
 # Ending an app that draws a map can take the emulator down, so the walks that end it do so before there is a map
 case "$ONLY" in
-  chat | plans | notes) adb shell pm grant "$app" android.permission.POST_NOTIFICATIONS; sees 'Get the map' ;;
+  chat | plans | calendar | notes) adb shell pm grant "$app" android.permission.POST_NOTIFICATIONS; sees 'Get the map' ;;
   moments) sees 'Get the map' ;;
   *) open_map ;;
 esac
 # The question about a bus slides in at the top of any screen, and would take the next touch there
-case "$ONLY" in chat | plans | notes | moments) adb shell am start -a android.intent.action.VIEW -d "'zia://family/rides?space=trial'" "$app" > /dev/null; tap 'Share my bus rides' last; sleep 3 ;; esac
+case "$ONLY" in chat | plans | calendar | notes | moments) adb shell am start -a android.intent.action.VIEW -d "'zia://family/rides?space=trial'" "$app" > /dev/null; tap 'Share my bus rides' last; sleep 3 ;; esac
 if [ -n "$abroad" ]; then
   tap 'Find a place'; sleep 5; shot
   tap 'Get them, '
@@ -361,6 +362,39 @@ if [ "$ONLY" = plans ]; then
   adb shell pidof "$app"
   adb logcat -d > emulator/log.txt
   clean emulator/log.txt '|ReactNativeJS.*(map:|map tile|push:|plans:)'
+  exit
+fi
+if [ "$ONLY" = calendar ]; then
+  page() { adb shell am start -a android.intent.action.VIEW -d "'zia://$1'" "$app" > /dev/null; }
+  # a calendar on this phone: once, every Monday and Wednesday, whole days, over midnight, and with a link that must not come along
+  who='account_name=walk&account_type=LOCAL'
+  adb shell "content insert --uri 'content://com.android.calendar/calendars?caller_is_syncadapter=true&$who' --bind account_name:s:walk --bind account_type:s:LOCAL --bind name:s:own --bind calendar_displayName:s:Own --bind calendar_color:i:-16776961 --bind calendar_access_level:i:700 --bind ownerAccount:s:walk --bind visible:i:1 --bind sync_events:i:1"
+  cal=$(adb shell "content query --uri content://com.android.calendar/calendars --projection _id --where \"account_name='walk'\"" | grep -o '_id=[0-9]*' | cut -d= -f2)
+  day() { echo $(($(TZ=Asia/Singapore date -d "$(TZ=Asia/Singapore date -d "$1" +%F) $2" +%s) * 1000)); }
+  put() { adb shell "content insert --uri content://com.android.calendar/events --bind calendar_id:i:$cal --bind eventTimezone:s:Asia/Singapore $1"; }
+  put "--bind title:s:Checkup --bind dtstart:l:$(day '2 days' 09:00) --bind dtend:l:$(day '2 days' 09:45) --bind eventLocation:s:https://meet.example.com/secret --bind description:s:private"
+  put "--bind title:s:Swimming --bind dtstart:l:$(day 'next monday' 16:00) --bind duration:s:P3600S --bind rrule:s:'FREQ=WEEKLY;BYDAY=MO,WE'"
+  start=$(($(date -u -d "$(TZ=Asia/Singapore date -d '3 days' +%F)" +%s) * 1000))
+  put "--bind title:s:Holiday --bind allDay:i:1 --bind dtstart:l:$start --bind dtend:l:$((start + 3 * 86400000)) --bind eventTimezone:s:UTC"
+  put "--bind title:s:Party --bind dtstart:l:$(day '4 days' 22:00) --bind dtend:l:$(day '5 days' 02:00)"
+  adb shell "content query --uri content://com.android.calendar/events --projection title:dtstart:rrule"
+  ! adb shell dumpsys package "$app" | grep WRITE_CALENDAR || { echo 'it asks for more than reading'; exit 1; }
+  adb shell am force-stop "$app"
+  page plans; sees 'Football,.*'; tap 'New plan'; sees 'What is planned.'; adb shell input keyevent 4; shot
+  tap 'Choose from this phone.s calendar'; sees 'Bring in your events'; shot
+  tap 'Show my events'; sees "Don.t allow|Don.t Allow"; shot; tap 'Allow$'
+  sees 'Checkup,.*'; shot; [ -z "$(where '.*(secret|private).*')" ] || { echo 'too much is shown'; exit 1; }
+  sees 'Swimming,.*Every Mon and Wed.*'; sees 'Holiday,.*All day, 3 days.*'; sees 'Party,.*Until 2:00.*'
+  tap 'Checkup,.*'; tap 'Swimming,.*'; tap 'Holiday,.*'; tap 'Party,.*'; shot
+  tap 'Add 4 events'; sees 'Who are they for.'; shot; tap 'Add to The Tans'; sees 'Checkup,.*'; shot
+  page 'plans/bring?space=trial'; sees 'Checkup,.*In Zia already'; sees 'Swimming,.*In Zia already'; sees 'Holiday,.*In Zia already'; sees 'Party,.*In Zia already'; shot
+  # it moves on the phone: Zia notices once someone looks again
+  adb shell "content update --uri content://com.android.calendar/events --bind dtstart:l:$(day '2 days' 11:00) --bind dtend:l:$(day '2 days' 11:45) --where \"title='Checkup'\""
+  adb shell input keyevent 3; sleep 3; page 'plans/bring?space=trial'; sees 'Checkup,.*Changed on your phone'; tap 'Checkup,.*'; shot
+  tap 'Update 1 event'; sees 'Checkup, 11:00.*'; shot
+  adb shell pidof "$app"
+  adb logcat -d > emulator/log.txt
+  clean emulator/log.txt '|ReactNativeJS.*(map:|map tile|push:|plans:|calendar:|things:)'
   exit
 fi
 if [ "$ONLY" = moments ]; then

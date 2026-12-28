@@ -30,7 +30,7 @@ export function Who({ title, people, me, who, onChange }: { title: string; peopl
         {face('all', 'Everyone', !who.length, <View style={{ width: 48, height: 48, borderRadius: 24, backgroundColor: c.card, borderWidth: 1, borderColor: c.line, alignItems: 'center', justifyContent: 'center' }}><Ic path={P.family} color={c.ink} size={24} /></View>, () => onChange([]))}
         {all.map((p) => face(p.id, p.id === me ? 'You' : nameOf(p), who.includes(p.id), <Face id={avatarOf(p)} size={48} />, () => pick(p.id)))}
       </ScrollView>
-      {!!who.length && <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 13, paddingHorizontal: 4 }}>The whole family can see it.</Text>}
+      {!!who.length && <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 13, paddingHorizontal: 4 }}>The whole family can see this.</Text>}
     </View>
   );
 }

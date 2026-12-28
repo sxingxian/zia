@@ -7,6 +7,7 @@ import { useFamily, useNow } from '../../../src/family/store';
 import { useKeyboard } from '../../../src/map/FindPlace';
 import { Head, Line, Lines } from '../../../src/parts';
 import { P } from '../../../src/paths';
+import { canBring } from '../../../src/plans/phone';
 import { changed, dayOnly, dayShort, EVERY, hours, reminders, remindSays } from '../../../src/plans/plans';
 import { DaySheet, RemindSheet, RepeatSheet, TimeSheet } from '../../../src/plans/sheets';
 import { change, here, newId, usePlans } from '../../../src/plans/store';
@@ -57,6 +58,7 @@ export default function EditPlan() {
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 6, paddingBottom: 16, gap: 16, width: '100%', maxWidth: 560, alignSelf: 'center' }}>
         <TextInput value={draft.title} onChangeText={(v) => set({ title: v })} maxLength={80} autoFocus={!id} placeholder="What is planned?" placeholderTextColor={c.mute} accessibilityLabel="What is planned?" returnKeyType="done"
           style={{ backgroundColor: c.card, borderColor: c.line, borderWidth: 1, borderRadius: radius.md, paddingHorizontal: 18, paddingVertical: 15, color: c.ink, fontFamily: fonts.bold, fontSize: 18, outlineColor: c.accent }} />
+        {!id && !draft.title && canBring && <Button small ghost icon={P.day} title="Choose from this phone’s calendar" onPress={() => router.push(`/plans/bring?space=${of}`)} />}
         <Who title="Who is it for?" people={people} me={f.me} who={draft.who} onChange={(who) => set({ who })} />
         <Lines>
           <Line icon={P.day} title="Day" value={dayShort(draft.day, today)} onPress={() => setOpen('day')} />
