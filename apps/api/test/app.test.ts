@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { createHash } from 'node:crypto';
 import type { PGlite } from '@electric-sql/pglite';
 import { freshDb } from '../../../db/test/helpers';
-import { clearEvents, createApp, plusByClock, type Deps } from '../src/app';
+import { byClock, createApp, plusByClock, type Deps } from '../src/app';
 import type { Bought } from '../src/plus';
 import type { Db } from '../src/db';
 import { PHOTO_PATTERN, type Live, type Place, type Rules, type SosAct } from '@zia/shared';
@@ -801,9 +801,14 @@ describe('events', () => {
   });
   it('are cleared away a week later, room and all', async () => {
     const t = await signIn('mum@x.co'), id = (await start(t)).json.id;
-    await clearEvents(deps); expect(cleared).toEqual([]);
+    await byClock(deps); expect(cleared).toEqual([]);
     await pg.query(`update app.spaces set ends_at = now() - interval '8 days' where id = $1`, [id]);
-    await clearEvents(deps); expect(cleared).toEqual([id]);
+    const old = await signIn('dad@x.co');
+    await pg.query(`update app.sessions set revoked_at = now() - interval '31 days' where user_id = (select id from app.users where email = 'dad@x.co')`);
+    await byClock({ ...deps, shop: { ...deps.shop!, ready: () => Promise.reject(new Error('Google is down')) } }); // holds up nothing else
+    expect(cleared).toEqual([id]);
+    expect((await call('/me', { token: old })).status).toBe(401);
+    expect((await pg.query('select 1 from app.sessions')).rows).toHaveLength(1);
     expect((await call('/spaces', { token: t })).json).toEqual([]);
   });
 });

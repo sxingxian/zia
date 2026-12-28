@@ -74,6 +74,11 @@ export async function clearEvents({ db, rooms }: Deps) {
   for (const { id } of await db.run<{ id: string }>(null, 'select app.clear_events() as id')) await rooms?.clear?.(id).catch((e) => console.error('room:', (e as Error).message));
 }
 
+// What has to happen whether or not anyone opens Zia, every few hours (Clock in index.ts). One that fails holds up no other.
+export async function byClock(d: Deps) {
+  for (const r of await Promise.allSettled([plusByClock(d), clearEvents(d), d.db.run(null, 'select app.tidy()')])) if (r.status === 'rejected') console.error('clock:', (r.reason as Error).message);
+}
+
 export const SESSION_COOKIE = '__Host-zia_session';
 const MAX_AGE = 30 * 24 * 3600;
 const uuid = z.uuid();

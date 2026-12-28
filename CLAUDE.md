@@ -4,6 +4,7 @@
 - Security comes first. Never commit secrets (.env, .dev.vars, connection strings, keys). Secrets live in Cloudflare (Worker secrets and Workers Builds variables).
 - Database: every API query runs through `Db.run(userId, ...)` as role `app_user`, so row-level security applies. Never connect the API with the owner role. Writes that need checks go in SECURITY DEFINER functions in a migration.
 - Migrations: add a new `db/migrations/NNNN_name.sql`. Never edit an applied file (migrate.mjs refuses). Workers Builds runs them on `main` only.
+- No cron triggers: a free Cloudflare account has five for all its Workers together, and they are taken. What is due every few hours goes in `byClock` (`apps/api/src/app.ts`), which the `Clock` object calls by its own alarm.
 - Codes and tokens are stored only as hashes (HMAC with AUTH_PEPPER for short codes, SHA-256 for session tokens).
 - Signing in with a fingerprint or face (`apps/api/src/passkeys.ts`, `apps/mobile/src/passkeys/`, 0023): the email code always works too. We keep only public keys; the check is `@simplewebauthn/server`'s, never our own. A question carries our mark and ends after five minutes, and the database takes each answer once. The app may use it only once its signing fingerprint is in the portal's Keys page (`/.well-known/assetlinks.json`). Removing a device ends its sign-ins.
 - Location: on by default with consent at join; adults may pause up to 8 hours (visible, auto-resumes); guardians can lock pause for children; SOS always shares.

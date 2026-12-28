@@ -59,7 +59,7 @@ describe('reports', () => {
     await report(gran, mum);
     await db.query(`update app.reports set at = now() - interval '91 days'`);
     await db.query(`update app.sessions set revoked_at = now() - interval '31 days' where user_id = $1`, [other]);
-    await db.query('select app.tidy()');
+    await asUser(db, null, 'select app.tidy()'); // as the app's Worker does
     expect((await db.query('select 1 from app.reports')).rows).toHaveLength(0);
     expect((await db.query('select 1 from app.sessions')).rows).toHaveLength(2);
   });
