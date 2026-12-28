@@ -23,7 +23,8 @@ import { openBlock, openTile, readUnpacked, type Block, type Tile } from './tile
 // the country in the middle, and for each one in view the archive files not here yet and those in sight
 export type Seen = View & { cc: string; parts: { cc: string; missing: string[]; seen: Set<string> }[] };
 export type Deps = {
-  read(archive: Archive): Promise<Uint8Array | null>;
+  light?: boolean; // Light 3D: without the finest level, shadows and worked-out surfaces
+  read(archive: Archive): Promise<Uint8Array | Block | null>;
   unpack(bin: Uint8Array, specs: number[], cx: number, cz: number): Promise<Uint8Array>;
   onView(v: Seen): void; // after the view or the tiles changed
   onLeave(): void; // zoomed out as far as the map goes: call toSpace
@@ -49,7 +50,8 @@ const AHEAD = 900; // ms: how far ahead of a moving map tiles are fetched
 const BLOCKS = 4; // opened files kept, up to 8 MB each
 const JOBS = 2;
 const REBASE = 4_000;
-const COARSEST = 1.5;
+const COARSEST = { full: 1.5, light: 1 };
+const LIGHT_KEEP = 80e6;
 const FEWEST = 0.55;
 const SHADOWS = 300; // ms
 const PAINT = 1_100; // metres: from further away a painted line on a road is thinner than a dot
@@ -74,7 +76,9 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
   await renderer.init();
   const own = chip ? null : (renderer.backend as unknown as { device: Chip }).device;
   if (own) { chip = own; void own.lost.then(() => { if (chip === own) chip = null; }); }
-  let dots = Math.min(PixelRatio.get(), 2); // of the screen to a point
+  const light3 = !!deps.light;
+  const [coarsest, keep, tall] = light3 ? [COARSEST.light, LIGHT_KEEP, 'area' as const] : [COARSEST.full, KEEP, 'street' as const]; // tall: the level that knows how high the roofs are
+  let dots = Math.min(PixelRatio.get(), light3 ? 1.5 : 2); // of the screen to a point
   renderer.setPixelRatio(dots);
   // Each thing is drawn in its final colours straight onto the screen. three.js's usual way, a large picture in half floats that
   // is copied over at the end, costs a phone more than the whole town. Only the globe, which adds light on light, takes it.
@@ -86,7 +90,7 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
     renderer.outputColorSpace = on ? THREE.LinearSRGBColorSpace : THREE.SRGBColorSpace;
     renderer.contextNode = on ? final : plain;
   }
-  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.enabled = !light3;
 
   const scene = new THREE.Scene();
   const sky = new THREE.Color(); // low over the horizon
@@ -95,19 +99,19 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
   scene.fog = fog;
   const air = new THREE.HemisphereLight();
   const sun = new THREE.DirectionalLight();
-  sun.castShadow = true;
+  sun.castShadow = !light3;
   sun.shadow.mapSize.set(2048, 2048);
   sun.shadow.bias = -0.0008;
   sun.shadow.normalBias = 0.6;
   sun.shadow.autoUpdate = false; // the city stands still: redraw shadows only after a real move
   const camera = new THREE.PerspectiveCamera(45, 1, 1, 1000);
   const recorded = new Recorded(renderer, sun.shadow.camera);
-  const material = makeMaterials(detailed);
+  const material = light3 ? makeMaterials() : makeMaterials(detailed);
   // packs leave out tiles that are only open sea, so the sea lies under everything
   const sea = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), material('water'));
   scene.add(air, sun, sun.target, sea);
   const leafy = { far: farTree(), near: new THREE.InstancedMesh(nearTree(), detailed('tree'), LEAFY.most) };
-  Object.assign(leafy.near, { frustumCulled: false, receiveShadow: true, count: 0 });
+  Object.assign(leafy.near, { frustumCulled: false, receiveShadow: true, count: 0, visible: !light3 });
   scene.add(leafy.near);
 
   const goal = { x: 0, y: 0, distance: 900, turn: 0.6, tip: 0 };
@@ -142,7 +146,7 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
   const from: GlobeView = { ...aim };
   let speed: number[] = [];
   let work = 0;
-  let fine = 1; // of the streets, on a phone that cannot keep up
+  let fine = light3 ? 0 : 1; // of the streets, on a phone that cannot keep up
   let slow = 0; // how often in a row the map moved too slowly
   let people: People | null = null;
   let crowd: Marker[] = [];
@@ -238,7 +242,7 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
   function block(a: Archive) {
     let b = blocks.get(a.file);
     if (b) blocks.delete(a.file); // to the end: the last used stays longest
-    else b = deps.read(a).then((zip) => zip && openBlock(zip));
+    else b = deps.read(a).then((zip) => (zip instanceof Uint8Array ? openBlock(zip) : zip));
     blocks.set(a.file, b);
     if (blocks.size > BLOCKS) blocks.delete(blocks.keys().next().value!);
     return b;
@@ -263,7 +267,7 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
         put = () => all.set(k, { land: from, lod: w.lod, i: w.i, j: w.j, x: px, y: py, bytes: u.length, used: last,
           trees: trees.map(([tx, ty, size]) => [tx * from.by + from.x, ty * from.by + from.y, size * from.by]),
           fixed: fixedOf(tile, from.by, from.x, from.y),
-          top: w.lod === 'street' ? once(() => tops(meshes.filter((_, n) => /^(roof|plant)/.test(p.materials[n]!)), scale, t)) : null,
+          top: w.lod === tall ? once(() => tops(meshes.filter((_, n) => /^(roof|plant)/.test(p.materials[n]!)), scale, t)) : null,
           ...build(from, w.lod, scale, meshes, p.materials, trees, x, y, px, py) });
       }
     } catch (e) {
@@ -329,16 +333,16 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
     // where the map is heading comes next, before it is in sight
     const far = Math.hypot(pace.x, pace.y) * AHEAD;
     if (far > 60) {
-      const most = Math.min(1, reach(goal.distance > 2_200 ? 'area' : 'street', goal.distance) / far || 1);
+      const most = Math.min(1, reach(light3 || goal.distance > 2_200 ? 'area' : 'street', goal.distance, light3) / far || 1);
       const next = pieces(lands.values(), { ...planned, x: goal.x + pace.x * AHEAD * most, y: goal.y + pace.y * AHEAD * most });
       wanted = [...view, ...next.filter((w) => !keys.has(w.key) && owns(lands.get(w.cc)!, w.lod, w.i, w.j))];
     }
     const near = new Set(wanted.map((w) => w.key));
     let total = 0;
     for (const [k, t] of tiles) if (t) { total += t.bytes; if (near.has(k)) t.used = last; }
-    if (total > KEEP) {
+    if (total > keep) {
       for (const [k, t] of [...tiles].sort((a, b) => (a[1]?.used ?? 0) - (b[1]?.used ?? 0))) {
-        if (total <= KEEP) break;
+        if (total <= keep) break;
         if (!t || near.has(k)) continue;
         drop(t); tiles.delete(k); total -= t.bytes;
       }
@@ -440,8 +444,8 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
     let high = 0;
     for (const [dx, dy] of about ? AROUND : AROUND.slice(0, 1)) for (const l of lands.values()) {
       const [px, py] = [x + dx * about, y + dy * about];
-      const t = tiles.get(l.key('street', ...l.cell('street', px, py)));
-      if (t?.top && t.shown) high = Math.max(high, topAt(t.top(), l.levels.tile('street'), (px - t.x) / l.by, (t.y - py) / l.by) * l.by);
+      const t = tiles.get(l.key(tall, ...l.cell(tall, px, py)));
+      if (t?.top && t.shown) high = Math.max(high, topAt(t.top(), l.levels.tile(tall), (px - t.x) / l.by, (t.y - py) / l.by) * l.by);
     }
     return high;
   }
@@ -660,9 +664,9 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
       work = 0;
     }
     // a phone that cannot keep up draws a little coarser from the next rest on, and then fewer streets in the distance
-    if (!moving && slow > 2 && (dots > COARSEST || fine > FEWEST)) {
+    if (!moving && slow > 2 && (dots > coarsest || fine > FEWEST)) {
       slow = 0;
-      if (dots > COARSEST) { dots = Math.max(COARSEST, dots - 0.25); renderer.setPixelRatio(dots); } else fine = Math.max(FEWEST, fine - 0.15);
+      if (dots > coarsest) { dots = Math.max(coarsest, dots - 0.25); renderer.setPixelRatio(dots); } else fine = Math.max(FEWEST, fine - 0.15);
       dirty = replan = true;
     }
   }
@@ -896,6 +900,8 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
     },
     // another screen is in front: nothing is drawn, so that it, an SOS above all, has the phone to itself
     rest(on: boolean) { if (!stopped) void renderer.setAnimationLoop(on ? null : frame); },
+    // all that was asked of the graphics chip is drawn: pictures can be handed over faster than it draws them
+    done: () => (renderer.backend as unknown as { device: { queue: { onSubmittedWorkDone(): Promise<unknown> } } }).device.queue.onSubmittedWorkDone(),
     stop() {
       stopped = true;
       renderer.setAnimationLoop(null);

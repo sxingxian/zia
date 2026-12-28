@@ -53,7 +53,7 @@ export function Make({ space, home, cc, year, count, shots, fps = FILM.fps, hold
       let t = 0;
       await waited();
       scene = await startScene(context, {
-        read: (a) => maps.read(a.sha256), unpack, bare: true, clock: (at) => clock(plan, t, at.lon, year),
+        read: (a) => maps.read(a.sha256), unpack, bare: true, light: maps.get().prefs.look === 'light', clock: (at) => clock(plan, t, at.lon, year),
         onView: (v) => { if (!mobile) for (const p of v.parts) if (p.missing.length) void maps.look(p.cc, p.missing); }, // never on mobile data
         closed: () => false, owns: () => true, onLeave: nothing, onLand: nothing, onEdge: nothing, onDark: nothing, onGlobe: nothing, onMoved: nothing, onPlaced: nothing,
       });

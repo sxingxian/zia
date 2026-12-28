@@ -460,3 +460,56 @@ describe('looking around', () => {
     expect(Object.keys(m.get().countries)).toEqual(['SG', 'MY']);
   });
 });
+
+describe('Light 3D', () => {
+  const all = ['sg_area_1_0_0.zip', 'sg_island_1_0_0.zip', 'sg_street_1_0_0.zip'];
+  it('never fetches the finest level, not for home, nor when looked at, nor for a whole country', async () => {
+    await m.setLook('light');
+    await m.add('SG', 'Singapore', HOME, true);
+    await until('idle');
+    expect(files()).toEqual(all.slice(0, 2));
+    await m.look('SG', ['sg_street_1_10_0.zip']);
+    await m.addAll('SG');
+    await until('idle');
+    expect(files()).toEqual(all.slice(0, 2));
+    expect(w.calls.filter((c) => c.includes('street'))).toEqual([]);
+  });
+  it('is there at once without internet and frees what it does not need; the full map fetches only that', async () => {
+    await m.add('SG', 'Singapore', HOME, true);
+    await until('idle');
+    w.online = false; w.calls.length = 0;
+    await m.setLook('light');
+    expect(files()).toEqual(all.slice(0, 2));
+    expect(blocksOnDisk()).toBe(2);
+    expect(m.get().status).toBe('idle');
+    expect(w.calls).toEqual([]);
+    w.online = true;
+    await m.setLook('full');
+    await until('idle');
+    expect(files()).toEqual(all);
+    expect(w.calls.filter((c) => c.endsWith('.zip'))).toEqual(['/maps/SG/2026.12.01-1/sg_street_1_0_0.zip']);
+    expect(Object.values(m.get().blocks).every((b) => b.pin)).toBe(true);
+  });
+  it('chosen in the middle of an update, still ends with the new map', async () => {
+    await m.add('SG', 'Singapore', HOME, true);
+    await until('idle');
+    w.releases.SG!['2026.12.08-1'] = { ...build('sg', 'two'), 'sg_street_1_0_0.zip': 'street new' };
+    w.now += 2 * 3_600_000;
+    w.fail = (p) => { if (p.endsWith('.zip')) throw new Error('cut off'); };
+    await m.check();
+    await until('error');
+    expect(m.get().countries.SG!.next).toBe('2026.12.08-1');
+    w.fail = null;
+    await m.setLook('light');
+    await until('idle');
+    expect(m.get().countries.SG).toMatchObject({ version: '2026.12.08-1' });
+    expect(m.get().countries.SG!.next).toBeUndefined();
+    expect(files()).toEqual(all.slice(0, 2));
+  });
+  it('does not carry on with a download that was paused', async () => {
+    await m.add('SG', 'Singapore', HOME, true);
+    await m.pause();
+    await m.setLook('light');
+    expect(m.get().status).toBe('paused');
+  });
+});

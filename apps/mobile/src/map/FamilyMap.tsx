@@ -46,8 +46,9 @@ import { onRoad, road } from '../bus/timetable';
 import { BUS_PATH, NearSheet, NoBuses, StopSheet } from './BusSheets';
 import { ChooseWay, GetRoads, NextTurn, OnTheWay, There, useReady } from './DirectionSheets';
 import { FindPlace, useKeyboard } from './FindPlace';
-import { Arriving, Below, Edge, NewMap, Opening, PlaceSheet, Sheet, Update } from './Sheets';
+import { Arriving, Below, Edge, NewMap, Opening, PlaceSheet, Sheet, SlowMap, Update } from './Sheets';
 import { updates } from '../maps/engine';
+import { isSlow, watchSpeed } from '../maps/fit';
 import { HomeCard } from './HomeCard';
 import { ShareLine } from '../trips/Sharing';
 import { Face, FarAway, OnlyWhileOpen, otherApp, PauseSheet, PersonCard } from './FamilySheets';
@@ -159,7 +160,10 @@ export default function FamilyMap() {
     if (!laid || !begun) return; // a tab has no size at first
     const context = canvas.current?.getContext('webgpu');
     if (!context) return setFailed('This phone can’t draw the 3D map. Everything else in Zia works.');
+    const light = maps.get().prefs.look === 'light';
+    const speed = watchSpeed(() => { if (!light) void maps.slowDay(new Date().toDateString()); });
     const began = startScene(context, {
+      light,
       read: (a) => maps.read(a.sha256),
       unpack,
       onView: (v) => { clearTimeout(wait); wait = setTimeout(() => { setView(v); setCc(v.cc); }, SETTLE); },
@@ -174,7 +178,7 @@ export default function FamilyMap() {
       sharp: earthPictures,
       onMoved: (p) => moved.current?.(p),
       onPlaced: setPlaced,
-      onSpeed: TRIAL ? (n, work) => setFps(`${Math.round(n)} frames a second, ${work.toFixed(1)} ms code`) : undefined,
+      onSpeed: (n, work) => { speed(n); if (TRIAL) setFps(`${Math.round(n)} frames a second, ${work.toFixed(1)} ms code`); },
     });
     began.then(
       (m) => { if (gone) m.stop(); else { live.current = m; setScene(m); } },
@@ -725,6 +729,7 @@ export default function FamilyMap() {
           : askAlarm.on ? <AlarmAsk onDone={askAlarm.done} />
           : updates(s)?.ask ? <Update />
           : arrived.length && kept !== arrived.join() ? <NewMap names={arrived.map((x) => s.countries[x]!.name)} onLater={() => setKept(arrived.join())} />
+          : isSlow(s.prefs.look, s.fit) ? <SlowMap />
           : <>
               <Arriving place={place ?? country?.name ?? ''} onStop={() => { if (view) setStopped({ x: view.x, y: view.y }); void maps.stopLooking(); }} />
               <ShareLine card />

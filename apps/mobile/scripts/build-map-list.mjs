@@ -1,4 +1,4 @@
-// Writes src/maps/countries.json: every published country with its towns and how big each first download is.
+// Writes src/maps/countries.json: every published country with its towns and how big each first download is, also for Light 3D.
 // Run after new countries are published:
 //   node scripts/build-map-list.mjs <folder of <cc>.json manifests> <path to all-the-cities/index.js>
 // Towns are from GeoNames (CC BY 4.0), credited on the "Maps on this phone" screen.
@@ -20,6 +20,9 @@ const MORE = {
 };
 // the United States comes state by state: US-NY
 const byCountry = Map.groupBy(createRequire(import.meta.url)(resolve(cities)), (c) => (c.country === 'US' ? `US-${c.adminCode}` : c.country));
+const light = (a) => a.lod !== 'street';
+const sum = (all) => all.reduce((n, a) => n + a.bytes, 0);
+const mb = (bytes) => Math.max(1, Math.round(bytes / 1e6));
 const round = (n) => Math.round(n * 1000) / 1000;
 const out = [];
 for (const f of readdirSync(manifests).filter((f) => /^[a-z]{2}(-[a-z]{2})?\.json$/.test(f)).sort()) {
@@ -32,11 +35,11 @@ for (const f of readdirSync(manifests).filter((f) => /^[a-z]{2}(-[a-z]{2})?\.jso
     .filter((t, i, all) => all.findIndex((u) => u[0] === t[0]) === i)
     .slice(0, TOWNS)
     .concat(MORE[country] ?? [])
-    .map((t) => [...t, around(m, [{ lon: t[1], lat: t[2] }]).reduce((n, a) => n + a.bytes, 0)])
+    .map((t) => { const near = around(m, [{ lon: t[1], lat: t[2] }]); return [...t, sum(near), sum(near.filter(light))]; })
     .filter((t) => t[3] > 0)
-    .map(([n, lon, lat, bytes]) => [n, lon, lat, Math.max(1, Math.round(bytes / 1e6))]);
+    .map(([n, lon, lat, bytes, less]) => [n, lon, lat, mb(bytes), mb(less)]);
   if (!towns.length) { console.warn(`${country} ${name}: no towns, left out`); continue; }
-  out.push({ code: country, name, mb: Math.round(m.archives.reduce((n, a) => n + a.bytes, 0) / 1e6), towns });
+  out.push({ code: country, name, mb: mb(sum(m.archives)), light: mb(sum(m.archives.filter(light))), towns });
 }
 out.sort((a, b) => a.name.localeCompare(b.name));
 writeFileSync(new URL('../src/maps/countries.json', import.meta.url), '[\n' + out.map((c) => JSON.stringify(c)).join(',\n') + '\n]\n');

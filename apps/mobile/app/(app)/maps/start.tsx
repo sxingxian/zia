@@ -2,25 +2,37 @@ import { useMemo, useState } from 'react';
 import { View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import * as Location from 'expo-location';
-import { countries, countryAt, firstTown, full, groupOf, guess, listed, nearest, search, statesOf, type Group, type Listed, type Town } from '../../../src/maps/countries';
+import { countries, countryAt, firstTown, full, sizeOf, groupOf, guess, listed, nearest, search, statesOf, type Group, type Listed, type Town } from '../../../src/maps/countries';
 import { maps, useMaps } from '../../../src/maps/maps';
-import { km, mb } from '../../../src/maps/pack';
+import { ChooseMap, useSuggested } from '../../../src/map/ChooseMap';
+import { km, mb, type Look } from '../../../src/maps/pack';
 import { Body, Button, Chevron, ErrorText, Field, Label, Row, Screen, TextButton, Title, Toggle } from '../../../src/ui';
 
 const SHOWN = 4; // suggestions before searching
-const size = (n: number) => mb(n * 1e6);
 
 // Choose the home country and area, or (?add=1) add more maps. ?group=US goes straight to its states.
 export default function StartMaps() {
+  const { home, prefs } = useMaps();
+  const [first] = useState(!home && !prefs.look); // which kind of map is asked together with the first one
+  return first ? <First /> : <Start suggested="full" />;
+}
+function First() {
+  const { suggested, test } = useSuggested();
+  return <View style={{ flex: 1 }}>{test}<Start first suggested={suggested} /></View>;
+}
+
+function Start({ first, suggested }: { first?: boolean; suggested: Look | null }) {
   const params = useLocalSearchParams<{ add?: string; group?: string }>();
   const adding = params.add === '1';
   const { countries: held, home: savedHome, prefs } = useMaps();
+  const look = prefs.look ?? suggested ?? 'full'; // until it is chosen, the likely one
+  const size = (t: Town) => mb(sizeOf(t, look));
   const homePlace = savedHome ? held[savedHome]?.places[0] : undefined;
   const [home, setHome] = useState<Listed | undefined>(() => countries.find((c) => c.code === savedHome) ?? (adding ? undefined : guess()));
-  const [town, setTown] = useState<Town | undefined>(() => (homePlace ? { mb: 0, ...homePlace } : home?.towns[0]));
+  const [town, setTown] = useState<Town | undefined>(() => (homePlace ? { mb: 0, light: 0, ...homePlace } : home?.towns[0]));
   const [extra, setExtra] = useState<Listed[]>([]);
   const [q, setQ] = useState('');
-  const [choosing, setChoosing] = useState<'country' | 'area' | null>(null);
+  const [choosing, setChoosing] = useState<'country' | 'area' | 'look' | null>(null);
   const [group, setGroup] = useState<Group | null>(() => (adding && groupOf(`${params.group}-`)) || null); // choosing one of its states
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -36,7 +48,7 @@ export default function StartMaps() {
   const shown = [...mine, ...more.filter((c) => !mine.includes(c as Listed))]; // ticked ones stay in view, on top
   const homes = choosing === 'country' ? (group ? search(q, statesOf(group.group)) : listed(q)) : [];
   const areas = choosing === 'area' && home ? home.towns.filter((t) => search(q, [{ ...home, name: t.name, towns: [] }]).length) : [];
-  const total = (adding ? 0 : town?.mb ?? 0) + extra.reduce((n, c) => n + firstTown(c, town).mb, 0);
+  const total = (as: Look) => (adding || !town ? 0 : sizeOf(town, as)) + extra.reduce((n, c) => n + sizeOf(firstTown(c, town), as), 0);
   const count = extra.length + (!adding && home ? 1 : 0);
 
   function chooseHome(c: Listed, t = c.towns[0]!) {
@@ -61,9 +73,11 @@ export default function StartMaps() {
     } finally { setBusy(false); }
   }
 
-  async function go() {
+  async function go(as?: Look) {
+    if (!as && first) return setChoosing('look');
     setBusy(true); setError(null);
     try {
+      if (as) await maps.setLook(as);
       if (!adding && home && town) await maps.add(home.code, home.name, { name: town.name, lon: town.lon, lat: town.lat }, true);
       for (const c of extra) {
         const t = firstTown(c, town);
@@ -81,6 +95,8 @@ export default function StartMaps() {
   );
   const nothing = <Body mute>{q.trim() ? `Nothing found for “${q.trim()}”.` : 'You have every map.'}</Body>;
 
+  if (choosing === 'look') return <ChooseMap label={town ? `Your home map, ${town.name}` : 'Your maps'} suggested={suggested} sizes={{ full: total('full'), light: total('light') }}
+    action={(as) => `Download, ${mb(total(as))}`} busy={busy} error={error} onBack={() => { setChoosing(null); setError(null); }} onPick={go} />;
   if (choosing) {
     const area = choosing === 'area' && home;
     const back = () => { if (group) open(null); else { setChoosing(null); setQ(''); setError(null); } };
@@ -92,9 +108,9 @@ export default function StartMaps() {
         <ErrorText>{error}</ErrorText>
         {area ? <Field label="Search areas" placeholder="Town or area" value={q} onChangeText={setQ} autoCorrect={false} /> : box(group ? 'Search states' : 'Search', !!group)}
         <View style={{ gap: 8 }}>
-          {area ? areas.map((t) => <Row key={t.name} title={t.name} note={`First download ${size(t.mb)}`} onPress={() => chooseHome(home, t)} />)
+          {area ? areas.map((t) => <Row key={t.name} title={t.name} note={`First download ${size(t)}`} onPress={() => chooseHome(home, t)} />)
             : homes.map((c) => ('group' in c ? <States key={c.group} of={c} onPress={() => open(c)} />
-              : <Row key={c.code} title={group ? c.name : full(c)} note={`${c.towns[0]!.name} first, ${size(c.towns[0]!.mb)}`} onPress={() => chooseHome(c)} />))}
+              : <Row key={c.code} title={group ? c.name : full(c)} note={`${c.towns[0]!.name} first, ${size(c.towns[0]!)}`} onPress={() => chooseHome(c)} />))}
           {!(area ? areas : homes).length && nothing}
         </View>
       </Screen>
@@ -107,13 +123,13 @@ export default function StartMaps() {
       {shown.map((c) => {
         if ('group' in c) return <States key={c.group} of={c} onPress={() => open(c)} />;
         const t = firstTown(c, town);
-        return <Row key={c.code} title={group ? c.name : full(c)} note={`${t.name} first, ${size(t.mb)}`} checked={extra.includes(c)}
+        return <Row key={c.code} title={group ? c.name : full(c)} note={`${t.name} first, ${size(t)}`} checked={extra.includes(c)}
           onPress={() => setExtra((x) => (x.includes(c) ? x.filter((e) => e !== c) : [...x, c]))} />;
       })}
       {!shown.length && nothing}
     </View>
   );
-  const get = (title: string) => <Button grow={2} title={count ? `${title}, ${size(total)}` : title} busy={busy} disabled={adding ? !extra.length : !home || !town} onPress={go} />;
+  const get = (title: string) => <Button grow={2} title={first ? 'Next' : count ? `${title}, ${mb(total(look))}` : title} busy={busy} disabled={adding ? !extra.length : !home || !town} onPress={() => void go()} />;
 
   if (group) {
     return (
@@ -144,7 +160,7 @@ export default function StartMaps() {
         <View style={{ gap: 8 }}>
           <Label>Home</Label>
           {home && town ? <>
-            <Row title={full(home)} note={town.mb ? `First download ${size(town.mb)}, always kept` : 'Always kept'} end={<TextButton title="Change" label="Change home country" onPress={() => setChoosing('country')} />} />
+            <Row title={full(home)} note={town.mb ? `First download ${size(town)}, always kept` : 'Always kept'} end={<TextButton title="Change" label="Change home country" onPress={() => setChoosing('country')} />} />
             <Row title={town.name} note="These streets download first" end={<TextButton title="Change" label="Change home area" onPress={() => setChoosing('area')} />} />
           </> : <Row title="Choose your home country" note="Its map is always kept on this phone" onPress={() => setChoosing('country')} />}
         </View>

@@ -2,7 +2,7 @@
 # Opens the trial on a running emulator the way a person would: choose Singapore, download it, open the map,
 # keep sharing when Zia is closed. Then closes it, walks about, and restarts the phone.
 # With ONLY=ride it rides a pretend bus with Zia closed instead.
-# With ONLY=look it stops at the globe; with ONLY=directions it walks a pretend way to someone, and stops there;
+# With ONLY=look it stops at the globe, after changing to Light 3D and back; with ONLY=directions it walks a pretend way to someone, and stops there;
 # with ONLY=chat it writes messages, also without internet;
 # with ONLY=plans it plans something, also without internet, and waits for a reminder;
 # with ONLY=moments it looks at photos, adds one without internet, and puts it on the map;
@@ -198,6 +198,9 @@ open_map() {
   sleep 2; shot
   adb shell input keyevent 4 # puts the keyboard away
   tap ".*$first"
+  tap 'Next$'; sleep 3; shot
+  sees '.*suits this phone'; shot # it was tried in the meantime
+  tap '3D, .*' # the walks look for what only the full map has
   tap 'Download, '
   sleep 8; shot
   # still there twice, five seconds apart: a slow emulator may just have reported the screen before
@@ -548,6 +551,12 @@ for _ in 1 2 3 4 5 6 7; do tap 'Zoom out'; done # to the globe
 sleep 60; shot
 adb shell pidof "$app"
 if [ "${ONLY:-}" = look ]; then
+  # Light 3D and back: there at once, and the full map again after its download
+  page() { adb shell am start -a android.intent.action.VIEW -d "'zia://$1'" "$app" > /dev/null; }
+  other() { page maps; tap 'Change map'; tap "$1, .*"; sleep 2; shot; tap "$2"; sleep 5; page map; sleep 60; shot; }
+  other 'Light 3D' 'Use Light 3D'
+  other '3D' 'Download, .*|Use 3D'
+  adb shell pidof "$app"
   adb logcat -d > emulator/log.txt
   clean emulator/log.txt '|ReactNativeJS.*(map:|map tile|globe:)'
   exit

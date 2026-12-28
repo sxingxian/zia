@@ -1,5 +1,5 @@
-// How high the roofs are, on a grid over one street tile, so a low camera can rise over what it would fly into. Pure, tested in Node.
-export const CELLS = 100; // a side: 5 m in a tile of 500 m
+// How high the roofs are, on a grid over one tile, so a low camera can rise over what it would fly into. Pure, tested in Node.
+export const CELLS = 100; // a side: 5 m in a tile of 500 m, 20 m in one of 2 km (Light 3D)
 
 type Roof = { positions: Int16Array; indices: Uint16Array | Uint32Array };
 

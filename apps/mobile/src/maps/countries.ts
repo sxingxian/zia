@@ -1,14 +1,16 @@
 import list from './countries.json';
-import { km } from './pack';
+import { km, type Look } from './pack';
 import { stateAt } from './states';
 
-export type Town = { name: string; lon: number; lat: number; mb: number }; // mb: first download around it
-export type Listed = { code: string; name: string; mb: number; towns: Town[] }; // mb: all of it. A country, or a state of one: "US-NY"
+type Sizes = { mb: number; light: number }; // light: for Light 3D
+export type Town = Sizes & { name: string; lon: number; lat: number }; // the first download around it
+export type Listed = Sizes & { code: string; name: string; towns: Town[] }; // all of it. A country, or a state of one: "US-NY"
 export type Group = { group: string; name: string }; // a country whose map comes in states
 
 export const countries: Listed[] = list.map((c) => ({
-  ...c, towns: c.towns.map(([name, lon, lat, mb]) => ({ name, lon, lat, mb }) as Town), // the capital first
+  ...c, towns: c.towns.map(([name, lon, lat, mb, light]) => ({ name, lon, lat, mb, light }) as Town), // the capital first
 }));
+export const sizeOf = (x: Sizes, look?: Look) => (look === 'light' ? x.light : x.mb) * 1e6; // bytes
 export const byCode = new Map(countries.map((c) => [c.code, c]));
 
 // Too big for one map: these come state by state
@@ -45,7 +47,7 @@ export function landing(at: { lon: number; lat: number }, held: Record<string, {
 }
 
 // The part of another country to fetch first: just over the border if that is close, otherwise its capital
-export function firstTown(c: Listed, home?: Town) {
+export function firstTown(c: Listed, home?: { lon: number; lat: number }) {
   const near = home && nearest(c.towns, home);
   return near && km(near, home) < 60 ? near : c.towns[0]!;
 }

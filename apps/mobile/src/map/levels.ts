@@ -1,7 +1,7 @@
 // Which tiles to show for a view. Pure, tested in Node. Coordinates are the pack's: metres, x east, y north.
 import { beside, type Archive, type Lod, type Manifest } from '../maps/pack.ts';
 
-export type View = { x: number; y: number; distance: number; fine?: number }; // the point in the middle, how far the camera is from it, and how much of the street level a slow phone shows
+export type View = { x: number; y: number; distance: number; fine?: number }; // the point in the middle, how far the camera is from it, and how much of the street level a slow phone shows: 0 on Light 3D
 export type Want = { lod: Lod; i: number; j: number; archive: Archive; away: number };
 
 export const NEAREST = 90;
@@ -30,7 +30,9 @@ export function clearTip(d: number, tip: number, turn: number, roof: (east: numb
 }
 
 // How far around the middle each level reaches, in metres; 0 = not shown
-export function reach(lod: Lod, d: number) {
+export function reach(lod: Lod, d: number, light = false) {
+  if (light && lod === 'street') return 0;
+  if (light && lod === 'area') return d > 14_000 ? 0 : Math.min(5_000, 1_500 + d);
   if (lod === 'street') return d > 2_200 ? 0 : Math.min(1_300, 300 + d, 2_100 - d * 0.6); // from higher up less of it can be told apart
   if (lod === 'area') return d > 14_000 ? 0 : Math.min(9_000, 1_800 + d * 1.1);
   return Math.min(60_000, 9_000 + d);
@@ -62,7 +64,7 @@ export class Levels {
   wanted(v: View): Want[] {
     const out: Want[] = [];
     for (const lod of ['island', 'area', 'street'] as const) {
-      const r = reach(lod, v.distance) * (lod === 'street' ? v.fine ?? 1 : 1);
+      const r = reach(lod, v.distance, v.fine === 0) * (lod === 'street' ? v.fine ?? 1 : 1);
       if (!r) continue;
       const t = this.tile(lod);
       for (let i = Math.floor((v.x - r) / t); i * t <= v.x + r; i++) for (let j = Math.floor((v.y - r) / t); j * t <= v.y + r; j++) {

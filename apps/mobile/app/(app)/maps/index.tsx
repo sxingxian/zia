@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
-import { Linking, Pressable, Text, View } from 'react-native';
+import { Image, Linking, Pressable, Text, View } from 'react-native';
 import { router } from 'expo-router';
-import { byCode, countryAt, groupOf } from '../../../src/maps/countries';
+import { LOOKS, suggestedNow } from '../../../src/map/ChooseMap';
+import { byCode, countryAt, groupOf, sizeOf } from '../../../src/maps/countries';
 import { useFamily } from '../../../src/family/store';
 import { nameOf } from '../../../src/family/say';
 import { LIMITS, UNUSED_DAYS, WHOLE_MAX, updates, type Country } from '../../../src/maps/engine';
@@ -20,7 +21,8 @@ const day = (t: number) => new Date(t).toLocaleDateString(undefined, { day: 'num
 
 export default function MapsOnThisPhone() {
   const s = useMaps();
-  const { c, fonts } = useTheme();
+  const { c, fonts, radius, scheme } = useTheme();
+  const look = s.prefs.look ?? 'full';
   const [limits, setLimits] = useState(false);
   const { held } = useRoads();
   useEffect(() => void roads.open(), []);
@@ -42,7 +44,7 @@ export default function MapsOnThisPhone() {
   function row([cc, k]: [string, Country], inside?: boolean) {
     const have = bytes[cc] ? mb(bytes[cc]) : 'Not downloaded yet';
     if (cc === s.home) {
-      const whole = (byCode.get(cc)?.mb ?? Infinity) * 1e6;
+      const listed = byCode.get(cc), whole = listed ? sizeOf(listed, look) : Infinity;
       const offer = !k.all && whole <= WHOLE_MAX;
       return <Row key={cc} inside={inside} title={k.name} note={bytes[cc] ? `Home, ${have}. ${ready(cc) ? 'New map out.' : 'Always kept.'}` : 'Home. Not downloaded yet.'} end={
         offer ? <TextButton title={`Get all, ${mb(whole)}`} label={`Download all of ${k.name}`} onPress={() => { void maps.addAll(cc); router.push('/maps/progress'); }} />
@@ -62,6 +64,14 @@ export default function MapsOnThisPhone() {
 
   return (
     <Place title="Maps on this phone">
+      {!!s.home && (
+        <View style={{ borderRadius: radius.md, borderWidth: 1, borderColor: c.line, backgroundColor: c.card, overflow: 'hidden' }}>
+          <Image source={LOOKS[look][scheme === 'dark' ? 'night' : 'day']} style={{ width: '100%', height: 140 }} />
+          <View style={{ paddingHorizontal: 16 }}>
+            <Row inside title={LOOKS[look].name} note={suggestedNow(s.fit) === look ? 'Suggested for this phone' : LOOKS[look].note} end={<TextButton title="Change map" onPress={() => router.push('/maps/look')} />} />
+          </View>
+        </View>
+      )}
       <Card>
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
           <Text style={{ color: c.ink, fontFamily: fonts.bold, fontSize: 16 }}>{used ? mb(used) : '0 MB'} used of {mb(s.prefs.limit)}</Text>
