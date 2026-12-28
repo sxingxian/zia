@@ -33,6 +33,7 @@ import { heading, point } from '../roads/way';
 import { SosSheet, SosTop } from '../sos/Alarm';
 import { SosButton } from '../sos/SosButton';
 import { useBar } from '../TabBar';
+import { P } from '../paths';
 import { column, fitting, GAP } from './arrange';
 import { useAlarms } from '../sos/store';
 import { AlarmAsk, useAlarmAsk } from '../sos/AlarmAsk';
@@ -46,7 +47,7 @@ import { onRoad, road } from '../bus/timetable';
 import { BUS_PATH, NearSheet, NoBuses, StopSheet } from './BusSheets';
 import { ChooseWay, GetRoads, NextTurn, OnTheWay, There, useReady } from './DirectionSheets';
 import { FindPlace, useKeyboard } from './FindPlace';
-import { Arriving, Below, Edge, NewMap, Opening, PlaceSheet, Sheet, Update } from './Sheets';
+import { Arriving, Below, Edge, NewMap, OnMyMap, Opening, PlaceSheet, Sheet, Update } from './Sheets';
 import { updates } from '../maps/engine';
 import { HomeCard } from './HomeCard';
 import { ShareLine } from '../trips/Sharing';
@@ -59,6 +60,7 @@ import { Names, type Moved } from './Names';
 import type { Placed } from './people';
 import { startScene, type Scene, type Seen } from './scene';
 import { SHOT } from './shots';
+import { shownOn } from './shown';
 import type { Sign } from './signs';
 import type { Spot } from './sky';
 import { unpack } from './unpack';
@@ -110,6 +112,8 @@ export default function FamilyMap() {
   const [lineRow, setLineRow] = useState<string | null>(null); // the bus chosen at the open stop
   const [boarding, setBoarding] = useState<BusLine | null>(null); // asked whether they are on it
   const [plain, setPlain] = useState(false); // the usual card in place of the ride
+  const [hiding, setHiding] = useState(false); // the card that says what this map shows
+  const [photo1, setPhoto1] = useState<string>(); // a photo they came to see: shown even while photos are hidden
   const [sheet, setSheet] = useState(0); // how high the card at the bottom is, without the buttons above it
   const busy = useRef(false);
   const middle = useRef<Spot>({ lon: 0, lat: 0 });
@@ -124,7 +128,7 @@ export default function FamilyMap() {
   // --- the family ---
   const f = useFamily();
   const now = useNow();
-  const { space: asked, sos: whose, who: wanted, find: sought, at: goal, n: again } = useLocalSearchParams<{ find?: string; at?: string; space?: string; sos?: string; who?: string; n?: string }>();
+  const { space: asked, sos: whose, who: wanted, find: sought, at: goal, photo: ofPhoto, n: again } = useLocalSearchParams<{ find?: string; at?: string; photo?: string; space?: string; sos?: string; who?: string; n?: string }>();
   useEffect(() => { if (asked) pickSpace(asked); }, [asked, whose]);
   const group = useSpace();
   const [switching, setSwitching] = useState(false);
@@ -235,7 +239,7 @@ export default function FamilyMap() {
     const from = f.here ?? people.find((p) => p.id === f.me)?.place;
     const area = areaHere(goal, ...(from && !TRIAL ? [from] : []));
     if (!area) return otherApp(goal);
-    setFollow(false); setBuses(false); bus.pick(null); setSeeking(null);
+    setFollow(false); setBuses(false); bus.pick(null); setSeeking(null); setHiding(false);
     if (!goal.person) setPicked(null);
     if (space) { const to = landAt(goal, s.countries, Infinity); if (to) void land(to.code, to.at); } // from the globe down to it
     setWant({ goal, area });
@@ -301,7 +305,7 @@ export default function FamilyMap() {
     scene.fly({ x: (w + e) / 2, y: (s0 + n) / 2, distance: Math.max(400, ((n - s0) * metre) / free.up, ((e - w) * metre) / free.across), turn: 0, tip: -0.5 });
   }, [scene, manifest, space, way, t.going, covered]);
 
-  const crowd = manifest ? people.flatMap((p) => {
+  const crowd = manifest ? shownOn(people, !!s.prefs.hideFamily, [f.me, picked, t.goal?.person]).flatMap((p) => {
     const at1 = p.id === f.me && t.goal ? onWay ?? t.here ?? p.place : p.place;
     if (!at1) return [];
     const [x, y] = spot(manifest, at1);
@@ -404,9 +408,9 @@ export default function FamilyMap() {
   const moments = useMoments(group?.id), says1 = useChat(group?.id);
   const shots = useMemo(() => {
     if (!manifest || !group || !view || space || view.distance > SHOTS_FROM || !mayChat(group.role, says1, f.me)) return [];
-    const here = moments.all.flatMap((m) => { if (!m.at) return []; const [x, y] = spot(manifest, m.at); return [{ id: m.id, x, y, d: Math.hypot(x - view.x, y - view.y), taken: m.taken, load: () => picture(group.id, m.id, 'small') }]; });
+    const here = moments.all.flatMap((m) => { if (!m.at || (s.prefs.hidePhotos && m.id !== photo1)) return []; const [x, y] = spot(manifest, m.at); return [{ id: m.id, x, y, d: Math.hypot(x - view.x, y - view.y), taken: m.taken, load: () => picture(group.id, m.id, 'small') }]; });
     return here.sort((a, b) => a.d - b.d).slice(0, SHOTS).sort((a, b) => b.taken - a.taken);
-  }, [moments, manifest, view, space, group?.id, says1, f.me]);
+  }, [moments, manifest, view, space, group?.id, says1, f.me, s.prefs.hidePhotos, photo1]);
   const quietMap = !!t.goal || placing; // nothing but what it is about
   const stopsToo = !riding && !track && !quietMap;
   useEffect(() => scene?.signs(signs, stopsToo), [scene, signs, stopsToo]);
@@ -431,6 +435,8 @@ export default function FamilyMap() {
     setFollow(false);
     setPlain(false);
     setChoosing(false);
+    setHiding(false);
+    setPhoto1(undefined);
     const p = people.find((q) => q.id === id);
     if (!p || !group) return;
     family.looked(group.id, p.id);
@@ -450,7 +456,7 @@ export default function FamilyMap() {
     if (!goal || !manifest || !scene || gone1.current === again || !Number.isFinite(lon1) || !Number.isFinite(lat1)) return;
     gone1.current = again;
     const to = { lon: lon1!, lat: lat1! }, there = countryAt(to)?.code;
-    show(null); setFollow(false);
+    show(null); setFollow(false); setPhoto1(ofPhoto);
     if (space || (there !== cc && there && s.countries[there]?.version)) void land(there, to); else fly(to);
   }, [goal, again, !!manifest, !!scene]);
   useEffect(() => { if (!placing) return; show(null); setSeeking(null); setWant(null); setBuses(false); bus.pick(null); if (mine && manifest && !space && countryAt(mine)?.code === cc) fly(mine); }, [placing]);
@@ -471,7 +477,7 @@ export default function FamilyMap() {
   const back = useRef((): boolean => false);
   back.current = () => {
     if (switching) setSwitching(false); else if (placing) { if (forEvent) { event1.change({ placing: false }); router.push('/events/new'); } else { draft.change({ placing: false }); router.push('/moments/new'); } } else if (choosing) setChoosing(false); else if (seeking) setSeeking(null); else if (want) setWant(null); else if (t.goal) endTrip();
-    else if (boarding) setBoarding(null); else if (stop) bus.pick(null); else if (chosen) show(null); else if (buses) showBuses(false); else return false;
+    else if (boarding) setBoarding(null); else if (hiding) setHiding(false); else if (stop) bus.pick(null); else if (chosen) show(null); else if (buses) showBuses(false); else return false;
     return true;
   };
   useEffect(() => { if (!front || Platform.OS === 'web') return; const sub = BackHandler.addEventListener('hardwareBackPress', () => back.current()); return () => sub.remove(); }, [front]);
@@ -496,7 +502,7 @@ export default function FamilyMap() {
     }
     const some = !id && !code && group ? scene?.hitShot(x, y) : undefined;
     if (some?.length) return router.push(`/moments/${some[0]}?space=${group!.id}&of=${some.join()}`);
-    if (id) show(id); else if (code && riding) { setPicked(null); bus.pick(code); } else if (picked) show(null); else if (stop) bus.pick(null);
+    if (id) show(id); else if (code && riding) { setPicked(null); bus.pick(code); } else if (picked || hiding) show(null); else if (stop) bus.pick(null);
   };
 
   // Rested somewhere new: fetch what is missing there, and note what was looked at
@@ -592,12 +598,14 @@ export default function FamilyMap() {
 
   const card = { backgroundColor: c.card, borderColor: c.line, borderRadius: radius.md };
   const home = country?.places[0];
+  const lessShown = !!(s.prefs.hideFamily || s.prefs.hidePhotos);
   // `keep`: what stays longest when the card needs the room (arrange.ts)
   const tools = failed || !manifest || t.going ? [] : fitting([
-    ...(canRoute && !t.goal && !want && !seeking && !placing ? [{ keep: 4, label: 'Find a place', path: 'M11 4a7 7 0 100 14 7 7 0 000-14M16 16l4.5 4.5', onPress: seek }] : []),
-    ...(!space && !placing ? [{ keep: 5, label: buses ? 'Hide buses' : 'Buses', on: buses, path: BUS_PATH, onPress: () => showBuses(!buses) }] : []),
-    { keep: 3, label: 'Zoom in', path: 'M12 5v14M5 12h14', onPress: () => scene?.zoom(1.8) },
-    { keep: 3, label: 'Zoom out', path: 'M5 12h14', onPress: () => scene?.zoom(1 / 1.8) },
+    ...(canRoute && !t.goal && !want && !seeking && !placing ? [{ keep: 5, label: 'Find a place', path: 'M11 4a7 7 0 100 14 7 7 0 000-14M16 16l4.5 4.5', onPress: seek }] : []),
+    ...(!space && !placing ? [{ keep: 6, label: buses ? 'Hide buses' : 'Buses', on: buses, path: BUS_PATH, onPress: () => showBuses(!buses) }] : []),
+    ...(!space && !placing && !t.goal && !want && !seeking && group ? [{ keep: 3, label: `Show on my map${lessShown ? ', something is hidden' : ''}`, on: lessShown, path: lessShown ? P.hidden : P.eye, onPress: () => { const open = !hiding; show(null); showBuses(false); setHiding(open); } }] : []),
+    { keep: 4, label: 'Zoom in', path: 'M12 5v14M5 12h14', onPress: () => scene?.zoom(1.8) },
+    { keep: 4, label: 'Zoom out', path: 'M5 12h14', onPress: () => scene?.zoom(1 / 1.8) },
     { keep: 2, label: 'Face north', path: 'M12 4l5 15-5-3.5L7 19z', onPress: () => scene?.north() },
     { keep: 1, label: `Go to ${home?.name}`, path: 'M4 11.5L12 5l8 6.5M6.5 10v9h11v-9', onPress: () => { if (home && space) scene?.turnTo(home); else if (home) { const [x, y] = spot(manifest, home); scene?.fly({ x, y, distance: 900 }); } } },
   ], covered, sosHere, size.current.height - inset.top - 76);
@@ -712,6 +720,7 @@ export default function FamilyMap() {
           : elsewhere ? <FarAway person={chosen!} country={elsewhere} now={now} onClose={() => show(null)} />
           : chosen && group ? <PersonCard space={group} person={chosen} says={says(chosen.id)} from={f.here ?? people.find((p) => p.id === f.me)?.place ?? null} now={now}
               guardian={!group.ends && (group.role === 'owner' || group.role === 'guardian')} follow={follow} onFollow={() => setFollow(!follow)} onWay={() => goTo({ lon: chosen.place!.lon, lat: chosen.place!.lat, name: nameOf(chosen), person: chosen.id })} onClose={() => show(null)} />
+          : hiding && group ? <OnMyMap event={!!group.ends} onChange={() => setPhoto1(undefined)} onClose={() => setHiding(false)} />
           : stop && boarding ? <BoardSheet line={boarding} stop={stop} spaces={f.spaces} people={f.people} me={f.me} room={size.current.height * 0.4}
               onClose={() => setBoarding(null)} onBoard={() => { setBoarding(null); bus.pick(null); show(f.me); }} />
           : stop ? <StopSheet stop={stop} room={size.current.height * 0.3} line={line} onLine={(l) => setLineRow(rowOf(l))} onBoard={own.ride || !f.me ? undefined : setBoarding} onClose={() => bus.pick(null)} />
