@@ -29,7 +29,7 @@
         }
       ],
       "permissions": ["android.permission.VIBRATE", "android.permission.SCHEDULE_EXACT_ALARM"],
-      "blockedPermissions": ["android.permission.READ_EXTERNAL_STORAGE", "android.permission.WRITE_EXTERNAL_STORAGE"],
+      "blockedPermissions": ["android.permission.WRITE_CALENDAR", "android.permission.READ_EXTERNAL_STORAGE", "android.permission.WRITE_EXTERNAL_STORAGE"],
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-foreground.png",
         "backgroundImage": "./assets/adaptive-background.png",
@@ -98,6 +98,7 @@
           "barcodeScannerEnabled": false
         }
       ],
+      ["expo-calendar", { "calendarPermission": "Zia shows you the events on this phone, so that you can choose which ones your family sees.", "remindersPermission": false }],
       ["expo-video", { "supportsBackgroundPlayback": false, "supportsPictureInPicture": false }],
       [
         "expo-location",
