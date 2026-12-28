@@ -106,9 +106,11 @@ function Talk({ in: { id: space, name, ...of } }: { in: Space }) {
   const own = shownAll.findLast((m) => m.by === f.me), down = useRef(own);
   useEffect(() => {
     if (!front || own?.id === down.current?.id) return;
-    if (own && own.at >= (down.current?.at ?? 0)) list.current?.scrollToOffset({ offset: 0, animated: true });
+    if (own && own.at >= (down.current?.at ?? 0)) { toEnd.current = true; setTimeout(() => { toEnd.current = true; goDown(); }, 150); } // twice: a size may have been told just before
     down.current = own;
   }, [own, front]);
+  // only once it is laid out: Android keeps the place of what was on the screen when a message is added, which stops a scroll that began before
+  const toEnd = useRef(false), goDown = () => { if (toEnd.current) list.current?.scrollToOffset({ offset: 0, animated: false }); toEnd.current = false; };
 
   const write = (v: string) => { setText(v); drafts.set(space, v); };
   const mention = useMention(space, text, write);
@@ -152,7 +154,7 @@ function Talk({ in: { id: space, name, ...of } }: { in: Space }) {
       ) : (
         <FlatList ref={list} inverted data={rows} keyExtractor={(l) => ('day' in l ? l.day : 'note' in l ? l.note : l.m.id)} style={{ flex: 1 }} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive"
           contentContainerStyle={{ paddingHorizontal: 16, paddingVertical: 8, width: '100%', maxWidth: 560, alignSelf: 'center' }} onEndReached={() => chat.older(space)} onEndReachedThreshold={1}
-          onViewableItemsChanged={onSeen} viewabilityConfig={SEEN} onScrollToIndexFailed={({ index, averageItemLength }) => { list.current?.scrollToOffset({ offset: index * averageItemLength, animated: false }); setTimeout(() => far.current?.(), 80); }}
+          onViewableItemsChanged={onSeen} viewabilityConfig={SEEN} onContentSizeChange={goDown} onScrollToIndexFailed={({ index, averageItemLength }) => { list.current?.scrollToOffset({ offset: index * averageItemLength, animated: false }); setTimeout(() => far.current?.(), 80); }}
           maintainVisibleContentPosition={{ minIndexForVisible: 0, autoscrollToTopThreshold: 120 }}
           renderItem={({ item }) => ('day' in item ? <Day name={dayName(item.day, day)} />
             : 'note' in item ? item.shut ? <Note>{`${item.shut === 1 ? 'A message' : `${item.shut} messages`} from before this phone was in the chat`}</Note> : newPhone(item.by!, item.phone!)
