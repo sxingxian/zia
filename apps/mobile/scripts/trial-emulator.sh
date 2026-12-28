@@ -385,7 +385,7 @@ if [ "$ONLY" = calendar ]; then
   cal=$(adb shell "content query --uri content://com.android.calendar/calendars --projection _id --where \"account_name='walk'\"" | grep -o '_id=[0-9]*' | cut -d= -f2)
   day() { echo $(($(TZ=Asia/Singapore date -d "$(TZ=Asia/Singapore date -d "$1" +%F) $2" +%s) * 1000)); }
   put() { adb shell "content insert --uri content://com.android.calendar/events --bind calendar_id:i:$cal --bind eventTimezone:s:Asia/Singapore $1"; }
-  put "--bind title:s:Checkup --bind dtstart:l:$(day '2 days' 09:00) --bind dtend:l:$(day '2 days' 09:45) --bind eventLocation:s:https://meet.example.com/secret --bind description:s:private"
+  put "--bind title:s:Checkup --bind dtstart:l:$(day '2 days' 09:00) --bind dtend:l:$(day '2 days' 09:45) --bind eventLocation:s:meet.example.com/secret --bind description:s:private"
   put "--bind title:s:Swimming --bind dtstart:l:$(day 'next monday' 16:00) --bind duration:s:P3600S --bind rrule:s:'FREQ=WEEKLY;BYDAY=MO,WE'"
   start=$(($(date -u -d "$(TZ=Asia/Singapore date -d '3 days' +%F)" +%s) * 1000))
   put "--bind title:s:Holiday --bind allDay:i:1 --bind dtstart:l:$start --bind dtend:l:$((start + 3 * 86400000)) --bind eventTimezone:s:UTC"

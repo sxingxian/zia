@@ -20,6 +20,8 @@ describe('an event of the phone as a plan', () => {
   it('leaves links behind, and fits long or strange names', () => {
     expect(only([event({ place: 'https://zoom.example/j/1?pwd=x' })]).plans[0]!.place).toBeUndefined();
     expect(only([event({ place: 'Room 4, https://zoom.example/j/1' })]).plans[0]!.place).toBe('Room 4');
+    expect(only([event({ place: 'Room 4, meet.example.com/abc-def' })]).plans[0]!.place).toBe('Room 4');
+    expect(only([event({ place: 'Blk 12/14 St. John/East' })]).plans[0]!.place).toBe('Blk 12/14 St. John/East');
     expect(only([event({ title: '😀'.repeat(60), place: 'x'.repeat(200) })]).plans[0]!.title).toBe('😀'.repeat(40));
     expect(only([event({ title: ' \u202E\n' })]).plans[0]!.title).toBe('Busy');
   });

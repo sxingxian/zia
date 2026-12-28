@@ -23,7 +23,7 @@ function short(text: string, most: number) {
   for (const x of text.replace(/[\u0000-\u001F\u007F\u200E\u200F\u202A-\u202E\u2066-\u2069]/g, ' ').replace(/\s+/g, ' ').trim()) { if (out.length + x.length > most) break; out += x; }
   return out.trim();
 }
-const placeOf = (text: string) => short(text.replace(/\b[a-z][a-z0-9+.-]*:\/\/\S*/gi, ' '), 80).replace(/^[\s,;|-]+|[\s,;|-]+$/g, '') || undefined; // a link to a meeting is no place, and may let people in
+const placeOf = (text: string) => short(text.replace(/\b[a-z][a-z0-9+.-]*:\/\/\S*|\b(?:[a-z0-9-]+\.)+[a-z]{2,}\/\S*/gi, ' '), 80).replace(/^[\s,;|-]+|[\s,;|-]+$/g, '') || undefined; // a link to a meeting is no place, and may let people in
 
 // One time that it happens. Null: longer than a plan can be
 function once(e: PhoneEvent, here: string): Plan | null {
