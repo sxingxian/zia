@@ -28,7 +28,7 @@ export default function Home() {
   if (!ready && !broken) return null;
   if (!broken && home) return (
     <View style={{ flex: 1 }}>
-      <Suspense fallback={null}><FamilyMap key={prefs.look === 'light' ? 'light' : 'full'} /></Suspense>
+      <Suspense fallback={null}><FamilyMap key={prefs.look ?? 'full'} /></Suspense>
       {over && !alarm && <View style={StyleSheet.absoluteFill}><OnBar><Ended space={space!} /></OnBar></View>}
     </View>
   );

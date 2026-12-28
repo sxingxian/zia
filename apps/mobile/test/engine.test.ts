@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Maps, UNUSED_DAYS, nothingToGet, updates, type Deps, type Status } from '../src/maps/engine';
-import { around, newer, parseManifest, project, type Lod } from '../src/maps/pack';
+import { around, box, newer, parseManifest, project, unweb, web, type Lod } from '../src/maps/pack';
 
 const sha = (b: Uint8Array | string) => createHash('sha256').update(b).digest('hex');
 const enc = (s: string) => new TextEncoder().encode(s);
@@ -17,6 +17,11 @@ const build = (cc: string, v: string): Build => ({
   [`${cc}_street_1_10_0.zip`]: `street far ${cc}`,
 });
 
+const archives = (b: Build, flat: boolean) => Object.entries(b).flatMap(([file, body]) => {
+  const [, lod, size, i, j] = file.replace('.zip', '').split('_');
+  return flat === /wide|near/.test(lod!) ? [{ file, lod, size: Number(size), block: [Number(i), Number(j)], bytes: enc(body).length, sha256: sha(body) }] : [];
+});
+
 function world() {
   const disk = new Map<string, Uint8Array>();
   const releases: Record<string, Record<string, Build>> = {};
@@ -28,10 +33,8 @@ function world() {
   const manifest = (cc: string, v: string) => JSON.stringify({
     format: 4, country: cc, version: v, origin_lonlat: [HOME.lon, HOME.lat],
     lods: { island: { tile: 16000 }, area: { tile: 2000 }, street: { tile: 500 } },
-    archives: Object.entries(releases[cc]![v]!).map(([file, body]) => {
-      const [, lod, size, i, j] = file.replace('.zip', '').split('_');
-      return { file, lod, size: Number(size), block: [Number(i), Number(j)], bytes: enc(body).length, sha256: sha(body) };
-    }),
+    archives: archives(releases[cc]![v]!, false),
+    ...(archives(releases[cc]![v]!, true).length && { flat: { archives: archives(releases[cc]![v]!, true), zooms: { wide: [8, 11], near: [12, 14] } } }),
   });
   const deps: Deps = {
     async get(path, signal, max, onBytes) {
@@ -511,5 +514,77 @@ describe('Light 3D', () => {
     await m.pause();
     await m.setLook('light');
     expect(m.get().status).toBe('paused');
+  });
+});
+
+describe('the 2D map', () => {
+  const at = (zoom: number, p = HOME) => web(p).map((v) => Math.floor(v * 2 ** zoom)) as [number, number];
+  const name = (lod: string, [i, j]: [number, number]) => `sg_${lod}_1_${i}_${j}.zip`;
+  const flat = { [name('wide', at(8))]: 'wide', [name('near', at(12))]: 'near', [name('near', at(12, FAR))]: 'near far' };
+  const solid = ['sg_area_1_0_0.zip', 'sg_island_1_0_0.zip', 'sg_street_1_0_0.zip'];
+  const home = Object.keys(flat).slice(0, 2).sort();
+  beforeEach(() => { w.releases.SG!['2026.12.01-1'] = { ...build('sg', 'one'), ...flat }; });
+
+  it('lies where it belongs: a web tile holds its place, and its box in the metres of the map does too', () => {
+    const back = unweb(...web(HOME));
+    expect([back.lon, back.lat]).toEqual([expect.closeTo(HOME.lon, 9), expect.closeTo(HOME.lat, 9)]);
+    const found = parseManifest(JSON.stringify({ format: 4, country: 'SG', version: '1', origin_lonlat: [HOME.lon, HOME.lat], lods: { island: { tile: 16000 }, area: { tile: 2000 }, street: { tile: 500 } },
+      archives: [], flat: { archives: archives(flat, true), zooms: { wide: [8, 11], near: [12, 14] } } }), 'SG', '1');
+    const [west, south, east, north] = box(found, found.flat!.archives.find((a) => a.lod === 'near')!);
+    expect(west <= 0 && south <= 0 && east >= 0 && north >= 0).toBe(true);
+    expect(east - west).toBeCloseTo(40_075_017 / 4096 * Math.cos(HOME.lat * Math.PI / 180), -2);
+    expect(north - south).toBeGreaterThan(9_600);
+  });
+  it('fetches only its own files, and the others only theirs', async () => {
+    await m.setLook('flat');
+    await m.add('SG', 'Singapore', HOME, true);
+    await until('idle');
+    expect(files()).toEqual(home);
+    await m.look('SG', [name('near', at(12, FAR)), 'sg_street_1_10_0.zip']);
+    await until('idle');
+    expect(files()).toHaveLength(3);
+    expect(w.calls.filter((c) => /street|area|island/.test(c))).toEqual([]);
+  });
+  it('lets go of the 3D map only once it is here itself', async () => {
+    await m.add('SG', 'Singapore', HOME, true);
+    await until('idle');
+    expect(files()).toEqual(solid);
+    w.online = false;
+    await m.setLook('flat');
+    await until('offline');
+    expect(files()).toEqual(solid);
+    w.online = true;
+    await m.netChanged();
+    await until('idle');
+    expect(files()).toEqual(home);
+    expect(blocksOnDisk()).toBe(2);
+    await m.setLook('light');
+    await until('idle');
+    expect(files()).toEqual(solid.slice(0, 2));
+  });
+  it('finds a 2D map that joined the same map later', async () => {
+    w.releases.SG!['2026.12.01-1'] = build('sg', 'one');
+    await m.add('SG', 'Singapore', HOME, true);
+    await until('idle');
+    expect((await m.manifest('SG'))!.flat).toBeUndefined();
+    w.releases.SG!['2026.12.01-1'] = { ...build('sg', 'one'), ...flat };
+    await m.setLook('flat');
+    await until('idle');
+    expect(files()).toEqual(home);
+    expect((await m.manifest('SG'))!.flat).toBeDefined();
+  });
+  it('leaves a country alone that has none', async () => {
+    await m.add('MY', 'Malaysia', HOME, true);
+    await until('idle');
+    const before = files();
+    await m.setLook('flat');
+    await until('idle');
+    expect(files()).toEqual(before);
+  });
+  it('is refused with an odd level or zoom', () => {
+    const [one] = archives(flat, true);
+    const say = (f: object) => () => parseManifest(JSON.stringify({ format: 4, country: 'SG', version: '1', origin_lonlat: [1, 1], lods: { island: { tile: 1 }, area: { tile: 1 }, street: { tile: 1 } }, archives: [], flat: f }), 'SG', '1');
+    expect(say({ archives: [one], zooms: { wide: [8, 11] } })).toThrow();
+    expect(say({ archives: [{ ...one, lod: 'street' }], zooms: { wide: [8, 11], near: [12, 14] } })).toThrow();
   });
 });

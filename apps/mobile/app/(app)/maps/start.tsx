@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import * as Location from 'expo-location';
-import { countries, countryAt, firstTown, full, sizeOf, groupOf, guess, listed, nearest, search, statesOf, type Group, type Listed, type Town } from '../../../src/maps/countries';
+import { countries, countryAt, firstTown, full, sizeOf, groupOf, guess, hasFlat, listed, nearest, search, statesOf, type Group, type Listed, type Town } from '../../../src/maps/countries';
 import { maps, useMaps } from '../../../src/maps/maps';
 import { ChooseMap, useSuggested } from '../../../src/map/ChooseMap';
 import { km, mb, type Look } from '../../../src/maps/pack';
@@ -14,19 +14,17 @@ const SHOWN = 4; // suggestions before searching
 export default function StartMaps() {
   const { home, prefs } = useMaps();
   const [first] = useState(!home && !prefs.look); // which kind of map is asked together with the first one
-  return first ? <First /> : <Start suggested="full" />;
+  return first ? <First /> : <Start suggest={() => 'full'} />;
 }
 function First() {
   const { suggested, test } = useSuggested();
-  return <View style={{ flex: 1 }}>{test}<Start first suggested={suggested} /></View>;
+  return <View style={{ flex: 1 }}>{test}<Start first suggest={suggested} /></View>;
 }
 
-function Start({ first, suggested }: { first?: boolean; suggested: Look | null }) {
+function Start({ first, suggest }: { first?: boolean; suggest: (flat: boolean) => Look | null }) {
   const params = useLocalSearchParams<{ add?: string; group?: string }>();
   const adding = params.add === '1';
   const { countries: held, home: savedHome, prefs } = useMaps();
-  const look = prefs.look ?? suggested ?? 'full'; // until it is chosen, the likely one
-  const size = (t: Town) => mb(sizeOf(t, look));
   const homePlace = savedHome ? held[savedHome]?.places[0] : undefined;
   const [home, setHome] = useState<Listed | undefined>(() => countries.find((c) => c.code === savedHome) ?? (adding ? undefined : guess()));
   const [town, setTown] = useState<Town | undefined>(() => (homePlace ? { mb: 0, light: 0, ...homePlace } : home?.towns[0]));
@@ -37,13 +35,16 @@ function Start({ first, suggested }: { first?: boolean; suggested: Look | null }
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  const flat = !!home && hasFlat([...Object.keys(held), home.code, ...extra.map((c) => c.code)]); // the 2D map can be chosen
+  const suggested = suggest(flat), look = prefs.look ?? suggested ?? 'full'; // until it is chosen, the likely one
+  const size = (t: Town) => mb(sizeOf(t, look));
   const more = useMemo((): (Listed | Group)[] => {
-    const free = countries.filter((c) => c.code !== home?.code && !held[c.code]);
+    const free = countries.filter((c) => c.code !== home?.code && !held[c.code] && (prefs.look !== 'flat' || c.flat));
     if (group) return search(q, statesOf(group.group, free));
     if (q.trim()) return listed(q, free).slice(0, 20);
     if (!town) return listed('', free).slice(0, SHOWN);
     return free.map((c) => ({ c, d: km(nearest(c.towns, town), town) })).sort((a, b) => a.d - b.d).slice(0, SHOWN).map((x) => x.c);
-  }, [q, home, town, held, group]);
+  }, [q, home, town, held, group, prefs.look]);
   const mine = group ? statesOf(group.group, extra) : extra;
   const shown = [...mine, ...more.filter((c) => !mine.includes(c as Listed))]; // ticked ones stay in view, on top
   const homes = choosing === 'country' ? (group ? search(q, statesOf(group.group)) : listed(q)) : [];
@@ -95,7 +96,7 @@ function Start({ first, suggested }: { first?: boolean; suggested: Look | null }
   );
   const nothing = <Body mute>{q.trim() ? `Nothing found for “${q.trim()}”.` : 'You have every map.'}</Body>;
 
-  if (choosing === 'look') return <ChooseMap label={town ? `Your home map, ${town.name}` : 'Your maps'} suggested={suggested} sizes={{ full: total('full'), light: total('light') }}
+  if (choosing === 'look') return <ChooseMap label={town ? `Your home map, ${town.name}` : 'Your maps'} suggested={suggested} sizes={{ full: total('full'), light: total('light'), ...(flat ? { flat: total('flat') } : {}) }}
     action={(as) => `Download, ${mb(total(as))}`} busy={busy} error={error} onBack={() => { setChoosing(null); setError(null); }} onPick={go} />;
   if (choosing) {
     const area = choosing === 'area' && home;

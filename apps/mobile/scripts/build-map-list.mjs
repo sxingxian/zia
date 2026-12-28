@@ -1,11 +1,11 @@
-// Writes src/maps/countries.json: every published country with its towns and how big each first download is, also for Light 3D.
+// Writes src/maps/countries.json: every published country with its towns and how big each first download is, also for Light 3D and, where there is one, for the 2D map.
 // Run after new countries are published:
 //   node scripts/build-map-list.mjs <folder of <cc>.json manifests> <path to all-the-cities/index.js>
 // Towns are from GeoNames (CC BY 4.0), credited on the "Maps on this phone" screen.
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
-import { around, parseManifest } from '../src/maps/pack.ts';
+import { around, everything, needs, parseManifest } from '../src/maps/pack.ts';
 
 const [manifests, cities] = process.argv.slice(2);
 const TOWNS = 30;
@@ -20,26 +20,26 @@ const MORE = {
 };
 // the United States comes state by state: US-NY
 const byCountry = Map.groupBy(createRequire(import.meta.url)(resolve(cities)), (c) => (c.country === 'US' ? `US-${c.adminCode}` : c.country));
-const light = (a) => a.lod !== 'street';
-const sum = (all) => all.reduce((n, a) => n + a.bytes, 0);
+const LOOKS = ['full', 'light', 'flat'];
+const sum = (all, look) => all.reduce((n, a) => n + (needs(look, a.lod) ? a.bytes : 0), 0);
 const mb = (bytes) => Math.max(1, Math.round(bytes / 1e6));
 const round = (n) => Math.round(n * 1000) / 1000;
 const out = [];
 for (const f of readdirSync(manifests).filter((f) => /^[a-z]{2}(-[a-z]{2})?\.json$/.test(f)).sort()) {
   const text = readFileSync(resolve(manifests, f), 'utf8');
   const { country, version, name } = JSON.parse(text);
-  const m = parseManifest(text, country, version);
+  const m = parseManifest(text, country, version), all = everything(m);
   const towns = (byCountry.get(country) ?? [])
     .sort((a, b) => (b.featureCode === 'PPLC') - (a.featureCode === 'PPLC') || b.population - a.population)
     .map((c) => [c.name === name ? 'City centre' : c.name, round(c.loc.coordinates[0]), round(c.loc.coordinates[1])])
     .filter((t, i, all) => all.findIndex((u) => u[0] === t[0]) === i)
     .slice(0, TOWNS)
     .concat(MORE[country] ?? [])
-    .map((t) => { const near = around(m, [{ lon: t[1], lat: t[2] }]); return [...t, sum(near), sum(near.filter(light))]; })
+    .map((t) => { const near = around(m, [{ lon: t[1], lat: t[2] }]); return [...t, ...LOOKS.map((k) => sum(near, k))]; })
     .filter((t) => t[3] > 0)
-    .map(([n, lon, lat, bytes, less]) => [n, lon, lat, mb(bytes), mb(less)]);
+    .map(([n, lon, lat, full, light, flat]) => [n, lon, lat, mb(full), mb(light), ...(m.flat ? [mb(flat)] : [])]);
   if (!towns.length) { console.warn(`${country} ${name}: no towns, left out`); continue; }
-  out.push({ code: country, name, mb: mb(sum(m.archives)), light: mb(sum(m.archives.filter(light))), towns });
+  out.push({ code: country, name, mb: mb(sum(all, 'full')), light: mb(sum(all, 'light')), ...(m.flat ? { flat: mb(sum(all, 'flat')) } : {}), towns });
 }
 out.sort((a, b) => a.name.localeCompare(b.name));
 writeFileSync(new URL('../src/maps/countries.json', import.meta.url), '[\n' + out.map((c) => JSON.stringify(c)).join(',\n') + '\n]\n');

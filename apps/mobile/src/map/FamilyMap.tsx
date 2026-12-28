@@ -19,7 +19,7 @@ import { families, spotOf as placeOf } from '../events/events';
 import { making as event1, useMaking } from '../events/store';
 import { Mark, SpacesSheet } from '../family/Spaces';
 import { family, pickSpace, useFamily, useNow, useSpace } from '../family/store';
-import { byCode, countryAt, full, landing as landAt, type Listed } from '../maps/countries';
+import { byCode, countryAt, full, hasFlat, landing as landAt, type Listed } from '../maps/countries';
 import { maps, useMaps } from '../maps/maps';
 import { stateAt } from '../maps/states';
 import { km, made, spot, unproject, type Manifest } from '../maps/pack';
@@ -54,13 +54,15 @@ import { HomeCard } from './HomeCard';
 import { ShareLine } from '../trips/Sharing';
 import { Face, FarAway, OnlyWhileOpen, otherApp, PauseSheet, PersonCard } from './FamilySheets';
 import { BoardSheet, RideCard } from './RideSheets';
+import { tiles } from '../flat/disk';
+import FlatMap from '../flat/FlatMap';
 import { gestures } from './gestures';
 import { space as earthPictures } from '../maps/space';
 import { NAMED } from './fixed';
 import { Names, type Moved } from './Names';
 import type { Placed } from './people';
-import { startScene, type Scene, type Seen } from './scene';
-import { SHOT } from './shots';
+import type { MapScene, Seen } from './scene';
+import { SHOT } from './prints';
 import { shownOn } from './shown';
 import type { Sign } from './signs';
 import type { Spot } from './sky';
@@ -84,14 +86,15 @@ function nearby(at: Spot) {
 
 export default function FamilyMap() {
   const s = useMaps();
+  const [flat] = useState(s.prefs.look === 'flat'); // the 2D map; with another one this starts anew (app/(app)/(tabs)/map.tsx)
   const { c, fonts, radius } = useTheme();
   const inset = useSafeAreaInsets();
   const canvas = useRef<CanvasRef>(null);
   const area = useRef<ComponentRef<typeof View>>(null);
   const size = useRef({ width: 1, height: 1 });
   const [laid, setLaid] = useState(false);
-  const live = useRef<Scene | null>(null);
-  const [scene, setScene] = useState<Scene | null>(null);
+  const live = useRef<MapScene | null>(null);
+  const [scene, setScene] = useState<MapScene | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [cc, setCc] = useState(s.home!); // the country in the middle
   const [base, setBase] = useState(s.home!); // the one opened first: its map is what places are measured on
@@ -157,37 +160,45 @@ export default function FamilyMap() {
   const [kept, setKept] = useState(''); // "Later"
   useEffect(() => { void maps.view(true); void maps.check(); return () => void maps.view(false); }, []);
 
+  useEffect(() => { if (!flat) void tiles.forget(); }, []); // the 2D map was changed for this one
+  const settling = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const [hears] = useState(() => ({ // what both kinds of map tell
+    onView: (v: Seen) => { clearTimeout(settling.current); settling.current = setTimeout(() => { setView(v); setCc(v.cc); }, SETTLE); },
+    closed: (at: Spot) => { const x = nearby(at); return !!x && !onPhone.current[x.code]?.version; },
+    onEdge: (at: Spot) => { const x = nearby(at); if (x) setEdge((e) => (e?.country === x ? e : { country: x, at })); },
+    onDark: setDark,
+    onPlaced: setPlaced,
+    onTap: (x: number, y: number) => tapRef.current(x, y),
+    onHold: (x: number, y: number) => void holdRef.current(x, y),
+    onHands: () => { hands.current = Date.now(); void maps.moved(); },
+    onStart: (m: MapScene | null) => { live.current = m; setScene(m); if (!m) clearTimeout(settling.current); },
+  }));
   useEffect(() => {
     let gone = false;
-    let wait: ReturnType<typeof setTimeout>;
-    if (!laid || !begun) return; // a tab has no size at first
+    if (flat || !laid || !begun) return; // a tab has no size at first
     const context = canvas.current?.getContext('webgpu');
     if (!context) return setFailed('This phone can’t draw the 3D map. Everything else in Zia works.');
     const light = maps.get().prefs.look === 'light';
     const speed = watchSpeed(() => { if (!light) void maps.slowDay(new Date().toDateString()); });
-    const began = startScene(context, {
+    const began = import('./scene').then(({ startScene }) => startScene(context, { // three.js is big, and the 2D map does without
       light,
       read: (a) => maps.read(a.sha256),
       unpack,
-      onView: (v) => { clearTimeout(wait); wait = setTimeout(() => { setView(v); setCc(v.cc); }, SETTLE); },
-      closed: (at) => { const x = nearby(at); return !!x && !onPhone.current[x.code]?.version; },
+      ...hears,
       // two states' maps both show the strip along their border
       owns: (code, at) => { const x = code.startsWith('US-') ? stateAt(at) : undefined; return !x || x === code || !onPhone.current[x]?.version; },
-      onEdge: (at) => { const x = nearby(at); if (x) setEdge((e) => (e?.country === x ? e : { country: x, at })); },
       onLeave: () => void leave(),
       onLand: () => landRef.current(),
-      onDark: setDark,
       onGlobe: (at) => { middle.current = at; setUnder(countryAt(at)); },
       sharp: earthPictures,
       onMoved: (p) => moved.current?.(p),
-      onPlaced: setPlaced,
       onSpeed: (n, work) => { speed(n); if (TRIAL) setFps(`${Math.round(n)} frames a second, ${work.toFixed(1)} ms code`); },
-    });
+    }));
     began.then(
       (m) => { if (gone) m.stop(); else { live.current = m; setScene(m); } },
       (e) => { console.warn('map:', e); if (!gone) setFailed('The 3D map couldn’t start on this phone. Everything else in Zia works.'); },
     );
-    return () => { gone = true; clearTimeout(wait); live.current?.stop(); live.current = null; };
+    return () => { gone = true; clearTimeout(settling.current); live.current?.stop(); live.current = null; };
   }, [laid, begun]);
   const news = Object.entries(useUnread()).some(([id, n]) => n && id !== group?.id); // in another family
   useEffect(() => scene?.rest(!front), [scene, front]);
@@ -610,10 +621,11 @@ export default function FamilyMap() {
     ...(!space && !placing && !t.goal && !want && !seeking && group ? [{ keep: 3, label: `Show on my map${lessShown ? ', something is hidden' : ''}`, on: lessShown, path: lessShown ? P.hidden : P.eye, onPress: () => { const open = !hiding; show(null); showBuses(false); setHiding(open); } }] : []),
     { keep: 4, label: 'Zoom in', path: 'M12 5v14M5 12h14', onPress: () => scene?.zoom(1.8) },
     { keep: 4, label: 'Zoom out', path: 'M5 12h14', onPress: () => scene?.zoom(1 / 1.8) },
-    { keep: 2, label: 'Face north', path: 'M12 4l5 15-5-3.5L7 19z', onPress: () => scene?.north() },
+    ...(flat ? [] : [{ keep: 2, label: 'Face north', path: 'M12 4l5 15-5-3.5L7 19z', onPress: () => scene?.north() }]),
     { keep: 1, label: `Go to ${home?.name}`, path: 'M4 11.5L12 5l8 6.5M6.5 10v9h11v-9', onPress: () => { if (home && space) scene?.turnTo(home); else if (home) { const [x, y] = spot(manifest, home); scene?.fly({ x, y, distance: 900 }); } } },
   ], covered, sosHere, size.current.height - inset.top - 76);
 
+  const freeArea = () => ({ width: size.current.width, top: inset.top + 80, bottom: size.current.height - covered, tools: column(tools.length, sosHere) }); // for names
   // what is written beside a beacon, or a bus
   const naming = (ids: string[]) => {
     const [kind, no] = ids[0]!.split(':');
@@ -635,12 +647,13 @@ export default function FamilyMap() {
   return (
     <View style={{ flex: 1, backgroundColor: c.bg }} onLayout={(e) => { if (!e.nativeEvent.layout.width) return; /* behind another tab */ size.current = e.nativeEvent.layout; setLaid(true); requestAnimationFrame(() => live.current?.resize()); }}>
       <StatusBar style={failed || !manifest ? 'auto' : space || dark ? 'light' : 'dark'} />
-      <Canvas ref={canvas} style={StyleSheet.absoluteFill} />
+      {flat ? begun && <View style={StyleSheet.absoluteFill} accessible={false} onTouchStart={() => { hands.current = Date.now(); }}><FlatMap hears={hears} onStart={hears.onStart} naming={naming} area={freeArea} quiet={quietMap} /></View>
+        : <Canvas ref={canvas} style={StyleSheet.absoluteFill} />}
       <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: veil, backgroundColor: '#0B1220' }]} />
-      <View ref={area} style={[StyleSheet.absoluteFill, Platform.OS === 'web' && ({ touchAction: 'none', cursor: 'grab' } as object)]} {...touch.panHandlers} onTouchStart={() => { hands.current = Date.now(); }} onTouchEnd={() => { hands.current = Date.now(); }}
-        accessible accessibilityLabel={`3D map of ${place ?? country?.name}. One finger looks around, two fingers move and zoom. There are buttons to zoom and to face north.`} />
+      {!flat && <View ref={area} style={[StyleSheet.absoluteFill, Platform.OS === 'web' && ({ touchAction: 'none', cursor: 'grab' } as object)]} {...touch.panHandlers} onTouchStart={() => { hands.current = Date.now(); }} onTouchEnd={() => { hands.current = Date.now(); }}
+        accessible accessibilityLabel={`3D map of ${place ?? country?.name}. One finger looks around, two fingers move and zoom. There are buttons to zoom and to face north.`} />}
 
-      {!space && !quietMap && <Names moved={moved} naming={naming} area={() => ({ width: size.current.width, top: inset.top + 80, bottom: size.current.height - covered, tools: column(tools.length, sosHere) })} />}
+      {!flat && !space && !quietMap && <Names moved={moved} naming={naming} area={freeArea} />}
 
       {placing && !space && !!covered && (
         <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, top: middleY() - 88, alignItems: 'center' }}>
@@ -670,7 +683,7 @@ export default function FamilyMap() {
                 </View>
                 <Text numberOfLines={1} style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 13 }}>{[TRIAL && `Test ${BUILD ?? ''}${manifest ? `, map of ${made(manifest.version)}` : ''}`, space ? 'As it is right now' : cc === s.home || !group ? seenHow(people.find((p) => p.id === f.me), now, !!group?.ends) || country?.name : [place, country?.name].filter(Boolean).join(', '), fps].filter(Boolean).join(', ')}</Text>
               </Pressable>
-              {many > 1 && (space || choosing) && <TextButton title={choosing ? 'Close' : 'Maps'} onPress={() => setChoosing(!choosing)} />}
+              {many > 1 && (space || flat || choosing) && <TextButton title={choosing ? 'Close' : 'Maps'} onPress={() => setChoosing(!choosing)} />}
               <Pressable accessibilityRole="button" accessibilityLabel="Your account" onPress={() => router.push('/account')} hitSlop={4} style={({ pressed }) => ({ padding: 8, opacity: pressed ? 0.6 : 1 })}>
                 <Face id={avatarOf(people.find((p) => p.id === f.me) ?? { id: f.me ?? '', avatar: null })} size={42} />
               </Pressable>
@@ -683,7 +696,7 @@ export default function FamilyMap() {
               onPress={() => { setChoosing(false); if (space) void land(code, k.places[0]!); else if (code !== cc) void land(code, k.places[0]!); }} />
           </View>
         ))}
-        {!s.moved && !t.goal && !seeking && !want && !!manifest && !failed && !space && Platform.OS !== 'web' && (
+        {!flat && !s.moved && !t.goal && !seeking && !want && !!manifest && !failed && !space && Platform.OS !== 'web' && (
           <View pointerEvents="none" style={[s1.away, card, { paddingLeft: 14, minHeight: 36 }]}>
             <Text style={{ color: c.ink, fontFamily: fonts.medium, fontSize: 13 }}>One finger looks around, two fingers move</Text>
           </View>
@@ -708,7 +721,7 @@ export default function FamilyMap() {
         {alarm && !t.goal && !want && !seeking ? <SosSheet key={alarm.sos.id} alarm={alarm} people={f.people[alarm.space] ?? []} me={f.me} from={f.here ?? people.find((p) => p.id === f.me)?.place ?? null}
               guardian={['owner', 'guardian'].includes(f.spaces.find((x) => x.id === alarm.space)?.role ?? '')} onWay={ways ? () => goTo({ lon: alarm.person.place!.lon, lat: alarm.person.place!.lat, name: nameOf(alarm.person), person: alarm.person.id }) : null} onClose={() => show(null)} />
           : placing ? <PlaceSheet ready={!space && !!manifest} here={mine && manifest && !space && !failed ? () => fly(mine) : null} onPut={put} />
-          : failed ? <Sheet title="No 3D map" note={failed} />
+          : failed ? <Sheet title={flat ? 'No map' : 'No 3D map'} note={failed} end={!flat && hasFlat(Object.keys(s.countries)) ? <TextButton title="Use 2D" label="Change to the 2D map" onPress={() => router.push('/maps/look')} /> : undefined} />
           : !manifest ? <Opening name={country?.name} />
           : space && !seeking && !want && !t.goal ? <Below country={under} onOpen={(code) => void land(code, s.countries[code]!.places[0]!)} />
           : seeking ? <FindPlace key={again} start={sought} area={seeking} from={f.here ?? people.find((p) => p.id === f.me)?.place ?? null} home={group?.home ? { ...group.home, name: group.ends ? group.place ?? group.name : 'Home', of: group.name } : undefined} people={people.filter((p) => p.id !== f.me)} now={now}

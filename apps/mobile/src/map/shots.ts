@@ -6,10 +6,9 @@ import { bytes } from './bytes';
 import { asDrawn } from './drawn.ts';
 import type { Placed } from './people.ts';
 import { drawable } from './picture.ts';
-import { prints } from './prints.ts';
+import { prints, SHOT } from './prints.ts';
 
 export type ShotAt = { id: string; x: number; y: number; load: () => Promise<string | null> }; // x, y: the pack's metres. The newest first
-export const SHOT = 'shot:'; // before the ids of photos in what the map tells about
 
 const [WIDE, HIGH] = [64, 76]; // points, with room for the soft edge
 const SIDE = 54, TOP = 5, TIP = 71; // the print, and where its point stands

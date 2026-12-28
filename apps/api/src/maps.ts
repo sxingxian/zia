@@ -32,7 +32,7 @@ export type MapSource = {
 export const COUNTRY = /^([A-Z]{2}|US-[A-Z]{2})$/; // the United States comes state by state: US-NY
 export const VERSION = /^\d{4}\.\d{2}\.\d{2}-\d+$/;
 // archive: <cc>_<level>_<block size>_<block i>_<block j>.zip (see zia-maps package.py)
-const ARCHIVE = /^[a-z]{2}(-[a-z]{2})?_(island|area|street)_\d{1,3}_-?\d{1,6}_-?\d{1,6}\.zip$/;
+const ARCHIVE = /^[a-z]{2}(-[a-z]{2})?_(island|area|street|wide|near)_\d{1,3}_-?\d{1,6}_-?\d{1,6}\.zip$/;
 export const FILE = new RegExp(`^manifest\\.(json|sig)$|${ARCHIVE.source}`);
 export const PACK = /^[a-z]{2}(-[a-z]{2})?_\d{1,3}\.pack$/;
 const MAX_ARCHIVE = 256 * 1024 * 1024;
@@ -45,14 +45,15 @@ const tag = (country: string, version: string) => `${country.toLowerCase()}-${ve
 // so a bad manifest can't make the server fetch other files or huge ranges.
 export function archiveIndex(manifest: string, format = 4, name = ARCHIVE): Map<string, Archive> {
   const out = new Map<string, Archive>();
-  let m: { format?: number; archives?: { file: string; pack: string; offset: number; bytes: number }[] } | null;
+  type Listed = { file: string; pack: string; offset: number; bytes: number }[];
+  let m: { format?: number; archives?: Listed; flat?: { archives?: Listed } } | null; // flat: the 2D map
   try {
     m = JSON.parse(manifest);
   } catch {
     return out; // a broken manifest serves no archives
   }
   if (m?.format !== format || !Array.isArray(m.archives)) return out;
-  for (const a of m.archives) {
+  for (const a of [...m.archives, ...(Array.isArray(m.flat?.archives) ? m.flat.archives : [])]) {
     if (typeof a.file === 'string' && name.test(a.file) && typeof a.pack === 'string' && PACK.test(a.pack) &&
         Number.isSafeInteger(a.offset) && a.offset >= 0 && Number.isSafeInteger(a.bytes) && a.bytes > 0 && a.bytes <= MAX_ARCHIVE)
       out.set(a.file, { pack: a.pack, offset: a.offset, bytes: a.bytes });

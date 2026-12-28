@@ -5,7 +5,7 @@ import { AppState, StyleSheet, View } from 'react-native';
 import { Canvas, type CanvasRef } from 'react-native-webgpu';
 import { maps } from '../maps/maps';
 import type { Archive, Lod, Manifest } from '../maps/pack';
-import { asFile } from './picture';
+import { asFile } from './asset';
 import { startScene, type Scene } from './scene';
 import { openBlock, type Block } from './tile';
 import { unpack } from './unpack';

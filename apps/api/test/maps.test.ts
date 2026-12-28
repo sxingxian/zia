@@ -260,6 +260,9 @@ describe('githubSource', () => {
       { file: 'sg_area_8_3_0.zip', pack: 'sg_1.pack', offset: 0, bytes: 1e12 }, // far too big
     ] }));
     expect([...idx.keys()]).toEqual(['sg_area_8_0_0.zip']);
+    const flat = archiveIndex(JSON.stringify({ format: 4, archives: [], flat: { archives: [
+      { file: 'sg_near_1_3229_2032.zip', pack: 'sg_1.pack', offset: 7, bytes: 3 }, { file: 'sg_near_1_3229_2032.zip.exe', pack: 'sg_1.pack', offset: 0, bytes: 1 }] } }));
+    expect([...flat]).toEqual([['sg_near_1_3229_2032.zip', { pack: 'sg_1.pack', offset: 7, bytes: 3 }]]); // the 2D map
     expect(archiveIndex(JSON.stringify({ format: 3, archives: [{ file: 'sg_area_8_0_0.zip', pack: 'sg_1.pack', offset: 0, bytes: 1 }] })).size).toBe(0);
   });
 });

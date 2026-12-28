@@ -20,7 +20,7 @@ export function Send({ space, code, who, onDone }: { space: Space; code: string;
   const own = s.home ? s.countries[s.home]?.places[0] : undefined;
   const home = space.home ?? (own ? { lon: own.lon, lat: own.lat } : null);
   const cc = (space.home && countryAt(space.home)?.code) || s.home || '';
-  const have = canSend && !!s.countries[cc]?.version;
+  const have = canSend && s.prefs.look !== 'flat' && !!s.countries[cc]?.version; // the picture is of the 3D map
   const all = useMemo(() => (have ? views(byCode.get(cc)?.towns ?? [], home) : []), [have, cc, home?.lon, home?.lat]);
   const [n, setN] = useState(0); // the last one is no picture
   const [made, setMade] = useState<Record<string, string | null>>({}); // null: it could not be made

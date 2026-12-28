@@ -2,15 +2,16 @@ import list from './countries.json';
 import { km, type Look } from './pack';
 import { stateAt } from './states';
 
-type Sizes = { mb: number; light: number }; // light: for Light 3D
+type Sizes = { mb: number; light: number; flat?: number }; // light: for Light 3D; flat: for the 2D map, not yet everywhere
 export type Town = Sizes & { name: string; lon: number; lat: number }; // the first download around it
 export type Listed = Sizes & { code: string; name: string; towns: Town[] }; // all of it. A country, or a state of one: "US-NY"
 export type Group = { group: string; name: string }; // a country whose map comes in states
 
 export const countries: Listed[] = list.map((c) => ({
-  ...c, towns: c.towns.map(([name, lon, lat, mb, light]) => ({ name, lon, lat, mb, light }) as Town), // the capital first
+  ...c, towns: c.towns.map(([name, lon, lat, mb, light, flat]) => ({ name, lon, lat, mb, light, flat }) as Town), // the capital first
 }));
-export const sizeOf = (x: Sizes, look?: Look) => (look === 'light' ? x.light : x.mb) * 1e6; // bytes
+export const sizeOf = (x: Sizes, look?: Look) => (look === 'light' ? x.light : look === 'flat' ? x.flat ?? 0 : x.mb) * 1e6; // bytes
+export const hasFlat = (codes: string[]) => codes.every((code) => !!byCode.get(code)?.flat); // the 2D map is there for all of them
 export const byCode = new Map(countries.map((c) => [c.code, c]));
 
 // Too big for one map: these come state by state

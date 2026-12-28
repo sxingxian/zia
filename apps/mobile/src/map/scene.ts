@@ -940,3 +940,6 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
   return api;
 }
 export type Scene = Awaited<ReturnType<typeof startScene>>;
+// What the map of the family needs of it: the 2D map (../flat/FlatMap.tsx) can do the same
+export type MapScene = Pick<Scene, 'open' | 'beside' | 'have' | 'people' | 'signs' | 'shots' | 'route' | 'fly' | 'zoom' | 'land' | 'toSpace' | 'cover' | 'at' | 'hit' | 'hitShot' | 'hitStop' | 'fixed'
+  | 'turned' | 'north' | 'turnTo' | 'under' | 'pins' | 'pan' | 'drive' | 'look' | 'fling' | 'swing' | 'pinch' | 'rest' | 'resize' | 'stop'>;

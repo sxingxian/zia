@@ -12,6 +12,7 @@ import { useTheme } from '../../../src/theme';
 import { Body, Button, ErrorText, Label, Screen, Tick, Title } from '../../../src/ui';
 import { FILM, LEAST, MOST, pick } from '../../../src/year/film';
 import { film, send } from '../../../src/year/files';
+import { useMaps } from '../../../src/maps/maps';
 import { Make } from '../../../src/year/Make';
 import { useYear } from '../../../src/year/store';
 import { month } from '../../../src/year/words';
@@ -22,6 +23,7 @@ export default function Year() {
   const [chosen, setChosen] = useState<Set<string> | null>(null), [making, setMaking] = useState<Shot[] | null>(null), [part, setPart] = useState(0), [uri, setUri] = useState<string | null>(null), [error, setError] = useState<string | null>(null);
   const alarms = useAlarms().filter((a) => a.sos.ended === null).length > 0, sos = !!useOwn().mine || alarms;
   const done = useCallback((made: string | null) => { setMaking(null); if (made) setUri(made); else setError('The film couldn’t be made. Try again.'); }, []);
+  const flat = useMaps().prefs.look === 'flat';
   const leave = () => (router.canGoBack() ? router.back() : router.dismissTo('/moments'));
   if (!all.ready) return null;
   if (!space || !year || (shots.length < LEAST && !making && !uri)) return <Redirect href="/moments" />;
@@ -38,8 +40,8 @@ export default function Year() {
   );
   const change = (s: Shot) => { const next = new Set(on); if (!next.delete(s.id) && next.size < MOST) next.add(s.id); setChosen(next); };
   return (
-    <Screen footer={<><Button ghost grow={1} title="Cancel" onPress={leave} /><Button grow={1.6} title="Make the film" disabled={on.size < LEAST} onPress={() => { setError(null); setPart(0); setMaking(shots.filter((s) => on.has(s.id))); }} /></>}>
-      <View style={{ gap: 6 }}><Label>{space.name}</Label><Title>Your year in 30 seconds</Title><Body mute>{on.size < LEAST ? `Choose at least ${LEAST} photos.` : `${on.size} of at most ${MOST} photos. Tap to change them.`}</Body></View>
+    <Screen footer={<><Button ghost grow={1} title="Cancel" onPress={leave} />{flat ? <Button grow={1.6} title="Change map" onPress={() => router.push('/maps/look')} /> : <Button grow={1.6} title="Make the film" disabled={on.size < LEAST} onPress={() => { setError(null); setPart(0); setMaking(shots.filter((s) => on.has(s.id))); }} />}</>}>
+      <View style={{ gap: 6 }}><Label>{space.name}</Label><Title>Your year in 30 seconds</Title><Body mute>{flat ? 'The film is made with a 3D map.' : on.size < LEAST ? `Choose at least ${LEAST} photos.` : `${on.size} of at most ${MOST} photos. Tap to change them.`}</Body></View>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
         {shots.map((s) => (
           <Pressable key={s.id} accessibilityRole="checkbox" accessibilityState={{ checked: on.has(s.id), disabled: !on.has(s.id) && on.size >= MOST }} accessibilityLabel={`${month(s.taken)}${s.text ? `, ${s.text}` : ''}`} onPress={() => change(s)}
