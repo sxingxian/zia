@@ -7,7 +7,7 @@
 # with ONLY=chat it writes messages, also without internet;
 # with ONLY=plans it plans something, also without internet, and waits for a reminder;
 # with ONLY=moments it looks at photos, adds one without internet, and puts it on the map;
-# with ONLY=notes it draws a note and ticks a list, also without internet, and gets Zia Plus;
+# with ONLY=notes it moves a note, changes someone else's, draws one and ticks a list, also without internet, and gets Zia Plus;
 # with ONLY=sos it sends an SOS, without internet first, and answers a pretend one;
 # with ONLY=sharing it sends an invitation with its picture, starts an event and shares a trip;
 # with ONLY=over it is installed over an older app with an old map, which must become the new one;
@@ -412,7 +412,15 @@ fi
 if [ "$ONLY" = notes ]; then
   adb shell am force-stop "$app"
   page() { adb shell am start -a android.intent.action.VIEW -d "'zia://$1'" "$app" > /dev/null; }
-  page notes; sees '.*Shopping.*'; shot; tap '.*Shopping.*'; tap 'milk$'; sleep 3; shot
+  page family; sees 'Fridge door, .*'; shot
+  page notes; sees '.*Shopping.*'; shot
+  # a note comes off when it is held, and lies on top where it is let go
+  at=$(where '.*Love you.*'); read -r x y <<< "$at"
+  adb shell input draganddrop "$x" "$y" $((x + 120)) $((y - 300)) 3000; sleep 3; shot
+  [ "$(where '.*Love you.*')" != "$at" ] || { echo 'the note did not move'; exit 1; }
+  page notes; tap '.*Shopping.*'; tap 'milk$'; sleep 3; shot
+  # Lena wrote it, and anyone may change it
+  tap 'Edit$'; tap 'Line 5'; type_in r i c e; shot; adb shell input keyevent 4; tap 'Save$'; sees '.*Edited by you'; shot
   adb shell cmd connectivity airplane-mode enable
   page notes; sees 'No internet.*'; tap 'New note'; sees 'Put it up'
   for s in '300 900 500 1300' '500 1300 800 850' '400 1450 850 1450'; do adb shell input swipe $s 700; sleep 2; done; shot
