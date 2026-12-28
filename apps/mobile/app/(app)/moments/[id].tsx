@@ -70,7 +70,7 @@ export default function MomentPage() {
               {s.hearts.length > 0 && <Text style={{ color: '#FFFFFF', fontFamily: fonts.bold, fontSize: 16 }}>{s.hearts.length}</Text>}
             </Pressable>
           )}
-          {s.at && <Glass path={P.map} label="See it on the map" onPress={() => router.dismissTo(`/map?at=${s.at!.lon},${s.at!.lat}&n=${Date.now()}`)} />}
+          {s.at && <Glass path={P.map} label="See it on the map" onPress={() => router.dismissTo(`/map?at=${s.at!.lon},${s.at!.lat}&photo=${encodeURIComponent(s.id)}&n=${Date.now()}`)} />}
         </View>
       </View>
       {sheet === 'more' && (

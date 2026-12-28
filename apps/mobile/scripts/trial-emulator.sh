@@ -364,6 +364,8 @@ if [ "$ONLY" = moments ]; then
   [ -n "$(where 'New moment')" ] || tap 'Done.*|Add.*|Select.*'
   sees 'New moment'; tap 'Where$|Where,.*'; tap 'Show it on the map'; sleep 40; shot; tap 'Put it here'; sees 'New moment'; shot; tap 'Share$'
   page map; sleep 60; shot
+  # photos hidden on this phone's own map
+  tap 'Show on my map'; tap 'Photos' last; sees '.*something is hidden'; sleep 10; shot; tap 'Close'; sleep 10; shot
   adb shell pidof "$app"
   adb logcat -d > emulator/log.txt
   clean emulator/log.txt '|ReactNativeJS.*(map:|map tile|push:|moments:)'

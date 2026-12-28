@@ -6,7 +6,8 @@ import { maps, useMaps } from '../maps/maps';
 import { updates } from '../maps/engine';
 import { amount, mb } from '../maps/pack';
 import { useTheme } from '../theme';
-import { Button, TextButton } from '../ui';
+import { Button, TextButton, Toggle } from '../ui';
+import { Panel } from './FamilySheets';
 
 // The card at the bottom of the map
 export function Sheet({ title, note, end, share, hint }: { title: string; note: string; end?: ReactNode; share?: number; hint?: string }) {
@@ -109,6 +110,23 @@ export function Opening({ name }: { name?: string }) {
   const { status } = useMaps();
   const note = { wifi: 'Waiting for Wi-Fi.', offline: 'You’re offline. It starts when you’re back.', full: 'Your phone is full.', error: 'The download didn’t work.', paused: 'The download is paused.', idle: 'Opening the map.', running: 'Getting the map ready.' }[status];
   return <Sheet title={name ?? 'Your map'} note={note} end={status === 'idle' ? undefined : <TextButton title="See" label="See the download" onPress={() => router.push('/maps/progress')} />} />;
+}
+
+// What this phone's map leaves out. Nobody else's map changes, and sharing goes on
+export function OnMyMap({ event, onChange, onClose }: { event: boolean; onChange: () => void; onClose: () => void }) {
+  const { prefs } = useMaps();
+  const { c, fonts } = useTheme();
+  const set = (p: Partial<typeof prefs>) => { onChange(); void maps.setPrefs(p); };
+  return (
+    <Panel onClose={onClose}>
+      <View style={{ gap: 2 }}>
+        <Text accessibilityRole="header" style={{ color: c.ink, fontFamily: fonts.bold, fontSize: 19 }}>Show on my map</Text>
+        <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 14, lineHeight: 20 }}>Only on this phone. Sharing stays as it is.</Text>
+      </View>
+      <Toggle label={event ? 'People' : 'Family'} note={event ? 'You always show' : 'You, and anyone who sends an SOS, always show'} value={!prefs.hideFamily} onChange={(v) => set({ hideFamily: !v })} />
+      <Toggle label="Photos" value={!prefs.hidePhotos} onChange={(v) => set({ hidePhotos: !v })} />
+    </Panel>
+  );
 }
 
 // Moving the map under a photo, to say where it was taken. Null: it is not known where this phone is
