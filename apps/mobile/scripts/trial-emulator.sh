@@ -556,7 +556,13 @@ tap 'Close'
 adb shell input swipe 540 1500 540 700 3000 # one finger up: look towards the horizon
 sleep 20
 shot
-for _ in 1 2 3 4 5 6 7; do tap 'Zoom out'; done # to the globe
+# To the globe. A card that says what is being downloaded comes and goes, and moves the buttons: a tap may land on the buses
+for _ in $(seq 12); do
+  if [ -n "$(where 'Earth$')" ]; then break; fi
+  if [ -n "$(where 'Hide buses')" ]; then tap 'Hide buses'; fi
+  tap 'Zoom out'
+done
+sees 'Earth$'
 sleep 60; shot
 adb shell pidof "$app"
 if [ "${ONLY:-}" = look ]; then
