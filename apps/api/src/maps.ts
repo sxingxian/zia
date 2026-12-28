@@ -32,7 +32,7 @@ export type MapSource = {
 export const COUNTRY = /^([A-Z]{2}|US-[A-Z]{2})$/; // the United States comes state by state: US-NY
 export const VERSION = /^\d{4}\.\d{2}\.\d{2}-\d+$/;
 // archive: <cc>_<level>_<block size>_<block i>_<block j>.zip (see zia-maps package.py)
-const ARCHIVE = /^[a-z]{2}(-[a-z]{2})?_(island|area|street)_\d{1,3}_-?\d{1,6}_-?\d{1,6}\.zip$/;
+const ARCHIVE = /^[a-z]{2}(-[a-z]{2})?_(island|area|street|wide|near)_\d{1,3}_-?\d{1,6}_-?\d{1,6}\.zip$/;
 export const FILE = new RegExp(`^manifest\\.(json|sig)$|${ARCHIVE.source}`);
 export const PACK = /^[a-z]{2}(-[a-z]{2})?_\d{1,3}\.pack$/;
 const MAX_ARCHIVE = 256 * 1024 * 1024;
@@ -64,14 +64,18 @@ export type Tiles = { find(file: string): Archive | undefined; origin: [number, 
 // A big country's manifest is over 1 MB. To read all of it takes longer than Cloudflare's free plan gives one request (10 ms),
 // so an archive is looked up in the text and only its own few words are read. The packer writes no spaces (zia-maps package.py).
 export function readManifest(text: string): Tiles {
-  const from = text.indexOf('"archives":['), to = text.indexOf('}]', from);
+  const list = (after: number): [number, number] => { const from = text.indexOf('"archives":[', after); return [from, from < 0 ? -1 : text.indexOf('}]', from)]; };
+  const solid = list(0), at2d = solid[1] < 0 ? -1 : text.indexOf('"flat":{', solid[1]), flat: [number, number] = at2d < 0 ? [-1, -1] : list(at2d); // the 2D map has a list of its own, after it
+  let small = text;
+  for (const [from, to] of [flat, solid]) if (to >= 0) small = `${small.slice(0, from)}"archives":[]${small.slice(to + 2)}`; // the later one first, so that the places still count
   let m: { format?: number; origin_lonlat?: [number, number]; lods?: Record<string, { tile: number }> } | null = null;
-  try { m = JSON.parse(from < 0 || to < 0 ? text : `${text.slice(0, from)}"archives":[]${text.slice(to + 2)}`); } catch { /* then it holds nothing */ }
+  try { m = JSON.parse(small); } catch { /* then it holds nothing */ }
   const side = (lod: string) => Number(m?.lods?.[lod]?.tile) || 0;
   return {
     origin: m?.origin_lonlat ?? [0, 0], tile: { island: side('island'), area: side('area') },
     find(file) {
-      const at = m?.format === 4 && ARCHIVE.test(file) && from >= 0 ? text.indexOf(`{"file":"${file}"`, from) : -1;
+      const [from, to] = /_(wide|near)_/.test(file) ? flat : solid;
+      const at = m?.format === 4 && ARCHIVE.test(file) && to >= 0 ? text.indexOf(`{"file":"${file}"`, from) : -1;
       if (at < 0 || at > to) return undefined;
       try { const a = JSON.parse(text.slice(at, text.indexOf('}', at) + 1)); return right(a, ARCHIVE) ? { pack: a.pack, offset: a.offset, bytes: a.bytes } : undefined; } catch { return undefined; }
     },

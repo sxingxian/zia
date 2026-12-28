@@ -21,4 +21,7 @@ with tempfile.TemporaryDirectory() as tmp:
     subprocess.run(['node', '-e', '''const { chromium } = require('playwright'); const [page, shot, width, height] = process.argv.slice(1);
       chromium.launch().then(async (b) => { const p = await b.newPage({ viewport: { width: +width, height: +height } }); await p.goto('file://' + page);
       await p.screenshot({ path: shot, omitBackground: true }); await b.close(); })''', str(page), str(shot), str(CELL * 5), str(CELL)], check=True)
-    Image.open(shot).save('apps/mobile/assets/map/signs.webp', quality=92)
+    sheet = Image.open(shot)
+    sheet.save('apps/mobile/assets/map/signs.webp', quality=92)
+    for i, name in enumerate(('stop', 'open', 'bus', 'place')):  # one by one for the 2D map, which names its stations itself
+        sheet.crop((i * CELL, 0, (i + 1) * CELL, CELL)).save(f'apps/mobile/assets/map/sign-{name}.webp', quality=92)

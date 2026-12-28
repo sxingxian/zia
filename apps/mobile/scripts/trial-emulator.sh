@@ -2,6 +2,7 @@
 # Opens the trial on a running emulator the way a person would: choose Singapore, download it, open the map,
 # keep sharing when Zia is closed. Then closes it, walks about, and restarts the phone.
 # With ONLY=ride it rides a pretend bus with Zia closed instead.
+# With ONLY=flat it does with the 2D map what a family does with the map: people, buses, the way to someone, and then 3D instead.
 # With ONLY=look it stops at the globe, after changing to Light 3D and back; with ONLY=directions it walks a pretend way to someone, and stops there;
 # with ONLY=chat it writes messages, also without internet;
 # with ONLY=plans it plans something, also without internet, and waits for a reminder;
@@ -216,7 +217,7 @@ open_map() {
   tap ".*$first"
   tap 'Next$'; sleep 3; shot
   sees '.*suits this phone'; shot # it was tried in the meantime
-  tap '3D, .*' # the walks look for what only the full map has
+  if [ "$ONLY" = flat ]; then tap '2D, .*'; sleep 2; shot; else tap '3D, .*'; fi # the other walks look for what only the full map has
   tap 'Download, '
   sleep 8; shot
   # still there twice, five seconds apart: a slow emulator may just have reported the screen before
@@ -512,6 +513,31 @@ if [ "$ONLY" = sharing ]; then
 fi
 tap 'Grandpa, ' # the pretend family: fly to him, with his card open. He has a photo
 sleep 60; shot
+if [ "$ONLY" = flat ]; then
+  tap 'Close'; sleep 20; shot
+  tap 'Zoom in'; sleep 20; shot
+  for _ in 1 2 3 4 5; do tap 'Zoom out'; done; sleep 30; shot
+  adb shell input swipe 700 1100 300 900 1500; sleep 20; shot # one finger moves it
+  tap 'Buses'; sleep 45
+  [ -z "$(where 'Not on it')" ] || tap 'Not on it'
+  if [ -z "$(where 'Buses near you')" ]; then tap 'Buses'; sleep 45; fi
+  shot
+  tap 'Opposite High Street Centre'; sleep 45; shot
+  tap 'Hide buses'
+  tap 'Grandpa, '; sleep 20
+  tap 'Directions$'; sleep 5; tap 'Get them, '
+  for _ in 1 2 3 4 5; do if tap 'Walk, [0-9]'; then break; fi; if [ -n "$(where 'Try again')" ]; then tap 'Try again'; fi; done
+  sleep 20; shot
+  tap 'Start$'; sleep 45; shot
+  adb shell cmd uimode night yes; sleep 20; shot
+  adb shell pidof "$app"
+  adb shell am start -a android.intent.action.VIEW -d "'zia://maps'" "$app" > /dev/null; tap 'Change map'; tap '3D, .*'; sleep 2; shot; tap 'Download, .*'; sleep 60
+  adb shell am start -a android.intent.action.VIEW -d "'zia://map'" "$app" > /dev/null; sleep 60; shot
+  adb shell pidof "$app"
+  adb logcat -d > emulator/log.txt
+  clean emulator/log.txt '|ReactNativeJS.*(map:|map tile|way:)'
+  exit
+fi
 if [ "${ONLY:-}" = directions ]; then
   tap 'Directions$'; sleep 5; shot
   tap 'Get them, '; sleep 10; shot

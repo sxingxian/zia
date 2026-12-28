@@ -5,6 +5,7 @@ import { forgetPhotos } from './family/photos';
 import { forgetInvite } from './invite/files';
 import { forgetYear } from './year/files';
 import { maps } from './maps/maps';
+import { tiles } from './flat/disk';
 import { forgetRoads } from './roads/store';
 import { forgetSos } from './sos/store';
 import { shelf } from './things/disk';
@@ -76,6 +77,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     forgetYear();
     await forgetRoads().catch((e) => console.warn('roads:', e));
     await maps.clear().catch((e) => console.warn('maps:', e));
+    await tiles.forget();
   }, []);
 
   const signOut = useCallback(async () => {

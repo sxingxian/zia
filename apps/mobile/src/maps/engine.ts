@@ -6,9 +6,9 @@
 //   only ever hold what the manifest promised.
 // - The queue is saved after every archive: closing the app or losing signal costs only the few on their way.
 import { slowDays, type Fit } from './fit.ts';
-import { around, needs, newer, parseManifest, type Archive, type Lod, type Look, type Manifest, type Place } from './pack.ts';
+import { around, everything, needs, newer, parseManifest, type Archive, type FlatLod, type Lod, type Look, type Manifest, type Place } from './pack.ts';
 
-export type Item = { cc: string; file: string; lod: Lod; sha: string; bytes: number; pin: boolean; done?: boolean; seen?: boolean; fresh?: boolean }; // seen: asked for by looking there; fresh: part of a newer map
+export type Item = { cc: string; file: string; lod: Lod | FlatLod; sha: string; bytes: number; pin: boolean; done?: boolean; seen?: boolean; fresh?: boolean }; // seen: asked for by looking there; fresh: part of a newer map
 export type Country = {
   name: string; places: Place[]; used: number;
   all?: boolean; // keep the whole country, not only around the places
@@ -279,7 +279,7 @@ export class Maps {
     if (!m || !c || c.next || c.plan) return; // an update or first download is on its way
     const ask = new Set(files);
     const known = new Set(this.s.queue.filter((i) => !i.done).map((i) => i.sha));
-    const more = m.archives.filter((a) => ask.has(a.file) && needs(this.s.prefs.look, a.lod) && !this.s.blocks[a.sha256] && !known.has(a.sha256));
+    const more = everything(m).filter((a) => ask.has(a.file) && needs(this.s.prefs.look, a.lod) && !this.s.blocks[a.sha256] && !known.has(a.sha256));
     if (!more.length) return;
     if (!known.size) this.s.queue = [];
     this.s.queue.push(...more.map((a) => ({ ...item(cc, a, false), seen: true })));
@@ -324,19 +324,27 @@ export class Maps {
     await this.netChanged();
   }
 
-  // Another kind of map. The two share their files: a lighter one is there at once, and lets go of what only the full one has.
+  // Another kind of map. The two in 3D share their files: the lighter one is there at once. What the new map does not need goes
+  // only when all of the new one is here (`tidy`), so changing back before that loses nothing.
   async setLook(look: Look) {
     const before = this.s.prefs.look ?? 'full';
     if (look === before) { this.s.prefs.look = look; return this.save(); }
     await this.halt();
     this.s.prefs.look = look;
     // an update on its way ends with a look at what is still missing (planCountry)
-    for (const c of Object.values(this.s.countries)) if (look === 'full' || c.next) c.plan = true;
+    const less = before === 'full' && look === 'light';
+    for (const c of Object.values(this.s.countries)) if (!less || c.next) c.plan = true;
     this.s.queue = this.s.queue.filter((i) => needs(look, i.lod));
-    for (const [sha, b] of Object.entries(this.s.blocks)) if (!needs(look, lodOf(b.file))) await this.forget(sha);
-    if (look === 'full') return this.restart(); // they asked for this download
+    if (!less) return this.restart(); // they asked for this download
+    await this.tidy();
     await this.save();
     if (!this.s.paused) void this.resume();
+  }
+
+  private async tidy() {
+    const all = Object.entries(this.s.blocks), look = this.s.prefs.look;
+    const has = new Set(all.flatMap(([, b]) => (needs(look, lodOf(b.file)) ? [b.cc] : []))); // a country without this kind of map keeps the one it has
+    for (const [sha, b] of all) if (has.has(b.cc) && !needs(look, lodOf(b.file))) await this.forget(sha);
   }
 
   // What was found out about this phone's speed
@@ -464,8 +472,11 @@ export class Maps {
     const held = c.next ?? c.version;
     const version = held && newer(held, found) ? held : found; // never go back to an older map
     let body = held === version ? await this.d.files.read(manifestFile(cc, version)) : null;
-    body ??= await this.fetchManifest(cc, version, signal);
-    const m = parseManifest(text(body), cc, version);
+    let m = body && parseManifest(text(body), cc, version);
+    // a 2D map may join a map that is already out (package.py --onto): then its list here is from before
+    const old = !!m && !m.flat && this.s.prefs.look === 'flat';
+    if (!body || !m || old) m = parseManifest(text((body = await this.fetchManifest(cc, version, signal))), cc, version);
+    if (old) { await this.d.files.write(manifestFile(cc, version), body); this.opened.delete(cc); }
     if (held !== version) {
       await this.d.files.write(manifestFile(cc, version), body);
       if (c.next) await this.d.files.remove(manifestFile(cc, c.next));
@@ -475,7 +486,7 @@ export class Maps {
     const near = new Set(around(m, c.places));
     // what this country already had, so an update refreshes that too
     const had = new Set(Object.values(this.s.blocks).filter((b) => b.cc === cc).map((b) => b.file));
-    const wanted = m.archives.filter((a) => needs(this.s.prefs.look, a.lod) && (c.all || near.has(a) || had.has(a.file)));
+    const wanted = everything(m).filter((a) => needs(this.s.prefs.look, a.lod) && (c.all || near.has(a) || had.has(a.file)));
     if (this.s.queue.every((i) => i.done)) this.s.queue = [];
     this.s.queue = this.s.queue.filter((i) => i.cc !== cc || i.done);
     const queued = new Set(this.s.queue.map((i) => i.sha));
@@ -547,6 +558,7 @@ export class Maps {
 
   private async finish() {
     for (const c of Object.values(this.s.countries)) if (c.next) c.whole = true;
+    await this.tidy();
     await this.save();
     if (!this.viewing) await this.show();
   }
@@ -558,7 +570,7 @@ export class Maps {
       if (!c.next || !c.whole) continue;
       delete c.whole; // so that two calls at once do it once
       const m = parseManifest(text((await this.d.files.read(manifestFile(cc, c.next)))!), cc, c.next);
-      const now = new Set(m.archives.map((a) => a.sha256));
+      const now = new Set(everything(m).map((a) => a.sha256));
       for (const [sha, b] of Object.entries(this.s.blocks)) if (b.cc === cc && !now.has(sha)) await this.forget(sha);
       await this.d.files.remove(manifestFile(cc, c.version!));
       c.version = c.next;
@@ -596,6 +608,6 @@ export class Maps {
   }
 }
 
-const item = (cc: string, a: Archive, pin: boolean): Item => ({ cc, file: a.file, lod: a.lod, sha: a.sha256, bytes: a.bytes, pin });
-const lodOf = (file: string) => file.split('_')[1] as Lod; // sg_street_4_0_1.zip
+const item = (cc: string, a: Archive<Lod | FlatLod>, pin: boolean): Item => ({ cc, file: a.file, lod: a.lod, sha: a.sha256, bytes: a.bytes, pin });
+const lodOf = (file: string) => file.split('_')[1] as Lod | FlatLod; // sg_street_4_0_1.zip
 const text = (b: Uint8Array) => new TextDecoder().decode(b);

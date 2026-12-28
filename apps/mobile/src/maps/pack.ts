@@ -2,19 +2,23 @@
 // Pack format: sxingxian/zia-maps pipeline/package.py (format 4).
 
 export type Lod = 'island' | 'area' | 'street';
-export type Look = 'full' | 'light'; // which map this phone shows: light is the same one without its finest level
+export type FlatLod = 'wide' | 'near'; // of the 2D map: all of the country from high up, and the streets
+export type Look = 'full' | 'light' | 'flat'; // which map this phone shows: light is the full one without its finest level, flat the 2D one
 export type Place = { name: string; lon: number; lat: number };
-export type Archive = { file: string; lod: Lod; size: number; block: [number, number]; bytes: number; sha256: string };
+export type Archive<L = Lod> = { file: string; lod: L; size: number; block: [number, number]; bytes: number; sha256: string };
 export type Manifest = {
   country: string; version: string; origin: [number, number]; lods: Record<Lod, { tile: number }>; archives: Archive[];
+  flat?: { archives: Archive<FlatLod>[]; zooms: Record<FlatLod, [number, number]> }; // a block of it is made of web map tiles of the first zoom
 };
 
 // How far around a place the first download reaches, in metres
-export const REACH: Record<Lod, number> = { island: 50_000, area: 5_000, street: 2_000 };
+export const REACH: Record<Lod | FlatLod, number> = { island: 50_000, area: 5_000, street: 2_000, wide: 50_000, near: 5_000 };
 
-export const needs = (look: Look | undefined, lod: Lod) => look !== 'light' || lod !== 'street';
+const FLAT: readonly string[] = ['wide', 'near'];
+export const needs = (look: Look | undefined, lod: Lod | FlatLod) => (look === 'flat' ? FLAT.includes(lod) : !FLAT.includes(lod) && (look !== 'light' || lod !== 'street'));
+export const everything = (m: Manifest): Archive<Lod | FlatLod>[] => [...m.archives, ...(m.flat?.archives ?? [])];
 
-const FILE = /^[a-z]{2}(-[a-z]{2})?_(island|area|street)_\d{1,3}_-?\d{1,6}_-?\d{1,6}\.zip$/;
+const FILE = /^[a-z]{2}(-[a-z]{2})?_(island|area|street|wide|near)_\d{1,3}_-?\d{1,6}_-?\d{1,6}\.zip$/;
 const SHA = /^[0-9a-f]{64}$/;
 const int = (n: unknown): n is number => Number.isSafeInteger(n);
 
@@ -25,12 +29,16 @@ export function parseManifest(text: string, country: string, version: string): M
   const lods = m.lods as Manifest['lods'];
   if (!(['island', 'area', 'street'] as const).every((l) => lods?.[l]?.tile > 0)) throw new Error('manifest has no levels');
   if (!Array.isArray(m.origin_lonlat) || !m.origin_lonlat.every(Number.isFinite)) throw new Error('manifest has no origin');
-  const archives = (m.archives as Archive[]).map(({ file, lod, size, block, bytes, sha256 }) => {
-    if (!FILE.test(file) || !file.startsWith(`${country.toLowerCase()}_${lod}_`) || !SHA.test(sha256) ||
+  const list = <L extends Lod | FlatLod>(from: Archive<L>[], levels: readonly string[]) => from.map(({ file, lod, size, block, bytes, sha256 }): Archive<L> => {
+    if (!FILE.test(file) || !levels.includes(lod) || !file.startsWith(`${country.toLowerCase()}_${lod}_`) || !SHA.test(sha256) ||
         !int(size) || size < 1 || !int(block?.[0]) || !int(block?.[1]) || !int(bytes) || bytes < 1) throw new Error('manifest has a bad file');
     return { file, lod, size, block, bytes, sha256 };
   });
-  return { country, version, origin: m.origin_lonlat, lods, archives };
+  const archives = list(m.archives as Archive[], ['island', 'area', 'street']);
+  if (!m.flat) return { country, version, origin: m.origin_lonlat, lods, archives };
+  const { wide, near } = m.flat.zooms ?? {};
+  if (![wide, near].every((z) => int(z?.[0]) && int(z?.[1]) && z[0] >= 0 && z[1] >= z[0] && z[1] <= 16)) throw new Error('manifest has no zooms');
+  return { country, version, origin: m.origin_lonlat, lods, archives, flat: { archives: list(m.flat.archives as Archive<FlatLod>[], FLAT), zooms: { wide, near } } };
 }
 
 // zia-maps pipeline/geo.py Proj: ellipsoidal Mercator, true scale at the origin's latitude. Metres, x east, y north.
@@ -68,15 +76,25 @@ export function beside(base: Manifest, m: Manifest) {
 }
 export const spot = (m: Manifest, p: { lon: number; lat: number }) => project(m.origin, p.lon, p.lat);
 
+// The ground of an archive, in the pack's metres: west, south, east, north
+export function box(m: Manifest, { lod, size: n, block: [i, j] }: Archive<Lod | FlatLod>): [number, number, number, number] {
+  if (lod !== 'wide' && lod !== 'near') { const side = n * m.lods[lod].tile; return [i * side, j * side, (i + 1) * side, (j + 1) * side]; }
+  const all = 2 ** m.flat!.zooms[lod][0]; // web tiles count east from 180 W and south from the top
+  const [w, n1] = project(m.origin, (i * n / all) * 360 - 180, webLat(j * n / all));
+  const [e, s] = project(m.origin, ((i + 1) * n / all) * 360 - 180, webLat((j + 1) * n / all));
+  return [w, s, e, n1];
+}
+// The web's own Mercator, 0 to 1 from the top left of the world: MapLibre's
+const webLat = (y: number) => Math.atan(Math.sinh(Math.PI * (1 - 2 * y))) / rad;
+export const web = ({ lon, lat }: { lon: number; lat: number }): [number, number] => [(lon + 180) / 360, (1 - Math.asinh(Math.tan(lat * rad)) / Math.PI) / 2];
+export const unweb = (x: number, y: number) => ({ lon: x * 360 - 180, lat: webLat(y) });
+
 // Archives any part of which is within reach of one of the places
-export function around(m: Manifest, places: Place[]): Archive[] {
+export function around(m: Manifest, places: Place[]): Archive<Lod | FlatLod>[] {
   const at = places.map((p) => ({ p: project(m.origin, p.lon, p.lat), scale: stretch(m.origin[1], p.lat) }));
-  return m.archives.filter((a) => {
-    const side = a.size * m.lods[a.lod].tile;
-    const x = a.block[0] * side;
-    const y = a.block[1] * side;
-    return at.some(({ p, scale }) =>
-      Math.hypot(Math.max(x - p[0], 0, p[0] - x - side), Math.max(y - p[1], 0, p[1] - y - side)) <= REACH[a.lod] * scale);
+  return everything(m).filter((a) => {
+    const [w, s, e, n] = box(m, a);
+    return at.some(({ p, scale }) => Math.hypot(Math.max(w - p[0], 0, p[0] - e), Math.max(s - p[1], 0, p[1] - n)) <= REACH[a.lod] * scale);
   });
 }
 

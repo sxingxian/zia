@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Image, Linking, Pressable, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { LOOKS, suggestedNow } from '../../../src/map/ChooseMap';
-import { byCode, countryAt, groupOf, sizeOf } from '../../../src/maps/countries';
+import { byCode, countryAt, groupOf, sizeOf, hasFlat } from '../../../src/maps/countries';
 import { useFamily } from '../../../src/family/store';
 import { nameOf } from '../../../src/family/say';
 import { LIMITS, UNUSED_DAYS, WHOLE_MAX, updates, type Country } from '../../../src/maps/engine';
@@ -68,7 +68,7 @@ export default function MapsOnThisPhone() {
         <View style={{ borderRadius: radius.md, borderWidth: 1, borderColor: c.line, backgroundColor: c.card, overflow: 'hidden' }}>
           <Image source={LOOKS[look][scheme === 'dark' ? 'night' : 'day']} style={{ width: '100%', height: 140 }} />
           <View style={{ paddingHorizontal: 16 }}>
-            <Row inside title={LOOKS[look].name} note={suggestedNow(s.fit) === look ? 'Suggested for this phone' : LOOKS[look].note} end={<TextButton title="Change map" onPress={() => router.push('/maps/look')} />} />
+            <Row inside title={LOOKS[look].name} note={suggestedNow(s.fit, hasFlat(Object.keys(s.countries))) === look ? 'Suggested for this phone' : LOOKS[look].note} end={<TextButton title="Change map" onPress={() => router.push('/maps/look')} />} />
           </View>
         </View>
       )}

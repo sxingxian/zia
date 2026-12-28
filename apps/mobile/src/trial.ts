@@ -372,7 +372,8 @@ export async function trialSocket(path: string, on: { open(): void; message(text
 // Grandpa chose a photo of the beach
 const BEACH = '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';
 
-let index: { of: string; packs: Map<string, { pack: string; offset: number; bytes: number }> } | undefined;
+type Packed = { file: string; pack: string; offset: number; bytes: number };
+let index: { of: string; packs: Map<string, Packed> } | undefined;
 
 // The newest release of a kind
 async function newest(name: string, signal: AbortSignal) {
@@ -401,8 +402,8 @@ export async function trialUrl(path: string, signal: AbortSignal): Promise<{ url
   const release = `https://github.com/${REPO}/releases/download/${name}-${version}`;
   if (!/\.(zip|gz)$/.test(file)) return { url: `${release}/${file}` };
   if (index?.of !== release) {
-    const m = await (await fetch(`${release}/manifest.json`, { signal })).json() as { archives: { file: string; pack: string; offset: number; bytes: number }[] };
-    index = { of: release, packs: new Map(m.archives.map((a) => [a.file, a])) };
+    const m = await (await fetch(`${release}/manifest.json`, { signal })).json() as { archives: Packed[]; flat?: { archives: Packed[] } };
+    index = { of: release, packs: new Map([...m.archives, ...(m.flat?.archives ?? [])].map((a) => [a.file, a])) };
   }
   const a = index.packs.get(file)!;
   return { url: `${release}/${a.pack}`, headers: { range: `bytes=${a.offset}-${a.offset + a.bytes - 1}` } };

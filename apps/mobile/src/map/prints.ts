@@ -2,6 +2,7 @@
 export type Spot3 = { id: string; x: number; y: number; d: number }; // on the screen, and how far from the eye
 export type Print = Spot3 & { ids: string[]; aside: number };
 
+export const SHOT = 'shot:'; // before the ids of photos in what the map tells about
 const FACES = 78; // how high the people's markers are, in points
 
 // `spots` come in the order of who stays on top. A photo taken where someone stands goes to the left of them.

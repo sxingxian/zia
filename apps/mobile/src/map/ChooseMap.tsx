@@ -15,20 +15,23 @@ const memory = Platform.OS === 'android' ? totalMemory : null;
 export const LOOKS: Record<Look, { name: string; note: string; day: number; night: number }> = {
   full: { name: '3D', note: 'Trees, shadows and every small detail.', day: require('../../assets/map/look-full.webp') as number, night: require('../../assets/map/look-full-night.webp') as number },
   light: { name: 'Light 3D', note: 'The same city, without the small details.', day: require('../../assets/map/look-light.webp') as number, night: require('../../assets/map/look-light-night.webp') as number },
+  flat: { name: '2D', note: 'A clear street map. The fastest, and the smallest.', day: require('../../assets/map/look-flat.webp') as number, night: require('../../assets/map/look-flat-night.webp') as number },
 };
 
-// What suits this phone; null while it is being tried. `test` goes under a screen that hides it
-export function useSuggested(): { suggested: Look | null; test: ReactNode } {
+// What suits this phone, with or without a 2D map to choose; null while it is being tried. `test` goes under a screen that hides it
+export function useSuggested(): { suggested: (flat: boolean) => Look | null; test: ReactNode } {
   const { fit } = useMaps();
   const [trying, setTrying] = useState(() => suggest(memory, fit) === null);
   return {
-    suggested: trying ? null : suggest(memory, fit),
+    suggested: (flat) => (trying ? null : suggest(memory, fit, flat)),
     test: trying && <Suspense fallback={null}><View style={StyleSheet.absoluteFill}><TryMap onDone={() => setTrying(false)} /></View></Suspense>,
   };
 }
-export const suggestedNow = (fit: ReturnType<typeof useMaps>['fit']) => suggest(memory, fit);
+export const suggestedNow = (fit: ReturnType<typeof useMaps>['fit'], flat: boolean) => suggest(memory, fit, flat);
 
-type Props = { label: string; suggested: Look | null; sizes: Record<Look, number> | null; now?: Look; action: (look: Look) => string; busy?: boolean; error?: string | null; onBack: () => void; onPick: (look: Look) => void };
+const ORDER: Look[] = ['full', 'light', 'flat']; // the later, the lighter
+type Props = { label: string; suggested: Look | null; sizes: Partial<Record<Look, number>> | null; // without a size for `flat` there is no 2D map
+  now?: Look; action: (look: Look) => string; busy?: boolean; error?: string | null; onBack: () => void; onPick: (look: Look) => void };
 
 export function ChooseMap({ label, suggested, sizes, now, action, busy, error, onBack, onPick }: Props) {
   const { c } = useTheme();
@@ -45,8 +48,8 @@ export function ChooseMap({ label, suggested, sizes, now, action, busy, error, o
         : <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}><ActivityIndicator color={c.accent} /><Body mute>This takes a few seconds.</Body></View>}
       <ErrorText>{error}</ErrorText>
       <View accessibilityRole="radiogroup" style={{ gap: 10 }}>
-        {(['full', 'light'] as const).map((k) => (
-          <Option key={k} look={k} on={k === look} suggested={k === suggested} slow={k === 'full' && suggested === 'light'} size={sizes?.[k]} onPress={() => setPicked(k)} />
+        {(['full', 'light', ...(sizes?.flat ? ['flat'] : [])] as Look[]).map((k) => (
+          <Option key={k} look={k} on={k === look} suggested={k === suggested} slow={!!suggested && ORDER.indexOf(k) < ORDER.indexOf(suggested)} size={sizes?.[k]} onPress={() => setPicked(k)} />
         ))}
       </View>
     </Screen>
