@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import type { PGlite } from '@electric-sql/pglite';
 import { freshDb } from '../../../db/test/helpers';
 import { byClock, createApp, plusByClock, type Deps } from '../src/app';
+import { reviewer } from '../src/keys';
 import type { Bought } from '../src/plus';
 import type { Db } from '../src/db';
 import { PHOTO_PATTERN, type Live, type Place, type Rules, type SosAct } from '@zia/shared';
@@ -123,6 +124,24 @@ describe('sign-in', () => {
     const code = sent['a@b.co'];
     expect((await call('/auth/verify', { body: { email: 'a@b.co', code } })).status).toBe(200);
     expect((await call('/auth/verify', { body: { email: 'a@b.co', code } })).json.error.code).toBe('expired');
+  });
+
+  it('lets Google’s reviewers in with a code that stays the same, and nobody else', async () => {
+    const it = 'long-secret-name@zia.invalid', body = { email: it, code: '482913' };
+    const start = () => call('/auth/start', { body: { email: it } });
+    await start(); expect((await call('/auth/verify', { body })).json.error.code).toBe('wrong_code'); // no admin has set it
+    deps.reviewer = reviewer((ask) => ask('482913:long-secret-name@zia.invalid'));
+    await start(); expect((await call('/auth/verify', { body: { ...body, code: '482914' } })).json.error.code).toBe('wrong_code');
+    const t = (await call('/auth/verify', { body, native: true })).json.token;
+    expect((await call('/auth/verify', { body })).json.error.code).toBe('expired'); // each time it is asked for, once
+    await start(); expect((await call('/auth/verify', { body })).status).toBe(200);
+    const other = { email: 'another-name@zia.invalid', code: '482913' };
+    await call('/auth/start', { body: { email: other.email } }); expect((await call('/auth/verify', { body: other })).json.error.code).toBe('wrong_code');
+    expect(sent).toEqual({}); // no email goes to an address that cannot be
+    await signIn('a@b.co'); expect(sent['a@b.co']).not.toBeUndefined();
+    await call('/me/delete/code', { token: t, body: {} });
+    expect((await call('/me/delete', { token: t, body: { code: '482913', families: {} } })).status).toBe(200);
+    expect((await call('/me', { token: t })).status).toBe(401);
   });
 
   it('rate limits code requests per email', async () => {

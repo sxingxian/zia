@@ -10,7 +10,7 @@ import { base64url, eventCode, hmac, newEmailCode, newInviteCode, newNikoCode, n
 import type { Mailer } from './email';
 import { limiter, type BusSource } from './bus';
 import type { AskFeed } from './feeds';
-import { KeyMissing, open, seal } from './keys';
+import { goesNowhere, KeyMissing, open, seal } from './keys';
 import type { Bought, Shop } from './plus';
 import { PLAN_FILE, type Plans } from './plans';
 import { ROAD_AREAS, ROAD_FILE, type Roads } from './roads';
@@ -40,7 +40,7 @@ export type Rooms = {
   live(space: string): Promise<s.Live[]>; // everyone's latest, by the same rules as on the map
   clear?(space: string): Promise<void>; // an event that is long over
 };
-export type Deps = { db: Db; mail: Mailer; pepper: string; maps?: Maps; rooms?: Rooms; trips?: Trips; photos?: Pick<Bucket, 'put' | 'get'>; bus?: Partial<Record<string, BusSource>>; feed?: AskFeed; plans?: Plans; roads?: Roads; switches?: () => Promise<s.BusSwitches>; shop?: Shop; secret?: string; signers?: () => Promise<string[]> };
+export type Deps = { db: Db; mail: Mailer; pepper: string; maps?: Maps; rooms?: Rooms; trips?: Trips; photos?: Pick<Bucket, 'put' | 'get'>; bus?: Partial<Record<string, BusSource>>; feed?: AskFeed; plans?: Plans; roads?: Roads; switches?: () => Promise<s.BusSwitches>; shop?: Shop; secret?: string; signers?: () => Promise<string[]>; reviewer?: (email: string) => Promise<string | null> };
 type Env = { Variables: { deps: Deps; userId: string; tokenHash: string } };
 
 type PlusRow = { state: 'pending' | 'on' | 'unpaid' | 'ended'; until: number | null; renews: boolean; age: number; iv: string; sealed: string };
@@ -218,17 +218,20 @@ export function createApp(getDeps: (env: unknown) => Deps) {
     const ip = c.req.header('cf-connecting-ip');
     return ip ? hex(await hmac(c.get('deps').pepper, `ip:${ip}`)) : null;
   };
+  // The code for an address, and its way there. Google's reviewers have one that stays the same (keys.ts), and get no email.
+  const codeFor = async (c: Context<Env>, email: string) => (goesNowhere(email) && (await c.get('deps').reviewer?.(email))) || newEmailCode();
+  const send = async (c: Context<Env>, ...[to, code, why]: Parameters<Mailer>) => { if (!goesNowhere(to)) await c.get('deps').mail(to, code, why); };
   app.post('/auth/start', async (c) => {
-    const { db, mail, pepper } = c.get('deps');
+    const { db, pepper } = c.get('deps');
     const { email } = await body(c, s.startSignIn);
-    const code = newEmailCode();
+    const code = await codeFor(c, email);
     const [r] = await db.run<{ status: string }>(null, `select app.auth_issue_code($1, decode($2, 'hex'), decode($3, 'hex')) as status`, [
       email,
       hex(await hmac(pepper, `email:${email}:${code}`)),
       await ipHash(c),
     ]);
     if (r?.status === 'rate_limited') throw new ApiError(429, 'rate_limited', DB_ERRORS.rate_limited![1]);
-    await mail(email, code, 'sign_in');
+    await send(c, email, code, 'sign_in');
     // same answer whether or not the email has an account
     return c.json({ ok: true });
   });
@@ -592,10 +595,11 @@ export function createApp(getDeps: (env: unknown) => Deps) {
   // Deleting your account (rules: 0007_delete_account.sql). First a code by email, for this only
   const deleteCode = async (c: Context<Env>, code: string) => hex(await hmac(c.get('deps').pepper, `delete:${c.get('userId')}:${code}`));
   app.post('/me/delete/code', async (c) => {
-    const code = newEmailCode();
+    const [me] = await run<{ email: string }>(c, 'select email from app.users where id = app.uid()');
+    const code = await codeFor(c, me!.email);
     const [r] = await run<{ status: string; email: string }>(c, `select * from app.issue_delete_code(decode($1, 'hex'), decode($2, 'hex'))`, [await deleteCode(c, code), await ipHash(c)]);
     if (r?.status !== 'sent') throw new ApiError(429, 'rate_limited', DB_ERRORS.rate_limited![1]);
-    await c.get('deps').mail(r.email, code, 'delete');
+    await send(c, r.email, code, 'delete');
     return c.json({ ok: true });
   });
 

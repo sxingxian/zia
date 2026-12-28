@@ -94,6 +94,11 @@ describe('services', () => {
     expect(await tryKey('resend', 'k', answers(401, '{"message":"This API key is restricted to only send emails."}'))).toBe('works');
     expect(await tryKey('resend', 'k', answers(401, '{"message":"API key is invalid"}'))).toBe('refused');
   });
+  it('takes only an address that cannot be anyone’s for Google’s reviewers', async () => {
+    const never = async () => { throw new Error('asks nobody'); };
+    expect(await tryKey('review', '482913:long-secret-name@zia.invalid', never)).toBe('works');
+    for (const k of ['482913:mum@example.com', '482913:short@zia.invalid', '48291:long-secret-name@zia.invalid', '482913:long-secret-name@zia.invalid.co']) expect(await tryKey('review', k, never)).toBe('refused');
+  });
   it('tells a refused email key from a refused address', async () => {
     const send = (r: () => Promise<Response>) => resendMailer((ask) => ask('k'), 'Zia <a@b.co>', r)('mum@example.com', '123456', 'sign_in');
     await expect(send(answers(400, '{"message":"API key is invalid"}'))).rejects.toThrow(KeyRefused);
