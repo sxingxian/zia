@@ -28,8 +28,9 @@ const HIGH = 78, WIDE = HIGH * (344 / 432), TIP = 0.993, FACE = { x: 0.4904, y: 
 const SIDE = 54, POINT = 10;
 const SIZE = { stop: 28, open: 40, place: 42 }, ORDER = ['stop', 'open', 'place'] as const, CELL = 128;
 const SIGNS = { stop: require('../../assets/map/sign-stop.webp') as number, open: require('../../assets/map/sign-open.webp') as number, place: require('../../assets/map/sign-place.webp') as number,
-  bus5aa82e: require('../../assets/map/bus-5aa82e.webp') as number, buse8f79: require('../../assets/map/bus-e8f79.webp') as number }; // the bus of map/coach.ts from above, by its paint
-const BUS = 0.42; // of its picture: 48 points long
+  bus5aa82e: require('../../assets/map/bus-5aa82e.webp') as number, buse8f79: require('../../assets/map/bus-e8f79.webp') as number,
+  'bus5aa82e-2': require('../../assets/map/bus-5aa82e-2.webp') as number, 'buse8f79-2': require('../../assets/map/bus-e8f79-2.webp') as number }; // the bus of map/coach.ts from above, by its paint; -2: a double decker
+const BUS = 0.45; // of its picture: 48 points long
 const DRIVEN = '#0E8F79', AHEAD = '#9DB3AE';
 const CLOSEST = 19.5, FIRST = 900; // metres
 const REGROUP = 0.2; // of a zoom step: who stands side by side is worked out again
@@ -215,7 +216,7 @@ export default function FlatMap({ hears, onStart, naming, area, quiet }: Props) 
     return {
       way: { type: 'FeatureCollection', features: parts.map(({ tint, line }) => ({ type: 'Feature', properties: { tint }, geometry: { type: 'LineString', coordinates: line } })) } as GeoJSON.FeatureCollection,
       signs: points(posts.flatMap((s) => { const n = ORDER.indexOf(s.kind as 'stop'); return n < 0 ? [] : [{ x: s.x, y: s.y, icon: s.kind, size: SIZE[ORDER[n]!] / CELL, order: n, name: written(s) }]; })),
-      buses: points(fleet.spots(Date.now()).map(({ it, x, y, dx, dy }) => ({ x, y, icon: `bus${it.paint.toString(16)}`, turn: (Math.atan2(dx, dy) * 180) / Math.PI, name: written(it) }))),
+      buses: points(fleet.spots(Date.now()).map(({ it, x, y, dx, dy }) => ({ x, y, icon: `bus${it.paint.toString(16)}${it.deck === 2 ? '-2' : ''}`, turn: (Math.atan2(dx, dy) * 180) / Math.PI, name: written(it) }))),
       rings: points(crowd.filter((o) => o.picked || o.sos).map((o) => ({ x: o.x, y: o.y, sos: o.sos }))),
     };
   }, [base, way, posts, crowd, drove]);

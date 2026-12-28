@@ -51,6 +51,7 @@ export function makeBuses() {
           o.rotation.y = Math.atan2(dy, dx);
           o.scale.setScalar(by);
         }
+        if (it.deck === 2) m.bus.scale.y *= Math.min(1.6, by); // from afar two decks look like one, so there they are higher
         m.under.renderOrder = 950; // over the signs (900 and up), below the family
         m.bus.renderOrder = 951 + 1 / Math.max(1, d); // the nearer over the farther
         v.set(px, HIGH * by, pz).project(camera);
