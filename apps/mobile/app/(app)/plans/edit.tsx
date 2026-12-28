@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { dayAt, daysBetween, length, mayEdit, ownsPlan, remindersOf, weekday, type Plan } from '@zia/shared';
+import { dayAt, daysBetween, length, mayEdit, ownsPlan, weekday, type Plan } from '@zia/shared';
 import { useFamily, useNow } from '../../../src/family/store';
 import { useKeyboard } from '../../../src/map/FindPlace';
 import { Head, Line, Lines } from '../../../src/parts';
@@ -19,6 +19,7 @@ import { Ic } from '../../../src/sos/parts';
 import { useTheme } from '../../../src/theme';
 import { Body, Button, Switcher } from '../../../src/ui';
 
+const said = (v: string) => (v.length > 18 ? { note: v } : { value: v }); // a longer one needs a line of its own
 function Pill({ label, value, onPress }: { label: string; value: string; onPress: () => void }) {
   const { c, fonts } = useTheme();
   return (
@@ -63,8 +64,8 @@ export default function EditPlan() {
           <Line icon={P.clock} title="All day" end={<Switcher label="All day" value={!draft.from} onChange={(v) => setDraft((d) => allDay(d, v, blank(d.day, now, zone).from!))} />} />
           <Line title="Starts" end={<><Pill label="Starts on" value={dayShort(draft.day, today)} onPress={() => setOpen('day')} />{draft.from && <Pill label="Starts at" value={clockOf(draft.from)} onPress={() => setOpen('from')} />}</>} />
           <Line title="Ends" end={<>{(!draft.from || draft.to) && <Pill label="Ends on" value={dayShort(end, today)} onPress={() => setOpen('end')} />}{draft.from && <Pill label="Ends at" value={draft.to ? clockOf(draft.to) : 'Not set'} onPress={() => setOpen('to')} />}</>} />
-          <Line icon={P.again} title="Repeat" value={draft.every ? `${everySays(draft)}${draft.until ? ` to ${dayOnly(draft.until, today)}` : ''}` : 'No'} onPress={() => setOpen('repeat')} />
-          <Line icon={P.bell} title="Remind" value={remindersOf(draft).length > 2 ? `${remindersOf(draft).length} times` : remindSays(draft)} label={`Remind, ${remindSays(draft)}`} onPress={() => setOpen('remind')} />
+          <Line icon={P.again} title="Repeat" {...said(draft.every ? `${everySays(draft)}${draft.until ? ` to ${dayOnly(draft.until, today)}` : ''}` : 'No')} onPress={() => setOpen('repeat')} />
+          <Line icon={P.bell} title="Remind" {...said(remindSays(draft))} onPress={() => setOpen('remind')} />
           {people.length > 1 && !!f.me && ownsPlan(by, f.me, space.role) && <Line icon={P.pen} title="Can change it" value={can.length === people.length ? 'Everyone' : can.length > 2 ? `${can.length} people` : whoSays(can, people, f.me)} onPress={() => setOpen('edit')} />}
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 13, minHeight: 62 }}>{icon(P.pin)}<TextInput value={draft.place ?? ''} onChangeText={(v) => set({ place: v })} maxLength={80} placeholder="Place" placeholderTextColor={c.mute} accessibilityLabel="Place" style={box} /></View>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 13, minHeight: 62 }}>{icon(P.note)}<TextInput value={draft.note ?? ''} onChangeText={(v) => set({ note: v })} maxLength={500} multiline {...(Platform.OS === 'web' && { rows: Math.min(5, (draft.note ?? '').split('\n').length) })} placeholder="Note" placeholderTextColor={c.mute} accessibilityLabel="Note" style={[box, { maxHeight: 120 }]} /></View>
