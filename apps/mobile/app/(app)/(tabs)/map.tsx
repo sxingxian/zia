@@ -22,13 +22,13 @@ import { useTheme } from '../../../src/theme';
 const FamilyMap = lazy(() => import('../../../src/map/FamilyMap'));
 
 export default function Home() {
-  const { ready, broken, home } = useMaps();
+  const { ready, broken, home, prefs } = useMaps();
   const all = useAlarms(), who = useLocalSearchParams<{ sos?: string }>().sos, space = useSpace(), over = useOver(space);
   const alarm = all.find((a) => a.person.id === who) ?? all[0];
   if (!ready && !broken) return null;
   if (!broken && home) return (
     <View style={{ flex: 1 }}>
-      <Suspense fallback={null}><FamilyMap /></Suspense>
+      <Suspense fallback={null}><FamilyMap key={prefs.look === 'light' ? 'light' : 'full'} /></Suspense>
       {over && !alarm && <View style={StyleSheet.absoluteFill}><OnBar><Ended space={space!} /></OnBar></View>}
     </View>
   );

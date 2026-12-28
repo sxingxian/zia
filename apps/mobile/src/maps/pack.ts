@@ -2,6 +2,7 @@
 // Pack format: sxingxian/zia-maps pipeline/package.py (format 4).
 
 export type Lod = 'island' | 'area' | 'street';
+export type Look = 'full' | 'light'; // which map this phone shows: light is the same one without its finest level
 export type Place = { name: string; lon: number; lat: number };
 export type Archive = { file: string; lod: Lod; size: number; block: [number, number]; bytes: number; sha256: string };
 export type Manifest = {
@@ -10,6 +11,8 @@ export type Manifest = {
 
 // How far around a place the first download reaches, in metres
 export const REACH: Record<Lod, number> = { island: 50_000, area: 5_000, street: 2_000 };
+
+export const needs = (look: Look | undefined, lod: Lod) => look !== 'light' || lod !== 'street';
 
 const FILE = /^[a-z]{2}(-[a-z]{2})?_(island|area|street)_\d{1,3}_-?\d{1,6}_-?\d{1,6}\.zip$/;
 const SHA = /^[0-9a-f]{64}$/;

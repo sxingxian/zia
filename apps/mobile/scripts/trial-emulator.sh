@@ -2,7 +2,7 @@
 # Opens the trial on a running emulator the way a person would: choose Singapore, download it, open the map,
 # keep sharing when Zia is closed. Then closes it, walks about, and restarts the phone.
 # With ONLY=ride it rides a pretend bus with Zia closed instead.
-# With ONLY=look it stops at the globe; with ONLY=directions it walks a pretend way to someone, and stops there;
+# With ONLY=look it stops at the globe, after changing to Light 3D and back; with ONLY=directions it walks a pretend way to someone, and stops there;
 # with ONLY=chat it writes messages, also without internet;
 # with ONLY=plans it plans something, also without internet, and waits for a reminder;
 # with ONLY=moments it looks at photos, adds one without internet, and puts it on the map;
@@ -42,13 +42,15 @@ where() {
 import re, sys
 want = re.compile(sys.argv[1])
 at = None
-for node in re.findall(r"<node [^>]*>", sys.stdin.read()):
+nodes = re.findall(r"<node [^>]*>", sys.stdin.read())
+for node in nodes:
     a = dict(re.findall(r"([\w-]+)=\"([^\"]*)\"", node))
     if want.match(a.get("text", "")) or want.match(a.get("content-desc", "")):
         x0, y0, x1, y1 = map(int, re.findall(r"-?\d+", a["bounds"]))
         at = ((x0 + x1) // 2, (y0 + y1) // 2)
         if sys.argv[2:] != ["last"]: break
-if at: print(*at)' "$@"
+if at: print(*at)
+elif nodes and sys.argv[2:] == ["or"]: print("gone")' "$@"
 }
 
 # Fails if the app crashed, or said one of these. Android's own tool for listing the screen crashes now and then too
@@ -198,6 +200,9 @@ open_map() {
   sleep 2; shot
   adb shell input keyevent 4 # puts the keyboard away
   tap ".*$first"
+  tap 'Next$'; sleep 3; shot
+  sees '.*suits this phone'; shot # it was tried in the meantime
+  tap '3D, .*' # the walks look for what only the full map has
   tap 'Download, '
   sleep 8; shot
   # still there twice, five seconds apart: a slow emulator may just have reported the screen before
@@ -215,7 +220,12 @@ open_map() {
   sleep 60; shot
   # whether this phone rings for an SOS: the question covers the family. A busy screen gives no answer at first
   # and may drop the touch: it is over once the question was seen and then is gone twice in a row
-  local gone=-9; for _ in $(seq 20); do if [ -n "$(where 'Not now$')" ]; then tap 'Not now$' || true; gone=0; sleep 3; elif [ $((++gone)) -ge 2 ]; then break; fi; done
+  local at gone=-9
+  for _ in $(seq 30); do
+    at=$(where 'Not now$' or)
+    if [ "$at" = gone ]; then [ $((++gone)) -lt 2 ] || break
+    elif [ -n "$at" ]; then tap 'Not now$' || true; gone=0; sleep 3; fi # no answer says nothing either way
+  done
 }
 # Ending an app that draws a map can take the emulator down, so the walks that end it do so before there is a map
 case "$ONLY" in
@@ -540,16 +550,28 @@ tap 'Yes, share ride'
 sleep 45; shot
 tap 'I got off'
 tap 'Hide buses'
-tap 'Lena, ' # she is on a pretend bus most of the time
+tap 'Lena, (?!.*Open the chat|\d+:\d\d)' # not her last message, which stands above the family; she is on a pretend bus most of the time
 sleep 60; shot
 tap 'Close'
 adb shell input swipe 540 1500 540 700 3000 # one finger up: look towards the horizon
 sleep 20
 shot
-for _ in 1 2 3 4 5 6 7; do tap 'Zoom out'; done # to the globe
+# To the globe. A card that says what is being downloaded comes and goes, and moves the buttons: a tap may land on the buses
+for _ in $(seq 12); do
+  if [ -n "$(where 'Earth$')" ]; then break; fi
+  if [ -n "$(where 'Hide buses')" ]; then tap 'Hide buses'; fi
+  tap 'Zoom out'
+done
+sees 'Earth$'
 sleep 60; shot
 adb shell pidof "$app"
 if [ "${ONLY:-}" = look ]; then
+  # Light 3D and back: there at once, and the full map again after its download
+  page() { adb shell am start -a android.intent.action.VIEW -d "'zia://$1'" "$app" > /dev/null; }
+  other() { page maps; tap 'Change map'; tap "$1, .*"; sleep 2; shot; tap "$2"; sleep 5; page map; sleep 60; shot; }
+  other 'Light 3D' 'Use Light 3D'
+  other '3D' 'Download, .*|Use 3D'
+  adb shell pidof "$app"
   adb logcat -d > emulator/log.txt
   clean emulator/log.txt '|ReactNativeJS.*(map:|map tile|globe:)'
   exit

@@ -78,16 +78,23 @@ function wall(style: string) {
   return m;
 }
 
-export function flat(name: string) {
+export function flat(name: string, tints = FLAT) {
   const m = new THREE.MeshLambertNodeMaterial();
-  const c = FLAT[name];
+  const c = tints[name];
   m.colorNode = c ? vec3(...c) : color();
   if (name.startsWith('road')) glow(m, WARM.mul(night).mul(name === 'road' ? 0.05 : 0.14)); // street lamps
   if (name === 'lamp') glow(m, color().mul(night).mul(1.6)); // shines by itself after dark
   return m;
 }
 
-const simple = (name: string) => (WINDOWS[name.slice(5)] ? wall(name.slice(5)) : flat(name));
+// Light 3D: one plain colour for each thing, and nothing in it that a slow phone would have to work out
+const PLAIN = { ...FLAT, land: [0.74, 0.7, 0.62], road: [0.27, 0.29, 0.33], road_major: [0.22, 0.24, 0.28], green: [0.3, 0.54, 0.22], water: [0.13, 0.42, 0.5] } as typeof FLAT;
+function simple(name: string) {
+  if (WINDOWS[name.slice(5)]) return wall(name.slice(5));
+  const m = flat(name, PLAIN);
+  if (name === 'land') m.colorNode = vec3(...PLAIN.land!).mul(float(1).sub(night.mul(0.7))); // the roads and windows shine out of it
+  return m;
+}
 
 // three.js works out every value of a material with nodes again for every mesh in every frame, which a phone's JavaScript
 // is far too slow for with hundreds of meshes. Nothing in a tile changes by itself: what does (light, night, the camera)

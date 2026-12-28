@@ -5,7 +5,8 @@
 // - Archives are kept under their SHA-256, so an update only fetches what changed and a file can
 //   only ever hold what the manifest promised.
 // - The queue is saved after every archive: closing the app or losing signal costs only the few on their way.
-import { around, newer, parseManifest, type Archive, type Lod, type Manifest, type Place } from './pack.ts';
+import { slowDays, type Fit } from './fit.ts';
+import { around, needs, newer, parseManifest, type Archive, type Lod, type Look, type Manifest, type Place } from './pack.ts';
 
 export type Item = { cc: string; file: string; lod: Lod; sha: string; bytes: number; pin: boolean; done?: boolean; seen?: boolean; fresh?: boolean }; // seen: asked for by looking there; fresh: part of a newer map
 export type Country = {
@@ -17,12 +18,13 @@ export type Country = {
   whole?: boolean; // `next` is complete, and waits because someone is looking at the map
   plan?: boolean; // its files still have to be worked out
 };
-export type Prefs = { wifiOnly: boolean; autoUpdate: boolean; limit: number; hideFamily?: boolean; hidePhotos?: boolean }; // hide: not on this phone's map
+export type Prefs = { wifiOnly: boolean; autoUpdate: boolean; limit: number; look?: Look; hideFamily?: boolean; hidePhotos?: boolean }; // look: not chosen yet counts as full; hide: not on this phone's map
 export type Saved = {
   v: 1; home?: string; skipped?: boolean; moved?: boolean; paused?: boolean; later?: string; checked: number; prefs: Prefs;
   countries: Record<string, Country>;
   blocks: Record<string, { cc: string; file: string; bytes: number; used: number; pin: boolean }>;
   family?: string[]; // countries where someone of the family was last seen: never removed for being unused
+  fit?: Fit; // how fast this phone draws
   queue: Item[]; // the current download, finished items included, until the next one starts
 };
 export type Status = 'idle' | 'running' | 'paused' | 'wifi' | 'offline' | 'full' | 'error';
@@ -277,7 +279,7 @@ export class Maps {
     if (!m || !c || c.next || c.plan) return; // an update or first download is on its way
     const ask = new Set(files);
     const known = new Set(this.s.queue.filter((i) => !i.done).map((i) => i.sha));
-    const more = m.archives.filter((a) => ask.has(a.file) && !this.s.blocks[a.sha256] && !known.has(a.sha256));
+    const more = m.archives.filter((a) => ask.has(a.file) && needs(this.s.prefs.look, a.lod) && !this.s.blocks[a.sha256] && !known.has(a.sha256));
     if (!more.length) return;
     if (!known.size) this.s.queue = [];
     this.s.queue.push(...more.map((a) => ({ ...item(cc, a, false), seen: true })));
@@ -321,6 +323,25 @@ export class Maps {
     await this.save();
     await this.netChanged();
   }
+
+  // Another kind of map. The two share their files: a lighter one is there at once, and lets go of what only the full one has.
+  async setLook(look: Look) {
+    const before = this.s.prefs.look ?? 'full';
+    if (look === before) { this.s.prefs.look = look; return this.save(); }
+    await this.halt();
+    this.s.prefs.look = look;
+    // an update on its way ends with a look at what is still missing (planCountry)
+    for (const c of Object.values(this.s.countries)) if (look === 'full' || c.next) c.plan = true;
+    this.s.queue = this.s.queue.filter((i) => needs(look, i.lod));
+    for (const [sha, b] of Object.entries(this.s.blocks)) if (!needs(look, lodOf(b.file))) await this.forget(sha);
+    if (look === 'full') return this.restart(); // they asked for this download
+    await this.save();
+    if (!this.s.paused) void this.resume();
+  }
+
+  // What was found out about this phone's speed
+  setFit(fit?: Fit) { this.s.fit = fit; return this.save(); }
+  slowDay(day: string) { this.s.fit = slowDays(this.s.fit, day); return this.save(); }
 
   async pause() {
     this.s.paused = true;
@@ -454,7 +475,7 @@ export class Maps {
     const near = new Set(around(m, c.places));
     // what this country already had, so an update refreshes that too
     const had = new Set(Object.values(this.s.blocks).filter((b) => b.cc === cc).map((b) => b.file));
-    const wanted = m.archives.filter((a) => c.all || near.has(a) || had.has(a.file));
+    const wanted = m.archives.filter((a) => needs(this.s.prefs.look, a.lod) && (c.all || near.has(a) || had.has(a.file)));
     if (this.s.queue.every((i) => i.done)) this.s.queue = [];
     this.s.queue = this.s.queue.filter((i) => i.cc !== cc || i.done);
     const queued = new Set(this.s.queue.map((i) => i.sha));
@@ -576,4 +597,5 @@ export class Maps {
 }
 
 const item = (cc: string, a: Archive, pin: boolean): Item => ({ cc, file: a.file, lod: a.lod, sha: a.sha256, bytes: a.bytes, pin });
+const lodOf = (file: string) => file.split('_')[1] as Lod; // sg_street_4_0_1.zip
 const text = (b: Uint8Array) => new TextDecoder().decode(b);

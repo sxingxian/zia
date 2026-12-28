@@ -11,7 +11,7 @@ import type { Person } from '../family/family';
 import { ago, clock, far, list, nameOf, paused } from '../family/say';
 import { Sure } from '../events/Sure';
 import { family } from '../family/store';
-import { firstTown, groupOf, type Listed } from '../maps/countries';
+import { firstTown, sizeOf, groupOf, type Listed } from '../maps/countries';
 import { maps, useMaps } from '../maps/maps';
 import { mb } from '../maps/pack';
 import { useTheme } from '../theme';
@@ -108,7 +108,7 @@ export function FarAway({ person, country, now, onClose }: { person: Person; cou
       <View style={{ flexDirection: 'row', gap: 10 }}>
         <Button ghost grow={1} title={held ? 'Close' : 'Not now'} onPress={onClose} />
         {held ? <Button grow={1.4} title="See the download" onPress={() => router.push('/maps/progress')} />
-          : <Button grow={1.4} title={`Get it, ${mb(t.mb * 1e6)}`} onPress={() => void maps.add(country.code, country.name, { name: t.name, lon: at.lon, lat: at.lat })} />}
+          : <Button grow={1.4} title={`Get it, ${mb(sizeOf(t, maps.get().prefs.look))}`} onPress={() => void maps.add(country.code, country.name, { name: t.name, lon: at.lon, lat: at.lat })} />}
       </View>
     </Panel>
   );
