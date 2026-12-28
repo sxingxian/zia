@@ -1,5 +1,5 @@
 // The family's calendar, from everything a family keeps. Pure, tested in Node.
-import { dayAt, daysBetween, daysOf, length, momentOf, PLAN, plusDays, remindersOf, remindsAt, timesOf, weekday, type Plan, type Time } from '@zia/shared';
+import { dayAt, daysBetween, daysOf, length, mayEdit, momentOf, ownsPlan, PLAN, plusDays, remindersOf, remindsAt, timesOf, weekday, type Plan, type Time } from '@zia/shared';
 import type { Shelf } from '../things/things.ts';
 
 export type Entry = Time & { p: Plan; by: string; waiting: boolean };
@@ -31,6 +31,9 @@ export const nextOf = (plans: Plans, now: number, within: number, zone: string) 
   entries(plans, now, now + within, zone).find((e) => (e.p.from ? e.start > now - 15 * 60_000 : dayAt(now, zone) === dayAt(e.start, zone))) ?? null;
 export const after = (p: Plan, day: string) => (p.every ? daysOf(p, plusDays(day, 1), plusDays(day, 36_600), 1)[0] ?? null : null);
 
+// A day that someone pointed at: it may have moved since, or be left out by now
+export const dayNow = (p: Plan, day: string) => (p.every ? daysOf(p, day, day, 1)[0] ?? after(p, day) : p.day);
+
 // The days that a month's page or a week shows, from Monday
 export const weekOf = (d: string) => { const m = plusDays(d, -weekday(d)); return [0, 1, 2, 3, 4, 5, 6].map((n) => plusDays(m, n)); };
 export function monthOf(d: string) {
@@ -44,7 +47,7 @@ export function monthsOn(d: string, n: number) { // to the same day of another m
 
 // --- in words ---
 
-const say = (d: string, o: Intl.DateTimeFormatOptions) => new Date(`${d}T12:00Z`).toLocaleDateString([], { ...o, timeZone: 'UTC' });
+export const say = (d: string, o: Intl.DateTimeFormatOptions) => new Date(`${d}T12:00Z`).toLocaleDateString([], { ...o, timeZone: 'UTC' });
 const year = (d: string, today: string) => (d.slice(0, 4) === today.slice(0, 4) || Math.abs(daysBetween(today, d)) < 180 ? undefined : 'numeric' as const);
 export const monthName = (d: string, today: string) => say(d, { month: 'long', year: d.slice(0, 4) === today.slice(0, 4) ? undefined : 'numeric' });
 export const dayShort = (d: string, today: string) => say(d, { weekday: 'short', day: 'numeric', month: 'short', year: year(d, today) });
@@ -62,8 +65,9 @@ export function whenSays(p: Plan, day: string, today: string) {
   const end = plusDays(day, length(p));
   return p.from ? `${dayLong(day, today)}, ${clockOf(p.from)} to ${dayLong(end, today)}, ${clockOf(p.to!)}` : `${dayLong(day, today)} to ${dayLong(end, today)}`;
 }
+export const inWords = (p: Plan, day: string, today: string) => `${p.title}\n${whenSays(p, day, today)}`;
 const and = (all: string[]) => (all.length < 2 ? all.join('') : `${all.slice(0, -1).join(', ')} and ${all.at(-1)}`);
-const dayOfWeek = (n: number, weekday: 'short' | 'long') => say(plusDays('2026-12-28', n), { weekday });
+export const dayOfWeek = (n: number, weekday: 'narrow' | 'short' | 'long') => say(plusDays('2026-12-28', n), { weekday });
 export const EVERY = { day: 'Every day', week: 'Every week', month: 'Every month', year: 'Every year' } as const;
 export const onDays = (p: Pick<Plan, 'day' | 'on'>) => p.on ?? [weekday(p.day)];
 export const stepSays = (every: NonNullable<Plan['every']>, step = 1) => (step === 1 ? EVERY[every] : `Every ${step} ${every}s`);
@@ -102,6 +106,7 @@ export function noteOf(e: Entry, day: string, zone: string) {
 
 const minutes = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
 const clock = (n: number) => `${String(Math.floor(n / 60)).padStart(2, '0')}:${String(n % 60).padStart(2, '0')}`;
+export const later = (t: string) => clock((minutes(t) + 60) % 1_440); // an hour
 export const lastDay = (p: Pick<Plan, 'day' | 'from' | 'to' | 'days'>) => plusDays(p.day, length(p));
 // It ends `after` days later at that time: never before it starts, and never after longer than a plan may last
 export function ends(p: Plan, after: number, to: string | null): Plan {
@@ -114,6 +119,25 @@ export function starts(p: Plan, from: string): Plan {
   if (!p.from || !p.to) return { ...p, from };
   const end = minutes(from) + length(p) * 1_440 + minutes(p.to) - minutes(p.from);
   return ends({ ...p, from }, Math.floor(end / 1_440), clock(end % 1_440));
+}
+export const remindAll = (all: number[]): Pick<Plan, 'remind' | 'also'> => { const [remind = null, ...also] = [...new Set(all)].sort((a, b) => a - b); return { remind, also: also.length ? also : undefined }; };
+// For the whole day or not: what is said about the time starts anew, and a reminder that does not go with it becomes the usual one
+export function allDay(p: Plan, whole: boolean, hour: string): Plan {
+  if (whole === !p.from) return p;
+  const next = whole ? ends({ ...p, from: null }, length(p), null) : ends({ ...p, from: hour }, length(p), later(hour)), had = remindersOf(p), kept = had.filter((m) => reminders(next).some(([n]) => n === m));
+  return { ...next, ...remindAll(kept.length || !had.length ? kept : [whole ? 1_440 : 60]) };
+}
+type Role = { id: string; role: string };
+// Who was chosen, or nothing when that is who may anyway: then it goes along with whom the plan is for
+export function editors(p: Plan, by: string, people: Role[], chosen: string[]): Plan['edit'] {
+  const free = { ...p, edit: undefined }, extra = people.filter((x) => !ownsPlan(by, x.id, x.role));
+  return extra.every((x) => chosen.includes(x.id) === mayEdit(free, by, x.id, x.role)) ? undefined : extra.filter((x) => chosen.includes(x.id)).map((x) => x.id);
+}
+// Part of a plan becomes one of its own, by whoever changes it. Its planner may still change it
+export function handed(p: Plan, by: string, me: string, people: Role[]): Plan {
+  const planner = people.find((x) => x.id === by);
+  if (!planner || by === me || mayEdit(p, me, by, planner.role)) return p;
+  return { ...p, edit: [...people.filter((x) => mayEdit(p, by, x.id, x.role)).map((x) => x.id)] };
 }
 // What does not belong together goes: days of the week only where it repeats by the week, and it begins on one of them
 export function fit(p: Plan): Plan {

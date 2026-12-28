@@ -112,11 +112,7 @@ export function Row({ title, note, end, onPress, checked, inside: bare }: { titl
         <Text style={{ color: c.ink, fontFamily: fonts.bold, fontSize: 16 }}>{title}</Text>
         {!!note && <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 14, lineHeight: 19 }}>{note}</Text>}
       </View>
-      {tick ? (
-        <View style={{ width: 26, height: 26, borderRadius: 8, borderWidth: 2, borderColor: checked ? c.accent : c.mute, backgroundColor: checked ? c.accent : 'transparent', alignItems: 'center', justifyContent: 'center' }}>
-          {checked && <Tick color={c.accentInk} />}
-        </View>
-      ) : end}
+      {tick ? <Check on={checked} /> : end}
     </>
   );
   const style = [s.row, bare ? { borderWidth: 0, paddingHorizontal: 0 } : { backgroundColor: c.card, borderColor: checked ? c.accent : c.line }];
@@ -124,6 +120,15 @@ export function Row({ title, note, end, onPress, checked, inside: bare }: { titl
     <Pressable accessibilityRole={tick ? 'checkbox' : 'button'} accessibilityState={tick ? { checked } : undefined} onPress={onPress}
       style={({ pressed }) => [...style, { opacity: pressed ? 0.7 : 1 }]}>{inside}</Pressable>
   ) : <View style={style}>{inside}</View>;
+}
+
+export function Check({ on, still }: { on: boolean; still?: boolean }) { // still: it cannot be changed
+  const { c } = useTheme();
+  return (
+    <View style={{ width: 26, height: 26, borderRadius: 8, borderWidth: 2, borderColor: on ? c.accent : c.mute, backgroundColor: on ? c.accent : 'transparent', opacity: still ? 0.45 : 1, alignItems: 'center', justifyContent: 'center' }}>
+      {on && <Tick color={c.accentInk} />}
+    </View>
+  );
 }
 
 export function Tick({ color, size = 14 }: { color: string; size?: number }) {
