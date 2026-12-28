@@ -42,13 +42,15 @@ where() {
 import re, sys
 want = re.compile(sys.argv[1])
 at = None
-for node in re.findall(r"<node [^>]*>", sys.stdin.read()):
+nodes = re.findall(r"<node [^>]*>", sys.stdin.read())
+for node in nodes:
     a = dict(re.findall(r"([\w-]+)=\"([^\"]*)\"", node))
     if want.match(a.get("text", "")) or want.match(a.get("content-desc", "")):
         x0, y0, x1, y1 = map(int, re.findall(r"-?\d+", a["bounds"]))
         at = ((x0 + x1) // 2, (y0 + y1) // 2)
         if sys.argv[2:] != ["last"]: break
-if at: print(*at)' "$@"
+if at: print(*at)
+elif nodes and sys.argv[2:] == ["or"]: print("gone")' "$@"
 }
 
 # Fails if the app crashed, or said one of these. Android's own tool for listing the screen crashes now and then too
@@ -218,7 +220,12 @@ open_map() {
   sleep 60; shot
   # whether this phone rings for an SOS: the question covers the family. A busy screen gives no answer at first
   # and may drop the touch: it is over once the question was seen and then is gone twice in a row
-  local gone=-9; for _ in $(seq 20); do if [ -n "$(where 'Not now$')" ]; then tap 'Not now$' || true; gone=0; sleep 3; elif [ $((++gone)) -ge 2 ]; then break; fi; done
+  local at gone=-9
+  for _ in $(seq 30); do
+    at=$(where 'Not now$' or)
+    if [ "$at" = gone ]; then [ $((++gone)) -lt 2 ] || break
+    elif [ -n "$at" ]; then tap 'Not now$' || true; gone=0; sleep 3; fi # no answer says nothing either way
+  done
 }
 # Ending an app that draws a map can take the emulator down, so the walks that end it do so before there is a map
 case "$ONLY" in
