@@ -41,9 +41,9 @@ export const key = (country: string, version: string, file = '') => `packs/${cou
 
 const tag = (country: string, version: string) => `${country.toLowerCase()}-${version}`;
 
-// Where each archive sits, from a manifest (format 4; the roads have their own, see roads.ts). Entries that don't look right are left out,
+// Where each archive sits, from a small manifest (the roads, see roads.ts). Entries that don't look right are left out,
 // so a bad manifest can't make the server fetch other files or huge ranges.
-export function archiveIndex(manifest: string, format = 4, name = ARCHIVE): Map<string, Archive> {
+export function archiveIndex(manifest: string, format: number, name: RegExp): Map<string, Archive> {
   const out = new Map<string, Archive>();
   let m: { format?: number; archives?: { file: string; pack: string; offset: number; bytes: number }[] } | null;
   try {
@@ -52,29 +52,37 @@ export function archiveIndex(manifest: string, format = 4, name = ARCHIVE): Map<
     return out; // a broken manifest serves no archives
   }
   if (m?.format !== format || !Array.isArray(m.archives)) return out;
-  for (const a of m.archives) {
-    if (typeof a.file === 'string' && name.test(a.file) && typeof a.pack === 'string' && PACK.test(a.pack) &&
-        Number.isSafeInteger(a.offset) && a.offset >= 0 && Number.isSafeInteger(a.bytes) && a.bytes > 0 && a.bytes <= MAX_ARCHIVE)
-      out.set(a.file, { pack: a.pack, offset: a.offset, bytes: a.bytes });
-  }
+  for (const a of m.archives) if (right(a, name)) out.set(a.file, { pack: a.pack, offset: a.offset, bytes: a.bytes });
   return out;
 }
+const right = (a: Archive & { file: string }, name: RegExp) => typeof a.file === 'string' && name.test(a.file) && typeof a.pack === 'string' && PACK.test(a.pack) &&
+  Number.isSafeInteger(a.offset) && a.offset >= 0 && Number.isSafeInteger(a.bytes) && a.bytes > 0 && a.bytes <= MAX_ARCHIVE;
 
 // ---------- single tiles, for the page of a shared trip (trips.ts) ----------
 // A phone takes whole archives and keeps them; a page only wants the tiles around one place, and only the lighter levels.
-export type Tiles = { files: Map<string, Archive>; origin: [number, number]; tile: { island: number; area: number }; sizes: number[] };
+export type Tiles = { find(file: string): Archive | undefined; origin: [number, number]; tile: { island: number; area: number } };
+// A big country's manifest is over 1 MB. To read all of it takes longer than Cloudflare's free plan gives one request (10 ms),
+// so an archive is looked up in the text and only its own few words are read. The packer writes no spaces (zia-maps package.py).
 export function readManifest(text: string): Tiles {
-  let m: { origin_lonlat?: [number, number]; lods?: Record<string, { tile: number }> } | null = null;
-  try { m = JSON.parse(text); } catch { /* then it holds nothing */ }
-  const files = archiveIndex(text);
+  const from = text.indexOf('"archives":['), to = text.indexOf('}]', from);
+  let m: { format?: number; origin_lonlat?: [number, number]; lods?: Record<string, { tile: number }> } | null = null;
+  try { m = JSON.parse(from < 0 || to < 0 ? text : `${text.slice(0, from)}"archives":[]${text.slice(to + 2)}`); } catch { /* then it holds nothing */ }
   const side = (lod: string) => Number(m?.lods?.[lod]?.tile) || 0;
-  return { files, origin: m?.origin_lonlat ?? [0, 0], tile: { island: side('island'), area: side('area') }, sizes: [...new Set([...files.keys()].map((f) => Number(/_(\d{1,3})_-?\d+_-?\d+\.zip$/.exec(f)![1])))] };
+  return {
+    origin: m?.origin_lonlat ?? [0, 0], tile: { island: side('island'), area: side('area') },
+    find(file) {
+      const at = m?.format === 4 && ARCHIVE.test(file) && from >= 0 ? text.indexOf(`{"file":"${file}"`, from) : -1;
+      if (at < 0 || at > to) return undefined;
+      try { const a = JSON.parse(text.slice(at, text.indexOf('}', at) + 1)); return right(a, ARCHIVE) ? { pack: a.pack, offset: a.offset, bytes: a.bytes } : undefined; } catch { return undefined; }
+    },
+  };
 }
 // The archive that would hold a tile, if the country has anything there
-export function archiveOf({ files, sizes }: Tiles, cc: string, lod: string, i: number, j: number) {
-  for (const s of sizes) {
+const SIZES = [1, 2, 4, 8, 16, 32, 64, 128, 256]; // tiles along a side of an archive
+export function archiveOf({ find }: Tiles, cc: string, lod: string, i: number, j: number) {
+  for (const s of SIZES) {
     const name = `${cc.toLowerCase()}_${lod}_${s}_${Math.floor(i / s)}_${Math.floor(j / s)}.zip`;
-    if (files.has(name)) return name;
+    if (find(name)) return name;
   }
   return null;
 }

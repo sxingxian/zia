@@ -36,3 +36,8 @@ export function plainJpeg(b: Uint8Array, fits = (w: number, h: number) => w === 
   }
   return null;
 }
+// Of a moment: no larger than this
+export function plainWithin(b: Uint8Array, side: number, most: number, pixels = Infinity) {
+  const p = plainJpeg(b, (w, h) => w > 0 && h > 0 && w <= side && h <= side && w * h <= pixels);
+  return p && p.length <= most ? p : null;
+}
