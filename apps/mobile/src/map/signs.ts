@@ -5,7 +5,7 @@ import { asDrawn } from './drawn.ts';
 import type { Placed } from './people.ts';
 import { picture } from './picture.ts';
 
-export type Sign = { id: string; x: number; y: number; kind: 'halt' | 'station' | 'stop' | 'open' | 'bus' | 'place' }; // x, y: the pack's metres; halt: a bus stop while the buses are not looked at
+export type Sign = { id: string; x: number; y: number; kind: 'halt' | 'station' | 'stop' | 'open' | 'bus' | 'place'; says?: { title: string; note: string } }; // x, y: the pack's metres; halt: a bus stop while the buses are not looked at; says: written beside it
 
 const KINDS = ['halt', 'station', 'stop', 'open', 'bus', 'place'] as const; // the later, the higher they lie
 const SHEET = ['stop', 'open', 'bus', 'place', 'station']; // signs.webp from brand/build_bus_signs.py, left to right
@@ -38,7 +38,7 @@ export async function makeSigns() {
           root.add(mesh);
           o = { ...s, mesh, now: { x: s.x, y: s.y }, at: { x: 0, y: 0 } };
         }
-        Object.assign(o, s);
+        Object.assign(o, { says: undefined }, s);
         if (Math.hypot(o.now.x - s.x, o.now.y - s.y) > 2_000) Object.assign(o.now, { x: s.x, y: s.y });
         o.mesh.material = materials[SHEET.indexOf(s.kind === 'halt' ? 'stop' : s.kind)]!;
         return o;
@@ -72,15 +72,15 @@ export async function makeSigns() {
         v.project(camera);
         o.at = { x: (v.x * 0.5 + 0.5) * height * camera.aspect, y: (0.5 - v.y * 0.5) * height };
         o.mesh.renderOrder = 900 + KINDS.indexOf(o.kind); // below the family's
-        return (o.kind === 'bus' || o.kind === 'station') && o.mesh.visible ? [{ ids: [o.id], ...o.at, half: SIZE[o.kind] / 2 }] : [];
+        return (o.says || o.kind === 'station') && o.mesh.visible ? [{ ids: [o.id], ...o.at, half: SIZE[o.kind] / 2 }] : [];
       });
     },
-    // the stop or station under a finger
+    // the stop, station or bus under a finger
     hit(x: number, y: number) {
       let best: { id: string; d: number } | undefined;
       for (const o of all) {
         const d = Math.hypot(o.at.x - x, o.at.y - y);
-        if (o.kind !== 'bus' && o.mesh.visible && d < 26 && (!best || d < best.d)) best = { id: o.id, d };
+        if (o.mesh.visible && d < 26 && (!best || d < best.d)) best = { id: o.id, d };
       }
       return best?.id;
     },

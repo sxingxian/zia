@@ -12,6 +12,7 @@ type At = { next: number; km: number }; // the next stop, and how far along
 const WINDING = 1.25; // roads are longer than the straight line from stop to stop
 const PACE = 17 / 3_600_000; // km a ms, with stops and lights
 const AT_STOP = 0.06; // km
+const SAME_ROAD = 0.3; // km from the line between two stops
 const SAME_BUS = 0.7; // km between this phone and where the bus was a moment ago
 const EVERY = 30_000;
 const SAY = 120_000; // said again this often, so that the others know it still holds
@@ -29,6 +30,17 @@ export function way(routes: BusRoute[], stops: BusStop[], bus: { no: string; dir
   if (rest.length < 2 || rest[0]!.code !== from) return null;
   let sum = 0;
   return { no: r.no, dir: r.dir, ...(r.road && { road: r.road }), stops: rest, km: rest.map((s, i) => (sum += i ? km(rest[i - 1]!, s) * WINDING : 0)) };
+}
+// The way of a bus that comes to this stop, from the last stop it passed. `here`: which of its stops this one is.
+// Null where it is not on that road (yet): it may still be driving the other way
+export function wayTo(routes: BusRoute[], stops: BusStop[], bus: { no: string; to?: string }, to: string, at: LonLat): (Way & { here: number }) | null {
+  const rest = way(routes, stops, bus, to);
+  const first = rest && routes.find((r) => r.no === rest.no && r.dir === rest.dir && r.stops.at(-1) === rest.stops.at(-1)!.code && r.stops.includes(to))?.stops[0];
+  const all = first && first !== to ? way(routes, stops, { ...bus, dir: rest.dir }, first) : null;
+  const here = all ? all.stops.findIndex((s) => s.code === to) : -1;
+  if (!all || here < 1) return null;
+  const { next, off } = along({ ...all, stops: all.stops.slice(0, here + 1), km: all.km.slice(0, here + 1) }, at, 1);
+  return off > SAME_ROAD ? null : { ...all, stops: all.stops.slice(next - 1), km: all.km.slice(next - 1), here: here - next + 1 };
 }
 // Which stop of the way this is, after the one got on at
 export const stopAt = (w: Way, code: string | null) => { const i = code ? w.stops.findIndex((s, n) => n > 0 && s.code === code) : -1; return i > 0 ? i : null; };

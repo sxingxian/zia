@@ -99,7 +99,7 @@ export default function FlatMap({ hears, onStart, naming, area, quiet }: Props) 
       const { now, base: m } = kept;
       if (!now || !m) return undefined;
       let best: { id: string; d: number } | undefined;
-      for (const o of kept.posts) { const p = onScreen(lonLat(m, o), now, kept.size), d = Math.hypot(p.x - x, p.y - y); if (o.kind !== 'bus' && d < 26 && (!best || d < best.d)) best = { id: o.id, d }; }
+      for (const o of kept.posts) { const p = onScreen(lonLat(m, o), now, kept.size), d = Math.hypot(p.x - x, p.y - y); if (d < 26 && (!best || d < best.d)) best = { id: o.id, d }; }
       return best?.id;
     },
     // always north up, without a globe, and MapLibre stops drawing by itself when nothing moves
@@ -201,7 +201,7 @@ export default function FlatMap({ hears, onStart, naming, area, quiet }: Props) 
     });
     return {
       way: { type: 'FeatureCollection', features: parts.map(({ tint, line }) => ({ type: 'Feature', properties: { tint }, geometry: { type: 'LineString', coordinates: line } })) } as GeoJSON.FeatureCollection,
-      signs: points(posts.flatMap((s) => { const n = ORDER.indexOf(s.kind as 'stop'); return n < 0 ? [] : [{ x: s.x, y: s.y, icon: s.kind, size: SIZE[ORDER[n]!] / CELL, order: n, name: s.kind === 'bus' ? s.id.split(':')[1] : '' }]; })),
+      signs: points(posts.flatMap((s) => { const n = ORDER.indexOf(s.kind as 'stop'); return n < 0 ? [] : [{ x: s.x, y: s.y, icon: s.kind, size: SIZE[ORDER[n]!] / CELL, order: n, name: s.says ? [s.says.title, s.says.note].filter(Boolean).join('\n') : '' }]; })),
       rings: points(crowd.filter((o) => o.picked || o.sos).map((o) => ({ x: o.x, y: o.y, sos: o.sos }))),
     };
   }, [base, way, posts, crowd]);
@@ -225,7 +225,7 @@ export default function FlatMap({ hears, onStart, naming, area, quiet }: Props) 
           <GeoJSONSource id="signs" data={data.signs}>
             <Layer id="sign" type="symbol" layout={{
               'icon-image': ['get', 'icon'], 'icon-size': ['get', 'size'], 'icon-allow-overlap': true, 'icon-ignore-placement': true, 'symbol-sort-key': ['get', 'order'],
-              'text-field': ['get', 'name'], 'text-font': ['ZiaBold'], 'text-size': 13, 'text-anchor': 'left', 'text-offset': [1.7, 0], 'text-optional': true,
+              'text-field': ['get', 'name'], 'text-font': ['ZiaBold'], 'text-size': 13, 'text-anchor': 'left', 'text-justify': 'left', 'text-offset': [1.7, 0], 'text-optional': true,
             }} paint={{ 'text-color': dark ? '#D5D7E2' : '#15161D', 'text-halo-color': dark ? '#121423' : '#FFFFFF', 'text-halo-width': 1.8 }} />
           </GeoJSONSource>
           {stand.shots.filter((g) => pictures[g.id]).map((g) => {

@@ -239,6 +239,11 @@ describe('on the map', () => {
     expect(labels([w('a', 100)], area)[0]!.left).toBe(134);
     expect(labels([w('a', 350)], area)[0]!.left).toBe(236); // no room on the right
     expect(labels([w('a', 100), w('b', 180)], area).map((l) => [l.key, l.left])).toEqual([['b', 214]]); // and none left of a at the edge
+    const close = [{ x: 80, y: 300, half: 15 }, { x: 165, y: 300, half: 15 }]; // a picture on either side
+    expect(labels([w('b', 120)], area, close)).toEqual([]);
+    expect(labels([{ ...w('b', 120), must: true }], area, close)).toHaveLength(1); // a bus has its number all the same
+    const two = labels([{ ...w('b', 236), half: 19, width: 50, must: true }, { ...w('c', 290), half: 19, width: 50, must: true }], { ...area, tools: 400 });
+    expect(two.map((l) => [l.key, l.top])).toEqual([['b', 278], ['c', 278 + 45]]); // no room on either side: below it
     expect(labels([w('a', 230)], area, [], new Map([['a', 1]]))[0]).toMatchObject({ left: 116, side: 1 }); // stays on its side while it fits
     expect(labels([w('a', 100)], area, [], new Map([['a', 1]]))[0]!.side).toBe(0);
     expect(labels([w('a', 100, 60)], area)).toEqual([]); // under the bar

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { BusRoute, BusStop, BusTimes, Ride, Riding } from '@zia/shared';
-import { along, nearHome, news, Rider, way, type Way } from '../src/bus/ride.ts';
+import { along, nearHome, news, Rider, way, wayTo, type Way } from '../src/bus/ride.ts';
 import { goingTo, rows } from '../src/bus/say.ts';
 
 const min = 60_000;
@@ -19,6 +19,15 @@ describe('the way of a bus', () => {
     expect(way(routes, stops, { no: '14', to: '00000' }, '00002')!.stops.map((s) => s.code)).toEqual(['00002', '00001', '00000']);
     expect(way(routes, stops, { no: '14', dir: 2, to: '00007' }, '00002')!.dir).toBe(2);
     expect(w().km[1]).toBeCloseTo(0.695, 2);
+  });
+  it('begins at the stop a coming bus passed last', () => {
+    const r = wayTo(routes, stops, { no: '14', to: '00007' }, '00004', at(1.4, 1.3005))!;
+    expect(r.stops.map((s) => s.code)).toEqual(codes.slice(1));
+    expect([r.here, r.stops[r.here]!.code]).toEqual([3, '00004']);
+    // past the stop, somewhere else, or where the line begins: no way to draw
+    expect(wayTo(routes, stops, { no: '14', to: '00007' }, '00004', at(6))).toBeNull();
+    expect(wayTo(routes, stops, { no: '14', to: '00007' }, '00004', at(2, 1.31))).toBeNull();
+    expect(wayTo(routes, stops, { no: '14', to: '00007' }, '00000', at(0))).toBeNull();
   });
   it('is nothing where the bus ends, or when the route is not known', () => {
     expect(way(routes, stops, { no: '14', dir: 1 }, '00007')).toBeNull();

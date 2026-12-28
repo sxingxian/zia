@@ -130,10 +130,9 @@ function Line({ line, now, to, first, live, planned, picked, onPress }: { line: 
 
 // `room`: how high the list may grow before it scrolls
 // `line`: the bus whose way the map shows; "I’m on this bus" is about that one
-export function StopSheet({ stop, room, line, onLine, onBoard, onClose }: { stop: BusStop; room: number; line?: BusLine; onLine: (l: BusLine) => void; onBoard?: (l: BusLine) => void; onClose: () => void }) {
+export function StopSheet({ stop, now, room, line, onLine, onBoard, onClose }: { stop: BusStop; now: number; room: number; line?: BusLine; onLine: (l: BusLine) => void; onBoard?: (l: BusLine) => void; onClose: () => void }) {
   const { c, fonts } = useTheme();
   const s = useBus();
-  const now = useNow(10_000);
   const planned = !s.asks;
   const t = s.times[stop.code];
   const lines = sorted(t?.lines ?? [], now);
@@ -141,7 +140,8 @@ export function StopSheet({ stop, room, line, onLine, onBoard, onClose }: { stop
   const live = !!t && now - t.at < STALE;
   const saved = s.saved.includes(stop.code);
   const anyLive = live && lines.some((l) => coming(l, now)[0]?.live);
-  const says = !t ? s.failed ?? 'Getting the times.' : s.failed && !live ? `Can’t get new times. These are from ${clock(t.at)}.` : planned && !anyLive ? 'Timetable, works offline' : fresh(t.at, now);
+  const hidden = anyLive && !lines.some((l) => coming(l, now).some((x) => x.live && x.place)); // times, but not where the buses are
+  const says = !t ? s.failed ?? 'Getting the times.' : s.failed && !live ? `Can’t get new times. These are from ${clock(t.at)}.` : planned && !anyLive ? 'Timetable, works offline' : `${fresh(t.at, now)}${hidden ? '. Bus positions aren’t published here.' : ''}`;
   return (
     <Panel onClose={onClose}>
       <Head title={stop.name} note={!stop.road ? says : `${stop.road}${s.planned ? '' : `, stop ${stop.code}`}\n${says}`} end={anyLive ? (

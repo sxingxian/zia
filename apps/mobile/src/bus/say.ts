@@ -19,7 +19,7 @@ export function nearest(stops: BusStop[], at: LonLat, count: number, within = 1)
 export const walk = (far: number) => `${Math.max(1, Math.round((far * 1.3) / 0.075))} min walk`;
 
 export const coming = (l: BusLine, now: number) => l.times.filter((t) => t.at > now - GONE);
-export const minutes = (t: BusTime, now: number) => Math.max(0, Math.floor((t.at - now) / 60_000));
+export const minutes = (t: Pick<BusTime, 'at'>, now: number) => Math.max(0, Math.floor((t.at - now) / 60_000));
 
 // "14" before "14A" before "65" before "NR1"
 const order = new Intl.Collator('en', { numeric: true });
@@ -42,6 +42,32 @@ export function note(l: BusLine, now: number, planned = false) {
 }
 // One row at a stop: buses with one number can go to different places
 export const rowOf = (l: BusLine) => `${l.no}:${l.to}:${l.says ?? ''}`;
+
+// ---------- the next few buses, on the map ----------
+const FEW = 4; // more of them would cover it
+const SAME = 4 * 60_000; // how much the time of one bus may change from one answer to the next
+export type Nearing = { id: string; row: string; no: string; at: number; place: LonLat };
+// The soonest buses to a stop, or those of one line. Only where the service says where they are: never a guess.
+// It gives them no names, so `before` tells which is which: a bus keeps its id, and glides on instead of turning into the next.
+export function nearing(lines: BusLine[], now: number, row: string | null, before: Nearing[] = []): Nearing[] {
+  const all = lines.filter((l) => !row || rowOf(l) === row)
+    .flatMap((l) => coming(l, now).flatMap((t) => (t.live && t.place ? [{ row: rowOf(l), no: l.no, at: t.at, place: t.place }] : [])))
+    .sort((a, b) => a.at - b.at).slice(0, FEW);
+  const pairs = all.flatMap((b) => before.filter((o) => o.row === b.row && Math.abs(o.at - b.at) < SAME).map((o) => ({ b, o }))).sort((x, y) => Math.abs(x.o.at - x.b.at) - Math.abs(y.o.at - y.b.at));
+  const ids = new Map<object, string>();
+  const taken = new Set<string>();
+  for (const { b, o } of pairs) if (!ids.has(b) && !taken.has(o.id)) { ids.set(b, o.id); taken.add(o.id); }
+  let n = 0;
+  const fresh = (r: string) => { for (;;) { const id = `bus:${r}:${n++}`; if (!taken.has(id) && !before.some((o) => o.id === id)) return id; } };
+  return all.map((b) => ({ id: ids.get(b) ?? fresh(b.row), ...b }));
+}
+export const soon = (t: Pick<BusTime, 'at'>, now: number) => (minutes(t, now) ? `${minutes(t, now)} min` : 'Now');
+// Beside the stop, where nobody says where its buses are: the next three
+export function atStop(lines: BusLine[], now: number, row: string | null, planned: boolean) {
+  const next = lines.filter((l) => !row || rowOf(l) === row).flatMap((l) => coming(l, now).map((t) => ({ no: plate(l.no), t }))).sort((a, b) => a.t.at - b.t.at).slice(0, 3)
+    .map(({ no, t }) => `${no}: ${planned && !t.live ? clock(t.at) : soon(t, now)}`);
+  return next.length ? { title: next[0]!, note: next.slice(1).join(', ') } : undefined;
+}
 // Where a line goes, without what only helps to find the stop there
 export const towards = (name: string) => name.replace(/ (Bus Terminus|Public Transport Interchange)$| \/ .*$|,? (outside|near|opposite)( to)? .*$/i, '');
 export function fresh(at: number, now: number) {

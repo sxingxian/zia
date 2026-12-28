@@ -7,7 +7,7 @@ import { inkOn, labels, type Label } from './labels';
 import type { Placed } from './people';
 
 export type Moved = (placed: Placed[]) => void;
-export type Said = { title: string; note: string; codes?: [code: string, colour: string][] }; // codes: of the lines at a station
+export type Said = { title: string; note: string; codes?: [code: string, colour: string][]; first?: boolean }; // codes: of the lines at a station; first: gets its room before the others, and is always written
 
 export function Names({ moved, naming, area }: { moved: RefObject<Moved | null>; naming: (ids: string[]) => Said | null; area: () => { width: number; top: number; bottom: number; tools: number } }) {
   const { c, radius } = useTheme();
@@ -23,8 +23,9 @@ export function Names({ moved, naming, area }: { moved: RefObject<Moved | null>;
       const key = g.ids.join();
       said.set(key, s);
       // as wide as it was drawn; a guess until then
-      return [{ key, x: g.x, y: g.y, half: g.half, width: kept.wide.get(`${s.title}|${s.note}`) ?? guessed(s) }];
+      return [{ key, x: g.x, y: g.y, half: g.half, width: kept.wide.get(`${s.title}|${s.note}`) ?? guessed(s), must: s.first }];
     });
+    wants.sort((a, b) => Number(!!said.get(b.key)!.first) - Number(!!said.get(a.key)!.first));
     const now = labels(wants, area(), placed.filter((g) => !said.has(g.ids.join())), kept.side);
     kept.side = new Map(now.map((l) => [l.key, l.side]));
     for (const l of now) {
