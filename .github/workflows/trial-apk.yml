@@ -104,6 +104,7 @@ jobs:
           profile: pixel_6
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -timezone Asia/Singapore -dns-server 1.1.1.1,8.8.8.8 # the runner can answer github.com with its own address
           script: bash apps/mobile/scripts/trial-emulator.sh
+      # MapLibre draws no letters and no signs on the emulator's usual OpenGL (plain MapLibre neither, 28 Dec 2026); through ANGLE it does
       - name: Open it on an emulator
         id: open
         if: ${{ !cancelled() }}
@@ -114,7 +115,7 @@ jobs:
           target: google_apis
           arch: x86_64
           profile: pixel_6
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -timezone Asia/Singapore -dns-server 1.1.1.1,8.8.8.8 # the runner can answer github.com with its own address
+          emulator-options: -no-window -gpu ${{ matrix.only == 'flat' && 'swangle_indirect' || 'swiftshader_indirect' }} -noaudio -no-boot-anim -no-snapshot -timezone Asia/Singapore -dns-server 1.1.1.1,8.8.8.8 # the runner can answer github.com with its own address
           script: bash apps/mobile/scripts/trial-emulator.sh
       - name: Once more, if the emulator itself crashed
         id: again
@@ -126,7 +127,7 @@ jobs:
           target: google_apis
           arch: x86_64
           profile: pixel_6
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -timezone Asia/Singapore -dns-server 1.1.1.1,8.8.8.8 # the runner can answer github.com with its own address
+          emulator-options: -no-window -gpu ${{ matrix.only == 'flat' && 'swangle_indirect' || 'swiftshader_indirect' }} -noaudio -no-boot-anim -no-snapshot -timezone Asia/Singapore -dns-server 1.1.1.1,8.8.8.8 # the runner can answer github.com with its own address
           script: bash apps/mobile/scripts/trial-emulator.sh
       - name: Did it pass
         if: ${{ !cancelled() && steps.open.outcome == 'failure' && steps.again.outcome != 'success' }}
