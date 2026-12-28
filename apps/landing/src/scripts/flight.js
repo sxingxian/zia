@@ -78,7 +78,7 @@ export function flight({ isDark, still }) {
     born += dt;
     if (!still) u.uTime.value += dt;
     u.uGrow.value = still ? 1e5 : 120 + 4200 * ease(clamp(born / 3.6)) + (born > 3.6 ? 1e5 : 0);
-    u.uAlarm.value = alarm;
+    u.uAlarm.value = alarm * near(at, 5);
     u.uFog.value = mix(4300, 5200, night);
     city.night(night);
 

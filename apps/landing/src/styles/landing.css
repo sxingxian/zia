@@ -148,7 +148,7 @@ tbody th[scope='row'], tbody td { border-top: 1px solid var(--line); vertical-al
 tbody td { padding: 20px 16px; } tbody td > span { display: block; margin-top: 10px; }
 .c1, .c2, .c3, .c4 { color: var(--mute); } thead .c1, thead .c2, thead .c3, thead .c4 { color: var(--ink); }
 .c0 { background: light-dark(#DDF3EC, #12332F); font-weight: 600; }
-thead .c0 { border-radius: 24px 24px 0 0; font-size: 28px; padding-top: 14px; } tbody:last-child tr:last-child .c0 { border-radius: 0 0 24px 24px; }
+thead .c0 { border-radius: 24px 24px 0 0; font-size: 28px; font-weight: 800; padding-top: 14px; } tbody:last-child tr:last-child .c0 { border-radius: 0 0 24px 24px; }
 .turn th { padding: 56px 0 18px; font-size: 26px; letter-spacing: -0.025em; }
 .compare .fine { margin-top: 36px; max-width: 62em; } .compare details { margin-top: 14px; } summary { cursor: pointer; font-weight: 600; padding: 8px 0; }
 .compare ul { list-style: none; } .compare li { margin-top: 6px; } .compare li a { margin-left: 12px; }
