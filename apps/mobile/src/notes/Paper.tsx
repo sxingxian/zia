@@ -1,5 +1,5 @@
 // A note as it hangs on the door: the paper, and what is on it. It looks the same in light and dark, as paper does.
-import { memo, useId, type ReactNode } from 'react';
+import { memo, useId, useState, type ReactNode } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import Svg, { Defs, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
 import type { Note } from '@zia/shared';
@@ -62,9 +62,10 @@ export const Sticky = memo(function Sticky({ x, face, size, up, most = LINES }: 
 const STEEL = { dark: { a: '#2A3040', b: '#1D2230', c: '#262C3B', edge: '#39415A', grip: ['#5A6480', '#8C97B5', '#4A5370'] }, light: { a: '#FFFFFF', b: '#E9EDF0', c: '#F8FAFB', edge: '#D5DADF', grip: ['#B9C0C8', '#F4F6F8', '#A9B1BA'] } } as const;
 export function Steel({ radius = 0, grip = 9 }: { radius?: number; grip?: number }) {
   const { scheme } = useTheme(), k = STEEL[scheme], id = `steel${useId().replace(/\W/g, '')}`; // two doors can be there at once
+  const [size, setSize] = useState(''); // Android paints it only once, at the size it had then, so another size is another picture
   return (
-    <View pointerEvents="none" aria-hidden style={{ position: 'absolute', inset: 0, borderRadius: radius, overflow: 'hidden' }}>
-      <Svg width="100%" height="100%"><Defs><LinearGradient id={id} x1="0" y1="0" x2="1" y2="0.6"><Stop offset="0" stopColor={k.a} /><Stop offset="0.45" stopColor={k.b} /><Stop offset="1" stopColor={k.c} /></LinearGradient></Defs><Rect width="100%" height="100%" fill={`url(#${id})`} /></Svg>
+    <View pointerEvents="none" aria-hidden onLayout={(e) => setSize(`${e.nativeEvent.layout.width}x${e.nativeEvent.layout.height}`)} style={{ position: 'absolute', inset: 0, borderRadius: radius, overflow: 'hidden' }}>
+      <Svg key={size} width="100%" height="100%"><Defs><LinearGradient id={id} x1="0" y1="0" x2="1" y2="0.6"><Stop offset="0" stopColor={k.a} /><Stop offset="0.45" stopColor={k.b} /><Stop offset="1" stopColor={k.c} /></LinearGradient></Defs><Rect width="100%" height="100%" fill={`url(#${id})`} /></Svg>
       <View style={{ position: 'absolute', right: 12, top: 26, bottom: 26, width: grip, borderRadius: grip / 2, flexDirection: 'row', overflow: 'hidden', backgroundColor: k.grip[0] }}><View style={{ flex: 1 }} /><View style={{ flex: 1, backgroundColor: k.grip[1] }} /><View style={{ flex: 1, backgroundColor: k.grip[2] }} /></View>
       {!!radius && <View style={{ position: 'absolute', inset: 0, borderRadius: radius, borderWidth: 1, borderColor: k.edge }} />}
     </View>
