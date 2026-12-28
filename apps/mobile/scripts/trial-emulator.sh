@@ -16,7 +16,8 @@
 # Keeps screenshots and the log. Fails if the app crashed or the map did not open.
 set -euo pipefail
 app=studio.midnightpoetry.zia.trial
-mkdir -p emulator; rm -f emulator/died
+mute=/tmp/mute # a line for each time in a row that the screen gave no answer
+mkdir -p emulator; rm -f emulator/died "$mute"
 ONLY=${ONLY:-}
 # an emulator that hangs never answers adb, and the walk would wait for it until the job's own limit
 adb() { timeout 300 adb "$@"; }
@@ -28,6 +29,8 @@ finish() {
   shot || true; adb logcat -d >> "emulator/${ONLY}log.txt" || true
   # another run may write over the pictures, so a walk that failed also says here what the app said last
   if [ "$was" != 0 ]; then adb logcat -d -b main,crash -s ReactNativeJS AndroidRuntime DEBUG libc ActivityManager:W | grep -v 'AndroidRuntime: \(>>>\|Using\|Leaving\|Calling\|Shutting\)' | tail -80 | cut -c1-300 || true; fi
+  # it failed while the screen gave no answer, which says nothing about the app: one more try is allowed
+  if [ "$was" != 0 ] && [ -f "$mute" ] && [ "$(wc -l < "$mute")" -ge 8 ]; then echo 'the emulator stopped answering'; echo died > emulator/died; fi
 }
 trap finish EXIT
 
@@ -39,7 +42,18 @@ adb() { timeout 300 adb "$@"; } # it can also hang then
 where() {
   # it gives up while the screen is busy: without a new list there is no answer, never one from the list before
   adb shell 'rm -f /sdcard/ui.xml; uiautomator dump /sdcard/ui.xml' > /dev/null 2>&1 || true
-  adb exec-out 'cat /sdcard/ui.xml 2> /dev/null' | python3 -c '
+  local list; list=$(adb exec-out 'cat /sdcard/ui.xml 2> /dev/null' || true)
+  # The emulator's drawing can get stuck, with every picture waiting three seconds; the app is too busy waiting to answer then.
+  # Leaving it and coming back makes the map stop and begin again
+  if [ -n "$list" ]; then rm -f "$mute"; else
+    echo >> "$mute"
+    if [ $(($(wc -l < "$mute") % 8)) = 0 ]; then
+      echo 'no answer: leave the app and come back' >&2
+      adb shell input keyevent 3; sleep 5
+      adb shell monkey -p "$app" -c android.intent.category.LAUNCHER 1 > /dev/null 2>&1 || true; sleep 3
+    fi
+  fi
+  python3 -c '
 import re, sys
 want = re.compile(sys.argv[1])
 at = None
@@ -51,7 +65,7 @@ for node in nodes:
         at = ((x0 + x1) // 2, (y0 + y1) // 2)
         if sys.argv[2:] != ["last"]: break
 if at: print(*at)
-elif nodes and sys.argv[2:] == ["or"]: print("gone")' "$@"
+elif nodes and sys.argv[2:] == ["or"]: print("gone")' "$@" <<< "$list"
 }
 
 # Fails if the app crashed, or said one of these. Android's own tool for listing the screen crashes now and then too

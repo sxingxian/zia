@@ -4,7 +4,7 @@ import { hex, type Db } from './db';
 import { wayTo } from './bucket';
 import { askPlay, playKey, playSignIn } from './plus';
 
-export const KEY_NAMES = ['lta', 'tfl', 'resend', 'play', 'photos', 'passkeys', 'github'] as const;
+export const KEY_NAMES = ['lta', 'tfl', 'resend', 'play', 'photos', 'passkeys', 'review', 'github'] as const;
 export type KeyName = (typeof KEY_NAMES)[number];
 export class KeyMissing extends Error {}
 export class KeyRefused extends Error {} // the service does not take the key
@@ -87,6 +87,15 @@ export const tflRefuses = async (res: Response) => res.status === 401 || (res.st
 const PRINT = /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/;
 export const printsIn = (text: string) => { const all = text.toUpperCase().split(/[\s,;]+/).filter(Boolean); return all.length && all.length <= 5 && all.every((p) => PRINT.test(p)) ? all : null; };
 
+// Google's reviewers must be able to sign in, and they have no inbox of ours. An admin gives them one address and a code
+// that stays the same. The address ends in what no real address can end in, so this never opens a person's account; all
+// limits of codes sent by email count here too.
+const NOWHERE = '@zia.invalid';
+export const reviewIn = (text: string) => { const m = /^(\d{6}):([a-z0-9._-]{8,60}@zia\.invalid)$/.exec(text); return m && { code: m[1]!, email: m[2]! }; };
+export const goesNowhere = (email: string) => email.endsWith(NOWHERE);
+export const reviewer = (key: WithKey) => (email: string): Promise<string | null> =>
+  key(async (text) => { const r = reviewIn(text); return r?.email === email ? r.code : null; }).catch((e) => { if (e instanceof KeyMissing) return null; throw e; });
+
 // Tries a key before it is saved, with a question that changes nothing
 export async function tryKey(name: KeyName, key: string, f: typeof fetch = fetch): Promise<'works' | 'refused' | 'down'> {
   const ask = {
@@ -97,6 +106,7 @@ export async function tryKey(name: KeyName, key: string, f: typeof fetch = fetch
     play: async () => { const k = playKey(key); return k ? askPlay(await playSignIn(k, f), 'subscriptionsv2/tokens/none', {}, f) : new Response(null, { status: 401 }); },
     photos: async () => { await wayTo(key, f); return new Response(null); },
     passkeys: async () => new Response(null, { status: printsIn(key) ? 200 : 401 }), // no key but fingerprints: only their form can be wrong
+    review: async () => new Response(null, { status: reviewIn(key) ? 200 : 401 }), // ours, so only its form can be wrong
     github: () => f('https://api.github.com/rate_limit', { headers: { authorization: `Bearer ${key}`, 'user-agent': 'zia-admin' }, signal: AbortSignal.timeout(8_000) }),
   }[name];
   try {

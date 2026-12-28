@@ -1,3 +1,4 @@
+import { Buffer } from 'node:buffer';
 import { neon } from '@neondatabase/serverless';
 
 // One query run as the signed-in user (or nobody). The API role is a member of app_user,
@@ -20,4 +21,4 @@ export function neonDb(url: string): Db {
 }
 
 // bytea goes over the wire as plain hex text; queries wrap it in decode($n, 'hex')
-export const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+export const hex = (b: Uint8Array) => Buffer.from(b.buffer, b.byteOffset, b.byteLength).toString('hex');

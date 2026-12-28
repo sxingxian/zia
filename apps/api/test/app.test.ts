@@ -1,8 +1,9 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createHash } from 'node:crypto';
 import type { PGlite } from '@electric-sql/pglite';
 import { freshDb } from '../../../db/test/helpers';
-import { clearEvents, createApp, plusByClock, type Deps } from '../src/app';
+import { createApp, renewPlus, upkeep, type Deps } from '../src/app';
+import { reviewer } from '../src/keys';
 import type { Bought } from '../src/plus';
 import type { Db } from '../src/db';
 import { PHOTO_PATTERN, type Live, type Place, type Rules, type SosAct } from '@zia/shared';
@@ -31,15 +32,15 @@ const testDb = (pg: PGlite): Db => ({
 
 let said: { id: string; by: string; text: string; print?: string } | null = null; // a message in the room
 
-let given: { user: string; id: string; bytes: number }[], wide: number;
-let full: { id: string; bytes: number }[], asks: { by: string; whom: string }[], bin: Record<string, Uint8Array>;
+let given: { user: string; id: string; bytes: number }[];
+let full: { id: string; bytes: number }[], asks: { by: string; whom: string }[];
 let deps: Deps, known: Record<string, Bought>, told: string[], shopDown = false;
 beforeEach(async () => {
   pg = await freshDb();
   sent = {};
   room = [];
   roomDown = 0;
-  passes = []; given = []; wide = 1e9; full = []; asks = []; bin = {};
+  passes = []; given = []; full = []; asks = [];
   helped = []; sosDown = 0; shots = [];
   said = null; cleared = [];
   places = {}; ride = undefined;
@@ -63,13 +64,11 @@ beforeEach(async () => {
       message: async (_, user, id) => (said && said.id === id && said.by !== user ? { by: said.by, at: 5_000, text: said.text, picture: null, print: said.print ?? null, drawing: null } : null),
       give: async (_, user, id, ask, photo) => { if (ask !== 'asked') return false; given.push({ user, id, bytes: photo.length }); return true; },
       keepPicture: async (space, user, id, small, big) => { shots.push({ space, user, id, small, big }); return 'ok'; },
-      picture: async (space, user, id) => (shots.some((x) => x.space === space && x.id === id) && room.at(-1)?.people.some((p) => p.id === user) ? { name: `room/${id}/big` } : null),
-      mayFull: async (_, __, id) => (room.at(-1)?.plan?.plus && room.at(-1)!.plan!.full ? { put: `room/${id}/full`, bytes: 6_000_000, pixels: wide } : 'no'),
-      keptFull: async (_, __, id, bytes) => { full.push({ id, bytes }); },
+      picture: async (space, user, id) => (shots.some((x) => x.space === space && x.id === id) && room.at(-1)?.people.some((p) => p.id === user) ? new TextEncoder().encode('ab') : null),
+      keepFull: async (_, __, id, photo) => { if (!room.at(-1)?.plan?.plus || !room.at(-1)!.plan!.full) return 'no'; const { length } = await new Response(photo).bytes(); if (length < 10) return 'bad'; full.push({ id, bytes: length }); return 'ok'; },
       asked: async (_, by, whom) => { asks.push({ by, whom }); },
       end: async (_, session) => { if (roomDown-- > 0) throw new Error('down'); passes = passes.filter((p) => p.session !== session); },
     },
-    photos: { put: async (name: string, b: Uint8Array) => { bin[name] = b; }, get: async (name: string) => (name.endsWith('big') ? new TextEncoder().encode('ab') : null) } as never,
     secret: 'ab'.repeat(32),
     shop: { ready: async () => true, look: async (t) => { down(); return known[t] ?? null; }, tell: async (t) => { down(); told.push(t); known[t]!.told = true; } },
   };
@@ -123,6 +122,24 @@ describe('sign-in', () => {
     const code = sent['a@b.co'];
     expect((await call('/auth/verify', { body: { email: 'a@b.co', code } })).status).toBe(200);
     expect((await call('/auth/verify', { body: { email: 'a@b.co', code } })).json.error.code).toBe('expired');
+  });
+
+  it('lets Google’s reviewers in with a code that stays the same, and nobody else', async () => {
+    const it = 'long-secret-name@zia.invalid', body = { email: it, code: '482913' };
+    const start = () => call('/auth/start', { body: { email: it } });
+    await start(); expect((await call('/auth/verify', { body })).json.error.code).toBe('wrong_code'); // no admin has set it
+    deps.reviewer = reviewer((ask) => ask('482913:long-secret-name@zia.invalid'));
+    await start(); expect((await call('/auth/verify', { body: { ...body, code: '482914' } })).json.error.code).toBe('wrong_code');
+    const t = (await call('/auth/verify', { body, native: true })).json.token;
+    expect((await call('/auth/verify', { body })).json.error.code).toBe('expired'); // each time it is asked for, once
+    await start(); expect((await call('/auth/verify', { body })).status).toBe(200);
+    const other = { email: 'another-name@zia.invalid', code: '482913' };
+    await call('/auth/start', { body: { email: other.email } }); expect((await call('/auth/verify', { body: other })).json.error.code).toBe('wrong_code');
+    expect(sent).toEqual({}); // no email goes to an address that cannot be
+    await signIn('a@b.co'); expect(sent['a@b.co']).not.toBeUndefined();
+    await call('/me/delete/code', { token: t, body: {} });
+    expect((await call('/me/delete', { token: t, body: { code: '482913', families: {} } })).status).toBe(200);
+    expect((await call('/me', { token: t })).status).toBe(401);
   });
 
   it('rate limits code requests per email', async () => {
@@ -237,7 +254,7 @@ describe('spaces and invites', () => {
       expect(await own(a, 'Two')).toBe(402);
       known[TOKEN] = { ...known[TOKEN]!, state: 'on', until: soon() };
       await age();
-      await plusByClock(deps);
+      await renewPlus(deps);
       expect(told).toEqual([TOKEN]);
       expect(await own(a, 'Two')).toBe(201);
       known[TOKEN] = { ...known[TOKEN]!, state: 'ended', until: new Date(0).toISOString() };
@@ -714,11 +731,8 @@ describe('the plan of a space', () => {
     await plus(mum, 'on', '20 days');
     expect(await of(dad)).toMatchObject({ plus: true, keep: null });
     expect(await put(dad)).toBe(201);
-    expect(Buffer.from(bin[`room/${id}/full`]!).toString('latin1')).not.toContain('SECRET');
-    expect(full).toEqual([{ id, bytes: bin[`room/${id}/full`]!.length }]);
+    expect(full).toEqual([{ id, bytes: Buffer.from(PHOTO, 'base64').length }]); // as it came: the room does the rest (things.test.ts)
     expect(await put(dad, Buffer.from('<svg/>'))).toBe(400);
-    wide = 100; // the room allows no larger one
-    expect(await put(dad)).toBe(400);
     expect((await call(`/spaces/${space}`, { token: dad, method: 'PATCH', body: { full: false } })).status).toBe(403);
     expect((await call(`/spaces/${space}`, { token: mum, method: 'PATCH', body: { full: false } })).status).toBe(200);
     expect(await put(dad)).toBe(403);
@@ -799,11 +813,26 @@ describe('events', () => {
     expect(guests.map((m: { number: unknown; alarm: unknown }) => [m.number, m.alarm])).toEqual([[null, null], [null, null]]);
     expect((await call(`/spaces/${family}/members`, { token: t })).json[0]).toMatchObject({ number: '+6591234567', alarm: 'loud' });
   });
+  it('are cleared away while someone else uses Zia, without a timer', async () => {
+    const id = (await start(await signIn('mum@x.co'))).json.id, other = await signIn('dad@x.co');
+    await pg.query(`update app.spaces set ends_at = now() - interval '8 days' where id = $1`, [id]);
+    await pg.query('delete from app.upkeep');
+    vi.useFakeTimers({ now: Date.now() + 31 * 60_000, toFake: ['Date'] }); // this copy of the Worker looks every half hour
+    try { await call('/me', { token: other }); } finally { vi.useRealTimers(); }
+    expect(cleared).toEqual([id]);
+  });
   it('are cleared away a week later, room and all', async () => {
     const t = await signIn('mum@x.co'), id = (await start(t)).json.id;
-    await clearEvents(deps); expect(cleared).toEqual([]);
+    await pg.query('delete from app.upkeep'); await upkeep(deps); expect(cleared).toEqual([]);
     await pg.query(`update app.spaces set ends_at = now() - interval '8 days' where id = $1`, [id]);
-    await clearEvents(deps); expect(cleared).toEqual([id]);
+    const old = await signIn('dad@x.co');
+    await pg.query(`update app.sessions set revoked_at = now() - interval '31 days' where user_id = (select id from app.users where email = 'dad@x.co')`);
+    await upkeep(deps); expect(cleared).toEqual([]); // looked after a moment ago
+    await pg.query(`update app.upkeep set at = now() - interval '7 hours'`);
+    await upkeep({ ...deps, shop: { ...deps.shop!, ready: () => Promise.reject(new Error('Google is down')) } }); // holds up nothing else
+    expect(cleared).toEqual([id]);
+    expect((await call('/me', { token: old })).status).toBe(401);
+    expect((await pg.query('select 1 from app.sessions')).rows).toHaveLength(1);
     expect((await call('/spaces', { token: t })).json).toEqual([]);
   });
 });

@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { build } from 'esbuild';
 import { convertV4MiniflareOptions, Miniflare } from 'miniflare';
 import { backblaze, type Cloud } from './backblaze';
+import { PHOTO } from './photo.fixtures';
 import { idOf, isLocked, type LockRow, type LockState, type No, type Rules, type Thing, type ThingsMessage } from '@zia/shared';
 
 type Push = { to: string; title: string; body: string; channelId: string };
@@ -17,21 +18,22 @@ beforeAll(async () => {
   const out = await build({
     stdin: {
       resolveDir: here,
-      contents: `import { bucketOf, durableRooms } from '../src/room';
+      contents: `import { durableRooms } from '../src/room';
         import { FamilyRoom as Real } from '../src/room';
         export class FamilyRoom extends Real { async clock(now) { this.things.tidy(now); await this.things.sweep(); } }
         export default { async fetch(req, env) {
           const bytes = (x) => (x?.b64 ? Uint8Array.from(atob(x.b64), (c) => c.charCodeAt(0)) : x);
           const rooms = durableRooms(env.ROOMS), url = new URL(req.url), space = url.pathname;
-          if (req.method === 'PUT') { const [what, ...args] = await req.json(); let r = rooms[what] ? await rooms[what](space, ...args.map(bytes)) : await env.ROOMS.get(env.ROOMS.idFromName(space))[what](...args); if (r?.put) { await bucketOf(env).put(r.put, new Uint8Array(1)); r = { put: r.put.split('/').slice(1).join('/') }; } if (r?.name) r = await bucketOf(env).get(r.name); return Response.json(r instanceof Uint8Array ? { size: r.length } : r?.picture ? { ...r, picture: r.picture.length } : r ?? null); }
+          if (req.method === 'PATCH') return Response.json(await rooms.keepFull(space, url.searchParams.get('as'), url.searchParams.get('id'), req.body)); // as the Worker does: the photo runs through
+          if (req.method === 'PUT') { const [what, ...args] = await req.json(); let r = rooms[what] ? await rooms[what](space, ...args.map(bytes)) : await env.ROOMS.get(env.ROOMS.idFromName(space))[what](...args); return Response.json(r instanceof Uint8Array ? { size: r.length } : r?.picture ? { ...r, picture: r.picture.length } : r ?? null); }
           if (req.method === 'POST') { await rooms.sync(space, await req.json()); return new Response('ok'); }
           return rooms.connect(space, url.searchParams.get('as'), url.searchParams.get('session'), req);
         } };`,
     },
     bundle: true, write: false, format: 'esm', external: ['cloudflare:workers', 'node:*'],
     plugins: [{ name: 'faster', setup: (b) => b.onLoad({ filter: /api\/src\/things\.ts$/ }, async ({ path }) => {
-      const code = (await readFile(path, 'utf8')).replace('PING_GAP = 60_000', 'PING_GAP = 600').replace('PAGE = 100', 'PAGE = 4').replace('BURST = 60', 'BURST = 30').replace('REFILL = 4', 'REFILL = 50').replace('free: 1e9, plus: 5e9', 'free: 2_000, plus: 5_000').replace('PICTURES_DAY = 500', 'PICTURES_DAY = 6').replace('at > now) return at;', 'at > now) return now + 400;'); // a reminder comes at once
-      if (!['PING_GAP = 600;', 'PAGE = 4;', 'BURST = 30, REFILL = 50;', 'return now + 400;', 'free: 2_000, plus: 5_000', 'PICTURES_DAY = 6;'].every((x) => code.includes(x))) throw new Error('things.ts has other numbers now');
+      const code = (await readFile(path, 'utf8')).replace('PING_GAP = 60_000', 'PING_GAP = 600').replace('PAGE = 100', 'PAGE = 4').replace('BURST = 60', 'BURST = 30').replace('REFILL = 4', 'REFILL = 50').replace('free: 1e9, plus: 5e9', 'free: 2_000, plus: 7_000_000').replace('PICTURES_DAY = 500', 'PICTURES_DAY = 6').replace('at > now) return at;', 'at > now) return now + 400;'); // a reminder comes at once
+      if (!['PING_GAP = 600;', 'PAGE = 4;', 'BURST = 30, REFILL = 50;', 'return now + 400;', 'free: 2_000, plus: 7_000_000', 'PICTURES_DAY = 6;'].every((x) => code.includes(x))) throw new Error('things.ts has other numbers now');
       return { contents: code, loader: 'ts' };
     }) }],
   });
@@ -459,10 +461,16 @@ describe('moments', () => {
     const r = await family(mum, gran), a = await phone(r, 'mum'), id = randomUUID(), now = Date.now(), HOUR = 3_600_000;
     await send(r, 'mum', id); a.put('moment', id, beach);
     await until(() => a.things.has(id));
-    expect(await ask(r, 'mayFull', 'mum', id)).toBe('full'); // 2,000 bytes in all here, and one may have 3,000,000
+    const large = async (who: string, body = Buffer.from(PHOTO, 'base64')) => (await mf.dispatchFetch(`http://x${r}?as=${who}&id=${id}`, { method: 'PATCH', body })).json();
+    expect(await large('mum')).toBe('full'); // 2,000 bytes in all here, and one may have 3,000,000
     await sync(r, 2, [mum, gran], { plus: now + HOUR, keep: now + 2 * HOUR, full: false });
-    await ask(r, 'keptFull', 'mum', id, 1_500);
-    expect(await ask(r, 'mayFull', 'mum', id)).toBe('ok'); // it came before
+    expect(await large('gran')).toBe('no'); // it is Mum's
+    expect(await large('mum', Buffer.from('<svg/>'))).toBe('bad');
+    expect(await ask(r, 'picture', 'gran', id, 'full')).toBeNull();
+    expect(await large('mum')).toBe('ok');
+    expect(await large('mum', Buffer.from('again'))).toBe('ok'); // it came before
+    const { size } = (await ask(r, 'picture', 'gran', id, 'full')) as { size: number }, all = Buffer.from(PHOTO, 'base64').length;
+    expect(size).toBeGreaterThan(all * 0.9); expect(size).toBeLessThan(all); // without what was hidden in it
     await sync(r, 3, [mum, gran], { plus: null, keep: null, full: false });
     await ask(r, 'clock', now + 400 * 24 * HOUR);
     expect(await ask(r, 'picture', 'gran', id, 'big')).toEqual({ size: 300 });

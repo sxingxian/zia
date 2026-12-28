@@ -21,7 +21,6 @@
     "MAPS_CACHE_LIMIT_BYTES": "9000000000"
   },
   "r2_buckets": [{ "binding": "MAPS", "bucket_name": "zia-maps" }],
-  "triggers": { "crons": ["10 */6 * * *"] }, // Zia Plus: what was renewed or paid late (src/plus.ts)
   // Live places: one object per family (src/room.ts). Live bus positions: one per country (src/feeds.ts). Trips shared by a link: one per link (src/trips.ts). The free plan has them with SQLite storage only.
   "durable_objects": { "bindings": [{ "name": "ROOMS", "class_name": "FamilyRoom" }, { "name": "FEEDS", "class_name": "LiveFeeds" }, { "name": "TRIPS", "class_name": "SharedTrip" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["FamilyRoom"] }, { "tag": "v2", "new_sqlite_classes": ["LiveFeeds"] }, { "tag": "v3", "new_sqlite_classes": ["SharedTrip"] }],

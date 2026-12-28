@@ -3,7 +3,7 @@ import type { PGlite } from '@electric-sql/pglite';
 import { freshDb, signIn as dbSignIn } from '../../../db/test/helpers';
 import { createApp, type Maps } from '../src/app';
 import type { Db } from '../src/db';
-import { FILE, archiveIndex, githubSource, type MapFile } from '../src/maps';
+import { FILE, githubSource, readManifest, type MapFile } from '../src/maps';
 
 const testDb = (pg: PGlite): Db => ({
   run: (userId, text, params = []) =>
@@ -251,18 +251,20 @@ describe('githubSource', () => {
       expect(FILE.test(bad), bad).toBe(false);
   });
 
-  it('indexes only well-formed archive entries of a format 4 manifest', () => {
-    const idx = archiveIndex(JSON.stringify({ format: 4, archives: [
-      { file: 'sg_area_8_0_0.zip', pack: 'sg_1.pack', offset: 0, bytes: 10 },
+  it('finds only well-formed archives in a format 4 manifest, without reading all of it', () => {
+    const m = (format: number) => JSON.stringify({ format, origin_lonlat: [103.8, 1.3], packs: [{ file: 'sg_1.pack', bytes: 9 }], archives: [
+      { file: 'sg_area_8_0_0.zip', block: [0, 0], pack: 'sg_1.pack', offset: 0, bytes: 10 },
       { file: 'manifest.json', pack: 'sg_1.pack', offset: 0, bytes: 10 }, // not an archive
       { file: 'sg_area_8_1_0.zip', pack: '../x', offset: 0, bytes: 10 }, // not a pack
       { file: 'sg_area_8_2_0.zip', pack: 'sg_1.pack', offset: -1, bytes: 10 },
       { file: 'sg_area_8_3_0.zip', pack: 'sg_1.pack', offset: 0, bytes: 1e12 }, // far too big
-    ] }));
-    expect([...idx.keys()]).toEqual(['sg_area_8_0_0.zip']);
-    const flat = archiveIndex(JSON.stringify({ format: 4, archives: [], flat: { archives: [
-      { file: 'sg_near_1_3229_2032.zip', pack: 'sg_1.pack', offset: 7, bytes: 3 }, { file: 'sg_near_1_3229_2032.zip.exe', pack: 'sg_1.pack', offset: 0, bytes: 1 }] } }));
-    expect([...flat]).toEqual([['sg_near_1_3229_2032.zip', { pack: 'sg_1.pack', offset: 7, bytes: 3 }]]); // the 2D map
-    expect(archiveIndex(JSON.stringify({ format: 3, archives: [{ file: 'sg_area_8_0_0.zip', pack: 'sg_1.pack', offset: 0, bytes: 1 }] })).size).toBe(0);
+    ], lods: { area: { tile: 2_000 } }, flat: { archives: [{ file: 'sg_area_8_4_0.zip', pack: 'sg_1.pack', offset: 0, bytes: 10 }, { file: 'sg_near_1_3229_2032.zip', pack: 'sg_2.pack', offset: 7, bytes: 3 }] } });
+    const { find, origin, tile } = readManifest(m(4));
+    expect([origin, tile]).toEqual([[103.8, 1.3], { island: 0, area: 2_000 }]);
+    expect(find('sg_area_8_0_0.zip')).toEqual({ pack: 'sg_1.pack', offset: 0, bytes: 10 });
+    expect(find('sg_near_1_3229_2032.zip')).toEqual({ pack: 'sg_2.pack', offset: 7, bytes: 3 }); // the 2D map
+    for (const bad of ['manifest.json', 'sg_near_1_1_1.zip', 'sg_1.pack', 'sg_area_8_9_9.zip', ...[1, 2, 3, 4].map((i) => `sg_area_8_${i}_0.zip`)]) expect(find(bad), bad).toBeUndefined();
+    expect(readManifest(m(3)).find('sg_area_8_0_0.zip')).toBeUndefined();
+    expect(readManifest('<html>').find('sg_area_8_0_0.zip')).toBeUndefined();
   });
 });
