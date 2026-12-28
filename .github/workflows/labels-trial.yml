@@ -15,7 +15,7 @@ jobs:
           cd .trial && A=app/src/main/assets
           python3 -I tiles.py sg-2026.12.27-859 manifest.json $A/tiles.zip
           cp ../apps/mobile/assets/map/letters.zip $A/ && ls -la $A
-          for v in 13.5.5 13.6.1 13.8.1; do gradle -q assembleDebug -Pnative=$v && cp app/build/outputs/apk/debug/app-debug.apk $v.apk; done; ls -la *.apk
+          set -e; for v in 13.5.5 13.6.1 13.8.1; do gradle -q assembleDebug -Pnative=$v && cp app/build/outputs/apk/debug/app-debug.apk $v.apk; done; ls -la *.apk
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
       - uses: reactivecircus/android-emulator-runner@v2
