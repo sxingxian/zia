@@ -272,6 +272,7 @@ keep({ id: line(87), kind: 'msg', by: 'lena', at: Date.now() - 26 * 60_000, data
 keep({ id: `${line(4)}:lena`, kind: 'react', by: 'lena', at: 0, data: { e: '❤️' } }); keep({ id: `${line(4)}:aiden`, kind: 'react', by: 'aiden', at: 0, data: { e: '❤️' } });
 keep({ id: 'chat:aiden', kind: 'chat', by: 'dad', at: 0, data: { on: true } });
 keep({ id: 'seen:trial', kind: 'seen', by: 'trial', at: 0, data: { rev: desk.rev } });
+keep({ id: line(6), kind: 'msg', by: 'grandpa', at: Date.now() - 24.8 * 60_000, data: { text: '@You please bring my umbrella too', names: [{ who: 'trial', i: 0, n: 4 }] } });
 filmed(90, 'aiden', 25, 'Watch the last goal!', {}); filmed(91, 'lena', 24.5, '', { round: true });
 keep({ id: line(89), kind: 'msg', by: 'grandpa', at: Date.now() - 24 * 60_000, data: { text: 'What’s for dinner on Friday?', poll: { of: [{ k: 'rice', t: 'Chicken rice' }, { k: 'pizza', t: 'Pizza' }, { k: 'prata', t: 'Prata' }], many: false } } });
 for (const [who, of] of [['lena', 'rice'], ['aiden', 'pizza'], ['grandpa', 'rice']] as const) keep({ id: `${line(89)}:${who}:vote`, kind: 'vote', by: who, at: 0, data: { of: [of] } });
@@ -301,8 +302,10 @@ noted(0, 'dad', 6_000, { paper: 'purple', text: 'Wifi: ask Dad 😅' });
 noted(1, 'grandpa', 3_000, { paper: 'green', text: 'Kopi at the park 8am Sunday?' });
 noted(2, 'aiden', 1_500, { paper: 'blue', ink: [{ c: 2, p: [260, 250, 260, 400, 262, 520, 280, 590, 340, 610, 480, 612, 640, 612, 700, 606, 722, 570, 700, 530, 620, 500, 540, 450, 480, 380, 450, 300, 446, 250, 350, 248, 260, 250] }, { c: 2, p: [250, 680, 720, 680] }, { c: 2, p: [310, 682, 310, 730] }, { c: 2, p: [440, 682, 440, 730] }, { c: 2, p: [560, 682, 560, 730] }, { c: 2, p: [670, 682, 670, 730] }, { c: 2, p: [452, 320, 530, 296] }, { c: 2, p: [480, 385, 556, 356] }] });
 noted(3, 'lena', 400, { paper: 'pink', text: 'Love you all ♥' });
-noted(4, 'lena', 60, { paper: 'yellow', text: 'Shopping', list: [{ k: 'milk', t: 'milk' }, { k: 'bread', t: 'bread' }, { k: 'kaya', t: 'kaya!!' }] });
+noted(4, 'lena', 60, { paper: 'yellow', text: 'Shopping', list: [{ k: 'milk', t: 'milk' }, { k: 'bread', t: 'bread' }, { k: 'kaya', t: 'kaya!!' }, { k: 'eggs', t: 'eggs' }], last: 'dad' });
 keep({ id: `${line(74)}:bread`, kind: 'tick', by: 'dad', at: 0, data: { on: true } });
+const hung = (n: number, x: number, y: number) => keep({ id: `${line(70 + n)}:@`, kind: 'spot', by: 'dad', at: desk.kept.get(line(70 + n))!.at, data: { x, y } });
+hung(0, 20, 70); hung(1, 440, 96); hung(2, 40, 470); hung(3, 60, 980); hung(4, 400, 520);
 let talks = 100;
 // Nothing is really locked here: the pretend lock only does as if, in the same words as the real one (modules/zia-lock)
 const LATEST = Number.MAX_SAFE_INTEGER, PHONE = '0'.repeat(32), all = new Map<string, Map<string, Thing>>();
@@ -338,7 +341,7 @@ function chat(said: { since: number } | { put: Put[] } | { stamps: number }, ans
     answer({ things: (said.since > d.rev ? all : all.filter((t) => t.rev > said.since)).map(locked), ...(said.since > d.rev || !said.since ? { fresh: true as const } : {}), rev: d.rev });
     return answer({ lock: { turn: 0, v: 0, tidy: false, stay: [{ user: 'trial', phone: PHONE }, { user: d === desk ? 'grandpa' : 'mei', phone: '1'.repeat(32) }], people: ['trial', ...(d === desk ? family : party?.people ?? []).map((p) => p.id)] } });
   }
-  const now = said.put.map((p) => keep({ ...p, ...(isLocked(p.kind) && p.data && { data: JSON.parse((p.data as unknown as { s: string }).s) }), by: p.kind === 'plan' || p.kind === 'note' ? kept.get(p.id)?.by ?? 'trial' : 'trial', at: kept.get(p.id)?.at ?? Date.now() } as Omit<Thing, 'rev'>, d));
+  const now = said.put.map((p) => keep({ ...p, ...(isLocked(p.kind) && p.data && { data: JSON.parse((p.data as unknown as { s: string }).s) }), by: p.kind === 'plan' || p.kind === 'note' || p.kind === 'spot' ? kept.get(p.id)?.by ?? 'trial' : 'trial', ...(p.kind === 'note' && p.data && (kept.get(p.id)?.by ?? 'trial') !== 'trial' && { data: { ...p.data, last: 'trial' } }), at: (p.kind !== 'spot' && kept.get(p.id)?.at) || Date.now() } as Omit<Thing, 'rev'>, d));
   for (const f of heard) f({ things: now.map(locked), rev: d.rev });
   answer({ ok: said.put.map((p) => p.id), no: [] });
   if (!now.some((t) => t.kind === 'msg' && t.data)) return;

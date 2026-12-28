@@ -1,12 +1,13 @@
 // The app's one Things, on the live line of each family
-import { useSyncExternalStore } from 'react';
+import { useMemo, useSyncExternalStore } from 'react';
 import * as Crypto from 'expo-crypto';
-import { idOf, MESSAGE_KEEP_MS, type Poll, type Want } from '@zia/shared';
+import { clean, idOf, MESSAGE_KEEP_MS, type Poll, type Want } from '@zia/shared';
 import { family, useFamily } from '../family/store';
 import { files } from '../moments/files';
 import { papers } from '../papers/disk';
 import { chatOf, choose, mayChat, type Chat, type Message } from './chat';
 import { lock } from './lock';
+import { mentionsIn } from './mentions';
 import { TRIAL } from '../trial';
 import { shelf } from './disk';
 import { Things, type Shelf } from './things';
@@ -14,7 +15,7 @@ import { Things, type Shelf } from './things';
 export const things = new Things({
   load: shelf.load, save: shelf.save, lock,
   send: (space, text) => family.sayTo(space, text),
-  now: Date.now,
+  now: Date.now, id: () => Crypto.randomUUID(),
   keep: (space) => { const s = family.get().spaces.find((x) => x.id === space); return MESSAGE_KEEP_MS[!s || s.plus || (s.keep ?? 0) > Date.now() ? 'plus' : 'free']; },
   gone: (id) => { papers.forget(id); void files.forget(id).catch(() => undefined); },
   later: (ms, f) => { const t = setTimeout(f, ms); return () => clearTimeout(t); },
@@ -50,8 +51,20 @@ function chatFor(all: Shelf, me: string | null) {
   return m.chat;
 }
 
+// Those one can write to: everyone else here but a child who may not use the chat
+const readers = (space: string | undefined, all: Chat) => { const f = family.get(); return (f.people[space ?? ''] ?? []).filter((p) => p.id !== f.me && (p.role !== 'child' || all.children[p.id])).map((p) => ({ id: p.id, name: p.displayName ?? '', avatar: p.avatar })); };
+export function useReaders(space: string | undefined) {
+  const all = useChat(space), { people, me } = useFamily();
+  return useMemo(() => readers(space, all), [space, all, people, me]);
+}
+// The words of a message, with whom they mention
+export function saying(space: string, words: string) {
+  const text = clean(words), names = mentionsIn(text, readers(space, chatFor(things.get(space), family.get().me)));
+  return { text, ...(names.length && { names }) };
+}
+
 export const chat = {
-  write: (space: string, text: string, re?: string) => things.put(space, 'msg', Crypto.randomUUID(), { text, ...(re && { re }) }),
+  write: (space: string, text: string, re?: string) => things.put(space, 'msg', Crypto.randomUUID(), { ...saying(space, text), ...(re && { re }) }),
   ask: (space: string, text: string, poll: Poll) => things.put(space, 'msg', Crypto.randomUUID(), { text, poll }),
   plan: (space: string, text: string, plan: { id: string; day: string }) => things.put(space, 'msg', Crypto.randomUUID(), { text, plan }),
   remove: (space: string, id: string) => things.put(space, 'msg', id, null),

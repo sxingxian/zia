@@ -14,6 +14,7 @@ import { length } from '../videos/cut';
 import { useDone } from '../videos/store';
 import { FilmIn } from '../videos/Film';
 import type { Line, Message } from './chat';
+import { pieces, type Spot } from './mentions';
 import { PollIn } from './Poll';
 import { wide } from './wide';
 
@@ -32,11 +33,12 @@ export const Note = memo(function Note({ children, does, onPress }: { children: 
   return onPress ? <Pressable accessibilityRole="button" onPress={onPress} style={({ pressed }) => ({ minHeight: 44, opacity: pressed ? 0.6 : 1 })}>{text}</Pressable> : text;
 });
 
-export function Words({ text, color, link }: { text: string; color: string; link: string }) {
-  const { fonts } = useTheme();
+// plain: on one's own bubble a mention has the colour of the words, so it is underlined
+export function Words({ text, names = [], color, link, plain }: { text: string; names?: Spot[]; color: string; link: string; plain?: boolean }) {
+  const { c, fonts } = useTheme();
   return (
     <Text style={{ color, fontFamily: fonts.medium, fontSize: 16, lineHeight: 22 }}>
-      {text.split(/(https?:\/\/[^\s<>"]+)/g).map((part, i) => (i % 2 ? <Text key={i} accessibilityRole="link" onPress={() => void Linking.openURL(part).catch(() => undefined)} style={{ color: link, textDecorationLine: 'underline' }}>{part}</Text> : part))}
+      {pieces(text, names).map(({ t, spot }, k) => (spot ? <Text key={k} style={{ color: link, fontFamily: fonts.bold, ...(plain && { textDecorationLine: 'underline' }), ...(spot.you && { backgroundColor: `${c.accent}26` }) }}>{t}</Text> : t.split(/(https?:\/\/[^\s<>"]+)/g).map((part, i) => (i % 2 ? <Text key={`${k} ${i}`} accessibilityRole="link" onPress={() => void Linking.openURL(part).catch(() => undefined)} style={{ color: link, textDecorationLine: 'underline' }}>{part}</Text> : part))))}
     </Text>
   );
 }
@@ -58,7 +60,7 @@ export function Said({ m, mine: own, who, space, of = 0, onHold }: { m: Message;
       {m.file && <PaperIn m={m} f={m.file} mine={mine} from={who(m.by).name} />}
       {m.poll && <PollIn space={space} m={m} p={m.poll} of={of} who={who} onHold={onHold} />}
       {m.plan && <PlanIn space={space} plan={m.plan} text={m.text} />}
-      {!!m.text && !m.poll && !m.plan && <View style={m.pic && { paddingHorizontal: 10, paddingBottom: 5 }}><Words text={m.text} color={ink} link={mine ? c.accentInk : c.accentText} /></View>}
+      {!!m.text && !m.poll && !m.plan && <View style={m.pic && { paddingHorizontal: 10, paddingBottom: 5 }}><Words text={m.text} names={m.names} plain={mine} color={ink} link={mine ? c.accentInk : c.accentText} /></View>}
     </View>
   );
 }
