@@ -1,10 +1,10 @@
+import { Buffer } from 'node:buffer';
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { secureHeaders } from 'hono/secure-headers';
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import { z } from 'zod';
 import * as s from '@zia/shared';
-import type { Bucket } from './bucket';
 import { hex, type Db } from './db';
 import { base64url, eventCode, hmac, newEmailCode, newInviteCode, newNikoCode, newSessionToken as newToken, newTripId, printOf, sha256 } from './crypto';
 import type { Mailer } from './email';
@@ -14,7 +14,7 @@ import { goesNowhere, KeyMissing, open, seal } from './keys';
 import type { Bought, Shop } from './plus';
 import { PLAN_FILE, type Plans } from './plans';
 import { ROAD_AREAS, ROAD_FILE, type Roads } from './roads';
-import { plainJpeg } from './jpeg';
+import { plainJpeg, plainWithin } from './jpeg';
 import { madeBy, signedBy, toAdd, toSignIn, unb64 } from './passkeys';
 import { inWords, named } from './niko';
 import { COUNTRY, FILE, RECHECK_MS, VERSION, archiveOf, key, openArchive, readEntry, readManifest, type MapSource, type MapStore, type Range, type Tiles } from './maps';
@@ -33,14 +33,13 @@ export type Rooms = {
   message(space: string, user: string, id: string, proof?: { data: string; k: string }): Promise<{ by: string; at: number; text: string; picture: Uint8Array | null; print: string | null; drawing: string | null } | 'unproven' | null>; // a message, a moment or a note that they can read
   keepPicture(space: string, user: string, id: string, small: Uint8Array, big: Uint8Array): Promise<'ok' | 'no' | 'slow' | 'full'>;
   give(space: string, user: string, id: string, ask: string, photo: Uint8Array): Promise<boolean>; // a photo of the chat, from a phone that was asked for it (post.ts)
-  picture(space: string, user: string, id: string, size: 'small' | s.Want['size']): Promise<Uint8Array | { name: string } | 'later' | null>; // name: where it is in `photos`
-  mayFull(space: string, user: string, id: string): Promise<{ put: string; pixels: number; bytes: number } | 'ok' | 'no' | 'full'>;
-  keptFull(space: string, user: string, id: string, bytes: number): Promise<void>;
+  picture(space: string, user: string, id: string, size: 'small' | s.Want['size']): Promise<Uint8Array | 'later' | null>;
+  keepFull(space: string, user: string, id: string, photo: ReadableStream<Uint8Array>): Promise<'ok' | 'no' | 'full' | 'bad'>; // the same photo, larger
   asked(space: string, by: string, whom: string): Promise<void>; // to take the space over: a notification
   live(space: string): Promise<s.Live[]>; // everyone's latest, by the same rules as on the map
   clear?(space: string): Promise<void>; // an event that is long over
 };
-export type Deps = { db: Db; mail: Mailer; pepper: string; maps?: Maps; rooms?: Rooms; trips?: Trips; photos?: Pick<Bucket, 'put' | 'get'>; bus?: Partial<Record<string, BusSource>>; feed?: AskFeed; plans?: Plans; roads?: Roads; switches?: () => Promise<s.BusSwitches>; shop?: Shop; secret?: string; signers?: () => Promise<string[]>; reviewer?: (email: string) => Promise<string | null> };
+export type Deps = { db: Db; mail: Mailer; pepper: string; maps?: Maps; rooms?: Rooms; trips?: Trips; bus?: Partial<Record<string, BusSource>>; feed?: AskFeed; plans?: Plans; roads?: Roads; switches?: () => Promise<s.BusSwitches>; shop?: Shop; secret?: string; signers?: () => Promise<string[]>; reviewer?: (email: string) => Promise<string | null> };
 type Env = { Variables: { deps: Deps; userId: string; tokenHash: string } };
 
 type PlusRow = { state: 'pending' | 'on' | 'unpaid' | 'ended'; until: number | null; renews: boolean; age: number; iv: string; sealed: string };
@@ -61,10 +60,10 @@ async function askAgain(till: Till, p: { userId: string; until: number | null; i
   if (!b && (p.until ?? 0) > Date.now()) throw new Error('google does not know a paid purchase'); // more likely our fault than theirs
   await savePlus(till, p.userId, token, b ?? { state: 'ended', until: null, renews: false, told: true, account: null });
 }
-// Renewed, paid late, given back
+// Renewed, paid late, given back. A few at a time: each asks about 4 times, and one request may ask 50 times on Cloudflare's free plan
 export async function renewPlus({ db, shop, secret, rooms }: Deps) {
   if (!shop || !secret || !(await shop.ready())) return;
-  for (const p of await db.run<{ userId: string; until: number | null; iv: string; sealed: string }>(null, `select user_id as "userId", floor(extract(epoch from until) * 1000)::float8 as until, encode(iv, 'hex') as iv, encode(sealed, 'hex') as sealed from app.plus_due(20)`)) {
+  for (const p of await db.run<{ userId: string; until: number | null; iv: string; sealed: string }>(null, `select user_id as "userId", floor(extract(epoch from until) * 1000)::float8 as until, encode(iv, 'hex') as iv, encode(sealed, 'hex') as sealed from app.plus_due(8)`)) {
     await askAgain({ db, shop, secret, rooms }, p).catch((e) => console.error('plus:', (e as Error).message));
   }
 }
@@ -634,7 +633,7 @@ export function createApp(getDeps: (env: unknown) => Deps) {
   app.put('/me/photo', async (c) => {
     const { jpeg } = await body(c, s.photo);
     let plain: Uint8Array | null = null;
-    try { plain = plainJpeg(Uint8Array.from(atob(jpeg), (x) => x.charCodeAt(0))); } catch { /* not base64 after all */ }
+    try { plain = plainJpeg(read(jpeg)); } catch { /* not base64 after all */ }
     if (!plain || plain.length > 40_000) throw new ApiError(400, 'bad_photo', 'This photo can’t be used. Try another one.');
     const [r] = await run<{ avatar: string }>(c, `select app.set_photo(decode($1, 'hex')) as avatar`, [hex(plain)]);
     return c.json({ avatar: r!.avatar });
@@ -876,17 +875,18 @@ export function createApp(getDeps: (env: unknown) => Deps) {
 
   // The photo of a moment. It is here before the moment itself, which comes over the live line like everything else a
   // family writes. The family's room decides who sends and who opens one. Sending it twice counts once.
-  const pictures = (c: Context<Env>) => { const p = c.get('deps').photos; if (!p) throw new ApiError(503, 'live_off', 'Photos are not set up on this server yet.'); return p; };
-  const plain = (b: Uint8Array | null, side: number, most: number, pixels = Infinity) => {
-    const p = b && plainJpeg(b, (w, h) => w > 0 && h > 0 && w <= side && h <= side && w * h <= pixels);
-    if (!p || p.length > most) throw new ApiError(400, 'bad_photo', 'This photo can’t be used. Try another one.');
+  const badPhoto = () => new ApiError(400, 'bad_photo', 'This photo can’t be used. Try another one.');
+  const plain = (b: Uint8Array, side: number, most: number) => {
+    const p = plainWithin(b, side, most);
+    if (!p) throw badPhoto();
     return p;
   };
-  const read = (text: string) => { try { return Uint8Array.from(atob(text), (x) => x.charCodeAt(0)); } catch { return null; } }; // not base64 after all
+  const read = (text: string) => new Uint8Array(Buffer.from(text, 'base64')); // much faster than atob: one request has 10 ms on Cloudflare's free plan
   const NOT_KEPT = {
     full: () => new ApiError(409, 'full', 'There is no room for more photos. Delete some old ones first.'),
     slow: () => new ApiError(429, 'rate_limited', 'Too many tries. Wait a while and try again.'),
     no: () => new ApiError(403, 'forbidden', 'You cannot do that in this space.'),
+    bad: badPhoto,
   };
   app.put('/spaces/:id/pictures/:picture', async (c) => {
     const id = spaceId(c), picture = pictureId(c), user = c.get('userId');
@@ -896,14 +896,10 @@ export function createApp(getDeps: (env: unknown) => Deps) {
       if (b.length > s.MOMENT.fullBytes || !(await rooms(c).give(id, user, picture, ask, b))) throw new ApiError(409, 'too_late', 'Nobody waits for this photo any more.');
       return c.json({ ok: true }, 201);
     }
-    if (c.req.query('size') === 'full') { // a larger one, after the others. The room knows how large
+    if (c.req.query('size') === 'full') { // a larger one, after the others. The room knows how large, and does the work: it has 30 seconds, this Worker 10 ms
       await syncRoom(c, id); // checks membership
-      const may = await rooms(c).mayFull(id, user, picture);
-      if (may === 'ok') return c.json({ ok: true }, 201);
-      if (typeof may === 'string') throw NOT_KEPT[may]();
-      const b = plain(new Uint8Array(await c.req.arrayBuffer()), s.MOMENT.full, may.bytes, may.pixels);
-      await pictures(c).put(may.put, b);
-      await rooms(c).keptFull(id, user, picture, b.length);
+      const answer = c.req.raw.body ? await rooms(c).keepFull(id, user, picture, c.req.raw.body) : 'bad';
+      if (answer !== 'ok') throw NOT_KEPT[answer]();
       return c.json({ ok: true }, 201);
     }
     const { small, big } = await body(c, s.momentPicture);
@@ -918,11 +914,10 @@ export function createApp(getDeps: (env: unknown) => Deps) {
     const part = s.partOf(size); // of a file in the chat
     const found = await rooms(c).picture(spaceId(c), c.get('userId'), pictureId(c), part !== null ? `p${part}` : size === 'small' || size === 'full' ? size : 'big'); // the room knows who is in it
     if (found === 'later') throw new ApiError(409, 'not_yet', 'This photo comes when a phone that has it is online.');
-    const data = (found && 'name' in found ? await pictures(c).get(found.name) : found) as Uint8Array<ArrayBuffer> | null;
-    if (!data) throw new ApiError(404, 'not_found', 'This photo is not there any more.');
+    if (!found) throw new ApiError(404, 'not_found', 'This photo is not there any more.');
     c.header('content-type', part !== null ? 'application/octet-stream' : 'image/jpeg');
     c.header('cache-control', 'private, no-store'); // the phone keeps its own copy, and forgets it when it is deleted
-    return c.body(data);
+    return c.body(found as Uint8Array<ArrayBuffer>);
   });
 
   // Someone reports a message, a moment or a note. Nobody can put words into another's mouth: what was locked comes with a
@@ -1078,7 +1073,7 @@ export function createApp(getDeps: (env: unknown) => Deps) {
   // From the release into our own store
   async function fetchMap(c: Context<Env>, cc: string, version: string, file: string) {
     const m = maps(c);
-    const at = file.endsWith('.zip') ? (await manifest(c, cc, version))?.files.get(file) : undefined;
+    const at = file.endsWith('.zip') ? (await manifest(c, cc, version))?.find(file) : undefined;
     const src = !file.endsWith('.zip') ? await m.source.download(cc, version, file) : at ? await m.source.download(cc, version, at.pack, at) : null;
     if (!src) throw new ApiError(404, 'not_found', 'No such map file.');
     await m.store.put(key(cc, version, file), src);
@@ -1086,8 +1081,7 @@ export function createApp(getDeps: (env: unknown) => Deps) {
     await later(c, evict(c, cc, version, file));
   }
 
-  // An archive is a byte range of a pack file; the manifest says where. Parsed manifests are kept per
-  // isolate (a big country's is a few MB, too slow to parse on every miss).
+  // An archive is a byte range of a pack file; the manifest says where. The last few are kept per isolate.
   async function manifest(c: Context<Env>, cc: string, version: string) {
     const m = maps(c);
     const id = `${cc}@${version}`;

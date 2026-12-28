@@ -10,7 +10,7 @@ import { assetLinks, signers } from './passkeys';
 import { busSwitches } from './switches';
 import { playShop } from './plus';
 import { githubSource, r2Store } from './maps';
-import { bucketOf, durableRooms, type FamilyRoom } from './room';
+import { durableRooms, type FamilyRoom } from './room';
 import { durableTrips, type SharedTrip } from './trips';
 
 export type Bindings = {
@@ -46,7 +46,7 @@ function deps(env: Bindings): Deps {
   const maps = env.MAPS
     ? { store: r2Store(env.MAPS), source, limitBytes: Number(env.MAPS_CACHE_LIMIT_BYTES) }
     : undefined;
-  cached = { env, deps: { db, mail, pepper: env.AUTH_PEPPER, maps, rooms: durableRooms(env.ROOMS), trips: durableTrips(env.TRIPS), photos: bucketOf(env, key), bus: { SG: ltaSource(key('lta'), edgeKeep), HK: hkSource(edgeKeep), GB: tflSource(key('tfl'), edgeKeep), TW: twSource(env.FEEDS, plans, edgeKeep) }, feed: liveFeeds(env.FEEDS), plans, roads, switches: busSwitches(db, edgeKeep), shop: playShop(key('play')), secret: env.KEYS_SECRET, signers: signers(key('passkeys')), reviewer: reviewer(key('review')) } };
+  cached = { env, deps: { db, mail, pepper: env.AUTH_PEPPER, maps, rooms: durableRooms(env.ROOMS), trips: durableTrips(env.TRIPS), bus: { SG: ltaSource(key('lta'), edgeKeep), HK: hkSource(edgeKeep), GB: tflSource(key('tfl'), edgeKeep), TW: twSource(env.FEEDS, plans, edgeKeep) }, feed: liveFeeds(env.FEEDS), plans, roads, switches: busSwitches(db, edgeKeep), shop: playShop(key('play')), secret: env.KEYS_SECRET, signers: signers(key('passkeys')), reviewer: reviewer(key('review')) } };
   return cached.deps;
 }
 

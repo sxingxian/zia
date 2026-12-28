@@ -3,9 +3,10 @@
 // beside another's. Every change gets the next number (rev); a phone that was away asks for what came after its last.
 // What each person may read or change is decided here, on every message. Nothing here is ever logged.
 // Messages and their reactions come locked: only the phones of the family can read them (door.ts).
-import { FILE, HAND_KEEP_MS, idOf, isLocked, isOver, KINDS, LOCK_KEEP_MS, MESSAGE_KEEP_MS, MOMENTS, NOTE, PLAN_KEEP_MS, PUTS, partOf, piecesOf, remindAt, sealed, STAMPS, thingsSaid, timesOf, type Kind, type Locked, type Moment, type No, type Note, type Passed, type Plan, type Put as Open, type Rules, type Sealed, type Stamped, type ThingsMessage, type Want } from '@zia/shared';
+import { FILE, HAND_KEEP_MS, idOf, isLocked, isOver, KINDS, LOCK_KEEP_MS, MESSAGE_KEEP_MS, MOMENT, MOMENTS, NOTE, PLAN_KEEP_MS, PUTS, partOf, piecesOf, remindAt, sealed, STAMPS, thingsSaid, timesOf, type Kind, type Locked, type Moment, type No, type Note, type Passed, type Plan, type Put as Open, type Rules, type Sealed, type Stamped, type ThingsMessage, type Want } from '@zia/shared';
 import { promiseOf } from './crypto';
 import { Door } from './door';
+import { plainWithin } from './jpeg';
 import { push } from './push';
 
 const DAY = 24 * 3_600_000;
@@ -13,7 +14,7 @@ const PAGE = 100; // things in one message to a phone
 const GONE_MS = 60 * DAY; // a phone that was away for longer starts afresh
 const BURST = 60, REFILL = 4; // changes of one person: at once, and then in a second
 const PER_DAY = 10_000; // changes of one family. The free plan has 100,000 written rows a day for everyone
-const BYTES = 400e6; // of one family. The free plan ends at 1 GB, and then nothing can be written, not even an SOS
+const BYTES = 400e6; // of one family. The free plan has 5 GB for all families together, and then nothing can be written, not even an SOS
 const PING_GAP = 60_000; // between two notifications for one person
 const WAKE_GAP = 15 * 60_000;
 const CHAT: readonly Row['kind'][] = ['msg', 'react', 'vote', 'hand', 'lock', 'seen', 'moment', 'like', 'note', 'tick']; // for a child only once a guardian allows it
@@ -33,7 +34,7 @@ type News = keyof typeof NEWS;
 type Send = (m: ThingsMessage) => void;
 export type Phone = { user: string; phone?: string; session: string; send: Send }; // phone: its name in the lock
 // Where the photos of this family's moments are, but for the small ones: in a private bucket (bucket.ts)
-export type Bin = { name(of: string): string; put(of: string, data: Uint8Array): Promise<unknown>; get(of: string): Promise<Uint8Array | null>; drop(id: string): Promise<unknown> };
+export type Bin = { put(of: string, data: Uint8Array): Promise<unknown>; get(of: string): Promise<Uint8Array | null>; drop(id: string): Promise<unknown> };
 type Size = 'small' | 'big' | 'full';
 type Pic = { id: string; by: string; bytes: number; ready: number; full: number };
 
@@ -345,24 +346,32 @@ export class Things {
     this.sql.exec('insert or ignore into drops values (?)', id); // this person left in the meantime
     return 'no';
   }
-  // The same photo, larger. Our server asks here first, puts it into the bucket under that name, and says so (keptFull)
-  mayFull(user: string, id: string): { put: string; pixels: number; bytes: number } | 'ok' | 'no' | 'full' {
+  // The same photo, larger
+  async keepFull(user: string, id: string, photo: ReadableStream<Uint8Array>): Promise<'ok' | 'no' | 'full' | 'bad'> {
+    const may = this.mayFull(user, id);
+    if (typeof may === 'string') return may;
+    const b = plainWithin(new Uint8Array(await new Response(photo).arrayBuffer()), MOMENT.full, may.bytes, may.pixels);
+    if (!b) return 'bad';
+    await this.bin.put(`${id}/full`, b);
+    this.keptFull(user, id, b.length);
+    return 'ok';
+  }
+  mayFull(user: string, id: string): { pixels: number; bytes: number } | 'ok' | 'no' | 'full' {
     const p = this.picture(id, user), most = MOMENTS[this.plan().plus ? 'plus' : 'free'];
     if (!p?.ready) return 'no';
     if (p.full) return 'ok';
-    return most.bytes > this.room() ? 'full' : { put: this.bin.name(`${id}/full`), pixels: most.pixels, bytes: most.bytes };
+    return most.bytes > this.room() ? 'full' : { pixels: most.pixels, bytes: most.bytes };
   }
   keptFull(user: string, id: string, bytes: number) {
     if (this.picture(id, user)) this.sql.exec('update pics set bytes = bytes - full + ?1, full = ?1 where id = ?2', bytes, id);
     else this.sql.exec('insert or ignore into drops values (?)', id); // deleted in the meantime
   }
-  // The small one itself; of the others, where our server finds it
-  pictureFor(user: string, id: string, size: Size): Uint8Array | { name: string } | null {
+  async pictureFor(user: string, id: string, size: Size): Promise<Uint8Array | null> {
     const r = this.rows(`id = ? and kind = 'moment' and data is not null`, id)[0];
     if (!r || !this.sees(user)(r)) return null;
     const p = this.sql.exec<{ small: ArrayBuffer; full: number }>('select small, full from pics where id = ? and ready = 1', id).toArray()[0];
     if (!p || (size === 'full' && !p.full)) return null;
-    return size === 'small' ? new Uint8Array(p.small) : { name: this.bin.name(`${id}/${size}`) };
+    return size === 'small' ? new Uint8Array(p.small) : this.bin.get(`${id}/${size}`);
   }
 
   // --- notifications: who wrote, never what ---

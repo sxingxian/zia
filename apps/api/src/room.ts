@@ -34,8 +34,7 @@ export const durableRooms = (ns: DurableObjectNamespace<FamilyRoom>): Rooms => (
   message: async (space, user, id, proof) => ns.get(ns.idFromName(space)).message(user, id, proof),
   keepPicture: async (space, user, ...photo) => ns.get(ns.idFromName(space)).keepPicture(user, ...photo),
   give: async (space, user, id, ask, photo) => ns.get(ns.idFromName(space)).give(user, id, ask, photo),
-  mayFull: async (space, user, id) => ns.get(ns.idFromName(space)).mayFull(user, id),
-  keptFull: async (space, user, id, bytes) => { await ns.get(ns.idFromName(space)).keptFull(user, id, bytes); },
+  keepFull: async (space, user, id, photo) => ns.get(ns.idFromName(space)).keepFull(user, id, photo),
   asked: async (space, by, whom) => { await ns.get(ns.idFromName(space)).asked(by, whom); },
   picture: async (space, user, id, size) => ns.get(ns.idFromName(space)).picture(user, id, size, space),
   clear: async (space) => { await ns.get(ns.idFromName(space)).clear(); },
@@ -45,7 +44,7 @@ export const durableRooms = (ns: DurableObjectNamespace<FamilyRoom>): Rooms => (
 // A family's own part of the bucket
 const binOf = (bucket: Bucket, room: string): Bin => {
   const name = (of: string) => `${room}/${of}`;
-  return { name, put: (of, data) => bucket.put(name(of), data), get: (of) => bucket.get(name(of)), drop: (id) => bucket.drop(name(id)) };
+  return { put: (of, data) => bucket.put(name(of), data), get: (of) => bucket.get(name(of)), drop: (id) => bucket.drop(name(id)) };
 };
 type Keys = { DATABASE_URL: string; KEYS_SECRET: string; ENVIRONMENT: string; PHOTOS_KEY?: string; EXPO_ACCESS_TOKEN?: string };
 export const bucketOf = (env: Keys, key = keyring(neonDb(env.DATABASE_URL), env.KEYS_SECRET, env.ENVIRONMENT === 'development' ? { photos: env.PHOTOS_KEY } : {})) => photoBucket(key('photos'), env.KEYS_SECRET);
@@ -195,10 +194,11 @@ export class FamilyRoom extends DurableObject {
     return photo ?? 'later' as const;
   }
   give(user: string, id: string, ask: string, photo: Uint8Array) { return this.rows().some((r) => r.id === user) && this.post.give(user, id, ask, photo); }
-  mayFull(user: string, id: string) { return !this.over() && this.rows().some((r) => r.id === user) ? this.things.mayFull(user, id) : 'no' as const; }
-  async keptFull(user: string, id: string, bytes: number) {
-    this.things.keptFull(user, id, bytes);
+  async keepFull(user: string, id: string, photo: ReadableStream<Uint8Array>) {
+    if (this.over() || !this.rows().some((r) => r.id === user)) return 'no' as const;
+    const answer = await this.things.keepFull(user, id, photo);
     await this.wakeBy(this.things.due());
+    return answer;
   }
   asked(by: string, whom: string) { return this.things.asked(by, whom); }
   message(user: string, id: string, proof?: { data: string; k: string }) { return this.rows().some((r) => r.id === user) ? this.things.message(user, id, proof) : null; }

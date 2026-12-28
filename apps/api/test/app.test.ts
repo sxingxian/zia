@@ -32,15 +32,15 @@ const testDb = (pg: PGlite): Db => ({
 
 let said: { id: string; by: string; text: string; print?: string } | null = null; // a message in the room
 
-let given: { user: string; id: string; bytes: number }[], wide: number;
-let full: { id: string; bytes: number }[], asks: { by: string; whom: string }[], bin: Record<string, Uint8Array>;
+let given: { user: string; id: string; bytes: number }[];
+let full: { id: string; bytes: number }[], asks: { by: string; whom: string }[];
 let deps: Deps, known: Record<string, Bought>, told: string[], shopDown = false;
 beforeEach(async () => {
   pg = await freshDb();
   sent = {};
   room = [];
   roomDown = 0;
-  passes = []; given = []; wide = 1e9; full = []; asks = []; bin = {};
+  passes = []; given = []; full = []; asks = [];
   helped = []; sosDown = 0; shots = [];
   said = null; cleared = [];
   places = {}; ride = undefined;
@@ -64,13 +64,11 @@ beforeEach(async () => {
       message: async (_, user, id) => (said && said.id === id && said.by !== user ? { by: said.by, at: 5_000, text: said.text, picture: null, print: said.print ?? null, drawing: null } : null),
       give: async (_, user, id, ask, photo) => { if (ask !== 'asked') return false; given.push({ user, id, bytes: photo.length }); return true; },
       keepPicture: async (space, user, id, small, big) => { shots.push({ space, user, id, small, big }); return 'ok'; },
-      picture: async (space, user, id) => (shots.some((x) => x.space === space && x.id === id) && room.at(-1)?.people.some((p) => p.id === user) ? { name: `room/${id}/big` } : null),
-      mayFull: async (_, __, id) => (room.at(-1)?.plan?.plus && room.at(-1)!.plan!.full ? { put: `room/${id}/full`, bytes: 6_000_000, pixels: wide } : 'no'),
-      keptFull: async (_, __, id, bytes) => { full.push({ id, bytes }); },
+      picture: async (space, user, id) => (shots.some((x) => x.space === space && x.id === id) && room.at(-1)?.people.some((p) => p.id === user) ? new TextEncoder().encode('ab') : null),
+      keepFull: async (_, __, id, photo) => { if (!room.at(-1)?.plan?.plus || !room.at(-1)!.plan!.full) return 'no'; const { length } = await new Response(photo).bytes(); if (length < 10) return 'bad'; full.push({ id, bytes: length }); return 'ok'; },
       asked: async (_, by, whom) => { asks.push({ by, whom }); },
       end: async (_, session) => { if (roomDown-- > 0) throw new Error('down'); passes = passes.filter((p) => p.session !== session); },
     },
-    photos: { put: async (name: string, b: Uint8Array) => { bin[name] = b; }, get: async (name: string) => (name.endsWith('big') ? new TextEncoder().encode('ab') : null) } as never,
     secret: 'ab'.repeat(32),
     shop: { ready: async () => true, look: async (t) => { down(); return known[t] ?? null; }, tell: async (t) => { down(); told.push(t); known[t]!.told = true; } },
   };
@@ -733,11 +731,8 @@ describe('the plan of a space', () => {
     await plus(mum, 'on', '20 days');
     expect(await of(dad)).toMatchObject({ plus: true, keep: null });
     expect(await put(dad)).toBe(201);
-    expect(Buffer.from(bin[`room/${id}/full`]!).toString('latin1')).not.toContain('SECRET');
-    expect(full).toEqual([{ id, bytes: bin[`room/${id}/full`]!.length }]);
+    expect(full).toEqual([{ id, bytes: Buffer.from(PHOTO, 'base64').length }]); // as it came: the room does the rest (things.test.ts)
     expect(await put(dad, Buffer.from('<svg/>'))).toBe(400);
-    wide = 100; // the room allows no larger one
-    expect(await put(dad)).toBe(400);
     expect((await call(`/spaces/${space}`, { token: dad, method: 'PATCH', body: { full: false } })).status).toBe(403);
     expect((await call(`/spaces/${space}`, { token: mum, method: 'PATCH', body: { full: false } })).status).toBe(200);
     expect(await put(dad)).toBe(403);
