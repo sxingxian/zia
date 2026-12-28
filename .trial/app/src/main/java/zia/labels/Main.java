@@ -17,8 +17,8 @@ public class Main extends Activity {
     MapLibre.getInstance(this);
     boolean texture = getIntent().getBooleanExtra("texture", false);
     MapView v = new MapView(this, MapLibreMapOptions.createFromAttributes(this).textureMode(texture)); setContentView(v); v.onCreate(b); v.onStart(); v.onResume();
-    v.addOnGlyphsLoadedListener((f, r) -> android.util.Log.i("LABELS", "glyphs loaded " + String.join(",", f) + " " + r));
-    v.addOnGlyphsErrorListener((f, r) -> android.util.Log.e("LABELS", "glyphs failed " + String.join(",", f) + " " + r));
+    v.addOnGlyphsLoadedListener((f, r, e) -> android.util.Log.i("LABELS", "glyphs loaded " + String.join(",", f) + " " + r));
+    v.addOnGlyphsErrorListener((f, r, e) -> android.util.Log.e("LABELS", "glyphs failed " + String.join(",", f) + " " + r));
     v.addOnShaderCompileFailedListener((i, t, d) -> android.util.Log.e("LABELS", "shader failed " + i + " " + t + " " + d));
     v.getMapAsync(m -> {
       m.setCameraPosition(new CameraPosition.Builder().target(new LatLng(1.2905, 103.8515)).zoom(16).build());
