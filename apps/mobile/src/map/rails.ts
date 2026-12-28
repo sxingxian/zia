@@ -6,7 +6,7 @@ import { attribute, cameraPosition, modelWorldMatrix, positionGeometry, uniform,
 import { asDrawn } from './drawn.ts';
 
 export type Band = { key: string; colour: string; points: { x: number; y: number }[] }; // the pack's metres
-const WIDE = [7, 4.5]; // points: the white edge, and the colour on it
+const WIDE = [5, 3.2]; // points: the white edge, and the colour on it
 const EDGE = new THREE.Color(0xffffff);
 const HIDDEN = 0.35;
 const LOW = [500, 1_800] as const; // metres: from near they step back behind the streets

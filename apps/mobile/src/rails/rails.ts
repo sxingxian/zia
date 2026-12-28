@@ -115,7 +115,7 @@ export function search(r: Rails, text: string, at: LonLat | null, count = 12): S
 }
 
 // ---------- on the map ----------
-export type Track = { key: string; colour: string; points: LonLat[]; box: [west: number, south: number, east: number, north: number] };
+export type Track = { key: string; line: number; colour: string; points: LonLat[]; box: [west: number, south: number, east: number, north: number] };
 const tracks = new WeakMap<Rails, Track[]>();
 export function tracksOf(r: Rails): Track[] {
   let all = tracks.get(r);
@@ -129,7 +129,7 @@ export function tracksOf(r: Rails): Track[] {
       return lines.filter((p) => p.length > 1).map((points, k): Track => {
         const box: Track['box'] = [Infinity, Infinity, -Infinity, -Infinity];
         for (const p of points) { box[0] = Math.min(box[0], p.lon); box[1] = Math.min(box[1], p.lat); box[2] = Math.max(box[2], p.lon); box[3] = Math.max(box[3], p.lat); }
-        return { key: `${n}.${k}`, colour: w.colour, points, box };
+        return { key: `${n}.${k}`, line: w.line, colour: w.colour, points, box };
       });
     });
     tracks.set(r, all);
@@ -138,9 +138,10 @@ export function tracksOf(r: Rails): Track[] {
 }
 export const SEEN_FROM = 60_000; // metres: from higher up the lines of a city are a blot
 // Those around the middle of the screen, with some to spare, so that the map is not drawn anew with every move
-export function inSight(r: Rails, at: LonLat, metres: number): Track[] {
+// `only`: no other lines than these
+export function inSight(r: Rails, at: LonLat, metres: number, only?: number[]): Track[] {
   const reach = Math.max(12, (metres / 1000) * 1.5), y = reach / 111, x = y / Math.cos((at.lat * Math.PI) / 180);
-  return tracksOf(r).filter(({ box: [w, s, e, n] }) => w < at.lon + x && e > at.lon - x && s < at.lat + y && n > at.lat - y);
+  return tracksOf(r).filter(({ line, box: [w, s, e, n] }) => (!only || only.includes(line)) && w < at.lon + x && e > at.lon - x && s < at.lat + y && n > at.lat - y);
 }
 // The stations to mark: those where lines meet first, and only as many as there is room for
 export function dots(r: Rails, at: LonLat, metres: number, most = 160): Station[] {

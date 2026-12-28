@@ -18,14 +18,14 @@ export type Deps = {
 export const codeOf = (cc: string) => cc.slice(0, 2); // the United States have one file for all states
 
 export class Kept {
-  private s: State = { cc: null, rails: null, failed: false, none: false, on: true, saved: [], picked: null };
+  private s: State = { cc: null, rails: null, failed: false, none: false, on: false, saved: [], picked: null };
   private heard = new Set<() => void>();
   private which?: Promise<Which>;
   private asked = 0;
   private version?: string; // of the lines held now
   private ready: Promise<void>;
   constructor(private d: Deps) {
-    this.ready = this.json<{ on: boolean; saved: Saved[] }>('choices').then((c) => { if (c) this.set({ on: c.on !== false, saved: Array.isArray(c.saved) ? c.saved : [] }); });
+    this.ready = this.json<{ on: boolean; saved: Saved[] }>('choices').then((c) => { if (c) this.set({ on: c.on === true, saved: Array.isArray(c.saved) ? c.saved : [] }); });
   }
   get = () => this.s;
   subscribe = (f: () => void) => { this.heard.add(f); return () => void this.heard.delete(f); };

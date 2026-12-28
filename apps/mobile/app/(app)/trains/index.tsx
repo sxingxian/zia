@@ -24,7 +24,7 @@ export default function Trains() {
   const hit = new Set(alert?.parts.map((p) => p.line)); // named as in trains.json, which these files keep
   return (
     <Place title="Trains" note={name || (cc ? byCode.get(cc)?.name : undefined)}>
-      <Lines><Line icon={P.train} title="Lines on the map" end={<Switcher label="Lines on the map" value={on} onChange={(v) => rails.show(v)} />} /></Lines>
+      <Lines><Line icon={P.train} title="All lines on the map" end={<Switcher label="All lines on the map" value={on} onChange={(v) => rails.show(v)} />} /></Lines>
       {all.length ? (
         <Lines>
           {all.map((e) => {

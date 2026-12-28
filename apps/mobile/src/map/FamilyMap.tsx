@@ -442,9 +442,9 @@ export default function FamilyMap() {
   const quietMap = !!t.goal || placing; // nothing but what it is about
   const stopsToo = !riding && !track && !quietMap;
   useEffect(() => scene?.signs(signs, stopsToo), [scene, signs, stopsToo]);
-  // the lines of the city in sight, but not under a way or a ride
-  const tracks = useMemo(() => (lines && looking && view && tr.on && !space && !quietMap && !track && view.distance < SEEN_FROM ? inSight(lines, looking, view.distance) : []), [lines, view, tr.on, space, quietMap, !track]);
-  const platforms = useMemo(() => (flat && tracks.length && lines && looking ? dots(lines, looking, view!.distance) : []), [tracks]);
+  // The lines of the station that is open; all of the city only for who asked for them, as they fill the map. Never under a way or a ride
+  const tracks = useMemo(() => (lines && looking && view && (tr.on || spotNow) && !space && !quietMap && !track && view.distance < SEEN_FROM ? inSight(lines, looking, view.distance, spotNow?.marks.map((m) => m.line)) : []), [lines, view, tr.on, platform, space, quietMap, !track]);
+  const platforms = useMemo(() => (flat && tr.on && tracks.length && lines && looking ? dots(lines, looking, view!.distance) : []), [tracks]);
   const which = `${tracks.map((x) => x.key).join()} ${platforms.map((x) => x.i).join()}`;
   useEffect(() => { if (scene && manifest) scene.rails(tracks.map((x) => ({ key: x.key, colour: x.colour, points: x.points.map((p) => (([x1, y]) => ({ x: x1, y }))(spot(manifest, p))) })), platforms.map((p) => (([x1, y]) => ({ x: x1, y }))(spot(manifest, p)))); }, [scene, manifest, lines, which]);
   useEffect(() => scene?.shots(quietMap ? [] : shots), [scene, shots, quietMap]);
