@@ -31,7 +31,7 @@ export function Head({ title, note, onTitle, up, dot, end, label, onBack }: { ti
           {onTitle ? <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onTitle} style={({ pressed }) => ({ flex: 1, opacity: pressed ? 0.6 : 1 })}>{words}</Pressable> : <View style={{ flex: 1 }}>{words}</View>}
           {end}
         </View>
-        <View pointerEvents="box-none" style={{ position: 'absolute', left: 0, right: 0, top: 0 }}><SosButton size={HEAD} /></View>
+        <View pointerEvents="box-none" style={{ position: 'absolute', left: 0, right: 0, top: 0 }}><SosButton head={HEAD} /></View>
       </View>
     </View>
   );

@@ -53,7 +53,7 @@ export default function MomentPage() {
         <Glass path={P.back} label="Back" onPress={back} />
         <View style={{ flex: 1 }} />
         <Glass path={P.more} label="More" onPress={() => setSheet('more')} />
-        <SosButton size={48} />
+        <SosButton head={48} />
       </View>
       <View pointerEvents="box-none" style={{ position: 'absolute', left: 0, right: 0, bottom: 0, paddingHorizontal: 20, paddingBottom: Math.max(inset.bottom, 12) + 12, paddingTop: 20, gap: 14, backgroundColor: 'rgba(11,12,18,0.6)' }}>
         {!!s.text && <Text style={{ color: '#FFFFFF', fontFamily: fonts.bold, fontSize: 18, lineHeight: 25 }}>{s.text}</Text>}
