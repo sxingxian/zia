@@ -67,7 +67,7 @@ export default function DeleteAccount() {
         <Goes title="SOS">Your alerts, and how you answered others.</Goes>
         <Goes title="Your messages">Everything you wrote, every photo, video and file, for everyone. A backup in your Google Drive is yours to delete.</Goes>
         <Goes title="Your moments">Your photos and your hearts, for everyone.</Goes>
-        <Goes title="Your notes">What you put on the fridge door.</Goes>
+        <Goes title="Your notes">What you put on the fridge door. What you changed on others’ notes stays, without your name.</Goes>
         <Goes title="Your plans">Plans with others stay with them, without you.</Goes>
         <Goes title="Superior Niko">The link to it, if you made one.</Goes>
         {plus && <Goes title="Zia Plus">It ends here, but Google Play goes on taking the money. Please cancel it there too.</Goes>}

@@ -3,7 +3,7 @@
 // beside another's. Every change gets the next number (rev); a phone that was away asks for what came after its last.
 // What each person may read or change is decided here, on every message. Nothing here is ever logged.
 // Messages and their reactions come locked: only the phones of the family can read them (door.ts).
-import { FILE, HAND_KEEP_MS, idOf, isLocked, isOver, KINDS, LOCK_KEEP_MS, MESSAGE_KEEP_MS, MOMENT, MOMENTS, NOTE, PLAN_KEEP_MS, PUTS, partOf, piecesOf, remindAt, sealed, STAMPS, thingsSaid, timesOf, type Kind, type Locked, type Moment, type No, type Note, type Passed, type Plan, type Put as Open, type Rules, type Sealed, type Stamped, type ThingsMessage, type Want } from '@zia/shared';
+import { FILE, HAND_KEEP_MS, idOf, isLocked, isOver, KINDS, LOCK_KEEP_MS, mayEdit, MESSAGE_KEEP_MS, MOMENT, MOMENTS, nextReminder, NOTE, ownsPlan, PLAN_KEEP_MS, PUTS, partOf, piecesOf, sealed, STAMPS, thingsSaid, type Kind, type Locked, type Moment, type No, type Note, type Passed, type Plan, type Put as Open, type Rules, type Sealed, type Stamped, type ThingsMessage, type Want } from '@zia/shared';
 import { promiseOf } from './crypto';
 import { Door } from './door';
 import { plainWithin } from './jpeg';
@@ -17,13 +17,13 @@ const PER_DAY = 10_000; // changes of one family. The free plan has 100,000 writ
 const BYTES = 400e6; // of one family. The free plan has 5 GB for all families together, and then nothing can be written, not even an SOS
 const PING_GAP = 60_000; // between two notifications for one person
 const WAKE_GAP = 15 * 60_000;
-const CHAT: readonly Row['kind'][] = ['msg', 'react', 'vote', 'hand', 'lock', 'seen', 'moment', 'like', 'note', 'tick']; // for a child only once a guardian allows it
+const CHAT: readonly Row['kind'][] = ['msg', 'react', 'vote', 'hand', 'lock', 'seen', 'moment', 'like', 'note', 'tick', 'spot']; // for a child only once a guardian allows it
 const SAID: readonly Row['kind'][] = ['msg', 'moment']; // someone who joins later does not get what was there before
 const ONCE: readonly Row['kind'][] = ['msg', 'hand', 'plan', 'moment', 'note']; // each has an id of its own, and stays deleted
 const OWN: readonly Row['kind'][] = ['quiet', 'hide']; // seen by nobody else
 
 type Row = { id: string; kind: Kind | 'lock'; by: string; at: number; rev: number; data: string | null; gone: number | null };
-type Put = Exclude<Open, { kind: Locked }> | { id: string; kind: Locked; data: Sealed | null };
+type Put = (Exclude<Open, { kind: Locked }> | { id: string; kind: Locked; data: Sealed | null }) & { was?: number };
 type Who = { id: string; name: string | null; role: string; phones: string }; // the table is kept by sos.ts
 const PICTURES = { free: 1e9, plus: 5e9 } as const; // bytes of the moments of one family
 const PICTURES_DAY = 500; // of one family: a picture whose message never comes does not count in PER_DAY
@@ -84,6 +84,8 @@ export class Things {
       for (const { id: message } of this.rows(`by = ? and kind in ('msg', 'moment', 'note')`, id)) this.around(message);
       this.sql.exec(`update things set by = substr(id, 6) where kind = 'chat' and by = ?`, id); // what a guardian allowed stays allowed
       this.partOf(id);
+      this.sql.exec(`update things set data = json_remove(data, '$.last') where kind = 'note' and json_extract(data, '$.last') = ?`, id);
+      this.sql.exec(`update things set by = coalesce((select n.by from things n where n.id = substr(things.id, 1, 36)), by) where kind = 'spot' and by = ?`, id); // the notes of others hang where they hung
       this.sql.exec(`delete from things where (by = ?1 and kind <> 'lock') or id = ?2 or id in (select id from things where kind = 'hide' and substr(id, -length(?1)) = ?1)`, id, idOf.chat(id)); // the others still need the changes of the lock
       this.sql.exec('delete from things_since where person = ?', id);
       this.sql.exec('delete from pings where person = ?1 or by = ?1', id);
@@ -102,9 +104,9 @@ export class Things {
   private partOf(id: string) {
     const rest = this.sql.exec<Who>('select * from who').toArray().filter((w) => w.id !== id), heir = rest.find((w) => w.role !== 'child') ?? rest[0];
     for (const r of this.rows(`kind = 'plan' and data is not null`)) {
-      const p = JSON.parse(r.data!) as Plan, who = p.who.filter((x) => x !== id && rest.some((w) => w.id === x));
+      const p = JSON.parse(r.data!) as Plan, stay = (x: string) => x !== id && rest.some((w) => w.id === x), who = p.who.filter(stay), edit = p.edit?.filter(stay);
       if ((p.who.length && !who.length) || (!who.length && !heir)) { if (r.by === id || p.who.length) this.sql.exec('delete from things where id = ?', r.id); continue; }
-      if (r.by === id || who.length < p.who.length) this.sql.exec('update things set by = ?, data = ? where id = ?', r.by === id ? who[0] ?? heir!.id : r.by, JSON.stringify({ ...p, who }), r.id);
+      if (r.by === id || who.length < p.who.length || edit?.length !== p.edit?.length) this.sql.exec('update things set by = ?, data = ? where id = ?', r.by === id ? who[0] ?? heir!.id : r.by, JSON.stringify({ ...p, who, edit }), r.id);
     }
   }
 
@@ -139,9 +141,10 @@ export class Things {
       case 'msg': return this.mayChat(user) && /^[0-9a-f-]{36}$/.test(p.id) && (p.data ? !is && !!p.data.s && (p.data.p?.parts?.length ?? 0) <= piecesOf(FILE[p.data.p?.big || this.plan().plus ? 'plus' : 'free']) : !is || is.by === user || guardian(user));
       // the chat so far, for a phone that is in the lock. Whoever it is for takes it away again
       case 'hand': return this.mayChat(user) && /^[0-9a-f-]{36}$/.test(p.id) && (p.data ? !is && !!p.data.s && !!p.data.p?.parts && !!p.data.to && !!this.door.whose(p.data.to) : !is || this.sees(user)(is));
-      case 'plan': return !this.onlyMap(user) && /^[0-9a-f-]{36}$/.test(p.id) && !is?.gone && (!is || is.by === user || this.who(user)?.role !== 'child');
+      case 'plan': return !this.onlyMap(user) && /^[0-9a-f-]{36}$/.test(p.id) && !is?.gone && (!is || (!!is.data && mayEdit(JSON.parse(is.data) as Plan, is.by, user, this.who(user)?.role)));
       case 'moment': return this.mayChat(user) && /^[0-9a-f-]{36}$/.test(p.id) && !is?.gone && (p.data ? (is ? is.by === user : !!this.picture(p.id, user)?.ready) : !is || is.by === user || guardian(user));
-      case 'note': return this.mayChat(user) && /^[0-9a-f-]{36}$/.test(p.id) && !is?.gone && (p.data ? !is || is.by === user : !is || is.by === user || guardian(user));
+      case 'note': return this.mayChat(user) && /^[0-9a-f-]{36}$/.test(p.id) && !is?.gone && (!!p.data || !is || is.by === user || guardian(user)); // anyone may change it, as on a real door
+      case 'spot': return this.mayChat(user) && !!p.data && p.id === idOf.spot(p.id.slice(0, 36)) && this.rows(`id = ? and kind = 'note' and data is not null`, p.id.slice(0, 36)).length > 0;
       case 'tick': { // anyone may tick a line that is there
         const note = this.rows(`id = ? and kind = 'note' and data is not null`, p.id.slice(0, 36))[0];
         return this.mayChat(user) && !!p.data && !!note && !!(JSON.parse(note.data!) as Note).list?.some((x) => p.id === idOf.tick(note.id, x.k));
@@ -203,10 +206,22 @@ export class Things {
       if (raw.kind === 'plan' && data) { // someone in it may have left while this phone was away
         const p = data.data as unknown as Plan, who = p.who.filter((x) => !!this.who(x));
         p.who = p.who.length && !who.length ? [me.user] : who; // nobody left of them: it stays, with who wrote it
+        const was = this.rows(`id = ? and kind = 'plan' and data is not null`, raw.id)[0];
+        const edit = was && !ownsPlan(was.by, me.user, this.who(me.user)?.role) ? (JSON.parse(was.data!) as Plan).edit : p.edit?.filter((x) => !!this.who(x));
+        if (edit) p.edit = edit; else delete p.edit;
       }
-      const p = { ...raw, data: data && data.data } as Put, is = this.rows('id = ?', p.id)[0], text = p.data && JSON.stringify(p.data);
+      const is = this.rows('id = ?', raw.id)[0];
+      if (raw.kind === 'note' && data) { const n = data.data as unknown as Note; delete n.last; if (is && is.by !== me.user) n.last = me.user; }
+      const p = { ...raw, data: data && data.data } as Put, text = p.data && JSON.stringify(p.data);
       if (is && is.kind !== p.kind) { no.push({ id: p.id, why: 'no' }); continue; }
-      if (is && is.by === me.user && (is.data === text || ((p.kind === 'msg' || p.kind === 'hand') && text && is.data) || (is.gone && ONCE.includes(p.kind)))) { again.push(is); ok.push(p.id); continue; } // it came before
+      const note = p.kind === 'note' && !!text && this.mayChat(me.user);
+      if (note && is?.data === text) { again.push(is); ok.push(p.id); continue; }
+      if (note && raw.was !== undefined && is?.rev !== raw.was) { // someone was faster, or took it down
+        again.push(is ?? { id: p.id, kind: 'note', by: me.user, at: now, rev: 0, data: null, gone: now });
+        no.push({ id: p.id, why: 'old' });
+        continue;
+      }
+      if (is && p.kind !== 'spot' && is.by === me.user && (is.data === text || ((p.kind === 'msg' || p.kind === 'hand') && text && is.data) || (is.gone && ONCE.includes(p.kind)))) { again.push(is); ok.push(p.id); continue; } // it came before
       if (!is && !text) { again.push({ id: p.id, kind: p.kind, by: me.user, at: now, rev: 0, data: null, gone: now }); ok.push(p.id); continue; } // nothing there to delete
       if (p.kind === 'seen' && is?.data && p.data && (JSON.parse(is.data) as { rev: number }).rev >= p.data.rev) { again.push(is); ok.push(p.id); continue; }
       if (!this.may(me.user, p, is)) { no.push({ id: p.id, why: 'no' }); continue; }
@@ -286,17 +301,20 @@ export class Things {
   // What someone reports: only what they can read themselves, and not their own. The words of a message come from the phone that
   // reports it, with the proof that they are the ones that were sent. A photo of the chat comes from there too: `print` tells
   // whether it is the same one
+  // A note counts as said by who changed it last
   async message(user: string, id: string, proof?: { data: string; k: string }): Promise<{ by: string; at: number; text: string; picture: Uint8Array | null; print: string | null; drawing: string | null } | 'unproven' | null> {
     const r = this.rows('id = ?', id)[0];
-    if (!r?.data || !(SAID.includes(r.kind) || r.kind === 'note') || r.by === user || !this.sees(user)(r)) return null;
-    const said = { by: r.by, at: r.at, picture: null, print: null, drawing: null };
+    if (!r?.data || !(SAID.includes(r.kind) || r.kind === 'note') || !this.sees(user)(r)) return null;
+    const last = r.kind === 'note' ? (JSON.parse(r.data) as Note).last : undefined, by = last ?? r.by;
+    if (by === user) return null;
+    const said = { by, at: r.at, picture: null, print: null, drawing: null };
     if (r.kind === 'msg') {
       if (!proof || (await promiseOf(proof.k, id, r.kind, r.by, proof.data)) !== (JSON.parse(r.data) as Sealed).c) return 'unproven';
       const d = KINDS.msg.safeParse(jsonOf(proof.data)).data;
       return { ...said, text: d ? [d.text, d.file && `File: ${d.file.name}`, d.video && 'A video. This is its first picture', ...(d.poll?.of.map((x) => `○ ${x.t}`) ?? [])].filter(Boolean).join('\n') : proof.data, print: d?.pic?.print ?? null };
     }
     const d = JSON.parse(r.data) as Partial<Note & Moment>;
-    return { ...said, text: [d.text, ...(d.list ?? []).map((x) => `- ${x.t}`)].filter(Boolean).join('\n'), picture: r.kind === 'moment' ? await this.bin.get(`${id}/big`) : null, drawing: d.ink ? JSON.stringify(d.ink) : null };
+    return { ...said, text: [d.text, ...(d.list ?? []).map((x) => `- ${x.t}`), last && '(Someone else put this note up. This person changed it last, so not all of it need be theirs.)'].filter(Boolean).join('\n'), picture: r.kind === 'moment' ? await this.bin.get(`${id}/big`) : null, drawing: d.ink ? JSON.stringify(d.ink) : null };
   }
 
   // --- photos. Those of the chat, and its files, are only on the phones of the family: here is what each must be, and who may have it ---
@@ -484,11 +502,6 @@ export class Things {
   }
 }
 
-// When the next reminder of a plan is due
-function nextBell(p: Plan, now: number) {
-  if (p.remind === null) return null;
-  for (const t of timesOf([['', p]], now, now + 400 * DAY, p.zone)) { const at = remindAt(p, t, p.zone); if (at !== null && at > now) return at; }
-  return null;
-}
+const nextBell = (p: Plan, now: number) => nextReminder(p, now);
 const shown = (r: Row) => ({ id: r.id, kind: r.kind, by: r.by, at: r.at, rev: r.rev, data: r.data === null ? null : JSON.parse(r.data) }) as Passed;
 const jsonOf = (t: string): unknown => { try { return JSON.parse(t); } catch { return null; } };

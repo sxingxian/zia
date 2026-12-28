@@ -6,8 +6,9 @@
 # With ONLY=look it stops at the globe, after changing to Light 3D and back; with ONLY=directions it walks a pretend way to someone, and stops there;
 # with ONLY=chat it writes messages, also without internet;
 # with ONLY=plans it plans something, also without internet, and waits for a reminder;
+# with ONLY=calendar it brings events in from the phone's own calendar;
 # with ONLY=moments it looks at photos, adds one without internet, and puts it on the map;
-# with ONLY=notes it draws a note and ticks a list, also without internet, and gets Zia Plus;
+# with ONLY=notes it moves a note, changes someone else's, draws one and ticks a list, also without internet, and gets Zia Plus;
 # with ONLY=sos it sends an SOS, without internet first, and answers a pretend one;
 # with ONLY=sharing it sends an invitation with its picture, starts an event and shares a trip;
 # with ONLY=over it is installed over an older app with an old map, which must become the new one;
@@ -244,12 +245,12 @@ open_map() {
 }
 # Ending an app that draws a map can take the emulator down, so the walks that end it do so before there is a map
 case "$ONLY" in
-  chat | plans | notes) adb shell pm grant "$app" android.permission.POST_NOTIFICATIONS; sees 'Get the map' ;;
+  chat | plans | calendar | notes) adb shell pm grant "$app" android.permission.POST_NOTIFICATIONS; sees 'Get the map' ;;
   moments) sees 'Get the map' ;;
   *) open_map ;;
 esac
 # The question about a bus slides in at the top of any screen, and would take the next touch there
-case "$ONLY" in chat | plans | notes | moments) adb shell am start -a android.intent.action.VIEW -d "'zia://family/rides?space=trial'" "$app" > /dev/null; tap 'Share my bus rides' last; sleep 3 ;; esac
+case "$ONLY" in chat | plans | calendar | notes | moments) adb shell am start -a android.intent.action.VIEW -d "'zia://family/rides?space=trial'" "$app" > /dev/null; tap 'Share my bus rides' last; sleep 3 ;; esac
 if [ -n "$abroad" ]; then
   tap 'Find a place'; sleep 5; shot
   tap 'Get them, '
@@ -292,8 +293,11 @@ if [ "$ONLY" = chat ]; then
   for i in $(seq 30); do adb logcat -d -s ReactNativeJS | grep -q 'trial: video' && break; sleep 2; done # it takes a few seconds
   adb logcat -d -s ReactNativeJS | grep 'trial: video works' || { adb logcat -d -s ReactNativeJS | grep 'trial: video' || echo 'the video check never ended'; exit 1; }
   tap 'Chicken rice, 2 votes'; sees 'Chicken rice, 3 votes'; shot # a poll
+  tap 'Grandpa mentioned you.*'; sees 'Grandpa: @You.*'; sleep 3; [ -z "$(where 'Grandpa mentioned you.*')" ] || { echo 'the mention still counts as missed'; exit 1; }; shot
   tap 'Message to The Tans'; type_in h e l l o; shot # above the keyboard
   tap 'Send$'; adb shell input keyevent 4; sees 'You: hello.*'; sees 'Dad: .*'; shot
+  # a mention, chosen from the list; what is typed next stands behind it
+  tap 'Message to The Tans'; type_in @ g; sees 'Mention Grandpa'; shot; tap 'Mention Grandpa'; type_in h i; tap 'Send$'; adb shell input keyevent 4; sees 'You: @Grandpa hi.*'; shot
   # without internet it waits, also through a restart, and then goes by itself
   adb shell cmd connectivity airplane-mode enable; sees 'No internet.*'
   tap 'Message to The Tans'; type_in l a t e r; tap 'Send$'; adb shell input keyevent 4; sees 'Waiting to be sent'; shot
@@ -345,7 +349,10 @@ if [ "$ONLY" = plans ]; then
   # without internet it waits, also through a restart, and then goes by itself
   adb shell cmd connectivity airplane-mode enable; sees 'No internet.*'
   tap 'New plan'; tap 'What is planned.'; type_in s w i m; adb shell input keyevent 4; tap 'Aiden$'; shot
-  tap 'Time,.*'; sees 'What time.*'; shot; at=$(where '09|1[0-9]|2[0-3]|0[0-8]' last); adb shell input swipe $at ${at% *} $((${at#* } - 300)) 600; sleep 3; shot; tap 'Done$'
+  tap 'Repeat, .*'; tap 'Every week$'; tap 'Wednesday'; tap 'Friday'; tap 'Less often'; shot; tap 'Done$'
+  tap 'Remind, .*'; tap '1 day before'; shot; tap 'Done$'
+  tap 'Can edit, .*'; tap 'Aiden'; shot; tap 'Done$'
+  tap 'Starts at, .*'; sees 'Starts at.$'; shot; at=$(where '([01][0-9]|2[0-3])$' last); adb shell input swipe $at ${at% *} $((${at#* } - 300)) 600; sleep 3; shot; tap 'Done$'
   tap 'Save$'; sees 'Swim,.*|swim,.*'; shot
   adb shell am force-stop "$app"; page plans; sees 'swim,.*Waiting for internet|Swim,.*Waiting for internet'; shot
   adb shell cmd connectivity airplane-mode disable
@@ -358,9 +365,52 @@ if [ "$ONLY" = plans ]; then
   grep -q 'Tea with Lena' emulator/notices.txt || { echo 'no reminder'; exit 1; }
   adb shell cmd statusbar expand-notifications; sleep 5; shot; tap 'Tea with Lena.*'; sees 'Planned by Lena'; shot
   page plans; tap 'Football,.*'; sees 'Bring both shirts'; shot
+  # into the chat, and back from there
+  tap 'Send to the chat'; sees 'Send to the chat.$'; shot; tap 'Send$'; sees 'You: Plan: Football.*'; sleep 3; shot
+  tap 'You: Plan: Football.*'; sees 'Planned by Dad'
+  # from outside: a shortcut's link, another app that adds to a calendar, and the icon's own menu. Nothing is there before Save
+  page 'plan?title=Camp%20fire&day=tomorrow&from=20:00'; sees 'From outside Zia'; shot
+  adb shell am start -a android.intent.action.INSERT -t vnd.android.cursor.dir/event -p "$app" --es title Haircut --es eventLocation Salon --el beginTime "$(date -d 'tomorrow 02:00 UTC' +%s)000" --el endTime "$(date -d 'tomorrow 02:45 UTC' +%s)000"
+  sees 'Haircut'; shot; page plans; sees 'Football,.*'; [ -z "$(where 'Haircut,.*|Camp fire,.*')" ] || { echo 'saved by itself'; exit 1; }
+  adb shell am start -a android.intent.action.INSERT -t vnd.android.cursor.dir/event -p "$app" --es title Haircut --el beginTime "$(date -d 'tomorrow 02:00 UTC' +%s)000"
+  sees 'Haircut'; tap 'Save$'; sees 'Haircut,.*'; shot
+  adb shell dumpsys shortcut | grep -A3 "$app" | grep -q 'id=plan' || adb shell dumpsys shortcut | grep -q 'id=plan' || { echo 'no shortcut'; exit 1; }
   adb shell pidof "$app"
   adb logcat -d > emulator/log.txt
   clean emulator/log.txt '|ReactNativeJS.*(map:|map tile|push:|plans:)'
+  exit
+fi
+if [ "$ONLY" = calendar ]; then
+  page() { adb shell am start -a android.intent.action.VIEW -d "'zia://$1'" "$app" > /dev/null; }
+  # a calendar on this phone: once, every Monday and Wednesday, whole days, over midnight, and with a link that must not come along
+  who='account_name=walk&account_type=LOCAL'
+  adb shell "content insert --uri 'content://com.android.calendar/calendars?caller_is_syncadapter=true&$who' --bind account_name:s:walk --bind account_type:s:LOCAL --bind name:s:own --bind calendar_displayName:s:Own --bind calendar_color:i:-16776961 --bind calendar_access_level:i:700 --bind ownerAccount:s:walk --bind visible:i:1 --bind sync_events:i:1"
+  cal=$(adb shell "content query --uri content://com.android.calendar/calendars --projection _id --where \"account_name='walk'\"" | grep -o '_id=[0-9]*' | cut -d= -f2)
+  day() { echo $(($(TZ=Asia/Singapore date -d "$(TZ=Asia/Singapore date -d "$1" +%F) $2" +%s) * 1000)); }
+  put() { adb shell "content insert --uri content://com.android.calendar/events --bind calendar_id:i:$cal --bind eventTimezone:s:Asia/Singapore $1"; }
+  put "--bind title:s:Checkup --bind dtstart:l:$(day '2 days' 09:00) --bind dtend:l:$(day '2 days' 09:45) --bind eventLocation:s:meet.example.com/secret --bind description:s:private"
+  put "--bind title:s:Swimming --bind dtstart:l:$(day 'next monday' 16:00) --bind duration:s:P3600S --bind rrule:s:'FREQ=WEEKLY;BYDAY=MO,WE'"
+  start=$(($(date -u -d "$(TZ=Asia/Singapore date -d '3 days' +%F)" +%s) * 1000))
+  put "--bind title:s:Holiday --bind allDay:i:1 --bind dtstart:l:$start --bind dtend:l:$((start + 3 * 86400000)) --bind eventTimezone:s:UTC"
+  put "--bind title:s:Party --bind dtstart:l:$(day '4 days' 22:00) --bind dtend:l:$(day '5 days' 02:00)"
+  adb shell "content query --uri content://com.android.calendar/events --projection title:dtstart:rrule"
+  ! adb shell dumpsys package "$app" | grep WRITE_CALENDAR || { echo 'it asks for more than reading'; exit 1; }
+  adb shell am force-stop "$app"
+  page plans; sees 'Football,.*'; tap 'New plan'; sees 'What is planned.'; adb shell input keyevent 4; shot
+  tap 'Choose from this phone.s calendar'; sees 'Bring in your events'; shot
+  tap 'Show my events'; sees "Don.t allow|Don.t Allow"; shot; tap 'Allow$'
+  sees 'Checkup,.*'; shot; [ -z "$(where '.*(secret|private).*')" ] || { echo 'too much is shown'; exit 1; }
+  sees 'Swimming,.*Every Mon and Wed.*'; sees 'Holiday,.*All day, 3 days.*'; sees 'Party,.*Until 2:00.*'
+  tap 'Checkup,.*'; tap 'Swimming,.*'; tap 'Holiday,.*'; tap 'Party,.*'; shot
+  tap 'Add 4 events'; sees 'Who are they for.'; shot; tap 'Add to The Tans'; sees 'Checkup,.*'; shot
+  page 'plans/bring?space=trial'; sees 'Checkup,.*In Zia already'; sees 'Swimming,.*In Zia already'; sees 'Holiday,.*In Zia already'; sees 'Party,.*In Zia already'; shot
+  # it moves on the phone: Zia notices once someone looks again
+  adb shell "content update --uri content://com.android.calendar/events --bind dtstart:l:$(day '2 days' 11:00) --bind dtend:l:$(day '2 days' 11:45) --where \"title='Checkup'\""
+  adb shell input keyevent 3; sleep 3; page 'plans/bring?space=trial'; sees 'Checkup,.*Changed on your phone'; tap 'Checkup,.*'; shot
+  tap 'Update 1 event'; sees 'Checkup, 11:00.*'; shot
+  adb shell pidof "$app"
+  adb logcat -d > emulator/log.txt
+  clean emulator/log.txt '|ReactNativeJS.*(map:|map tile|push:|plans:|calendar:|things:)'
   exit
 fi
 if [ "$ONLY" = moments ]; then
@@ -399,7 +449,15 @@ fi
 if [ "$ONLY" = notes ]; then
   adb shell am force-stop "$app"
   page() { adb shell am start -a android.intent.action.VIEW -d "'zia://$1'" "$app" > /dev/null; }
-  page notes; sees '.*Shopping.*'; shot; tap '.*Shopping.*'; tap 'milk$'; sleep 3; shot
+  page family; sees 'Fridge door, .*'; shot
+  page notes; sees '.*Shopping.*'; shot
+  # a note comes off when it is held, and lies on top where it is let go
+  at=$(where '.*Love you.*'); read -r x y <<< "$at"
+  adb shell input draganddrop "$x" "$y" $((x + 120)) $((y - 300)) 3000; sleep 3; shot
+  [ "$(where '.*Love you.*')" != "$at" ] || { echo 'the note did not move'; exit 1; }
+  page notes; tap '.*Shopping.*'; tap 'milk$'; sleep 3; shot
+  # Lena wrote it, and anyone may change it
+  tap 'Edit$'; tap 'Line 5'; type_in r i c e; shot; adb shell input keyevent 4; tap 'Save$'; sees '.*Edited by you'; shot
   adb shell cmd connectivity airplane-mode enable
   page notes; sees 'No internet.*'; tap 'New note'; sees 'Put it up'
   for s in '300 900 500 1300' '500 1300 800 850' '400 1450 850 1450'; do adb shell input swipe $s 700; sleep 2; done; shot

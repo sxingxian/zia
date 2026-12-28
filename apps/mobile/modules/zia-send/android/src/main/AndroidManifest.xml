@@ -1,0 +1,13 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <application>
+    <!-- Other apps offer Zia where they add something to a calendar. It draws nothing and passes the words on -->
+    <activity android:name=".AddActivity" android:exported="true" android:label="Zia" android:theme="@android:style/Theme.NoDisplay" android:excludeFromRecents="true" android:noHistory="true" android:taskAffinity="">
+      <intent-filter>
+        <action android:name="android.intent.action.INSERT" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <data android:mimeType="vnd.android.cursor.dir/event" />
+        <data android:mimeType="vnd.android.cursor.item/event" />
+      </intent-filter>
+    </activity>
+  </application>
+</manifest>

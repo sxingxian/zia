@@ -8,12 +8,13 @@ import { useFamily, useLate, useNow, useSpace } from '../../../src/family/store'
 import { Above, Banner, Head, HEAD, Lines, Round } from '../../../src/parts';
 import { P } from '../../../src/paths';
 import { Days } from '../../../src/plans/Days';
+import { canBring } from '../../../src/plans/phone';
 import { PlanRow } from '../../../src/plans/PlanRow';
 import { byDay, dayNamed, dayOnly, monthName, monthOf, weekOf } from '../../../src/plans/plans';
 import { here, usePlans } from '../../../src/plans/store';
 import { useBar } from '../../../src/TabBar';
 import { useTheme } from '../../../src/theme';
-import { Body, Button } from '../../../src/ui';
+import { Body, Button, TextButton } from '../../../src/ui';
 
 const AHEAD = 30, FAR = 400, MOST = 20; // days to look ahead, further if nothing comes in them, and plans to show
 
@@ -54,6 +55,7 @@ export default function PlansTab() {
             <View style={{ alignItems: 'center', gap: 14, paddingVertical: 36 }}>
               <Body mute>{open ? chosen === today ? 'Nothing today' : `Nothing on ${dayOnly(chosen, today)}` : 'Nothing planned yet'}</Body>
               {!over && <Button small ghost title="  Add a plan  " onPress={add} />}
+              {!over && canBring && !plans.all.size && <TextButton title="Choose from this phone’s calendar" onPress={() => router.push(`/plans/bring?space=${space.id}`)} />}
             </View>
           )}
         </View>
