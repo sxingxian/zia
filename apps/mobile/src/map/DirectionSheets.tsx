@@ -2,7 +2,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
-import { BUS_ROADS } from '@zia/shared';
+import { trainsAt } from '@zia/shared';
 import { useBus } from '../bus/store';
 import { avatarOf } from '../family/avatars';
 import { Face } from '../family/Face';
@@ -75,7 +75,7 @@ function Head({ face, title, note, end }: { face: ReactNode; title: string; note
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
       {face}
       <View style={{ flex: 1, gap: 2 }} accessibilityLiveRegion="polite">
-        <Text accessibilityRole="header" style={{ color: c.ink, fontFamily: fonts.bold, fontSize: 19 }}>{title}</Text>
+        <Text accessibilityRole="header" numberOfLines={2} style={{ color: c.ink, fontFamily: fonts.bold, fontSize: 19 }}>{title}</Text>
         <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 14, lineHeight: 20 }}>{note}</Text>
       </View>
       {end}
@@ -277,8 +277,8 @@ export function ChooseWay({ person, now, room, tells, onTell, onClose }: { perso
       <View accessibilityRole="radiogroup" style={{ flexDirection: 'row', gap: 8 }}>
         {MODES.map(({ mode, name: plainName }) => {
           const [on, w] = [mode === t.mode, t.ways[mode]];
-          const mrt = mode === 'bus' && BUS_ROADS.includes(cc ?? '');
-          const name = mrt ? 'MRT and bus' : plainName;
+          const mrt = mode === 'bus' && trainsAt(cc, t.here);
+          const name = mrt ? `${mrt} and bus` : plainName;
           const says = w ? minutes(timeLeft(w, 0, 0, lines, now).seconds) : w === null ? (mode !== 'bus' ? 'No way' : !mrt ? 'No bus' : isNight(new Date(now)) ? 'Not now' : 'No way') : '…';
           return (
             <Pressable key={mode} accessibilityRole="radio" accessibilityLabel={`${name}, ${says}`} accessibilityState={{ checked: on, disabled: !w }} disabled={!w} onPress={() => trip.setMode(mode)}

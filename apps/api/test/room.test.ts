@@ -23,7 +23,7 @@ beforeAll(async () => {
           const rooms = durableRooms(env.ROOMS), url = new URL(req.url), space = url.pathname;
           if (req.method === 'PUT') { const [what, ...args] = await req.json(); return Response.json(await rooms[what](space, ...args) ?? null); }
           if (req.method === 'POST') { await rooms.sync(space, await req.json()); return new Response('ok'); }
-          return rooms.connect(space, url.searchParams.get('as'), req);
+          return rooms.connect(space, url.searchParams.get('as'), url.searchParams.get('as'), req);
         } };`,
     },
     bundle: true, write: false, format: 'esm', external: ['cloudflare:workers', 'node:*'],
@@ -477,7 +477,11 @@ describe('the live room', () => {
       await until(() => eye.seen.lena?.sos?.practice);
       await until(() => !eye.seen.lena?.sos?.practice); // runs out
       expect(sent()).toHaveLength(1);
-      for (let i = 0; i < 3; i++) await act('lena', start(randomUUID(), { practice: true })), await wait(750);
+      for (let i = 0; i < 3; i++) { // one at a time, however slow this machine is
+        await act('lena', start(randomUUID(), { practice: true }));
+        await until(() => eye.seen.lena?.sos?.practice);
+        await until(() => !eye.seen.lena?.sos?.practice);
+      }
       expect(await act('lena', start(randomUUID(), { practice: true }))).toBe(false); // enough for this hour
       expect(await act('lena', start(randomUUID()))).toBe(true);
     });

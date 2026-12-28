@@ -23,14 +23,14 @@ import type { Trips } from './trips';
 export type Maps = { store: MapStore; source: MapSource; limitBytes: number };
 export type Rooms = {
   sync(space: string, rules: s.Rules): Promise<void>;
-  connect(space: string, user: string, req: Request): Promise<Response>;
+  connect(space: string, user: string, session: string, req: Request): Promise<Response>;
   // sharing passes, by their hash. `session` is the sign-in a pass came from, and ends with
   grant(space: string, user: string, session: string, pass: string, until: number): Promise<boolean>;
   report(space: string, pass: string, said: s.Said): Promise<s.Told | null>;
   end(space: string, session: string): Promise<void>;
   sos(space: string, user: string, act: s.SosAct): Promise<boolean>; // false: it does not count in this family
   pastSos(space: string): Promise<s.PastSos[]>;
-  message(space: string, user: string, id: string): Promise<{ by: string; at: number; text: string; picture: Uint8Array | null; print: string | null; drawing: string | null } | null>; // a message or a moment that they can read
+  message(space: string, user: string, id: string, proof?: { data: string; k: string }): Promise<{ by: string; at: number; text: string; picture: Uint8Array | null; print: string | null; drawing: string | null } | 'unproven' | null>; // a message, a moment or a note that they can read
   keepPicture(space: string, user: string, id: string, small: Uint8Array, big: Uint8Array): Promise<'ok' | 'no' | 'slow' | 'full'>;
   give(space: string, user: string, id: string, ask: string, photo: Uint8Array): Promise<boolean>; // a photo of the chat, from a phone that was asked for it (post.ts)
   picture(space: string, user: string, id: string, size: 'small' | s.Want['size']): Promise<Uint8Array | { name: string } | 'later' | null>; // name: where it is in `photos`
@@ -164,7 +164,7 @@ export function createApp(getDeps: (env: unknown) => Deps) {
     await session(c);
     const id = spaceId(c);
     await syncRoom(c, id); // checks membership, and brings the room up to date
-    return rooms(c).connect(id, c.get('userId'), c.req.raw);
+    return rooms(c).connect(id, c.get('userId'), c.get('tokenHash'), c.req.raw);
   });
 
   // ---------- a trip shared by a link (trips.ts) ----------
@@ -332,10 +332,10 @@ export function createApp(getDeps: (env: unknown) => Deps) {
   });
 
   // Timetables for countries without a service that tells the times (see plans.ts)
-  const plan = async <T>(c: Context<Env>, ask: (p: Plans, cc: string) => Promise<T | null>) => {
+  const plan = async <T>(c: Context<Env>, ask: (p: Plans, cc: string) => Promise<T | null>, known: readonly string[] = [...s.BUS_PLANNED, ...s.BUS_ROADS]) => {
     const cc = c.req.param('country') ?? '';
     const p = c.get('deps').plans;
-    if (![...s.BUS_PLANNED, ...s.BUS_ROADS].includes(cc)) throw new ApiError(404, 'no_buses', 'No bus times for this country yet.');
+    if (!known.includes(cc)) throw new ApiError(404, 'no_buses', 'No bus times for this country yet.');
     const got = p && (await ask(p, cc).catch((e) => { console.error('timetables:', (e as Error).message); return null; }));
     if (!got) throw new ApiError(503, 'bus_down', 'The timetables can’t be reached. Try again in a moment.');
     return got;
@@ -350,6 +350,15 @@ export function createApp(getDeps: (env: unknown) => Deps) {
     if (!VERSION.test(version) || !PLAN_FILE.test(file)) throw new ApiError(404, 'not_found', 'No such timetable.');
     await refuseIfOff(c, file.replace(/\.json$/, ''));
     const f = await plan(c, (p, cc) => p.file(cc, version, file));
+    return c.body(f.body!, 200, { 'content-type': 'application/json', 'cache-control': 'private, max-age=604800, immutable' });
+  });
+
+  // The train lines of a country: the whole of them, so nobody learns where someone goes
+  app.get('/trains/:country', async (c) => c.json({ version: (await plan(c, (p, cc) => p.index(cc, 'trains'), Object.keys(s.TRAINS))).version }));
+  app.get('/trains/:country/:version', async (c) => {
+    const { version } = c.req.param();
+    if (!VERSION.test(version)) throw new ApiError(404, 'not_found', 'No such file.');
+    const f = await plan(c, (p, cc) => p.file(cc, version, 'trains.json', 'trains'), Object.keys(s.TRAINS));
     return c.body(f.body!, 200, { 'content-type': 'application/json', 'cache-control': 'private, max-age=604800, immutable' });
   });
 
@@ -898,12 +907,14 @@ export function createApp(getDeps: (env: unknown) => Deps) {
     return c.body(data);
   });
 
-  // Someone reports a message, a moment or a note. Its text comes from the room, so nobody can put words into another's mouth
+  // Someone reports a message, a moment or a note. Nobody can put words into another's mouth: what was locked comes with a
+  // proof that the room checks, anything else comes from the room
   app.post('/spaces/:id/reports', async (c) => {
     const id = spaceId(c);
-    const { message, picture: sent } = await body(c, s.reportMessage);
+    const { message, picture: sent, proof } = await body(c, s.reportMessage);
     await syncRoom(c, id); // checks membership
-    const m = await rooms(c).message(id, c.get('userId'), message);
+    const m = await rooms(c).message(id, c.get('userId'), message, proof);
+    if (m === 'unproven') throw new ApiError(400, 'unproven', 'This message can’t be opened on this phone, so it can’t be reported.');
     if (!m) throw new ApiError(404, 'not_found', 'This message is not there any more.');
     if (m.print) { // a photo of the chat, which only phones have: the same one that was sent, or none
       m.picture = sent ? read(sent) : null;

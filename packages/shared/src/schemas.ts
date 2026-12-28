@@ -170,6 +170,14 @@ export type NikoFamily = { name: string; people: NikoPerson[] };
 export const BUS_COUNTRIES: readonly string[] = ['SG']; // a service tells the times
 export const BUS_ROADS: readonly string[] = ['SG']; // the service gives only stops; the roads between them are in a file from OpenStreetMap
 export const BUS_PLANNED: readonly string[] = ['MY', 'HK', 'GB', 'TW']; // stops and lines in files on the phone, mostly with a timetable (apps/mobile/src/bus/plans.ts)
+// Where directions know the trains, from files of zia-maps (bus/trains.py there): what people there call them, and the box around their lines
+export const TRAINS: Partial<Record<string, { name: string; box: readonly [west: number, south: number, east: number, north: number] }>> = {
+  SG: { name: 'MRT', box: [103.6, 1.15, 104.1, 1.5] },
+  HK: { name: 'MTR', box: [113.85, 22.15, 114.35, 22.6] },
+  TW: { name: 'MRT', box: [121.1, 24.85, 121.75, 25.25] },
+  MY: { name: 'Train', box: [101.3, 2.6, 101.95, 3.45] },
+};
+export const trainsAt = (cc: string | null | undefined, p: LonLat | null | undefined) => { const t = TRAINS[cc ?? '']; return t && p && p.lon > t.box[0] && p.lon < t.box[2] && p.lat > t.box[1] && p.lat < t.box[3] ? t.name : null; };
 export const BUS_STOPS_AT_ONCE = 3;
 // What a phone may ask the times of, by country: up to 3 stops
 const MTR_SIGN = '[0-9A-Z]{2,5}-[A-Za-z]{1,2}\\d{3}'; // one for each of its lines at a stop

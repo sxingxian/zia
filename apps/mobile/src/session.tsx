@@ -3,6 +3,7 @@ import type { Me } from '@zia/shared';
 import { forgetClosed } from './bus/pocketStore';
 import { forgetPhotos } from './family/photos';
 import { forgetInvite } from './invite/files';
+import { forgetYear } from './year/files';
 import { maps } from './maps/maps';
 import { forgetRoads } from './roads/store';
 import { forgetSos } from './sos/store';
@@ -10,6 +11,8 @@ import { shelf } from './things/disk';
 import { share } from './trips/store';
 import { forgetMoments } from './moments/store';
 import { cancelRings } from './plans/rings';
+import { turnOff } from './things/backup';
+import { forgetVideos } from './videos/store';
 import { forgetThings } from './things/store';
 import { api, HttpError, tokenStore } from './api';
 
@@ -39,7 +42,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         await share.forget();
         await cancelRings();
         await forgetMoments(false);
-        await forgetThings();
+        await forgetThings(false);
         setMe(null);
       } else setMe((m) => (m === undefined ? null : m));
     }
@@ -63,11 +66,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     await share.forget();
     await tokenStore.clear();
     await cancelRings();
+    forgetVideos();
     await forgetMoments(true);
-    await forgetThings();
+    await turnOff();
+    await forgetThings(true);
     setMe(null);
     forgetPhotos();
     forgetInvite();
+    forgetYear();
     await forgetRoads().catch((e) => console.warn('roads:', e));
     await maps.clear().catch((e) => console.warn('maps:', e));
   }, []);
