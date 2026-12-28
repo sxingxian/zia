@@ -1,6 +1,7 @@
 // The 2D map, for phones that are too slow for the 3D one. MapLibre draws it and knows its own fingers; what stands on it is
 // Zia's. To the rest of Zia it is a `MapScene`, as the 3D one is, with everything in the metres of the first country's map.
 import { useEffect, useMemo, useRef, useState } from 'react';
+import type { ExpressionSpecification } from '@maplibre/maplibre-gl-style-spec';
 import { Image, StyleSheet, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import { Camera as Eye, GeoJSONSource, Images, Layer, Map as MapLibre, Marker, type CameraRef, type ViewStateChangeEvent } from '@maplibre/maplibre-react-native';
@@ -11,6 +12,7 @@ import { group, labels } from '../map/labels';
 import type { Point } from '../map/line';
 import { guessed, Tag, type Said } from '../map/Names';
 import type { Marker as One, Placed } from '../map/people';
+import type { Band } from '../map/rails';
 import { prints, SHOT, type Print } from '../map/prints';
 import type { MapScene, Seen } from '../map/scene';
 import type { ShotAt } from '../map/shots';
@@ -28,6 +30,7 @@ const SIZE = { stop: 28, open: 40, bus: 38, place: 42 }, ORDER = ['stop', 'open'
 const SIGNS = { stop: require('../../assets/map/sign-stop.webp') as number, open: require('../../assets/map/sign-open.webp') as number, bus: require('../../assets/map/sign-bus.webp') as number, place: require('../../assets/map/sign-place.webp') as number };
 const DRIVEN = '#0E8F79', AHEAD = '#9DB3AE';
 const CLOSEST = 19.5, FIRST = 900; // metres
+const STEPS_BACK: ExpressionSpecification = ['interpolate', ['linear'], ['zoom'], 14.5, 1, 16.5, 0.35]; // the metro lines, behind the streets from near
 const REGROUP = 0.2; // of a zoom step: who stands side by side is worked out again
 
 type Hears = {
@@ -52,6 +55,7 @@ export default function FlatMap({ hears, onStart, naming, area, quiet }: Props) 
   const [photos, setPhotos] = useState<ShotAt[]>([]);
   const [posts, setPosts] = useState<Sign[]>([]);
   const [way, setWay] = useState<{ points: Point[]; done: number }>({ points: [], done: -1 });
+  const [bands, setBands] = useState<{ bands: Band[]; dots: { x: number; y: number }[] }>({ bands: [], dots: [] });
   const [camera, setCamera] = useState<Camera | null>(null); // where it rests
   const [, setWider] = useState(0);
   const kept = useRef({ goal: { x: 0, y: 0, distance: FIRST } as Goal, lift: 0, now: null as Camera | null, ready: false, base: null as Manifest | null, size: { width: 1, height: 1 }, people: [] as { id: string; x: number; y: number; size: number }[], shots: [] as Print[], posts: [] as Sign[], side: new Map<string, 0 | 1>(), wide: new Map<string, number>() }).current;
@@ -83,7 +87,7 @@ export default function FlatMap({ hears, onStart, naming, area, quiet }: Props) 
     },
     beside: (all) => setLands(([m]) => (m ? [m, ...all.filter((o) => o.country !== m.country)] : [])),
     have: (shas) => setHeld((h) => (h.length === shas.length && h.every((x, i) => x === shas[i]) ? h : shas)),
-    people: setCrowd, shots: setPhotos, signs: (list) => setPosts(list), route: (points, done) => setWay({ points, done }),
+    people: setCrowd, shots: setPhotos, signs: (list) => setPosts(list), route: (points, done) => setWay({ points, done }), rails: (all, dots) => setBands({ bands: all, dots }),
     fly: ({ x, y, distance }) => go({ ...(x !== undefined && y !== undefined ? { x, y } : {}), ...(distance ? { distance } : {}) }),
     zoom: (by) => go({ distance: kept.goal.distance / by }, 260),
     land: (x, y) => go({ x, y, distance: 1_600 }, 0),
@@ -206,6 +210,13 @@ export default function FlatMap({ hears, onStart, naming, area, quiet }: Props) 
     };
   }, [base, way, posts, crowd]);
 
+  const lines = useMemo((): GeoJSON.FeatureCollection => ({
+    type: 'FeatureCollection', features: base ? bands.bands.map((b) => ({ type: 'Feature', properties: { tint: b.colour }, geometry: { type: 'LineString', coordinates: b.points.map((p) => { const { lon, lat } = lonLat(base, p); return [lon, lat]; }) } })) : [],
+  }), [base, bands]);
+  const dots = useMemo((): GeoJSON.FeatureCollection => ({
+    type: 'FeatureCollection', features: base ? bands.dots.map((p) => { const { lon, lat } = lonLat(base, p); return { type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: [lon, lat] } }; }) : [],
+  }), [base, bands]);
+
   return (
     <View style={StyleSheet.absoluteFill} onLayout={(e) => { const { width, height } = e.nativeEvent.layout; if (!width || !height) return; kept.size = { width, height }; setSize({ width, height }); go({}, 0); }}>
       {!!style && !!first && !!base && !!size && (
@@ -215,6 +226,13 @@ export default function FlatMap({ hears, onStart, naming, area, quiet }: Props) 
           onPress={(e) => tell.current.onTap(...e.nativeEvent.point)} onLongPress={(e) => tell.current.onHold(...e.nativeEvent.point)}>
           <Eye ref={eye} initialViewState={stop(aimed(base, kept.goal), 0)} minZoom={base.flat?.zooms.wide[0] ?? 8} maxZoom={CLOSEST} />
           <Images images={SIGNS} />
+          <GeoJSONSource id="rails" data={lines}>
+            <Layer id="rail-edge" type="line" beforeId={WAY_UNDER} layout={{ 'line-cap': 'round', 'line-join': 'round' }} paint={{ 'line-color': '#FFFFFF', 'line-width': 6.5, 'line-opacity': STEPS_BACK }} />
+            <Layer id="rail-line" type="line" beforeId={WAY_UNDER} layout={{ 'line-cap': 'round', 'line-join': 'round' }} paint={{ 'line-color': ['get', 'tint'], 'line-width': 4, 'line-opacity': STEPS_BACK }} />
+          </GeoJSONSource>
+          <GeoJSONSource id="platforms" data={dots}>
+            <Layer id="platform" type="circle" beforeId={WAY_UNDER} paint={{ 'circle-radius': ['interpolate', ['linear'], ['zoom'], 11, 2.5, 14, 5], 'circle-color': '#FFFFFF', 'circle-stroke-color': '#15161D', 'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 11, 1.2, 14, 2.2] }} />
+          </GeoJSONSource>
           <GeoJSONSource id="way" data={data.way}>
             <Layer id="way-edge" type="line" beforeId={WAY_UNDER} layout={{ 'line-cap': 'round', 'line-join': 'round' }} paint={{ 'line-color': '#FFFFFF', 'line-width': 9 }} />
             <Layer id="way-line" type="line" beforeId={WAY_UNDER} layout={{ 'line-cap': 'round', 'line-join': 'round' }} paint={{ 'line-color': ['get', 'tint'], 'line-width': 5.5 }} />

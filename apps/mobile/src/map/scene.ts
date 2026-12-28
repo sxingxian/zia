@@ -11,6 +11,7 @@ import { clearTip, FURTHEST, Land, lean, NEAREST, pieces, reach, tipped, walk, t
 import { Cover, makeMaterials, night } from './materials.ts';
 import { makePeople, type Marker, type People, type Placed } from './people.ts';
 import { makeLine, type Point } from './line.ts';
+import { makeRails, type Band } from './rails.ts';
 import { fixedOf, shown as withSigns, type Fixed } from './fixed.ts';
 import { makeShots, type ShotAt } from './shots.ts';
 import { makeSigns, type Sign, type Signs } from './signs.ts';
@@ -160,7 +161,8 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
   // is recorded too, last of all and afresh for each picture. Inside, three.js keeps the order of the children.
   const above = new THREE.BundleGroup();
   const route = makeLine();
-  above.add(route.root, shots.root);
+  const rails = makeRails();
+  above.add(rails.root, route.root, shots.root);
   let keys: Drive | null = null;
   const arm = { now: 1, goal: 1 }; // how much of its distance the camera keeps: it comes nearer when a building stands right before it
   const over = { now: 0, goal: 0 }; // metres the camera stands higher than it would, to clear a roof
@@ -641,6 +643,7 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
     dirty = moving || walking; // one more frame after the last move, exactly on the spot
     place(moving);
     route.place(camera, origin, canvas.clientHeight);
+    rails.place(camera, origin, canvas.clientHeight);
     const faces = people?.place(camera, origin, canvas.clientHeight) ?? [];
     const placed = [...faces, ...shots.place(camera, origin, canvas.clientHeight, faces), ...(signs?.place(camera, origin, canvas.clientHeight) ?? [])];
     deps.onMoved(placed);
@@ -828,6 +831,8 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
     hitShot: (x: number, y: number) => (space ? undefined : shots.hit(x, y)),
     // the way of a bus: driven up to `done`, still ahead after it
     route(points: Point[], done: number) { route.set(points, done); dirty = true; },
+    // the metro and tram lines in sight. Their stations have the signs of the map itself (fixed.ts), so only the 2D map takes the dots
+    rails(bands: Band[], _dots: { x: number; y: number }[]) { rails.set(bands); dirty = true; },
     hitStop: (x: number, y: number) => (space ? undefined : signs?.hit(x, y)),
     pins(list: Pin[]) { pins = list; space?.pins(list); dirty = true; },
     // The map as it stands, once all of it is in (`coming`: also what is still to be fetched) or after `within` ms: side x side dots of red, green, blue and
@@ -912,6 +917,7 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
       signs?.dispose();
       shots.dispose();
       route.dispose();
+      rails.dispose();
       leafy.near.geometry.dispose(); (leafy.near.material as THREE.Material).dispose(); leafy.near.dispose(); sea.geometry.dispose();
       material.dispose();
       if (chip === own) chip = null; // it goes with the renderer that opened it
@@ -941,5 +947,5 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
 }
 export type Scene = Awaited<ReturnType<typeof startScene>>;
 // What the map of the family needs of it: the 2D map (../flat/FlatMap.tsx) can do the same
-export type MapScene = Pick<Scene, 'open' | 'beside' | 'have' | 'people' | 'signs' | 'shots' | 'route' | 'fly' | 'zoom' | 'land' | 'toSpace' | 'cover' | 'at' | 'hit' | 'hitShot' | 'hitStop' | 'fixed'
+export type MapScene = Pick<Scene, 'open' | 'beside' | 'have' | 'people' | 'signs' | 'shots' | 'route' | 'rails' | 'fly' | 'zoom' | 'land' | 'toSpace' | 'cover' | 'at' | 'hit' | 'hitShot' | 'hitStop' | 'fixed'
   | 'turned' | 'north' | 'turnTo' | 'under' | 'pins' | 'pan' | 'drive' | 'look' | 'fling' | 'swing' | 'pinch' | 'rest' | 'resize' | 'stop'>;

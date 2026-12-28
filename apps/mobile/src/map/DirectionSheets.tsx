@@ -19,15 +19,15 @@ import { useTheme } from '../theme';
 import { ShareLine } from '../trips/Sharing';
 import { Button, ErrorText, TextButton } from '../ui';
 import { inkOn } from './labels';
+import { P } from '../paths';
 import { BUS_PATH, Number as BusNumber } from './BusSheets';
 import { Panel } from './FamilySheets';
 
-const TRAIN_PATH = 'M7 4h10a2.5 2.5 0 012.5 2.5V15a2.5 2.5 0 01-2.5 2.5H7A2.5 2.5 0 014.5 15V6.5A2.5 2.5 0 017 4zM4.5 11.5h15M12 4v7.5M8.5 14.5h.01M15.5 14.5h.01M8 17.5L6 21M16 17.5l2 3.5';
 const ICONS = {
   walk: 'M13 2.7a1.8 1.8 0 100 3.6 1.8 1.8 0 000-3.6M9 21l3-6-2.5-3L11 7.5l3 2.5 3 1M12 15l3 2 1 4M11 7.5L8 9l-1 3',
   drive: 'M5 12l1.6-5h10.8L19 12M4 12h16v5H4zM7 17v2M17 17v2M7.5 14.5h.01M16.5 14.5h.01',
   bus: BUS_PATH,
-  train: TRAIN_PATH,
+  train: P.train,
   steps: 'M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01',
   loud: 'M4 9.5v5h3.5L12 18V6L7.5 9.5zM15.5 9a4 4 0 010 6M18 6.5a8 8 0 010 11',
   quiet: 'M4 9.5v5h3.5L12 18V6L7.5 9.5zM16 9.5l5 5M21 9.5l-5 5',
@@ -49,7 +49,7 @@ const TURNS: Record<string, string> = {
   stairs: 'M4 19h4v-4h4v-4h4V7h4',
   lift: 'M6 4h12v16H6zM9.5 10L12 7.5l2.5 2.5M9.5 14l2.5 2.5 2.5-2.5',
   on: BUS_PATH,
-  train: TRAIN_PATH,
+  train: P.train,
   off: BUS_PATH,
   change: 'M4 8.5h15M15 4.5l4 4-4 4M20 15.5H5M9 11.5l-4 4 4 4',
   end: ICONS.pin,

@@ -1,0 +1,102 @@
+import { describe, expect, it } from 'vitest';
+import { Kept } from '../src/rails/kept.ts';
+import { around, dots, entry, gap, going, inSight, near, often, rhythm, same, search, station, stopsOf, toOf, type Rails, type Way } from '../src/rails/rails.ts';
+
+// About 1.1 km between two stations along the equator; a tram stop beside the first; a ring; a branch; another city
+const at = (x: number, y = 0): [number, number] => [Math.round(x * 1000), Math.round(y * 1000)];
+const names: [string, number, number][] = [['Harbour', ...at(0)], ['Outram', ...at(1)], ['Châtelet', ...at(2)], ['End', ...at(3)], ['Harbour stop', ...at(0, 0.1)], ['Far tram', ...at(0.4)], ['Side', ...at(2, 1)], ['Other', ...at(500)], ['City', ...at(501)]];
+const way = (w: Partial<Way> & Pick<Way, 'id' | 'stops' | 'line'>): Way => ({ no: 'NE', name: 'North East Line', kind: 'metro', colour: '#9900aa', secs: w.stops.map((_, i) => i * 120), ...w });
+const r: Rails = {
+  format: 1, stations: names.map(([n, x, y]) => [n, x, y, [], []]),
+  lines: [
+    way({ id: 'a', line: 0, stops: [0, 1, 2, 3], every: [3, 6], from: 330 }), way({ id: 'b', line: 0, stops: [3, 2, 1, 0], as: 0 }), way({ id: 'c', line: 0, stops: [0, 1, 6], pieces: ['??_ibE?', '??_ibE?'] }),
+    way({ id: 'd', line: 3, no: '5', name: 'Tram 5', kind: 'tram', stops: [4, 5] }),
+    way({ id: 'e', line: 4, no: 'CC', name: 'Circle', stops: [1, 2, 6, 1, 2, 6] }),
+    way({ id: 'f', line: 5, no: '1', name: 'Elsewhere', stops: [7, 8] }),
+  ],
+};
+const here = { lon: 0, lat: 0 }, noon = new Date(2026, 11, 28, 12), rush = new Date(2026, 11, 28, 8), night = new Date(2026, 11, 28, 3);
+
+describe('metro and tram lines', () => {
+  it('nearest stations come with their lines, and a metro further off goes before a tram stop', () => {
+    expect(near(r, here, 1).map((s) => s.name)).toEqual(['Harbour']);
+    expect(near(r, { lon: 0.006, lat: 0 }, 1).map((s) => s.name)).toEqual(['Outram']);
+    expect(station(r, 1).marks.map((m) => m.no)).toEqual(['CC', 'NE']);
+  });
+  it('from a station each way once, not to where the train ends, and a ring by its next stop', () => {
+    expect(going(r, 1).map((g) => [g.way.no, g.loop ? g.next : g.to])).toEqual([['CC', 'Châtelet'], ['NE', 'End'], ['NE', 'Harbour'], ['NE', 'Side']]);
+    expect(going(r, 3).map((g) => g.to)).toEqual(['Harbour']);
+  });
+  it('says how often only where somebody says so', () => {
+    const [a, , c] = r.lines as [Way, Way, Way];
+    expect([rush, noon, night].map((d) => often(gap(a, d)))).toEqual(['Every 3 min', 'Every 6 min', 'Not now']);
+    expect([often(gap(c, noon)), rhythm(c), rhythm(a)]).toEqual(['', '', 'Every 3 min at rush hour, 6 min otherwise']);
+  });
+  it('the stops of a line count from where someone is, and a ring is gone round once', () => {
+    const line = entry(r, 0)!;
+    expect(line.ways.map((w) => toOf(r, w))).toEqual(['To End', 'To Harbour', 'To Side']);
+    expect(stopsOf(r, line.ways[0]!, 1).map((s) => [s.name, s.minutes, s.before])).toEqual([['Harbour', null, true], ['Outram', null, false], ['Châtelet', 2, false], ['End', 4, false]]);
+    expect(stopsOf(r, r.lines[4]!, 6).map((s) => [s.name, s.minutes])).toEqual([['Side', null], ['Outram', 2], ['Châtelet', 4]]);
+  });
+  it('lists the lines of this city only, metros first', () => {
+    expect(around(r, here).map((e) => e.no)).toEqual(['CC', 'NE', '5']);
+  });
+  it('finds a station without its accents, and again in a newer file', () => {
+    expect(search(r, 'chat', here).map((s) => s.name)).toEqual(['Châtelet']);
+    expect(search(r, ' ', here)).toEqual([]);
+    expect([same(r, here, 'Harbour'), same(r, here, 'Gone'), same(r, { lon: 9, lat: 9 }, 'Harbour')]).toEqual([0, 0, null]);
+  });
+  it('draws each track once, pieces apart, and only what is in sight', () => {
+    expect(inSight(r, here, 1000).map((t) => t.key)).toEqual(['0.0', '2.0', '2.1', '3.0', '4.0']);
+    const both = { ...r, lines: [r.lines[0]!, { ...r.lines[0]!, stops: [...r.lines[0]!.stops].reverse() }] }; // the way back has its own track
+    expect(inSight(both, here, 1000).map((t) => t.key)).toEqual(['0.0']);
+    expect([dots(r, here, 1000).length, dots(r, here, 9_000).some((s) => s.name === 'Far tram'), dots(r, here, 20_000)]).toEqual([4, false, []]);
+  });
+});
+
+describe('the lines on this phone', () => {
+  const make = (more: { fail?: boolean; version?: string; disk?: Map<string, string> } = {}) => {
+    const disk = more.disk ?? new Map<string, string>(), asked: string[] = [], state = { fail: !!more.fail, now: 1e12 };
+    const k = new Kept({
+      api: async (p) => { asked.push(p); if (state.fail) throw new Error('offline'); return { version: more.version ?? '2026.12.28-1', countries: ['SG', 'US'] } as never; },
+      bytes: async (p) => { asked.push(p); if (state.fail) throw new Error('offline'); return new TextEncoder().encode(JSON.stringify(r)); },
+      load: async (n) => disk.get(n) ?? null, save: async (n, t) => void disk.set(n, t), now: () => state.now,
+    });
+    return { k, disk, asked, state };
+  };
+  it('fetches a country once, whole, and all states as one', async () => {
+    const { k, asked } = make();
+    await k.open('US-NY'); await k.open('US-NJ');
+    expect(asked).toEqual(['/rails', '/rails/2026.12.28-1/US']);
+    expect(k.get().rails?.lines.length).toBe(6);
+  });
+  it('knows where there are none without asking for them', async () => {
+    const { k, asked } = make();
+    await k.open('IS');
+    expect([k.get().none, k.get().rails, asked]).toEqual([true, null, ['/rails']]);
+  });
+  it('keeps what it has without internet, says so when it has nothing, and tries again', async () => {
+    const first = make(); await first.k.open('SG');
+    const off = make({ fail: true, disk: first.disk }); await off.k.open('SG');
+    expect([off.k.get().rails !== null, off.k.get().failed]).toEqual([true, false]);
+    const none = make({ fail: true }); await none.k.open('SG');
+    expect([none.k.get().rails, none.k.get().failed]).toEqual([null, true]);
+    none.state.fail = false; await none.k.open('SG');
+    expect([none.k.get().rails !== null, none.k.get().failed]).toEqual([true, false]);
+  });
+  it('takes a newer file, and leaves the same one alone', async () => {
+    const first = make(); await first.k.open('SG');
+    const again = make({ disk: first.disk }); await again.k.open('SG');
+    expect(again.asked).toEqual(['/rails']);
+    const newer = make({ disk: first.disk, version: '2027.01.06-2' }); await newer.k.open('SG');
+    expect(newer.asked).toEqual(['/rails', '/rails/2027.01.06-2/SG']);
+  });
+  it('remembers saved stations and whether lines are shown', async () => {
+    const a = make(); await a.k.open('SG');
+    a.k.star({ cc: 'SG', name: 'Outram', lon: 0.01, lat: 0 }); a.k.show(false);
+    const b = make({ disk: a.disk }); await b.k.open('SG');
+    expect([b.k.get().on, b.k.get().saved.map((s) => s.name)]).toEqual([false, ['Outram']]);
+    b.k.star({ cc: 'SG', name: 'Outram', lon: 0.01, lat: 0 });
+    expect(b.k.get().saved).toEqual([]);
+  });
+});
