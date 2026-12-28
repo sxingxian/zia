@@ -18,7 +18,7 @@ export type Country = {
   whole?: boolean; // `next` is complete, and waits because someone is looking at the map
   plan?: boolean; // its files still have to be worked out
 };
-export type Prefs = { wifiOnly: boolean; autoUpdate: boolean; limit: number; look?: Look }; // look: not chosen yet counts as full
+export type Prefs = { wifiOnly: boolean; autoUpdate: boolean; limit: number; look?: Look; hideFamily?: boolean; hidePhotos?: boolean }; // look: not chosen yet counts as full; hide: not on this phone's map
 export type Saved = {
   v: 1; home?: string; skipped?: boolean; moved?: boolean; paused?: boolean; later?: string; checked: number; prefs: Prefs;
   countries: Record<string, Country>;
