@@ -220,12 +220,14 @@ open_map() {
   sleep 60; shot
   # whether this phone rings for an SOS: the question covers the family. A busy screen gives no answer at first
   # and may drop the touch: it is over once the question was seen and then is gone twice in a row
-  local at gone=-9
+  local at gone=-9 heard=
   for _ in $(seq 30); do
-    at=$(where 'Not now$' or)
+    at=$(where 'Not now$' or); heard=$heard$at
     if [ "$at" = gone ]; then [ $((++gone)) -lt 2 ] || break
     elif [ -n "$at" ]; then tap 'Not now$' || true; gone=0; sleep 3; fi # no answer says nothing either way
   done
+  # its drawing can get stuck, with every picture waiting three seconds: that is the emulator's, and one more try is allowed
+  [ -n "$heard" ] || { echo 'the emulator stopped answering'; echo died > emulator/died; exit 3; }
 }
 # Ending an app that draws a map can take the emulator down, so the walks that end it do so before there is a map
 case "$ONLY" in
