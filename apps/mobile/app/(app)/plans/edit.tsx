@@ -54,7 +54,7 @@ export default function EditPlan() {
   const icon = (path: string) => <View style={{ width: 40, height: 40, borderRadius: 20, borderWidth: 1, borderColor: c.line, alignItems: 'center', justifyContent: 'center' }}><Ic path={path} color={c.ink} size={20} /></View>;
   return (
     <View style={{ flex: 1, backgroundColor: c.bg, paddingBottom: keyboard }}>
-      <Head title={id ? 'Change plan' : 'New plan'} note={space.name} onBack={back} />
+      <Head title={id ? 'Edit plan' : 'New plan'} note={space.name} onBack={back} />
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 6, paddingBottom: 16, gap: 16, width: '100%', maxWidth: 560, alignSelf: 'center' }}>
         {outside && <Lines><Line icon={P.link} title="From outside Zia" note="Check it, then save" /></Lines>}
         <TextInput value={draft.title} onChangeText={(v) => set({ title: v })} maxLength={80} autoFocus={!id && !draft.title} placeholder="What is planned?" placeholderTextColor={c.mute} accessibilityLabel="What is planned?" returnKeyType="done"
@@ -66,7 +66,7 @@ export default function EditPlan() {
           <Line title="Ends" end={<>{(!draft.from || draft.to) && <Pill label="Ends on" value={dayShort(end, today)} onPress={() => setOpen('end')} />}{draft.from && <Pill label="Ends at" value={draft.to ? clockOf(draft.to) : 'Not set'} onPress={() => setOpen('to')} />}</>} />
           <Line icon={P.again} title="Repeat" {...said(draft.every ? `${everySays(draft)}${draft.until ? ` to ${dayOnly(draft.until, today)}` : ''}` : 'No')} onPress={() => setOpen('repeat')} />
           <Line icon={P.bell} title="Remind" {...said(remindSays(draft))} onPress={() => setOpen('remind')} />
-          {people.length > 1 && !!f.me && ownsPlan(by, f.me, space.role) && <Line icon={P.pen} title="Can change it" value={can.length === people.length ? 'Everyone' : can.length > 2 ? `${can.length} people` : whoSays(can, people, f.me)} onPress={() => setOpen('edit')} />}
+          {people.length > 1 && !!f.me && ownsPlan(by, f.me, space.role) && <Line icon={P.pen} title="Can edit" value={can.length === people.length ? 'Everyone' : can.length > 2 ? `${can.length} people` : whoSays(can, people, f.me)} onPress={() => setOpen('edit')} />}
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 13, minHeight: 62 }}>{icon(P.pin)}<TextInput value={draft.place ?? ''} onChangeText={(v) => set({ place: v })} maxLength={80} placeholder="Place" placeholderTextColor={c.mute} accessibilityLabel="Place" style={box} /></View>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 13, minHeight: 62 }}>{icon(P.note)}<TextInput value={draft.note ?? ''} onChangeText={(v) => set({ note: v })} maxLength={500} multiline {...(Platform.OS === 'web' && { rows: Math.min(5, (draft.note ?? '').split('\n').length) })} placeholder="Note" placeholderTextColor={c.mute} accessibilityLabel="Note" style={[box, { maxHeight: 120 }]} /></View>
         </Lines>
@@ -81,7 +81,7 @@ export default function EditPlan() {
       {open === 'repeat' && <RepeatSheet value={draft} today={today} onPick={(r) => { set(r); setOpen(null); }} onClose={() => setOpen(null)} />}
       {open === 'remind' && <RemindSheet value={draft} onPick={(r) => { set(r); setOpen(null); }} onClose={() => setOpen(null)} />}
       {open === 'edit' && <EditSheet value={draft} by={by} people={people} me={f.me} onPick={(edit) => { set({ edit }); setOpen(null); }} onClose={() => setOpen(null)} />}
-      {open === 'which' && <Which title="Change which?" day={dayOnly(asked ?? draft.day, today)} yes="Change" onPick={put} onClose={() => setOpen(null)} />}
+      {open === 'which' && <Which title="Edit which?" day={dayOnly(asked ?? draft.day, today)} yes="Edit" onPick={put} onClose={() => setOpen(null)} />}
     </View>
   );
 }

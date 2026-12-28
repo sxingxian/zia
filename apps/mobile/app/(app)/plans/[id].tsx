@@ -57,7 +57,7 @@ export default function PlanPage() {
             {p.every && <Line icon={P.again} title={everySays(p)} note={[next ? `Next: ${dayOnly(next, today)}` : 'This is the last one', next && p.until && `until ${dayOnly(p.until, today)}`].filter(Boolean).join(', ')} />}
             {!!p.place && <Line icon={P.pin} title={p.place} end={canRoute && <TextButton title="Find it" label={`Find ${p.place} on the map`} onPress={() => router.dismissTo(`/map?find=${encodeURIComponent(p.place!)}&n=${Date.now()}`)} />} />}
             {p.remind !== null && <Line icon={P.bell} title={`Reminds ${remindSays(p)[0]!.toLowerCase()}${remindSays(p).slice(1)}`} note={p.who.length ? whoSays(p.who, people, f.me) : 'Everyone'} />}
-            {people.length > 1 && <Line icon={P.pen} title={can.length === people.length ? 'Everyone' : whoSays(can, people, f.me)} note="Can change it" />}
+            {people.length > 1 && <Line icon={P.pen} title={can.length === people.length ? 'Everyone' : whoSays(can, people, f.me)} note="Can edit" />}
             {!!p.note && <View style={{ flexDirection: 'row', gap: 13, paddingVertical: 12, alignItems: 'center', minHeight: 60 }}><View style={{ width: 40, height: 40, borderRadius: 20, borderWidth: 1, borderColor: c.line, alignItems: 'center', justifyContent: 'center' }}><Ic path={P.note} color={c.ink} size={20} /></View><Text selectable style={{ flex: 1, color: c.ink, fontFamily: fonts.medium, fontSize: 16, lineHeight: 23 }}>{p.note}</Text></View>}
           </Lines>
         )}
@@ -68,7 +68,7 @@ export default function PlanPage() {
       {mine && (
         <View style={{ flexDirection: 'row', gap: 10, paddingHorizontal: 20, paddingTop: 10, paddingBottom: Math.max(bottom, 8) + 8, width: '100%', maxWidth: 560, alignSelf: 'center' }}>
           <Button ghost grow={1} title="Delete" onPress={() => setAsking(true)} />
-          <Button grow={1.6} title="Change" onPress={() => router.push(`/plans/edit?space=${of}&id=${id}&day=${day}`)} />
+          <Button grow={1.6} title="Edit" onPress={() => router.push(`/plans/edit?space=${of}&id=${id}&day=${day}`)} />
         </View>
       )}
       {sending && (

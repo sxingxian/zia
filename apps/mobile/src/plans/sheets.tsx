@@ -99,7 +99,7 @@ export function EditSheet({ value, by, people, me, onPick, onClose }: { value: P
   const [on, setOn] = useState(() => people.filter((p) => mayEdit(value, by, p.id, p.role)).map((p) => p.id));
   return (
     <Over onClose={onClose}>
-      <View style={{ gap: 4 }}><Title>Who can change it?</Title><Body mute>Guardians and whoever planned it always can.</Body></View>
+      <View style={{ gap: 4 }}><Title>Who can edit?</Title><Body mute>Guardians and whoever planned it always can.</Body></View>
       <Lines>{people.map((p) => {
         const always = ownsPlan(by, p.id, p.role), is = on.includes(p.id);
         return <Line key={p.id} face={<Face id={avatarOf(p)} size={40} />} title={p.id === me ? 'You' : nameOf(p)} note={p.id === by ? 'Planned it' : always ? 'Guardian' : undefined} box checked={always ? undefined : is} end={<Check on={is} still={always} />} onPress={always ? undefined : () => setOn(is ? on.filter((x) => x !== p.id) : [...on, p.id])} />;

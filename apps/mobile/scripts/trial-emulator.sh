@@ -347,7 +347,7 @@ if [ "$ONLY" = plans ]; then
   tap 'New plan'; tap 'What is planned.'; type_in s w i m; adb shell input keyevent 4; tap 'Aiden$'; shot
   tap 'Repeat, .*'; tap 'Every week$'; tap 'Wednesday'; tap 'Friday'; tap 'Less often'; shot; tap 'Done$'
   tap 'Remind, .*'; tap '1 day before'; shot; tap 'Done$'
-  tap 'Can change it, .*'; tap 'Aiden'; shot; tap 'Done$'
+  tap 'Can edit, .*'; tap 'Aiden'; shot; tap 'Done$'
   tap 'Starts at, .*'; sees 'Starts at.$'; shot; at=$(where '09|1[0-9]|2[0-3]|0[0-8]' last); adb shell input swipe $at ${at% *} $((${at#* } - 300)) 600; sleep 3; shot; tap 'Done$'
   tap 'Save$'; sees 'Swim,.*|swim,.*'; shot
   adb shell am force-stop "$app"; page plans; sees 'swim,.*Waiting for internet|Swim,.*Waiting for internet'; shot
