@@ -272,6 +272,7 @@ keep({ id: line(87), kind: 'msg', by: 'lena', at: Date.now() - 26 * 60_000, data
 keep({ id: `${line(4)}:lena`, kind: 'react', by: 'lena', at: 0, data: { e: '❤️' } }); keep({ id: `${line(4)}:aiden`, kind: 'react', by: 'aiden', at: 0, data: { e: '❤️' } });
 keep({ id: 'chat:aiden', kind: 'chat', by: 'dad', at: 0, data: { on: true } });
 keep({ id: 'seen:trial', kind: 'seen', by: 'trial', at: 0, data: { rev: desk.rev } });
+keep({ id: line(6), kind: 'msg', by: 'grandpa', at: Date.now() - 24.8 * 60_000, data: { text: '@You please bring my umbrella too', names: [{ who: 'trial', i: 0, n: 4 }] } });
 filmed(90, 'aiden', 25, 'Watch the last goal!', {}); filmed(91, 'lena', 24.5, '', { round: true });
 keep({ id: line(89), kind: 'msg', by: 'grandpa', at: Date.now() - 24 * 60_000, data: { text: 'What’s for dinner on Friday?', poll: { of: [{ k: 'rice', t: 'Chicken rice' }, { k: 'pizza', t: 'Pizza' }, { k: 'prata', t: 'Prata' }], many: false } } });
 for (const [who, of] of [['lena', 'rice'], ['aiden', 'pizza'], ['grandpa', 'rice']] as const) keep({ id: `${line(89)}:${who}:vote`, kind: 'vote', by: who, at: 0, data: { of: [of] } });

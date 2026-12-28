@@ -11,6 +11,7 @@ import { Round } from '../../../src/parts';
 import { P } from '../../../src/paths';
 import { Ic } from '../../../src/sos/parts';
 import { SosButton } from '../../../src/sos/SosButton';
+import { useMention } from '../../../src/things/Mention';
 import { useTheme } from '../../../src/theme';
 import { howFor, length, longest, move, sizeOf, type Cut } from '../../../src/videos/cut';
 import { film, type Shot } from '../../../src/videos/native';
@@ -27,6 +28,7 @@ export default function SendVideo() {
   const most = r ? longest(r.seen) : 0, [cut, setCut] = useState<Cut>({ from: 0, until: most }), [width, setWidth] = useState(0);
   const f = useFamily(), keyboard = useKeyboard(), inset = useSafeAreaInsets(), space = f.spaces.find((s) => s.id === r?.space);
   useEffect(() => { if (r) void film.frames(r.uri, Array.from({ length: SHOTS }, (_, i) => ((i + 0.5) * r.seen.ms) / SHOTS), 480).then(setShots, () => undefined); }, [r]);
+  const mention = useMention(space?.id, text, setText);
   if (!r || !space) return <Redirect href="/chat" />;
   const { seen } = r, ms = cut.until - cut.from, bytes = sizeOf(seen, howFor(seen, space.plus, ms), ms), first = shots[Math.min(SHOTS - 1, Math.floor((cut.from / seen.ms) * SHOTS))];
   const leave = () => (router.canGoBack() ? router.back() : router.dismissTo('/chat'));
@@ -71,8 +73,9 @@ export default function SendVideo() {
           {error && <Text accessibilityRole="alert" style={{ color: '#FFB4A8', fontFamily: fonts.semibold, fontSize: 14, lineHeight: 19 }}>{error}</Text>}
         </View>
       )}
+      {mention.list && <View style={{ paddingHorizontal: 16, paddingTop: 12, width: '100%', maxWidth: 560, alignSelf: 'center' }}>{mention.list}</View>}
       <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 10, paddingHorizontal: 16, paddingTop: 12, paddingBottom: keyboard ? 10 : Math.max(inset.bottom, 8) + 10, width: '100%', maxWidth: 560, alignSelf: 'center' }}>
-        <TextInput value={text} onChangeText={setText} multiline maxLength={WORDS} placeholder="Add a few words" placeholderTextColor="rgba(255,255,255,0.72)" accessibilityLabel="A few words"
+        <TextInput {...mention.box} value={text} onChangeText={setText} multiline maxLength={WORDS} placeholder="Add a few words" placeholderTextColor="rgba(255,255,255,0.72)" accessibilityLabel="A few words"
           {...(Platform.OS === 'web' && { rows: Math.min(4, text.split('\n').length) })}
           style={{ flex: 1, minHeight: 48, maxHeight: 120, borderRadius: 24, backgroundColor: 'rgba(255,255,255,0.14)', paddingHorizontal: 18, paddingTop: 12, paddingBottom: 12, color: '#FFFFFF', fontFamily: fonts.medium, fontSize: 16, lineHeight: 22 }} />
         <View style={{ opacity: gone ? 0.5 : 1 }}><Round main size={48} path={P.up} label="Send" onPress={() => void go()} /></View>
