@@ -42,7 +42,7 @@ export default function SendVideo() {
       <View style={{ paddingTop: inset.top + 12, paddingHorizontal: 20, paddingBottom: 10, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
         <Glass path={P.close} label="Do not send it" onPress={() => { reel.now = null; film.drop(r.uri); leave(); }} />
         <Text accessibilityRole="header" numberOfLines={1} style={{ flex: 1, color: '#FFFFFF', fontFamily: fonts.bold, fontSize: 18, lineHeight: 24 }}>To {space.name}</Text>
-        <SosButton size={48} />
+        <SosButton head={48} />
       </View>
       <View style={{ flex: 1 }}>
         {playing ? <Player key={`${cut.from} ${cut.until}`} uri={r.uri} from={cut.from} until={cut.until} onEnd={() => setPlaying(false)} /> : (

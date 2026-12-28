@@ -66,7 +66,7 @@ export default function RoundNote() {
       <View style={{ paddingTop: inset.top + 12, paddingHorizontal: 20, paddingBottom: 10, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
         <Glass path={P.close} label="Do not send it" onPress={leave} />
         <Text accessibilityRole="header" numberOfLines={1} style={{ flex: 1, color: '#FFFFFF', fontFamily: fonts.bold, fontSize: 18, lineHeight: 24 }}>To {space.name}</Text>
-        <SosButton size={48} />
+        <SosButton head={48} />
       </View>
       {no && !may ? (
         <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32, gap: 18 }}>
