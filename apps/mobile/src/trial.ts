@@ -50,6 +50,7 @@ function lines(code: string): BusLine[] {
     return { no, to, times: [0, 1, 2].map((k) => ({
       at: Date.now() + next + k * gap, live, load: live ? (['seats', 'standing', 'full'] as const)[(k + n) % 3]! : null,
       place: !live || (k && i - (2 * next) / gap - 2 * k < 0) ? null : taken ? (k ? null : spot()) : aboard(Date.now()) ? null : along(Math.max(0, i - (2 * next) / gap - 2 * k)),
+      ...(no === '65' && { deck: 2 as const }),
     })) };
   });
 }

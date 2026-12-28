@@ -20,10 +20,10 @@ describe('the way of a bus', () => {
     expect(way(routes, stops, { no: '14', dir: 2, to: '00007' }, '00002')!.dir).toBe(2);
     expect(w().km[1]).toBeCloseTo(0.695, 2);
   });
-  it('begins at the stop a coming bus passed last', () => {
+  it('begins behind a coming bus, a stop earlier in case it just passed one', () => {
     const r = wayTo(routes, stops, { no: '14', to: '00007' }, '00004', at(1.4, 1.3005))!;
-    expect(r.stops.map((s) => s.code)).toEqual(codes.slice(1));
-    expect([r.here, r.stops[r.here]!.code]).toEqual([3, '00004']);
+    expect(r.stops.map((s) => s.code)).toEqual(codes);
+    expect([r.here, r.stops[r.here]!.code]).toEqual([4, '00004']);
     // past the stop, somewhere else, or where the line begins: no way to draw
     expect(wayTo(routes, stops, { no: '14', to: '00007' }, '00004', at(6))).toBeNull();
     expect(wayTo(routes, stops, { no: '14', to: '00007' }, '00004', at(2, 1.31))).toBeNull();

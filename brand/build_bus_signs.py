@@ -1,4 +1,4 @@
-"""The signs on the 3D map: a bus stop, the open stop, a bus on its way, the place a way ends at, a station. Run: python3 brand/build_bus_signs.py
+"""The signs on the 3D map: a bus stop, the open stop, the place a way ends at, a station. Run: python3 brand/build_bus_signs.py
 Their order and measures are those in apps/mobile/src/map/signs.ts."""
 import subprocess, tempfile
 from pathlib import Path
@@ -17,11 +17,11 @@ def sign(ground, ink, edge, round_, drawn=BUS):
 
 with tempfile.TemporaryDirectory() as tmp:
     page, shot = Path(tmp, 'signs.html'), Path(tmp, 'signs.png')
-    page.write_text('<body style="margin:0;display:flex">' + sign(WHITE, TEAL, WHITE, 16) + sign(TEAL, WHITE, WHITE, 16) + sign(TEAL, WHITE, WHITE, 25) + sign(TEAL, WHITE, WHITE, 25, PIN) + sign(INK, WHITE, WHITE, 16, TRAIN))
+    page.write_text('<body style="margin:0;display:flex">' + sign(WHITE, TEAL, WHITE, 16) + sign(TEAL, WHITE, WHITE, 16) + sign(TEAL, WHITE, WHITE, 25, PIN) + sign(INK, WHITE, WHITE, 16, TRAIN))
     subprocess.run(['node', '-e', '''const { chromium } = require('playwright'); const [page, shot, width, height] = process.argv.slice(1);
       chromium.launch().then(async (b) => { const p = await b.newPage({ viewport: { width: +width, height: +height } }); await p.goto('file://' + page);
-      await p.screenshot({ path: shot, omitBackground: true }); await b.close(); })''', str(page), str(shot), str(CELL * 5), str(CELL)], check=True)
+      await p.screenshot({ path: shot, omitBackground: true }); await b.close(); })''', str(page), str(shot), str(CELL * 4), str(CELL)], check=True)
     sheet = Image.open(shot)
     sheet.save('apps/mobile/assets/map/signs.webp', quality=92)
-    for i, name in enumerate(('stop', 'open', 'bus', 'place')):  # one by one for the 2D map, which names its stations itself
+    for i, name in enumerate(('stop', 'open', 'place')):  # one by one for the 2D map, which names its stations itself
         sheet.crop((i * CELL, 0, (i + 1) * CELL, CELL)).save(f'apps/mobile/assets/map/sign-{name}.webp', quality=92)

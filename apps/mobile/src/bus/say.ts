@@ -46,20 +46,23 @@ export const rowOf = (l: BusLine) => `${l.no}:${l.to}:${l.says ?? ''}`;
 // ---------- the next few buses, on the map ----------
 const FEW = 4; // more of them would cover it
 const SAME = 4 * 60_000; // how much the time of one bus may change from one answer to the next
-export type Nearing = { id: string; row: string; no: string; at: number; place: LonLat };
+export type Nearing = { id: string; row: string; no: string; at: number; place: LonLat; was: LonLat | null; deck: 1 | 2 }; // was: its place in the answer before
 // The soonest buses to a stop, or those of one line. Only where the service says where they are: never a guess.
 // It gives them no names, so `before` tells which is which: a bus keeps its id, and glides on instead of turning into the next.
 export function nearing(lines: BusLine[], now: number, row: string | null, before: Nearing[] = []): Nearing[] {
   const all = lines.filter((l) => !row || rowOf(l) === row)
-    .flatMap((l) => coming(l, now).flatMap((t) => (t.live && t.place ? [{ row: rowOf(l), no: l.no, at: t.at, place: t.place }] : [])))
+    .flatMap((l) => coming(l, now).flatMap((t) => (t.live && t.place ? [{ row: rowOf(l), no: l.no, at: t.at, place: t.place, deck: t.deck ?? (1 as const) }] : [])))
     .sort((a, b) => a.at - b.at).slice(0, FEW);
   const pairs = all.flatMap((b) => before.filter((o) => o.row === b.row && Math.abs(o.at - b.at) < SAME).map((o) => ({ b, o }))).sort((x, y) => Math.abs(x.o.at - x.b.at) - Math.abs(y.o.at - y.b.at));
-  const ids = new Map<object, string>();
+  const ids = new Map<object, Nearing>();
   const taken = new Set<string>();
-  for (const { b, o } of pairs) if (!ids.has(b) && !taken.has(o.id)) { ids.set(b, o.id); taken.add(o.id); }
+  for (const { b, o } of pairs) if (!ids.has(b) && !taken.has(o.id)) { ids.set(b, o); taken.add(o.id); }
   let n = 0;
   const fresh = (r: string) => { for (;;) { const id = `bus:${r}:${n++}`; if (!taken.has(id) && !before.some((o) => o.id === id)) return id; } };
-  return all.map((b) => ({ id: ids.get(b) ?? fresh(b.row), ...b }));
+  return all.map((b) => {
+    const o = ids.get(b);
+    return { id: o?.id ?? fresh(b.row), ...b, was: !o ? null : o.place.lon === b.place.lon && o.place.lat === b.place.lat ? o.was : o.place };
+  });
 }
 export const soon = (t: Pick<BusTime, 'at'>, now: number) => (minutes(t, now) ? `${minutes(t, now)} min` : 'Now');
 // Beside the stop, where nobody says where its buses are: the next three
