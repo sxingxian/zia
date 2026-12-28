@@ -29,7 +29,7 @@ export function MessageMenu({ space, m, all, who, others, onReply, onClose }: { 
   const { me } = useFamily();
   const mine = m.by === me, sent = m.state === 'sent', sending = !!m.video && !m.pic?.print;
   const [page, setPage] = useState<'seen' | 'report' | 'delete' | null>(null);
-  const now = myReaction(m, me), what = m.poll ? 'poll' : m.video ? kindOf(m.video) : m.pic ? 'photo' : m.file ? 'file' : 'message';
+  const now = myReaction(m, me), what = m.poll ? 'poll' : m.plan ? 'plan' : m.video ? kindOf(m.video) : m.pic ? 'photo' : m.file ? 'file' : 'message';
 
   if (page === 'seen') {
     const seen = seenBy(m, all, others), rest = others.filter((p) => p !== m.by);
@@ -46,7 +46,7 @@ export function MessageMenu({ space, m, all, who, others, onReply, onClose }: { 
   if (page === 'report') return <Report what={what} space={space} m={m} name={who(m.by).name} onClose={onClose} />;
   if (page === 'delete') return (
     <Over onClose={onClose}>
-      <View style={{ gap: 4 }}><Title>{`Delete this ${what}?`}</Title><Body mute>It goes away for everyone.</Body></View>
+      <View style={{ gap: 4 }}><Title>{`Delete this ${m.plan ? 'message' : what}?`}</Title><Body mute>{m.plan ? 'It goes away for everyone. The plan itself stays.' : 'It goes away for everyone.'}</Body></View>
       <View style={{ flexDirection: 'row', gap: 10 }}><Button ghost grow={1} title="Keep it" onPress={onClose} /><Button danger grow={1.4} title="Delete" onPress={() => { chat.remove(space, m.id); onClose(); }} /></View>
     </Over>
   );
@@ -77,7 +77,7 @@ export function MessageMenu({ space, m, all, who, others, onReply, onClose }: { 
   );
 }
 
-export function Report({ space, m, name, what = 'message', onClose }: { space: string; m: { id: string; by: string; pic?: unknown }; name: string; what?: 'message' | 'poll' | 'photo' | 'video' | 'video note' | 'note' | 'file'; onClose: () => void }) {
+export function Report({ space, m, name, what = 'message', onClose }: { space: string; m: { id: string; by: string; pic?: unknown }; name: string; what?: 'message' | 'poll' | 'plan' | 'photo' | 'video' | 'video note' | 'note' | 'file'; onClose: () => void }) {
   const [hide, setHide] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);

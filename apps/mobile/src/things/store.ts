@@ -53,6 +53,7 @@ function chatFor(all: Shelf, me: string | null) {
 export const chat = {
   write: (space: string, text: string, re?: string) => things.put(space, 'msg', Crypto.randomUUID(), { text, ...(re && { re }) }),
   ask: (space: string, text: string, poll: Poll) => things.put(space, 'msg', Crypto.randomUUID(), { text, poll }),
+  plan: (space: string, text: string, plan: { id: string; day: string }) => things.put(space, 'msg', Crypto.randomUUID(), { text, plan }),
   remove: (space: string, id: string) => things.put(space, 'msg', id, null),
   again: (space: string, id: string) => things.again(space, id),
   react: (space: string, id: string, e: string | null) => { const me = family.get().me; if (me) things.put(space, 'react', idOf.react(id, me), e as never && { e: e as never }); },

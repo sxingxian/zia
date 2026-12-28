@@ -9,7 +9,7 @@ import { alone, filmOf, mb } from '../papers/papers';
 import { tap, usePaper } from '../papers/store';
 import { P } from '../paths';
 import { Ic } from '../sos/parts';
-import { wide } from '../things/Bubble';
+import { wide } from '../things/wide';
 import type { Message } from '../things/chat';
 import { useTheme } from '../theme';
 import { length } from './cut';

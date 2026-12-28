@@ -32,8 +32,8 @@ beforeAll(async () => {
     },
     bundle: true, write: false, format: 'esm', external: ['cloudflare:workers', 'node:*'],
     plugins: [{ name: 'faster', setup: (b) => b.onLoad({ filter: /api\/src\/things\.ts$/ }, async ({ path }) => {
-      const code = (await readFile(path, 'utf8')).replace('PING_GAP = 60_000', 'PING_GAP = 600').replace('PAGE = 100', 'PAGE = 4').replace('BURST = 60', 'BURST = 30').replace('REFILL = 4', 'REFILL = 50').replace('free: 1e9, plus: 5e9', 'free: 2_000, plus: 7_000_000').replace('PICTURES_DAY = 500', 'PICTURES_DAY = 6').replace('at > now) return at;', 'at > now) return now + 400;'); // a reminder comes at once
-      if (!['PING_GAP = 600;', 'PAGE = 4;', 'BURST = 30, REFILL = 50;', 'return now + 400;', 'free: 2_000, plus: 7_000_000', 'PICTURES_DAY = 6;'].every((x) => code.includes(x))) throw new Error('things.ts has other numbers now');
+      const code = (await readFile(path, 'utf8')).replace('PING_GAP = 60_000', 'PING_GAP = 600').replace('PAGE = 100', 'PAGE = 4').replace('BURST = 60', 'BURST = 30').replace('REFILL = 4', 'REFILL = 50').replace('free: 1e9, plus: 5e9', 'free: 2_000, plus: 7_000_000').replace('PICTURES_DAY = 500', 'PICTURES_DAY = 6').replace('=> nextReminder(p, now);', '=> (nextReminder(p, now) === null ? null : now + 400);'); // a reminder comes at once
+      if (!['PING_GAP = 600;', 'PAGE = 4;', 'BURST = 30, REFILL = 50;', 'null : now + 400', 'free: 2_000, plus: 7_000_000', 'PICTURES_DAY = 6;'].every((x) => code.includes(x))) throw new Error('things.ts has other numbers now');
       return { contents: code, loader: 'ts' };
     }) }],
   });
@@ -332,6 +332,7 @@ describe('notifications of messages', () => {
 });
 
 describe('plans', () => {
+  type Phone = Awaited<ReturnType<typeof phone>>;
   const football = { title: 'Football', day: '2027-01-04', from: '17:00', to: '18:30', zone: 'Asia/Singapore', who: ['kid', 'dad'], every: 'week', until: null, remind: 60 };
   const plan = (s: Awaited<ReturnType<typeof phone>>, data: object, id: string = randomUUID()) => { s.put('plan', id, data); return id; };
   it('are for the whole family, also a child without the chat, and only their own can a child change', async () => {
@@ -352,9 +353,30 @@ describe('plans', () => {
     await until(() => k.ok.filter((x) => x === two).length === 3);
     expect(k.things.has(two)).toBe(false);
   });
+  it('can be changed by those who were chosen, and only their planner or a guardian chooses', async () => {
+    const r = await family(mum, dad, gran, kid), [a, d, g, k] = (await Promise.all(['mum', 'dad', 'gran', 'kid'].map((x) => phone(r, x)))) as [Phone, Phone, Phone, Phone];
+    const edit = (id: string) => (a.things.get(id)?.data as { edit?: string[] } | undefined)?.edit, title = (id: string) => (a.things.get(id)?.data as { title: string } | undefined)?.title;
+    const id = plan(g, { ...football, who: [], edit: ['kid', 'stranger'] });
+    await until(() => [a, d, k].every((p) => p.things.has(id)));
+    expect(edit(id)).toEqual(['kid']);
+    plan(k, { ...football, who: [], title: 'By the child', edit: ['kid', 'dad'] }, id); // may change it, not who else may
+    await until(() => title(id) === 'By the child');
+    expect(edit(id)).toEqual(['kid']);
+    expect(a.things.get(id)!.by).toBe('gran');
+    plan(a, { ...football, who: [], title: 'By a guardian', edit: [] }, id);
+    await until(() => title(id) === 'By a guardian' && edit(id)?.length === 0);
+    plan(k, { ...football, who: [], title: 'Again' }, id);
+    await until(() => k.no.length);
+    k.put('plan', id, null);
+    await until(() => k.no.length === 2);
+    const theirs = plan(a, { ...football, who: ['kid'] }); // nobody chosen: also the child it is for
+    await until(() => k.things.has(theirs));
+    plan(k, { ...football, who: ['kid'], title: 'Mine' }, theirs);
+    await until(() => title(theirs) === 'Mine');
+  });
   it('have to make sense', async () => {
     const r = await family(mum, kid), a = await phone(r, 'mum');
-    const bad = [{ day: '2027-02-30' }, { from: '25:00' }, { zone: 'Mars/Olympus' }, { title: ' ' }, { remind: -1 }, { every: 'hour' }];
+    const bad = [{ day: '2027-02-30' }, { from: '25:00' }, { zone: 'Mars/Olympus' }, { title: ' ' }, { remind: -1 }, { every: 'hour' }, { on: [2, 0] }, { step: 0 }, { days: 61 }];
     for (const b of bad) plan(a, { ...football, ...b });
     await until(() => a.no.length === bad.length);
     const id = plan(a, { ...football, who: ['kid', 'stranger'] });

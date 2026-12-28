@@ -36,7 +36,12 @@ export function momentOf(d: string, time: string, zone: string) {
 }
 
 export type Time = { plan: string; day: string; start: number; end: number }; // one time that a plan happens, `day` as in the plan
-const length = (p: Plan) => (p.from ? (p.to && p.to <= p.from ? 1 : 0) : (p.days ?? 1) - 1); // how many days later it ends
+// How many days later it ends. One until 1:00 that starts at 22:00 needs no `days`
+export const length = (p: Pick<Plan, 'from' | 'to' | 'days'>) => (p.from && !p.to ? 0 : Math.max((p.days ?? 1) - 1, p.from && p.to! <= p.from ? 1 : 0));
+export const remindersOf = (p: Pick<Plan, 'remind' | 'also'>) => (p.remind === null ? [] : [...new Set([p.remind, ...(p.also ?? [])])].sort((a, b) => a - b));
+// Guardians and whoever planned it always may, and only they say who else. When they did not: every adult, and a child it is for
+export const ownsPlan = (by: string, me: string, role: string | undefined) => by === me || role === 'owner' || role === 'guardian';
+export const mayEdit = (p: Pick<Plan, 'who' | 'edit'>, by: string, me: string, role: string | undefined) => !!role && (ownsPlan(by, me, role) || (p.edit ? p.edit.includes(me) : role !== 'child' || p.who.includes(me)));
 
 function time(id: string, p: Plan, d: string, zone: string): Time {
   // a day is a day everywhere: the whole day where the phone is
@@ -49,12 +54,14 @@ export function daysOf(p: Plan, from: string, to: string, most = 400): string[] 
   const last = p.until && p.until < to ? p.until : to, out: string[] = [];
   const take = (d: string) => { if (d >= from && d >= p.day && d <= last && !p.skip?.includes(d)) out.push(d); };
   if (!p.every) { if (p.day >= from && p.day <= to) out.push(p.day); return out; }
+  const steps = p.step ?? 1;
   if (p.every === 'day' || p.every === 'week') {
-    const step = p.every === 'day' ? 1 : 7;
-    for (let d = plusDays(p.day, Math.max(0, Math.ceil(daysBetween(p.day, from) / step)) * step); d <= last && out.length < most; d = plusDays(d, step)) take(d);
+    const week = p.every === 'week', step = steps * (week ? 7 : 1), on = week ? p.on ?? [weekday(p.day)] : [0];
+    const first = week ? plusDays(p.day, -weekday(p.day)) : p.day; // weeks are counted from their Monday
+    for (let d = plusDays(first, Math.max(0, Math.floor(daysBetween(first, from) / step)) * step); d <= last && out.length < most; d = plusDays(d, step)) for (const n of on) if (out.length < most) take(plusDays(d, n));
     return out;
   }
-  const [y, m, n] = p.day.split('-').map(Number) as [number, number, number], step = p.every === 'month' ? 1 : 12;
+  const [y, m, n] = p.day.split('-').map(Number) as [number, number, number], step = steps * (p.every === 'month' ? 1 : 12);
   const [fy, fm] = from.split('-').map(Number) as [number, number];
   for (let i = Math.max(0, Math.floor(((fy - y) * 12 + fm - m) / step) - 1); out.length < most; i++) {
     const months = m - 1 + i * step, year = y + Math.floor(months / 12), month = months % 12;
@@ -74,7 +81,20 @@ export function timesOf(plans: Iterable<readonly [string, Plan]>, from: number, 
   }
   return out.sort((x, y) => x.start - y.start || x.end - y.end || (x.plan < y.plan ? -1 : 1));
 }
-// When a phone reminds of it. A whole day counts from 9 in the morning
-export const remindAt = (p: Plan, t: Time, zone: string) => (p.remind === null || p.remind === undefined ? null : (p.from ? t.start : momentOf(t.day, '09:00', zone)) - p.remind * 60_000);
+// When a phone reminds of it, the earliest first. A whole day counts from 9 in the morning
+export function remindsAt(p: Plan, t: Time, zone: string) {
+  const from = p.from ? t.start : momentOf(t.day, '09:00', zone);
+  return remindersOf(p).map((n) => from - n * 60_000).reverse();
+}
+// When the next one is due, wherever the plan's clock stands
+export function nextReminder(p: Plan, now: number) {
+  const far = Math.max(...remindersOf(p)) * 60_000;
+  let next = Infinity;
+  if (far >= 0) for (const t of timesOf([['', p]], now, now + 400 * DAY, p.zone)) {
+    if (t.start - far >= next) break; // a later time may remind before an earlier one does, but not any more
+    for (const at of remindsAt(p, t, p.zone)) if (at > now) next = Math.min(next, at);
+  }
+  return next === Infinity ? null : next;
+}
 // Nothing of it is left to come after this
 export const isOver = (p: Plan, now: number) => (p.every && !p.until ? false : momentOf(plusDays(p.every ? p.until! : p.day, length(p) + 2), '00:00', 'UTC') < now);
