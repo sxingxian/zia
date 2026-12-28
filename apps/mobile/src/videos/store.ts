@@ -9,7 +9,7 @@ import { papers } from '../papers/disk';
 import { making as busyPapers } from '../papers/store';
 import { newKey, printOf } from '../print';
 import type { Message } from '../things/chat';
-import { things } from '../things/store';
+import { saying, things } from '../things/store';
 import { LATER } from '../things/things';
 import { howFor, type Cut, type How, type Seen } from './cut';
 import { film } from './native';
@@ -79,7 +79,7 @@ async function run(id: string) {
     if (!there()) return;
     await files.sent(id, ['big'], from);
     const video: Video = { ms: Math.max(1, Math.round(seen.ms)), bytes, key, ...(j.round && { round: true }) };
-    things.put(j.space, 'msg', id, { text: j.text, pic: { w: j.w, h: j.h, print, key: pic }, video, ...(j.re && { re: j.re }) }, false, { p: { big, parts } });
+    things.put(j.space, 'msg', id, { ...saying(j.space, j.text), pic: { w: j.w, h: j.h, print, key: pic }, video, ...(j.re && { re: j.re }) }, false, { p: { big, parts } });
     away(id);
     film.drop(j.uri);
   } catch (e) {

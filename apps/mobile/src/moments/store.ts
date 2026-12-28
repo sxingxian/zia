@@ -13,7 +13,7 @@ import { newKey, printOf } from '../print';
 import { takeChat } from '../things/bring';
 import { keyOf } from '../things/lock';
 import type { OnWay } from '../things/pack';
-import { post, things, useShelf } from '../things/store';
+import { post, saying, things, useShelf } from '../things/store';
 import { shelf } from '../things/disk';
 import { files, type Size } from './files';
 import { fit, momentsOf, said, stays, within, type Room } from './moments';
@@ -252,7 +252,7 @@ export async function chooseForChat(space: string, from: 'camera' | 'photos' | '
 // The photo stays here, and the others ask for it when they see the message
 export function sendLetter(l: Letter, text: string, re?: string) {
   void files.sent(l.id, ['big', 'full'], { space: l.space, by: family.get().me! });
-  things.put(l.space, 'msg', l.id, { text: text.trim(), pic: { w: l.w, h: l.h, print: l.print, key: l.key, ...(l.full && { full: l.full }) }, ...(re && { re }) }, false, { p: l.p });
+  things.put(l.space, 'msg', l.id, { ...saying(l.space, text), pic: { w: l.w, h: l.h, print: l.print, key: l.key, ...(l.full && { full: l.full }) }, ...(re && { re }) }, false, { p: l.p });
   letter.now = null;
 }
 export function share(space: string, d: Draft) {

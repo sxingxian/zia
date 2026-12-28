@@ -9,7 +9,7 @@ const HEARTS = ['❤️', '👍', '😂', '😮', '😢', '🙏'] as const;
 export const REACTIONS: readonly string[] = HEARTS;
 export const MESSAGE_MAX = 2_000;
 // Letters that turn the reading direction round can make a message look like another one
-const clean = (v: string) => v.replace(/[\u0000-\u0008\u000B-\u001F\u007F\u200E\u200F\u202A-\u202E\u2066-\u2069]/g, '').trim();
+export const clean = (v: string) => v.replace(/[\u0000-\u0008\u000B-\u001F\u007F\u200E\u200F\u202A-\u202E\u2066-\u2069]/g, '').trim();
 const words = (max: number) => z.string().max(max * 2).transform(clean).pipe(z.string().min(1).max(max));
 
 const person = z.string().min(1).max(40);
@@ -115,10 +115,16 @@ const choice = z.string().regex(/^[a-z0-9]{4,12}$/);
 const poll = z.object({ of: z.array(z.object({ k: choice, t: words(POLL.each) })).min(POLL.least).max(POLL.most).refine((a) => new Set(a.map((x) => x.k)).size === a.length), many: z.boolean() });
 export type Poll = z.infer<typeof poll>;
 
+// Whom a message mentions, and where its text says so. A phone checks that it fits (apps/mobile/src/things/mentions.ts)
+export const ALL = 'all', MENTIONS = 40;
+const mention = z.object({ who: person, i: z.number().int().min(0).max(MESSAGE_MAX), n: z.number().int().min(2).max(100) });
+export type Mention = z.infer<typeof mention>;
+
 export const KINDS = {
   msg: z.object({
     text: z.string().max(2 * MESSAGE_MAX).transform(clean).pipe(z.string().max(MESSAGE_MAX)),
     re: uuid.optional(), // the message it answers
+    names: z.array(mention).max(MENTIONS).optional(),
     pic: z.object({ w: side, h: side, print, full: print.optional(), key }).optional(), // it comes with a photo, which is only on the phones of the family
     file: file.optional(),
     video: video.optional(),

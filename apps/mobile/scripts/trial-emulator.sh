@@ -292,8 +292,11 @@ if [ "$ONLY" = chat ]; then
   for i in $(seq 30); do adb logcat -d -s ReactNativeJS | grep -q 'trial: video' && break; sleep 2; done # it takes a few seconds
   adb logcat -d -s ReactNativeJS | grep 'trial: video works' || { adb logcat -d -s ReactNativeJS | grep 'trial: video' || echo 'the video check never ended'; exit 1; }
   tap 'Chicken rice, 2 votes'; sees 'Chicken rice, 3 votes'; shot # a poll
+  tap 'Grandpa mentioned you.*'; sees 'Grandpa: @You.*'; sleep 3; [ -z "$(where 'Grandpa mentioned you.*')" ] || { echo 'the mention still counts as missed'; exit 1; }; shot
   tap 'Message to The Tans'; type_in h e l l o; shot # above the keyboard
   tap 'Send$'; adb shell input keyevent 4; sees 'You: hello.*'; sees 'Dad: .*'; shot
+  # a mention, chosen from the list; what is typed next stands behind it
+  tap 'Message to The Tans'; type_in @ g; sees 'Mention Grandpa'; shot; tap 'Mention Grandpa'; type_in h i; tap 'Send$'; adb shell input keyevent 4; sees 'You: @Grandpa hi.*'; shot
   # without internet it waits, also through a restart, and then goes by itself
   adb shell cmd connectivity airplane-mode enable; sees 'No internet.*'
   tap 'Message to The Tans'; type_in l a t e r; tap 'Send$'; adb shell input keyevent 4; sees 'Waiting to be sent'; shot

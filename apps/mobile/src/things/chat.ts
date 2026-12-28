@@ -1,5 +1,6 @@
 // The chat, from everything a family keeps. Pure, tested in Node.
 import { idOf, POLL, type DataOf, type Papers, type Poll, type Space, type Thing, type Video } from '@zia/shared';
+import { spotsOf, type Spot } from './mentions.ts';
 import { LATER, type Shelf } from './things.ts';
 
 type Vote = Extract<Thing, { kind: 'vote' }>;
@@ -11,6 +12,7 @@ export type Message = {
   poll?: Asked;
   plan?: DataOf<'msg'>['plan'];
   video?: Video;
+  names?: Spot[]; // whom it mentions
   re: { id: string; by: string | null; text: string } | null; // by null: it is not here any more
   reactions: { e: string; by: string[] }[];
   state: 'sent' | 'making' | 'waiting' | 'failed' | 'full'; // full: there is no room for its photo
@@ -62,8 +64,10 @@ export function chatOf(shelf: Shelf, me: string | null): Chat {
     if (t.kind !== 'msg' || !t.data || hidden.includes(t.by)) continue;
     const to = t.data.re ? shelf.things.get(t.data.re) : undefined;
     const known = to?.kind === 'msg' && to.data && !hidden.includes(to.by) ? to : undefined;
+    const names = spotsOf(t.data.text, t.data.names, t.by, me);
     messages.push({
       id: t.id, by: t.by, at: t.at, rev: t.rev, text: t.data.text, pic: t.data.pic ?? null, file: t.data.file ?? null, reactions: on.get(t.id) ?? [], state: waits.get(t.id) ?? 'sent',
+      ...(names.length && { names }),
       ...(t.data.video && { video: t.data.video }),
       ...(t.data.plan && { plan: t.data.plan }),
       ...(t.data.poll && { poll: asked(t.data.poll, t.by, (votes.get(t.id) ?? []).filter((v) => !hidden.includes(v.by)).sort((a, b) => a.rev - b.rev), me) }),
@@ -81,6 +85,7 @@ export function chatOf(shelf: Shelf, me: string | null): Chat {
 // A child needs a guardian's yes. Our server decides it too; this only says what to show.
 export const mayChat = (role: Space['role'] | undefined, chat: Chat, me: string | null) => role !== 'child' || (!!me && chat.children[me] === true);
 export const seenBy = (m: Message, chat: Chat, people: string[]) => people.filter((p) => p !== m.by && m.rev !== LATER && (chat.seen[p] ?? 0) >= m.rev);
+export const meant = (m: Message) => !!m.names?.some((s) => s.you);
 export const myReaction = (m: Message, me: string | null) => m.reactions.find((r) => !!me && r.by.includes(me))?.e ?? null;
 export { idOf };
 
