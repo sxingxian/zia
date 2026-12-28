@@ -44,12 +44,12 @@ export default function NotePage() {
           <Face id={avatarOf(by ?? { id: x.by, avatar: null })} size={44} />
           <View style={{ flex: 1 }}>
             <Text numberOfLines={1} style={{ color: c.ink, fontFamily: fonts.bold, fontSize: 16, lineHeight: 21 }}>{mine ? 'You' : by ? nameOf(by) : 'Someone'}</Text>
-            <Text style={{ color: x.state === 'failed' ? c.dangerText : c.mute, fontFamily: fonts.medium, fontSize: 14, lineHeight: 19 }}>{x.state === 'waiting' ? 'Waiting for internet' : x.state === 'failed' ? 'Not sent. The door may be full.' : `${dayNamed(dayAt(x.at, zone), dayAt(now, zone))}, ${clock(x.at)}${x.last === x.by ? '' : `. Changed by ${x.last === f.me ? 'you' : other}`}`}</Text>
+            <Text style={{ color: x.state === 'failed' ? c.dangerText : c.mute, fontFamily: fonts.medium, fontSize: 14, lineHeight: 19 }}>{x.state === 'waiting' ? 'Waiting for internet' : x.state === 'failed' ? 'Not sent. The door may be full.' : `${dayNamed(dayAt(x.at, zone), dayAt(now, zone))}, ${clock(x.at)}${x.last === x.by ? '' : `. Edited by ${x.last === f.me ? 'you' : other}`}`}</Text>
           </View>
           {x.state === 'failed' && <Button small title="Try again" onPress={() => notes.again(space, x.id)} />}
         </View>
       </ScrollView>
-      {!over && <View style={{ paddingHorizontal: 20, paddingTop: 8, paddingBottom: Math.max(bottom, 8) + 8, width: '100%', maxWidth: 520, alignSelf: 'center' }}><Button title="Change" onPress={() => router.push(`/notes/edit?id=${x.id}`)} /></View>}
+      {!over && <View style={{ paddingHorizontal: 20, paddingTop: 8, paddingBottom: Math.max(bottom, 8) + 8, width: '100%', maxWidth: 520, alignSelf: 'center' }}><Button title="Edit" onPress={() => router.push(`/notes/edit?id=${x.id}`)} /></View>}
       {sheet === 'more' && (
         <Over onClose={() => setSheet(null)}>
           <Lines>

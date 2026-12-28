@@ -60,7 +60,7 @@ function Write({ space, id, old: from }: { space: { id: string; name: string }; 
   );
   return (
     <View style={{ flex: 1, backgroundColor: c.bg, paddingBottom: keyboard }}>
-      <Head title={old ? 'Change note' : 'New note'} note={space.name} onBack={back} />
+      <Head title={old ? 'Edit note' : 'New note'} note={space.name} onBack={back} />
       <ScrollView scrollEnabled={way !== 'ink'} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 6, paddingBottom: 20, gap: 14, alignItems: 'center' }}>
         <View style={{ flexDirection: 'row', width: '100%', maxWidth: 480, backgroundColor: c.card, borderColor: c.line, borderWidth: 1, borderRadius: 26, padding: 3 }}>
           {WAYS.map(([k, name, icon]) => (

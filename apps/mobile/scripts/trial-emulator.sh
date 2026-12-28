@@ -407,7 +407,7 @@ if [ "$ONLY" = notes ]; then
   [ "$(where '.*Love you.*')" != "$at" ] || { echo 'the note did not move'; exit 1; }
   page notes; tap '.*Shopping.*'; tap 'milk$'; sleep 3; shot
   # Lena wrote it, and anyone may change it
-  tap 'Change$'; tap 'Line 5'; type_in r i c e; shot; adb shell input keyevent 4; tap 'Save$'; sees '.*Changed by you'; shot
+  tap 'Edit$'; tap 'Line 5'; type_in r i c e; shot; adb shell input keyevent 4; tap 'Save$'; sees '.*Edited by you'; shot
   adb shell cmd connectivity airplane-mode enable
   page notes; sees 'No internet.*'; tap 'New note'; sees 'Put it up'
   for s in '300 900 500 1300' '500 1300 800 850' '400 1450 850 1450'; do adb shell input swipe $s 700; sleep 2; done; shot
