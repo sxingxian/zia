@@ -3,7 +3,7 @@
 // beside another's. Every change gets the next number (rev); a phone that was away asks for what came after its last.
 // What each person may read or change is decided here, on every message. Nothing here is ever logged.
 // Messages and their reactions come locked: only the phones of the family can read them (door.ts).
-import { FILE, HAND_KEEP_MS, idOf, isLocked, isOver, KINDS, LOCK_KEEP_MS, MESSAGE_KEEP_MS, MOMENT, MOMENTS, NOTE, PLAN_KEEP_MS, PUTS, partOf, piecesOf, remindAt, sealed, STAMPS, thingsSaid, timesOf, type Kind, type Locked, type Moment, type No, type Note, type Passed, type Plan, type Put as Open, type Rules, type Sealed, type Stamped, type ThingsMessage, type Want } from '@zia/shared';
+import { FILE, HAND_KEEP_MS, idOf, isLocked, isOver, KINDS, LOCK_KEEP_MS, mayEdit, MESSAGE_KEEP_MS, MOMENT, MOMENTS, nextReminder, NOTE, ownsPlan, PLAN_KEEP_MS, PUTS, partOf, piecesOf, sealed, STAMPS, thingsSaid, type Kind, type Locked, type Moment, type No, type Note, type Passed, type Plan, type Put as Open, type Rules, type Sealed, type Stamped, type ThingsMessage, type Want } from '@zia/shared';
 import { promiseOf } from './crypto';
 import { Door } from './door';
 import { plainWithin } from './jpeg';
@@ -102,9 +102,9 @@ export class Things {
   private partOf(id: string) {
     const rest = this.sql.exec<Who>('select * from who').toArray().filter((w) => w.id !== id), heir = rest.find((w) => w.role !== 'child') ?? rest[0];
     for (const r of this.rows(`kind = 'plan' and data is not null`)) {
-      const p = JSON.parse(r.data!) as Plan, who = p.who.filter((x) => x !== id && rest.some((w) => w.id === x));
+      const p = JSON.parse(r.data!) as Plan, stay = (x: string) => x !== id && rest.some((w) => w.id === x), who = p.who.filter(stay), edit = p.edit?.filter(stay);
       if ((p.who.length && !who.length) || (!who.length && !heir)) { if (r.by === id || p.who.length) this.sql.exec('delete from things where id = ?', r.id); continue; }
-      if (r.by === id || who.length < p.who.length) this.sql.exec('update things set by = ?, data = ? where id = ?', r.by === id ? who[0] ?? heir!.id : r.by, JSON.stringify({ ...p, who }), r.id);
+      if (r.by === id || who.length < p.who.length || edit?.length !== p.edit?.length) this.sql.exec('update things set by = ?, data = ? where id = ?', r.by === id ? who[0] ?? heir!.id : r.by, JSON.stringify({ ...p, who, edit }), r.id);
     }
   }
 
@@ -139,7 +139,7 @@ export class Things {
       case 'msg': return this.mayChat(user) && /^[0-9a-f-]{36}$/.test(p.id) && (p.data ? !is && !!p.data.s && (p.data.p?.parts?.length ?? 0) <= piecesOf(FILE[p.data.p?.big || this.plan().plus ? 'plus' : 'free']) : !is || is.by === user || guardian(user));
       // the chat so far, for a phone that is in the lock. Whoever it is for takes it away again
       case 'hand': return this.mayChat(user) && /^[0-9a-f-]{36}$/.test(p.id) && (p.data ? !is && !!p.data.s && !!p.data.p?.parts && !!p.data.to && !!this.door.whose(p.data.to) : !is || this.sees(user)(is));
-      case 'plan': return !this.onlyMap(user) && /^[0-9a-f-]{36}$/.test(p.id) && !is?.gone && (!is || is.by === user || this.who(user)?.role !== 'child');
+      case 'plan': return !this.onlyMap(user) && /^[0-9a-f-]{36}$/.test(p.id) && !is?.gone && (!is || (!!is.data && mayEdit(JSON.parse(is.data) as Plan, is.by, user, this.who(user)?.role)));
       case 'moment': return this.mayChat(user) && /^[0-9a-f-]{36}$/.test(p.id) && !is?.gone && (p.data ? (is ? is.by === user : !!this.picture(p.id, user)?.ready) : !is || is.by === user || guardian(user));
       case 'note': return this.mayChat(user) && /^[0-9a-f-]{36}$/.test(p.id) && !is?.gone && (p.data ? !is || is.by === user : !is || is.by === user || guardian(user));
       case 'tick': { // anyone may tick a line that is there
@@ -203,6 +203,9 @@ export class Things {
       if (raw.kind === 'plan' && data) { // someone in it may have left while this phone was away
         const p = data.data as unknown as Plan, who = p.who.filter((x) => !!this.who(x));
         p.who = p.who.length && !who.length ? [me.user] : who; // nobody left of them: it stays, with who wrote it
+        const was = this.rows(`id = ? and kind = 'plan' and data is not null`, raw.id)[0];
+        const edit = was && !ownsPlan(was.by, me.user, this.who(me.user)?.role) ? (JSON.parse(was.data!) as Plan).edit : p.edit?.filter((x) => !!this.who(x));
+        if (edit) p.edit = edit; else delete p.edit;
       }
       const p = { ...raw, data: data && data.data } as Put, is = this.rows('id = ?', p.id)[0], text = p.data && JSON.stringify(p.data);
       if (is && is.kind !== p.kind) { no.push({ id: p.id, why: 'no' }); continue; }
@@ -484,11 +487,6 @@ export class Things {
   }
 }
 
-// When the next reminder of a plan is due
-function nextBell(p: Plan, now: number) {
-  if (p.remind === null) return null;
-  for (const t of timesOf([['', p]], now, now + 400 * DAY, p.zone)) { const at = remindAt(p, t, p.zone); if (at !== null && at > now) return at; }
-  return null;
-}
+const nextBell = (p: Plan, now: number) => nextReminder(p, now);
 const shown = (r: Row) => ({ id: r.id, kind: r.kind, by: r.by, at: r.at, rev: r.rev, data: r.data === null ? null : JSON.parse(r.data) }) as Passed;
 const jsonOf = (t: string): unknown => { try { return JSON.parse(t); } catch { return null; } };
