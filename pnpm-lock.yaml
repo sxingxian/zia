@@ -107,6 +107,9 @@ importers:
       lenis:
         specifier: ^1.3.30
         version: 1.3.30(react@19.3.0)
+      three:
+        specifier: 0.184.0
+        version: 0.184.0
     devDependencies:
       wrangler:
         specifier: ^4.174.0

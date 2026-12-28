@@ -1,0 +1,61 @@
+---
+const tabs = [
+  ['chat', 'Chat', 'Locked end to end. Polls, photos, files and videos, and nobody outside the family can open them.'],
+  ['plans', 'Calendar', 'One calendar for all of you. Every phone reminds its own person, even without internet.'],
+  ['notes', 'Fridge door', 'Notes you write, draw and stick on top of each other. Go on, move them.'],
+  ['home', 'Who’s home', 'One look at the evening: who’s in, who’s out, what’s next.'],
+];
+const more = [
+  ['A trip link', 'Friends follow your way home in the browser. The area around your home stays hidden.'],
+  ['Event spaces', 'A map for the holiday or the wedding. All of it is deleted 7 days later.'],
+  ['The film of your year', 'Your phone flies over the places you chose and makes a video.'],
+  ['Works without internet', 'Write now. It goes out by itself when you’re back.'],
+  ['A map for slower phones', 'Light 3D and 2D. Zia checks which suits yours.'],
+  ['60 pals and hobbies', 'A dino, a guitar, a cup of kopi, or your own photo.'],
+];
+---
+<section class="inside" id="inside">
+  <div class="wrap">
+    <div class="tabs">
+      <h2>The rest of family life fits in here too.</h2>
+      <div role="tablist" aria-label="Inside Zia" aria-orientation="vertical">
+        {tabs.map(([id, name, words], i) => (
+          <button type="button" role="tab" id={`tab-${id}`} aria-controls={`panel-${id}`} aria-selected={i === 0 ? 'true' : 'false'} tabindex={i === 0 ? 0 : -1}><b>{name}</b><span>{words}</span></button>
+        ))}
+      </div>
+    </div>
+    <div class="phone">
+      <div role="tabpanel" id="panel-chat" aria-labelledby="tab-chat" class="p-chat">
+        <h3>Chat<small>The Tans</small></h3>
+        <p class="msg"><img src="/pals/fox.svg" width="32" height="32" alt="Aiden" /><span>I’m on the bus now</span></p>
+        <p class="msg"><img src="/pals/bunny.svg" width="32" height="32" alt="Mum" /><span>Dinner at 7? Looks like rain, bring an umbrella</span></p>
+        <div class="msg"><img src="/pals/bear.svg" width="32" height="32" alt="Dad" /><div class="poll"><b>What do we eat?</b><p style="--w:75%">Laksa<i>3</i></p><p style="--w:25%">Pizza<i>1</i></p></div></div>
+        <p class="msg mine"><span>Laksa! I’ll buy the tofu</span></p>
+        <p class="seen">Seen by 4</p>
+      </div>
+      <div role="tabpanel" id="panel-plans" aria-labelledby="tab-plans" class="p-plans" hidden>
+        <h3>This week<small>The Tans</small></h3>
+        <ol class="week">{['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((d, i) => <li class={i === 2 ? 'on' : ''}>{d}<b>{i + 11}</b></li>)}</ol>
+        <div class="plan"><b>9:00</b><p>Dentist<small>Until 9:45</small></p><img src="/pals/bunny.svg" width="32" height="32" alt="Mum" /></div>
+        <div class="plan"><b>17:00</b><p>Football<small>Every week, sports hall</small></p><img src="/pals/fox.svg" width="32" height="32" alt="Aiden" /></div>
+        <div class="plan"><b>19:30</b><p>Dinner at Grandpa’s<small>Bring the cake</small></p><img src="/pals/owl.svg" width="32" height="32" alt="Grandpa" /></div>
+      </div>
+      <div role="tabpanel" id="panel-notes" aria-labelledby="tab-notes" class="p-notes" hidden>
+        <h3>Fridge door<small>The Tans</small></h3>
+        <div class="door">
+          <div class="note" style="left:4%;top:3%;--c:#FFE98A;--r:-4deg"><b>Shopping</b><span class="done">Milk</span><span>Bread</span><span>Kaya!!</span></div>
+          <div class="note" style="left:47%;top:12%;--c:#FFC9DD;--r:5deg">Love you Mum<svg viewBox="0 0 80 40" width="80" height="40" aria-hidden="true"><path d="M40 34C10 18 20 4 32 8c5 2 8 7 8 7s3-5 8-7c12-4 22 10-8 26Z" fill="none" stroke="#C8262A" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" /></svg></div>
+          <div class="note" style="left:10%;top:47%;--c:#BFE3FF;--r:3deg">Football boots: size 6 now</div>
+          <div class="note" style="left:46%;top:56%;--c:#C6F3D3;--r:-3deg">Kopi at the park, Sunday 8am?<b>Grandpa</b></div>
+        </div>
+      </div>
+      <div role="tabpanel" id="panel-home" aria-labelledby="tab-home" class="p-home" hidden>
+        <h3>3 of 5 at home<small>The Tans</small></h3>
+        {[['bunny', 'Mum', 'At home'], ['bear', 'Dad', 'At home'], ['owl', 'Grandpa', 'At home'], ['fox', 'Aiden', 'On the bus, off in 6 min'], ['cat', 'You', 'On the way']].map(([p, n, s], i) => (
+          <div class="row"><img src={`/pals/${p}.svg`} width="40" height="40" alt="" class={n === 'You' ? 'mypal' : ''} /><p>{n}<small>{s}</small></p>{i < 3 && <i aria-hidden="true"></i>}</div>
+        ))}
+      </div>
+    </div>
+    <dl class="more">{more.map(([a, b]) => <div><dt>{a}</dt><dd>{b}</dd></div>)}</dl>
+  </div>
+</section>
