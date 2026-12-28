@@ -55,7 +55,7 @@ describe('reports', () => {
     await db.query('select app.open_account($1, $2)', [gran, 'a@b.c']);
     expect((await signIn(db, 'gran@x.co')).id).toBe(gran);
   });
-  it('go by the clock too, with sign-ins that ended long ago', async () => {
+  it('go by themselves too, with sign-ins that ended long ago', async () => {
     await report(gran, mum);
     await db.query(`update app.reports set at = now() - interval '91 days'`);
     await db.query(`update app.sessions set revoked_at = now() - interval '31 days' where user_id = $1`, [other]);

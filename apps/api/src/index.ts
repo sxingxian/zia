@@ -1,5 +1,4 @@
-import { DurableObject } from 'cloudflare:workers';
-import { byClock, createApp, type Deps } from './app';
+import { createApp, type Deps } from './app';
 import { edgeKeep, hkSource, ltaSource, tflSource } from './bus';
 import { releasePlans } from './plans';
 import { releaseRoads } from './roads';
@@ -23,7 +22,6 @@ export type Bindings = {
   ROOMS: DurableObjectNamespace<FamilyRoom>; // live places, one object per space
   FEEDS: DurableObjectNamespace<LiveFeeds>; // live bus positions, one object per country
   TRIPS: DurableObjectNamespace<SharedTrip>; // trips shared by a link, one object each
-  CLOCK: DurableObjectNamespace<Clock>; // one object, which does what is due every few hours
   MAPS?: R2Bucket; // 3D map pack cache
   MAPS_REPO: string; // GitHub repo whose releases hold the packs
   MAPS_CACHE_LIMIT_BYTES: string;
@@ -55,27 +53,7 @@ function deps(env: Bindings): Deps {
 export { FamilyRoom } from './room';
 export { LiveFeeds } from './feeds';
 export { SharedTrip } from './trips';
-
-// Its own alarm and not a cron trigger: a free Cloudflare account has five of those for all its Workers together.
-const EVERY = 6 * 3_600_000;
-export class Clock extends DurableObject<Bindings> {
-  async start() { if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(Date.now() + 60_000); }
-  override async alarm() {
-    await this.ctx.storage.setAlarm(Date.now() + EVERY); // first, so that whatever goes wrong below, it goes on
-    try { await byClock(deps(this.env)); } catch (e) { console.error('clock:', (e as Error).message); } // secrets not there yet
-  }
-}
-let wound = false; // once for each copy of this Worker, so that it starts by itself and never stops for good
-function wind(env: Bindings, ctx: ExecutionContext) {
-  if (wound) return;
-  wound = true;
-  ctx.waitUntil(env.CLOCK.get(env.CLOCK.idFromName('clock')).start().catch((e) => { wound = false; console.error('clock:', (e as Error).message); }));
-}
-
 const app = createApp((env) => deps(env as Bindings));
 export default {
-  fetch: async (req, env, ctx) => {
-    wind(env, ctx);
-    return new URL(req.url).pathname === '/.well-known/assetlinks.json' ? Response.json(assetLinks('studio.midnightpoetry.zia', await deps(env).signers!()), { headers: { 'cache-control': 'public, max-age=3600' } }) : app.fetch(req, env, ctx);
-  },
+  fetch: async (req, env, ctx) => (new URL(req.url).pathname === '/.well-known/assetlinks.json' ? Response.json(assetLinks('studio.midnightpoetry.zia', await deps(env).signers!()), { headers: { 'cache-control': 'public, max-age=3600' } }) : app.fetch(req, env, ctx)),
 } satisfies ExportedHandler<Bindings>;

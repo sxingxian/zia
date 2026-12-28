@@ -61,8 +61,8 @@ async function askAgain(till: Till, p: { userId: string; until: number | null; i
   if (!b && (p.until ?? 0) > Date.now()) throw new Error('google does not know a paid purchase'); // more likely our fault than theirs
   await savePlus(till, p.userId, token, b ?? { state: 'ended', until: null, renews: false, told: true, account: null });
 }
-// By the clock (index.ts): renewed, paid late, given back
-export async function plusByClock({ db, shop, secret, rooms }: Deps) {
+// Renewed, paid late, given back
+export async function renewPlus({ db, shop, secret, rooms }: Deps) {
   if (!shop || !secret || !(await shop.ready())) return;
   for (const p of await db.run<{ userId: string; until: number | null; iv: string; sealed: string }>(null, `select user_id as "userId", floor(extract(epoch from until) * 1000)::float8 as until, encode(iv, 'hex') as iv, encode(sealed, 'hex') as sealed from app.plus_due(20)`)) {
     await askAgain({ db, shop, secret, rooms }, p).catch((e) => console.error('plus:', (e as Error).message));
@@ -74,10 +74,15 @@ export async function clearEvents({ db, rooms }: Deps) {
   for (const { id } of await db.run<{ id: string }>(null, 'select app.clear_events() as id')) await rooms?.clear?.(id).catch((e) => console.error('room:', (e as Error).message));
 }
 
-// What has to happen whether or not anyone opens Zia, every few hours (Clock in index.ts). One that fails holds up no other.
-export async function byClock(d: Deps) {
-  for (const r of await Promise.allSettled([plusByClock(d), clearEvents(d), d.db.run(null, 'select app.tidy()')])) if (r.status === 'rejected') console.error('clock:', (r.reason as Error).message);
+// Zia has no timer of its own: what is due every few hours is done while someone uses it, by whoever comes first (0024).
+// Nobody waits for it, and one that fails holds up no other.
+export async function upkeep(d: Deps) {
+  const [r] = await d.db.run<{ mine: boolean | null }>(null, 'select app.upkeep_due() as mine');
+  if (!r?.mine) return;
+  for (const x of await Promise.allSettled([renewPlus(d), clearEvents(d), d.db.run(null, 'select app.tidy()')])) if (x.status === 'rejected') console.error('upkeep:', (x.reason as Error).message);
 }
+const LOOK_AGAIN = 30 * 60_000; // how often one copy of this Worker asks whether anything is due
+let lookedAt = 0;
 
 export const SESSION_COOKIE = '__Host-zia_session';
 const MAX_AGE = 30 * 24 * 3600;
@@ -512,6 +517,10 @@ export function createApp(getDeps: (env: unknown) => Deps) {
   app.use('*', async (c, next) => {
     await session(c);
     await next();
+    if (Date.now() - lookedAt < LOOK_AGAIN) return;
+    lookedAt = Date.now(); // the database is awake now anyway
+    const done = upkeep(c.get('deps')).catch((e) => console.error('upkeep:', (e as Error).message));
+    try { c.executionCtx.waitUntil(done); } catch { await done; } // none outside Cloudflare
   });
 
   function run<T>(c: Context<Env>, text: string, params: unknown[] = []) { return c.get('deps').db.run<T>(c.get('userId'), text, params); }

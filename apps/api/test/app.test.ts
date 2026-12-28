@@ -1,8 +1,8 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createHash } from 'node:crypto';
 import type { PGlite } from '@electric-sql/pglite';
 import { freshDb } from '../../../db/test/helpers';
-import { byClock, createApp, plusByClock, type Deps } from '../src/app';
+import { createApp, renewPlus, upkeep, type Deps } from '../src/app';
 import { reviewer } from '../src/keys';
 import type { Bought } from '../src/plus';
 import type { Db } from '../src/db';
@@ -256,7 +256,7 @@ describe('spaces and invites', () => {
       expect(await own(a, 'Two')).toBe(402);
       known[TOKEN] = { ...known[TOKEN]!, state: 'on', until: soon() };
       await age();
-      await plusByClock(deps);
+      await renewPlus(deps);
       expect(told).toEqual([TOKEN]);
       expect(await own(a, 'Two')).toBe(201);
       known[TOKEN] = { ...known[TOKEN]!, state: 'ended', until: new Date(0).toISOString() };
@@ -818,13 +818,23 @@ describe('events', () => {
     expect(guests.map((m: { number: unknown; alarm: unknown }) => [m.number, m.alarm])).toEqual([[null, null], [null, null]]);
     expect((await call(`/spaces/${family}/members`, { token: t })).json[0]).toMatchObject({ number: '+6591234567', alarm: 'loud' });
   });
+  it('are cleared away while someone else uses Zia, without a timer', async () => {
+    const id = (await start(await signIn('mum@x.co'))).json.id, other = await signIn('dad@x.co');
+    await pg.query(`update app.spaces set ends_at = now() - interval '8 days' where id = $1`, [id]);
+    await pg.query('delete from app.upkeep');
+    vi.useFakeTimers({ now: Date.now() + 31 * 60_000, toFake: ['Date'] }); // this copy of the Worker looks every half hour
+    try { await call('/me', { token: other }); } finally { vi.useRealTimers(); }
+    expect(cleared).toEqual([id]);
+  });
   it('are cleared away a week later, room and all', async () => {
     const t = await signIn('mum@x.co'), id = (await start(t)).json.id;
-    await byClock(deps); expect(cleared).toEqual([]);
+    await pg.query('delete from app.upkeep'); await upkeep(deps); expect(cleared).toEqual([]);
     await pg.query(`update app.spaces set ends_at = now() - interval '8 days' where id = $1`, [id]);
     const old = await signIn('dad@x.co');
     await pg.query(`update app.sessions set revoked_at = now() - interval '31 days' where user_id = (select id from app.users where email = 'dad@x.co')`);
-    await byClock({ ...deps, shop: { ...deps.shop!, ready: () => Promise.reject(new Error('Google is down')) } }); // holds up nothing else
+    await upkeep(deps); expect(cleared).toEqual([]); // looked after a moment ago
+    await pg.query(`update app.upkeep set at = now() - interval '7 hours'`);
+    await upkeep({ ...deps, shop: { ...deps.shop!, ready: () => Promise.reject(new Error('Google is down')) } }); // holds up nothing else
     expect(cleared).toEqual([id]);
     expect((await call('/me', { token: old })).status).toBe(401);
     expect((await pg.query('select 1 from app.sessions')).rows).toHaveLength(1);
