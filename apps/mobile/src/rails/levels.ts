@@ -3,6 +3,7 @@
 import { road } from '../bus/timetable.ts';
 import { waysAt, type Mark, type Rails, type Way } from './rails.ts';
 import { lookOf, type Look } from './looks.ts';
+import { realFrom, type Hall, type Halls } from './halls.ts';
 import { realOf, type Plan, type Plat, type Real } from './real.ts';
 
 export type Side = { no: string; marks: Mark[]; kind: Way['kind']; to: string[]; ways: string[]; idle?: true }; // no: the platform, where it is known; to: empty where trains end; idle: built, but no train uses it
@@ -10,30 +11,35 @@ export type Level = {
   kind: 'street' | 'hall' | 'plats' | 'link'; high: number; no: string; // high: 0 is the street, only the order counts; no: what the station itself calls the floor (B1), where we know it
   rows: [Side, Side | null][]; sides: boolean[]; joined: boolean[]; // for each row: the platforms are outside, with both tracks between them; its near track is also that of the row before
   title: string; exits: Exit[]; also: string[]; ground: boolean; hall: boolean; shops: boolean; // also: what else is on this floor; ground: the street lies around it; hall: beside the platforms
+  left: boolean; // trains keep to the left here
   looks: Look[]; // of each row, or of the hall
+  drawn?: Hall; // the whole station as it is, where its plan is public; its floors are the levels
   plan?: Plan; // the ticket hall in its real shape, where we know it
 };
 export type Exit = { id: string; at: string }; // at: what is there
 
 const and = (all: string[]) => (all.length > 1 ? `${all.slice(0, -1).join(', ')} and ${all.at(-1)}` : (all[0] ?? ''));
+const LEFT = new Set(['SG', 'HK', 'MY', 'TH', 'JP', 'IN', 'GB', 'AU', 'NZ']);
 const MOST = 3; // platforms beside each other that are drawn
 const [OVER, BESIDE] = [3.5, 7.2]; // metres between the two tracks of a line: less, underground, and one lies over the other; up to this they lie between their platforms
-const level = (l: Partial<Level> & Pick<Level, 'kind' | 'high' | 'title'>): Level => ({ no: '', rows: [], sides: [], joined: [], exits: [], also: [], ground: false, hall: false, shops: false, looks: [], ...l });
+const level = (l: Partial<Level> & Pick<Level, 'kind' | 'high' | 'title'>): Level => ({ no: '', rows: [], sides: [], joined: [], exits: [], also: [], ground: false, hall: false, shops: false, looks: [], left: false, ...l });
 
 // From the top. Null where all trains stop on the ground: nothing to take apart
-export function levelsOf(r: Rails, i: number, cc?: string | null): Level[] | null {
-  const out = floorsOf(r, i, realOf(cc, r.stations[i]![0]));
+export function levelsOf(r: Rails, i: number, cc?: string | null, halls?: Halls | null): Level[] | null {
+  const drawn = halls?.stations[r.stations[i]![0]], out = floorsOf(r, i, drawn ? realFrom(drawn) : realOf(cc, r.stations[i]![0]), drawn);
   if (!out) return null;
   const name = r.stations[i]![0], street = out.find((l) => l.kind === 'street' || l.ground)?.high ?? 0, first = (all: Level[]) => all.flatMap((l) => l.rows).find(Boolean)?.[0].marks[0];
   const look = (m: Mark | undefined, up: boolean) => lookOf(cc, name, m?.no ?? '', up, m?.colour ?? '#7c8791');
-  out.forEach((l, n) => { // a hall looks like the platforms it leads to
+  out.forEach((l, n) => {
+    l.left = LEFT.has(cc ?? '');
+    // a hall looks like the platforms it leads to
     l.looks = l.rows.length ? l.rows.map(([s]) => look(s.marks[0], l.high > street || l.ground)) : [look(first(l.high > street ? out.slice(0, n).reverse() : l.high < street ? out.slice(n) : [...out.slice(0, n).reverse(), ...out.slice(n)]) ?? first(out), l.high >= street && !!first(out.slice(0, n)))];
   });
   return out;
 }
-function floorsOf(r: Rails, i: number, real?: Real): Level[] | null {
+function floorsOf(r: Rails, i: number, real?: Real, drawn?: Hall): Level[] | null {
   const exits = r.stations[i]![3].map(([id, , , at]) => ({ id, at: at ?? '' })).filter((e) => e.id);
-  if (real) return asBuilt(r, i, real, exits);
+  if (real) return asBuilt(r, i, real, exits, drawn);
   // The map says what is drawn over what, not on which floor it is: the two ways of a line are on one unless they lie over each other
   const all = waysAt(r, i).filter((w) => w.kind !== 'tram'), at = (w: Way) => w.deep?.[w.stops.indexOf(i)] ?? 0, far = new Map<number, number>(), floor = new Map<Way, number>();
   for (const line of new Set(all.map((w) => w.line))) {
@@ -82,7 +88,7 @@ function join(r: Rails, w: Way, at: number, s: Side) {
 }
 
 // A station whose floors we know (real.ts): only the trains come from the map
-function asBuilt(r: Rails, i: number, real: Real, exits: Exit[]): Level[] {
+function asBuilt(r: Rails, i: number, real: Real, exits: Exit[], drawn?: Hall): Level[] {
   const street = real.floors.findIndex((f) => f.street), name = (n: number) => r.stations[n]![0];
   const ways = waysAt(r, i).flatMap((w) => w.stops.flatMap((s, at) => (s === i && !(at && w.stops[0] === w.stops[w.stops.length / 2] && at >= w.stops.length / 2) ? [{ w, at }] : []))); // some come by twice
   const plats = real.floors.flatMap((f) => (f.rows ?? []).flatMap((x) => x.at)).filter((p): p is Plat => !!p), made = new Map<Plat, Side>();
@@ -99,13 +105,14 @@ function asBuilt(r: Rails, i: number, real: Real, exits: Exit[]): Level[] {
     const p = plats.find((x) => x[1] === w.no && x[2] && !made.get(x)?.ways.length);
     if (p) join(r, w, at, made.get(p)!);
   }
+  if (drawn) for (const s of made.values()) if (!s.ways.length) s.idle = true; // a platform for special days
   for (const [p, s] of made) if (!s.to.length && p[2]) s.to.push(...p.slice(2)); // the map lacks this way: what the sign says
   return real.floors.map((f, n): Level => {
-    const rows = (f.rows ?? []).flatMap((x) => { const [a, b] = x.at.map((p) => (p ? made.get(p) ?? null : null)); return a || b ? [{ ...x, at: [a ?? b!, a ? b ?? null : null] as [Side, Side | null] }] : []; }).slice(0, MOST);
+    const rows = (f.rows ?? []).flatMap((x) => { const [a, b] = x.at.map((p) => (p ? made.get(p) ?? null : null)); return a || b ? [{ ...x, at: [a ?? b!, a ? b ?? null : null] as [Side, Side | null] }] : []; }).slice(0, drawn ? undefined : MOST);
     const hall = f.hall ? (f.hall === '1' ? 'Ticket hall' : f.hall.includes('|') ? 'Ticket halls' : `${f.hall} ticket hall`) : '', used = rows.flatMap((x) => x.at).flatMap((s) => (s && !s.idle ? [s.no] : []));
     const has = [...(rows.length ? [platforms(used)] : []), ...(hall ? [hall] : []), ...(f.street ? ['Street'] : []), ...(f.also ?? [])];
     return level({ kind: rows.length ? 'plats' : hall ? 'hall' : f.street ? 'street' : 'link', high: street - n, no: f.no, rows: rows.map((x) => x.at), sides: rows.map((x) => !!x.side), joined: rows.map((x, q) => !!x.joined && q > 0), title: has[0]!, also: has.slice(1),
-      ground: !!f.street, hall: !!hall && !!rows.length, shops: !!f.shops, exits: f.street ? exits : [], ...(real.plan?.no === f.no && { plan: real.plan }) });
+      ground: !!f.street, hall: !!hall && !!rows.length, shops: !!f.shops, exits: f.street ? exits : [], ...(real.plan?.no === f.no && { plan: real.plan }), ...(drawn && { drawn }) });
   });
 }
 const nexts = new WeakMap<Side, number>(); // the stop after this one

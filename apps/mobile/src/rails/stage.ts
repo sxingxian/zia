@@ -37,7 +37,7 @@ export async function startStage(screen: RNCanvasContext, o: { name: string; lev
   let last = 0, drawn = 0, busy = 0, gone = false, shown = false;
 
   const wide = Math.hypot(model.long, model.half * 2);
-  const spot = () => { const f = model.floors[on], v = f?.view ?? model.view; return f?.level.plan && v.w > NEAR ? { x: f.level.plan.mid, z: 0, w: NEAR, d: Math.min(v.d, NEAR / 2) } : v; }, home = () => ({ x: spot().x, z: spot().z });
+  const spot = () => { const f = model.floors[on], v = f?.view ?? model.view; if (f?.level.drawn && Math.max(v.w, v.d) > NEAR) { const g = f.level.drawn.floors[on]!.parts.flatMap((p) => p.rail ?? []).filter((r) => r[0]), at = (n: number, or: number) => (g.length ? g.reduce((m, r) => m + r[n]! + r[n + 2]!, 0) / g.length / 20 : or); return { x: at(1, v.x), z: at(2, v.z), w: Math.min(v.w, NEAR), d: Math.min(v.d, NEAR / 2) }; } return f?.level.plan && v.w > NEAR ? { x: f.level.plan.mid, z: 0, w: NEAR, d: Math.min(v.d, NEAR / 2) } : v; }, home = () => ({ x: spot().x, z: spot().z });
   const goal = () => (on < 0 ? (model.top + model.foot) / 2 : model.floors[on]!.y + 1.5);
   function fit() { // so that it fills the free part of the screen
     const free = Math.max(160, size.height - room.top - room.bottom), v = Math.tan((FOV / 2) * (Math.PI / 180)), f = model.floors[on];

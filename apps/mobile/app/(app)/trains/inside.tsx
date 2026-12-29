@@ -22,6 +22,7 @@ import { useTheme } from '../../../src/theme';
 import { Body } from '../../../src/ui';
 
 const WAITS = 6_000; // ms: until the real times are here no train comes, so that none has to go again
+const EXACT = 'Walls, stairs, lifts, gates and platforms are where they really are. Colours are close.';
 const TYPICAL = 'Halls and stairs are typical, not the real plan.', BUILT = 'Floors and platforms are the real ones, colours are close. Stairs, lifts and gates are typical.', DRAWN = 'Floors, platforms, the shape of the ticket hall and its exits are the real ones. Gates, stairs and colours are close. Outlines: URA, data.gov.sg.';
 const says = (s: Side) => s.no || s.marks[0]!.no;
 const numbers = (l: Level) => l.rows.flat().filter((s): s is Side => !!s && !s.idle);
@@ -30,12 +31,12 @@ const numbers = (l: Level) => l.rows.flat().filter((s): s is Side => !!s && !s.i
 export default function InsideStation() {
   const { c, fonts } = useTheme();
   const inset = useSafeAreaInsets(), { height } = useWindowDimensions();
-  const { rails: r, cc, picked } = useRails();
+  const { rails: r, cc, picked, halls } = useRails();
   const flat = useMaps().prefs.look === 'flat'; // such a phone does without 3D
   const [on, setOn] = useState(-1), [failed, setFailed] = useState(false), [card, setCard] = useState(0), [head, setHead] = useState(0), [picker, setPicker] = useState(82);
   const now = useNow(10_000);
   const i = r && picked ? same(r, picked, picked.name) : null;
-  const levels = useMemo(() => (r && i !== null ? levelsOf(r, i, cc) : null), [r, i, cc]);
+  const levels = useMemo(() => (r && i !== null ? levelsOf(r, i, cc, halls) : null), [r, i, cc, halls]);
   const asked = r && cc && i !== null ? asks(cc, r, i) : [], got = useTimes(cc, asked), [opened] = useState(Date.now), plan = useTimetable();
   if (!r || i === null || !levels) return <Place title="Station"><Body mute>This station isn’t here any more.</Body></Place>;
   const name = r.stations[i]![0], ways = waysAt(r, i), trains = nextAt(r, plan, i, now);
@@ -113,7 +114,7 @@ export default function InsideStation() {
                 {!live && !!l?.rows.length && trains.some((n) => n.times.length) && <><Ic path={P.clock} color={c.mute} size={16} /><Text style={{ color: c.mute, fontFamily: fonts.bold, fontSize: 13 }}>Timetable</Text></>}
                 {live && !!l?.rows.length && <><View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: c.accent }} /><Text style={{ color: c.accentText, fontFamily: fonts.bold, fontSize: 13 }}>Live</Text></>}
               </View>
-              {l ? <ScrollView style={{ maxHeight: height * 0.26, flexGrow: 0 }}>{inside(l)}</ScrollView> : <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 14, lineHeight: 20 }}>Drag to turn, tap a level to look inside. {levels.some((x) => x.plan) ? DRAWN : levels.some((x) => x.no) ? BUILT : TYPICAL}</Text>}
+              {l ? <ScrollView style={{ maxHeight: height * 0.26, flexGrow: 0 }}>{inside(l)}</ScrollView> : <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 14, lineHeight: 20 }}>Drag to turn, tap a level to look inside. {levels[0]!.drawn ? `${EXACT} ${halls!.credit}.` : levels.some((x) => x.plan) ? DRAWN : levels.some((x) => x.no) ? BUILT : TYPICAL}</Text>}
               {!!l?.rows.length && (live ? <Source cc={cc} /> : <Planners all={credits(plan, trains)} />)}
             </View>
           </Panel>

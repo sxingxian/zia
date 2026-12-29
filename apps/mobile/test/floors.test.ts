@@ -1,4 +1,5 @@
 import { expect, test } from 'vitest';
+import { reach, type Hall } from '../src/rails/halls.ts';
 import { levelsOf } from '../src/rails/levels.ts';
 import { lookOf } from '../src/rails/looks.ts';
 import looks from '../src/rails/looks-sg.json';
@@ -80,4 +81,17 @@ test('a real ticket hall: walls that never cross, and all that stands in it is i
       expect(side(a, b, c) * side(a, b, d) < 0 && side(c, d, a) * side(c, d, b) < 0, `${name}: walls ${i} and ${j}`).toBe(false);
     }
   }
+});
+test('a station drawn from its whole plan: its own floors and as many platforms as there are, each with its trains', () => {
+  const box = (y: number) => ({ y: 0, floor: [[[-900, -100, 900, -100, 900, 100, -900, 100]]], walls: [], wells: [], ...(y > 0 && { exits: [['A', 0, 0] as [string, number, number]] }) });
+  const plat = (no: string, to: string[]) => [no, 'X', to, [-900, 50, 900, 50], [-900, 66, 900, 66]] as [string, string, string[], number[], number[]];
+  const hall: Hall = { floors: [
+    { no: 'G', title: 'Exit A & B1 Ground Level', y: 60, parts: [box(1)] }, { no: 'M', title: 'Exit D3 & D4 Mezzanine Level', y: 30, parts: [box(0)] },
+    { no: 'C', title: 'Concourse Level', y: 0, parts: [{ ...box(0), rail: [[1, 0, 0, 80, 0]] }] },
+    { no: 'P', title: 'Platform Level', y: -60, parts: [box(0)], plats: [plat('1', ['Marina South Pier']), plat('2', ['Jurong East']), plat('3', ['Jurong East']), plat('4', ['Nowhere'])] }], runs: [], cores: [] };
+  const levels = levelsOf(three('Drawn', 'X', -2, 20), 1, 'HK', { format: 1, credit: '', stations: { Drawn: hall } })!;
+  expect(levels.map((l) => [l.no, l.kind, l.title, l.high])).toEqual([['G', 'street', 'Street', 0], ['M', 'link', 'Mezzanine', -1], ['', 'hall', 'Ticket hall', -2], ['P', 'plats', 'Platforms 1, 2 and 3', -3]]);
+  expect(levels[3]!.rows.map(([s]) => [s.no, s.ways, !!s.idle])).toEqual([['1', ['there'], false], ['2', ['back'], false], ['3', ['back'], false], ['4', [], true]]);
+  expect(levels.every((l) => l.left && l.drawn === hall)).toBe(true);
+  expect(reach(hall)).toEqual([90, 10]);
 });

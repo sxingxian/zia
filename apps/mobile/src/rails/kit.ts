@@ -63,6 +63,17 @@ const colour = new THREE.Color();
 export class Kit {
   private by = new Map<Look, Part>();
   shade: [x: number, z: number, w: number, d: number, soft: number][] = []; // what stands on the floor here
+  at?: { x: number; y: number; z: number; turn: number }; // where what comes next stands, and how it is turned; else as it says itself
+
+  private place(p: number[], n: number[], x: number, y: number, z: number, a: number, b: number, c: number) {
+    if (!this.at) { p.push(x, y, z); n.push(a, b, c); return; }
+    const { at } = this, [cos, sin] = [Math.cos(at.turn), Math.sin(at.turn)];
+    p.push(at.x + x * cos + z * sin, at.y + y, at.z - x * sin + z * cos); n.push(a * cos + c * sin, b, c * cos - a * sin);
+  }
+  stand(x: number, z: number, w: number, d: number, soft: number) {
+    if (this.at) { const { at } = this, [cos, sin] = [Math.cos(at.turn), Math.sin(at.turn)], [c, s] = [Math.abs(cos), Math.abs(sin)]; [x, z, w, d] = [at.x + x * cos + z * sin, at.z - x * sin + z * cos, w * c + d * s, w * s + d * c]; }
+    this.shade.push([x, z, w, d, soft]);
+  }
 
   add(g: THREE.BufferGeometry, look: Look, tint: string, x = 0, y = 0, z = 0, turn = 0) {
     const s = g.index ? g.toNonIndexed() : g;
@@ -71,13 +82,13 @@ export class Kit {
     let to = this.by.get(look);
     if (!to) this.by.set(look, (to = { at: [], normal: [], color: [], uv: [] }));
     colour.set(tint);
-    for (let i = 0; i < p.count; i++) { to.at.push(p.getX(i) + x, p.getY(i) + y, p.getZ(i) + z); to.normal.push(n.getX(i), n.getY(i), n.getZ(i)); to.color.push(colour.r, colour.g, colour.b); }
+    for (let i = 0; i < p.count; i++) { this.place(to.at, to.normal, p.getX(i) + x, p.getY(i) + y, p.getZ(i) + z, n.getX(i), n.getY(i), n.getZ(i)); to.color.push(colour.r, colour.g, colour.b); }
     g.dispose();
     return this;
   }
   box(w: number, h: number, d: number, x: number, y: number, z: number, look: Look, tint: string) { return this.add(new THREE.BoxGeometry(w, h, d), look, tint, x, y, z); } // y is its middle
-  on(w: number, h: number, d: number, x: number, y: number, z: number, look: Look, tint: string, soft = 0.7) { this.shade.push([x, z, w, d, soft]); return this.box(w, h, d, x, y + h / 2, z, look, tint); } // stands on y
-  tube(r: number, h: number, x: number, y: number, z: number, look: Look, tint: string, top = r, n = 24) { this.shade.push([x, z, r * 2, r * 2, 0.7]); return this.add(new THREE.CylinderGeometry(top, r, h, n), look, tint, x, y + h / 2, z); }
+  on(w: number, h: number, d: number, x: number, y: number, z: number, look: Look, tint: string, soft = 0.7) { this.stand(x, z, w, d, soft); return this.box(w, h, d, x, y + h / 2, z, look, tint); } // stands on y
+  tube(r: number, h: number, x: number, y: number, z: number, look: Look, tint: string, top = r, n = 24) { this.stand(x, z, r * 2, r * 2, 0.7); return this.add(new THREE.CylinderGeometry(top, r, h, n), look, tint, x, y + h / 2, z); }
   // A shape seen from the side, d deep, with soft edges
   side(shape: P2[] | THREE.Shape, d: number, x: number, y: number, z: number, look: Look, tint: string, soft = 0) {
     const s = shape instanceof THREE.Shape ? shape : new THREE.Shape(shape.map(([a, b]) => new THREE.Vector2(a, b))), deep = d - soft * 2;
@@ -85,7 +96,7 @@ export class Kit {
     return this.add(crease(g.index ? g.toNonIndexed() : g, 0.7), look, tint, x, y, z);
   }
   soft(w: number, h: number, d: number, x: number, y: number, z: number, look: Look, tint: string, edge = 0.08, shade = 0.8) { // stands on y, with rounded edges
-    if (shade) this.shade.push([x, z, w, d, shade]);
+    if (shade) this.stand(x, z, w, d, shade);
     return this.side([[-w / 2, 0], [w / 2, 0], [w / 2, h], [-w / 2, h]], d, x, y, z, look, tint, edge);
   }
   smooth(g: THREE.BufferGeometry, look: Look, tint: string, x: number, y: number, z: number) { return this.add(crease(g.index ? g.toNonIndexed() : g, 3.2), look, tint, x, y, z); }
@@ -102,7 +113,7 @@ export class Kit {
       const i = PLACE.get(c)!, [u, v] = [(i % cols) / cols, Math.floor(i / cols) / rows], [x0, y0] = [at - left * size, y - (foot + 0.35) * size]; // y is the middle of a capital
       for (const [a, b] of [[0, 0], [1, 0], [1, 1], [0, 0], [1, 1], [0, 1]] as const) {
         const across1 = x0 + a * cell * size;
-        to.at.push(x + across1 * cos, y0 + b * cell * size, z - across1 * sin); to.normal.push(sin, 0, cos); to.color.push(colour.r, colour.g, colour.b); to.uv.push(u + a / cols, v + (1 - b) / rows);
+        this.place(to.at, to.normal, x + across1 * cos, y0 + b * cell * size, z - across1 * sin, sin, 0, cos); to.color.push(colour.r, colour.g, colour.b); to.uv.push(u + a / cols, v + (1 - b) / rows);
       }
       at += letters.wide[i]! * size;
     }
