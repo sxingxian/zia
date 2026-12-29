@@ -1,4 +1,4 @@
-// Makes src/assets/{near,far}.bin.gz, the piece of Singapore behind the landing page, from the "area" tiles of a map pack.
+// Makes src/assets/{near,far}.bin.gz, the piece of Singapore on the table of the landing page (it shows only near), from the "area" tiles of a map pack.
 // It needs the tools of zia-maps, so run it from there: node ../zia/apps/landing/scripts/bake-city.mjs TILES X Y OUT
 // TILES holds the unpacked .glb tiles; X and Y are the middle in metres, as the pack counts them.
 //

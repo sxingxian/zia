@@ -1,24 +1,22 @@
 ---
+// Each app is a tower and each row a floor: a lit window has it, a half-drawn one has it in part, a dark one is the gap
 import { ahead, apps, checked, gaps, sources, type Has } from '../data/compare';
 const says: Record<Has, string> = { yes: 'Yes', part: 'Partly', no: 'No' };
 ---
 <section class="compare" id="compare" data-with="1">
   <div class="wrap">
-    <h2>The gaps we’re filling.</h2>
-    <p class="lead">Families juggle a tracker, a chat, a calendar and an album. Each does its part well. Here is what falls between them.</p>
-    <p class="key" aria-hidden="true"><span><i class="stone yes"></i>Has it</span><span><i class="stone part"></i>In part</span><span><i class="stone no"></i>The gap</span></p>
-    <div class="versus" role="group" aria-label="Compare Zia with">
-      {apps.slice(1).map((a, i) => <button type="button" data-app={i + 1} aria-pressed={i === 0 ? 'true' : 'false'}>{a}</button>)}
-    </div>
+    <h2>Whose lights are on?</h2>
+    <p class="lead">Families juggle a tracker, a chat, a calendar and an album. Every dark window is a gap we’re filling.</p>
+    <p class="key" aria-hidden="true"><span><i class="pane yes"></i>Has it</span><span><i class="pane part"></i>In part</span><span><i class="pane no"></i>The gap</span></p>
     <table>
       <caption class="unseen">Zia compared with {apps.slice(1).join(', ')}, checked {checked}</caption>
-      <thead><tr><td></td>{apps.map((a, i) => <th scope="col" class={`c${i}`}>{a}</th>)}</tr></thead>
+      <thead><tr><td></td>{apps.map((a, i) => <th scope="col" class={`c${i}`}>{i === 0 && <img src="/zia-mark.webp" width="40" height="40" alt="" />}{i ? <button type="button" data-app={i} aria-pressed={i === 1 ? 'true' : 'false'}>{a}</button> : a}</th>)}</tr></thead>
       {[gaps, ahead].map((rows, part) => (
         <tbody>
           {part === 1 && <tr class="turn"><th scope="colgroup" colspan={apps.length + 1}>Where others are ahead today</th></tr>}
           {rows.map(([what, ...cells]) => (
             <tr><th scope="row">{what}</th>{cells.map(([has, words], i) => (
-              <td class={`c${i}`}><i class={`stone ${has}`} aria-hidden="true"></i><span><span class="unseen">{says[has]}: </span>{words}</span></td>
+              <td class={`c${i}`}><i class={`pane ${has}`}><span class="unseen">{says[has]}: </span></i><span class="note-of"><b aria-hidden="true">{apps[i]}: </b>{words}</span></td>
             ))}</tr>
           ))}
         </tbody>
