@@ -11,6 +11,8 @@ import { KEY_NAMES, seal, type KeyName, type tryKey } from '@zia/api/src/keys';
 import { playKey } from '@zia/api/src/plus';
 import { familyPages } from './family';
 import { css } from './style';
+import { TEXTS } from '@zia/shared/texts';
+import { textPages } from './texts';
 
 // The live rooms of the families (apps/api/src/room.ts), as far as an admin may reach into them
 type AdminRooms = { remove(space: string, id: string): Promise<void>; signOut(space: string, person: string, rules: unknown): Promise<void>; endTrip(hash: string): Promise<void>; stored(): Promise<{ bytes: number; more: boolean } | null> };
@@ -20,7 +22,7 @@ type Saved = { name: string; ends: string; added_at: string | Date; refused_at: 
 type Change = { at: string | Date; action: string; name: string; by: string | null };
 type Off = { place: string; why: BusOffWhy; off_at: string | Date };
 export type Html = ReturnType<typeof html>;
-const NAV = { overview: ['Overview', ''], spaces: ['Spaces', '/spaces'], reports: ['Reports', '/reports'], bus: ['Bus times', '/bus'], keys: ['Keys', '/keys'], history: ['History', '/history'] } as const;
+const NAV = { overview: ['Overview', ''], spaces: ['Spaces', '/spaces'], reports: ['Reports', '/reports'], bus: ['Bus times', '/bus'], texts: ['Texts', '/texts'], keys: ['Keys', '/keys'], history: ['History', '/history'] } as const;
 export type Page = (email: string, title: string, here: keyof typeof NAV, content: Html | Promise<Html>, over?: Html | Promise<Html> | '') => Html;
 
 const SERVICES: Record<KeyName, { title: string; from: string; why: string; hint: string; url: string; optional?: boolean }> = {
@@ -33,9 +35,9 @@ const SERVICES: Record<KeyName, { title: string; from: string; why: string; hint
   review: { title: 'Sign-in for Google’s reviewers', from: 'Google Play', why: 'Google can’t look at the app before it goes public without it.', hint: 'Make up six digits and an address with a hard-to-guess beginning, such as 123456:long-secret-name@zia.invalid. Give both to Google in Play Console under App access. It opens a new, empty account, never anyone’s.', url: 'https://play.google.com/console', optional: true },
   github: { title: 'Map update checks', from: 'GitHub', why: 'Only raises the hourly limit.', hint: 'Make a fine-grained token for public repositories, with no other permissions.', url: 'https://github.com/settings/personal-access-tokens', optional: true },
 };
-const DONE: Record<string, string> = { key_added: 'key added', key_replaced: 'key replaced', key_works: 'key works again', key_refused: 'key stopped working', bus_on: 'bus times turned on', bus_off: 'bus times turned off', report_kept: 'nothing was wrong', report_removed: 'removed from the family', account_closed: 'removed, and the account closed', account_opened: 'opened again' };
+const DONE: Record<string, string> = { key_added: 'key added', key_replaced: 'key replaced', key_works: 'key works again', key_refused: 'key stopped working', bus_on: 'bus times turned on', bus_off: 'bus times turned off', report_kept: 'nothing was wrong', report_removed: 'removed from the family', account_closed: 'removed, and the account closed', account_opened: 'opened again', text_published: 'new version published' };
 const placeOf = (id: string) => everyPlace().find((p) => p.id === id);
-const titleOf = (name: string) => (isName(name) ? SERVICES[name].title : name === 'report' ? 'A report' : name === 'account' ? 'An account' : placeOf(name)?.name ?? name);
+const titleOf = (name: string) => (isName(name) ? SERVICES[name].title : name === 'report' ? 'A report' : name === 'account' ? 'An account' : name in TEXTS ? TEXTS[name as keyof typeof TEXTS] : placeOf(name)?.name ?? name);
 const isName = (s: string): s is KeyName => (KEY_NAMES as readonly string[]).includes(s);
 const time = new Intl.DateTimeFormat('en-SG', { timeZone: 'Asia/Singapore', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 export const day = new Intl.DateTimeFormat('en-SG', { timeZone: 'Asia/Singapore', day: 'numeric', month: 'short', year: 'numeric' });
@@ -63,7 +65,8 @@ export function createAdmin(getDeps: (env: unknown) => Deps, files: Record<strin
     await next();
   });
   app.use(csrf());
-  app.use(bodyLimit({ maxSize: 12 * 1024 })); // the key file of Google Play is the longest
+  const [small, forText] = [12, 600].map((kb) => bodyLimit({ maxSize: kb * 1024 })); // the key file of Google Play is the longest; a text can have 60,000 letters, up to 9 bytes each in a form
+  app.use((c, next) => (c.req.path.startsWith('/admin/texts/') ? forText! : small!)(c, next));
   app.use(async (c, next) => { c.set('deps', getDeps(c.env)); await next(); });
 
   app.get('/style.css', (c) => c.body(css, 200, { 'content-type': 'text/css; charset=utf-8', 'cache-control': 'private, max-age=300' }));
@@ -108,6 +111,7 @@ ${problem ? html`<div class="box refused" id="says" role="alert"><b>${problem[0]
   };
 
   familyPages(app, page);
+  textPages(app, page);
 
   app.get('/keys', async (c) => {
     const saved = c.req.query('saved') ?? '';

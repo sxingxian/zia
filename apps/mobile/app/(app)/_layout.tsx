@@ -17,6 +17,7 @@ import { startRings } from '../../src/plans/store';
 import { startSos } from '../../src/sos/store';
 import { startThings } from '../../src/things/store';
 import { startTrips } from '../../src/trips/store';
+import { Changed } from '../../src/texts/Changed';
 import { goodbye } from '../../src/goodbye';
 import { useSession } from '../../src/session';
 
@@ -56,7 +57,7 @@ export default function SignedIn() {
     <View style={{ flex: 1 }}>
       <Stack screenOptions={{ headerShown: false }} />
       <Arrivals me={me.id} />
-      <Asked />
+      <Asked><Changed /></Asked>
       <SosBar />
     </View>
   );
