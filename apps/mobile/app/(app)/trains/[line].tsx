@@ -1,10 +1,12 @@
 import { useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
+import { useNow } from '../../../src/family/store';
 import { Place } from '../../../src/parts';
 import { entry, rhythm, station, stopsOf, toOf } from '../../../src/rails/rails';
-import { Badge, Badges } from '../../../src/rails/Station';
-import { rails, useRails } from '../../../src/rails/store';
+import { Badge, Badges, Planners } from '../../../src/rails/Station';
+import { rails, useRails, useTimetable } from '../../../src/rails/store';
+import { credits, nextAt, ofPlatform, say } from '../../../src/rails/times';
 import { useTheme } from '../../../src/theme';
 import { Body } from '../../../src/ui';
 
@@ -13,12 +15,13 @@ export default function OneLine() {
   const { c, fonts, radius } = useTheme();
   const { line, way, from } = useLocalSearchParams<{ line: string; way?: string; from?: string }>();
   const { rails: r, cc } = useRails();
-  const [picked, setPicked] = useState(way);
+  const [picked, setPicked] = useState(way), plan = useTimetable(), now = useNow(10_000);
   const e = r && entry(r, Number(line));
   if (!r || !e) return <Place title="Trains" back="/trains"><Body mute>This line isn’t here any more.</Body></Place>;
   const w = e.ways.find((x) => x.id === picked) ?? e.ways[0]!;
   const start = from !== undefined && w.stops.includes(Number(from)) ? Number(from) : null;
-  const stops = stopsOf(r, w, start), said = rhythm(w);
+  const stops = stopsOf(r, w, start), trains = nextAt(r, plan, start ?? w.stops[0]!, now), next = ofPlatform(trains, { ways: [w.id] });
+  const { first, then } = next ? say(next) : { first: '', then: '' }, said = !next ? rhythm(w) : `${start === null ? `From ${stops[0]!.name}` : 'Next'}: ${[first, then].filter(Boolean).join(', ')}`;
   return (
     <Place title={e.name} back="/trains">
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
@@ -50,6 +53,7 @@ export default function OneLine() {
           </Pressable>
         ))}
       </View>
+      <Planners all={next ? credits(plan, [next]) : []} />
     </Place>
   );
 }

@@ -8,13 +8,16 @@ import { inkOn } from '../../../src/map/labels';
 import { Panel } from '../../../src/map/FamilySheets';
 import { useMaps } from '../../../src/maps/maps';
 import { Head, Lines, Place } from '../../../src/parts';
+import { P } from '../../../src/paths';
 import { due } from '../../../src/rails/arrive';
 import { Inside } from '../../../src/rails/Inside';
 import { levelsOf, type Level, type Side } from '../../../src/rails/levels';
 import { asks, ofSide } from '../../../src/rails/live';
 import { gap, often, same, waysAt } from '../../../src/rails/rails';
-import { Badge, Source } from '../../../src/rails/Station';
-import { useRails, useTimes } from '../../../src/rails/store';
+import { Badge, Planners, Source } from '../../../src/rails/Station';
+import { useRails, useTimes, useTimetable } from '../../../src/rails/store';
+import { credits, nextAt, ofPlatform, say } from '../../../src/rails/times';
+import { Ic } from '../../../src/sos/parts';
 import { useTheme } from '../../../src/theme';
 import { Body } from '../../../src/ui';
 
@@ -33,16 +36,17 @@ export default function InsideStation() {
   const now = useNow(10_000);
   const i = r && picked ? same(r, picked, picked.name) : null;
   const levels = useMemo(() => (r && i !== null ? levelsOf(r, i) : null), [r, i]);
-  const asked = r && cc && i !== null ? asks(cc, r, i) : [], got = useTimes(cc, asked), [opened] = useState(Date.now);
+  const asked = r && cc && i !== null ? asks(cc, r, i) : [], got = useTimes(cc, asked), [opened] = useState(Date.now), plan = useTimetable();
   if (!r || i === null || !levels) return <Place title="Station"><Body mute>This station isn’t here any more.</Body></Place>;
-  const name = r.stations[i]![0], ways = waysAt(r, i);
+  const name = r.stations[i]![0], ways = waysAt(r, i), trains = nextAt(r, plan, i, now);
 
   const train = (s: Side, n: number) => {
     const next = got ? ofSide(r, i, s, got.times).map((l) => when(l, now)).find((x) => x.first) : undefined;
+    const table = ofPlatform(trains, s), timed = table && say(table);
     const usual = ways.filter((w) => s.ways.includes(w.id)).map((w) => often(gap(w, new Date(now)))).find(Boolean) ?? '';
-    const mark = s.marks[0]!, first = s.to.length ? next?.first ?? usual : '', then = next?.then ?? '', to = s.to.length ? `${/^By /.test(s.to[0]!) ? '' : 'To '}${s.to.join(' or ')}` : 'Trains end here';
+    const mark = s.marks[0]!, first = s.to.length ? next?.first ?? timed?.first ?? usual : '', then = (next ?? timed)?.then ?? '', to = s.to.length ? `${/^By /.test(s.to[0]!) ? '' : 'To '}${s.to.join(' or ')}` : 'Trains end here';
     return (
-      <View key={n} accessible accessibilityLabel={[s.no && `Platform ${s.no}`, mark.name, to, first, then && `${then} minutes`].filter(Boolean).join(', ')} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 54, paddingVertical: 6, borderTopWidth: n ? 1 : 0, borderColor: c.line }}>
+      <View key={n} accessible accessibilityLabel={[s.no && `Platform ${s.no}`, mark.name, to, first, then && (next ? `${then} minutes` : then)].filter(Boolean).join(', ')} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 54, paddingVertical: 6, borderTopWidth: n ? 1 : 0, borderColor: c.line }}>
         <Badge mark={{ ...mark, no: s.no || mark.no }} />
         <View style={{ flex: 1, gap: 1 }}>
           <Text numberOfLines={1} style={{ color: c.ink, fontFamily: fonts.bold, fontSize: 15 }}>{to}</Text>
@@ -76,13 +80,13 @@ export default function InsideStation() {
   if (flat || failed) return (
     <Place title={name} note={`${levels.length} levels`}>
       {levels.map((l, n) => <Lines key={n}><View style={{ paddingVertical: 12, gap: 6 }}>{title(l.title)}{inside(l)}</View></Lines>)}
-      {live && <Source />}
+      {live ? <Source /> : <Planners all={credits(plan, trains)} />}
     </Place>
   );
   const l = levels[on];
   return (
     <View style={{ flex: 1, backgroundColor: c.bg }}>
-      <Inside name={name} levels={levels} on={on} room={{ top: head, bottom: card, right: picker + 20 }} due={(s) => (asked.length && !got && Date.now() - opened < WAITS ? [] : due(r, i, s, got, Date.now()))} onPick={(n) => setOn(n === on ? -1 : n)} onFail={() => setFailed(true)}>
+      <Inside name={name} levels={levels} on={on} room={{ top: head, bottom: card, right: picker + 20 }} due={(s) => (asked.length && !got && Date.now() - opened < WAITS ? [] : due(r, i, s, got, Date.now(), trains))} onPick={(n) => setOn(n === on ? -1 : n)} onFail={() => setFailed(true)}>
         <View pointerEvents="box-none" style={{ position: 'absolute', left: 0, right: 0, top: 0 }} onLayout={(e) => setHead(e.nativeEvent.layout.height)}>
           <Head title={name} onBack={() => (router.canGoBack() ? router.back() : router.dismissTo('/map'))} />
         </View>
@@ -105,10 +109,11 @@ export default function InsideStation() {
             <View accessibilityLiveRegion="polite" style={{ paddingTop: 6, gap: 6 }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                 {title(l ? l.title : `${levels.length} levels`)}
+                {!live && !!l?.rows.length && trains.some((n) => n.times.length) && <><Ic path={P.clock} color={c.mute} size={16} /><Text style={{ color: c.mute, fontFamily: fonts.bold, fontSize: 13 }}>Timetable</Text></>}
                 {live && !!l?.rows.length && <><View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: c.accent }} /><Text style={{ color: c.accentText, fontFamily: fonts.bold, fontSize: 13 }}>Live</Text></>}
               </View>
               {l ? <ScrollView style={{ maxHeight: height * 0.26, flexGrow: 0 }}>{inside(l)}</ScrollView> : <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 14, lineHeight: 20 }}>Drag to turn, tap a level to look inside. {TYPICAL}</Text>}
-              {live && !!l?.rows.length && <Source />}
+              {!!l?.rows.length && (live ? <Source /> : <Planners all={credits(plan, trains)} />)}
             </View>
           </Panel>
         </View>

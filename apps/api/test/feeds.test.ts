@@ -78,10 +78,11 @@ it('hands out timetables, fetching each file once', async () => {
   expect(asked).toContain('trains-HK/2026.12.25-1/trains.json');
   expect([(await train('/HK/..%2F')).status, (await train('/GB')).status]).toEqual([404, 404]);
   const rails = (path: string) => app.request('/api/v1/rails' + path, { headers: { authorization: 'Bearer plans' } }); // one release for all countries
-  expect(await (await rails('')).json()).toEqual({ version: '2026.12.25-1', countries: ['MYBAS-JOHOR'] });
+  expect(await (await rails('')).json()).toEqual({ version: '2026.12.25-1', countries: ['MYBAS-JOHOR'], timed: [] });
   expect(await (await rails('/2026.12.25-1/FR')).json()).toEqual({ format: 1 });
-  expect(asked).toEqual(expect.arrayContaining(['rails', 'rails/2026.12.25-1/index.json', 'rails/2026.12.25-1/fr.json']));
-  expect([(await rails('/2026.12.25-1/fr')).status, (await rails('/2026.12.25-1/..%2F')).status, (await rails('/new/FR')).status]).toEqual([404, 404, 404]);
+  await rails('/2026.12.25-1/FR-times');
+  expect(asked).toEqual(expect.arrayContaining(['rails', 'rails/2026.12.25-1/index.json', 'rails/2026.12.25-1/fr.json', 'rails/2026.12.25-1/fr-times.json']));
+  expect([(await rails('/2026.12.25-1/fr')).status, (await rails('/2026.12.25-1/FR-other')).status, (await rails('/new/FR')).status]).toEqual([404, 404, 404]);
 });
 
 describe('places an admin turned off', () => {

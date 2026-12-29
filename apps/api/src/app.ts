@@ -377,11 +377,12 @@ export function createApp(getDeps: (env: unknown) => Deps) {
   // The metro and tram lines of a country, for its map: which countries have some, and all of them there at once
   app.get('/rails', async (c) => {
     const { version, areas } = await plan(c, (p) => p.index('', 'rails'), null);
-    return c.json({ version, countries: (areas as { name: string }[]).map((a) => a.name.toUpperCase()) } satisfies s.Rails);
+    const code = (a: { name: string }) => a.name.toUpperCase(), all = areas as { name: string; times?: boolean }[];
+    return c.json({ version, countries: all.map(code), timed: all.filter((a) => a.times).map(code) } satisfies s.Rails);
   });
-  app.get('/rails/:version/:country', async (c) => {
+  app.get('/rails/:version/:country', async (c) => { // FR: its lines; FR-times: when trains come by timetable
     const { version, country: cc } = c.req.param();
-    if (!VERSION.test(version) || !/^[A-Z]{2}$/.test(cc)) throw new ApiError(404, 'not_found', 'No such file.');
+    if (!VERSION.test(version) || !/^[A-Z]{2}(-times)?$/.test(cc)) throw new ApiError(404, 'not_found', 'No such file.');
     const f = await plan(c, (p) => p.file('', version, `${cc.toLowerCase()}.json`, 'rails'), null);
     return c.body(f.body!, 200, { 'content-type': 'application/json', 'cache-control': 'private, max-age=604800, immutable' });
   });

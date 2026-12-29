@@ -9,6 +9,13 @@ import { Kept } from './kept';
 export const rails = new Kept({ api, bytes: (path, max) => download(path, AbortSignal.timeout(60_000), max), load, save, now: Date.now });
 export const useRails = () => useSyncExternalStore(rails.subscribe, rails.get, rails.get);
 
+// The timetables, from when a station is open
+export function useTimetable() {
+  const { rails: r, times } = useRails();
+  useEffect(() => { void rails.timed(); }, [r, times]);
+  return times;
+}
+
 const EVERY = 20_000; // our server asks no more often than that
 // The next trains of a station while it is open; undefined: none came yet, or nobody tells
 export function useTimes(cc: string | null, stops: string[]) {

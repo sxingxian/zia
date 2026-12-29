@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { Kept } from '../src/rails/kept.ts';
 import { asks, board } from '../src/rails/live.ts';
+import { due } from '../src/rails/arrive.ts';
 import { around, dots, entry, gap, going, inSight, near, often, rhythm, same, search, station, stopsOf, toOf, type Rails, type Way } from '../src/rails/rails.ts';
+import { credits, nextAt, ofPlatform, planned, say, type Times } from '../src/rails/times.ts';
 
 // About 1.1 km between two stations along the equator; a tram stop beside the first; a ring; a branch; another city
 const at = (x: number, y = 0): [number, number] => [Math.round(x * 1000), Math.round(y * 1000)];
@@ -59,7 +61,7 @@ describe('the lines on this phone', () => {
   const make = (more: { fail?: boolean; version?: string; disk?: Map<string, string> } = {}) => {
     const disk = more.disk ?? new Map<string, string>(), asked: string[] = [], state = { fail: !!more.fail, now: 1e12 };
     const k = new Kept({
-      api: async (p) => { asked.push(p); if (state.fail) throw new Error('offline'); return { version: more.version ?? '2026.12.28-1', countries: ['SG', 'US'] } as never; },
+      api: async (p) => { asked.push(p); if (state.fail) throw new Error('offline'); return { version: more.version ?? '2026.12.28-1', countries: ['SG', 'US'], timed: ['SG'] } as never; },
       bytes: async (p) => { asked.push(p); if (state.fail) throw new Error('offline'); return new TextEncoder().encode(JSON.stringify(r)); },
       load: async (n) => disk.get(n) ?? null, save: async (n, t) => void disk.set(n, t), now: () => state.now,
     });
@@ -92,6 +94,16 @@ describe('the lines on this phone', () => {
     const newer = make({ disk: first.disk, version: '2027.01.06-2' }); await newer.k.open('SG');
     expect(newer.asked).toEqual(['/rails', '/rails/2027.01.06-2/SG']);
   });
+  it('fetches the timetable once a station is open, and never one of another version', async () => {
+    const first = make(); await first.k.open('SG'); await Promise.all([first.k.timed(), first.k.timed()]);
+    expect([first.asked.slice(2), first.k.get().times !== null]).toEqual([['/rails/2026.12.28-1/SG-times'], true]);
+    const off = make({ fail: true, disk: first.disk }); await off.k.open('SG'); await off.k.timed();
+    expect(off.k.get().times).not.toBeNull();
+    const newer = make({ disk: first.disk, version: '2027.01.06-2' }); await newer.k.open('SG'); await newer.k.timed();
+    expect(newer.asked.at(-1)).toBe('/rails/2027.01.06-2/SG-times');
+    const none = make(); await none.k.open('US'); await none.k.timed();
+    expect([none.asked.length, none.k.get().times]).toEqual([2, null]);
+  });
   it('remembers saved stations and whether lines are shown', async () => {
     const a = make(); await a.k.open('SG');
     a.k.star({ cc: 'SG', name: 'Outram', lon: 0.01, lat: 0 }); a.k.show(false);
@@ -118,5 +130,46 @@ describe('the next trains', () => {
     expect(board(hk, 0, got, now)!.map((x) => [x.to, x.note, x.first, x.then, x.way?.id])).toEqual([['To Central', 'Platform 2', 'Now', 'then 5', 'ISL']]);
     expect(board(hk, 0, got, now + 100_000)).toBeNull();
     expect(board(hk, 0, undefined, now)).toBeNull();
+  });
+});
+
+describe('the timetable', () => {
+  // from Monday 28 Dec 2026 on; service 0 runs Monday to Thursday, 1 only on Tuesday
+  const t = (more: Partial<Times> = {}): Times => ({
+    format: 1, from: 20261228, days: 60, zones: ['Asia/Singapore'], credits: [['Us', 'https://example.org', 0, 11]], services: ['f', '2'],
+    ways: [
+      { line: 0, stops: [0, 1, 2, 3], zone: 0, by: 0, runs: [[0, 2, 4, 6]], trips: [[0, 0, 480, 10, 10, 10], [1, 0, 485]] },
+      { line: 0, stops: [0, 1, 6], zone: 0, by: 0, runs: [[0, 2, 9]], trips: [[0, 0, 484], [0, 0, 1439]] },
+      { line: 0, stops: [3, 2, 1, 0], to: 'Airport', zone: 0, by: 0, runs: [[0, 2, 4, 6]], often: [[0, 0, 360, 540, 4]] },
+    ], ...more,
+  });
+  const sg = (d: number, h: number, m = 0) => Date.UTC(2026, 11, d, h - 8, m);
+  const times = (x: { times: number[] }) => x.times.map((at) => new Date(at + 8 * 3600_000).toISOString().slice(11, 16));
+  it('says when the next trains come here, by where they go', () => {
+    const all = nextAt(r, t(), 1, sg(28, 8, 1));
+    expect(all.map((n) => [n.name ?? n.to, times(n), n.every, n.way?.id])).toEqual([['Airport', [], 4, 'b'], [3, ['08:02', '08:12', '08:22'], undefined, 'a'], [6, ['08:06'], undefined, 'c']]);
+    expect(planned(r, 1, all, sg(28, 8, 1)).map((x) => [x.to, x.note, x.way?.id])).toEqual([['To Airport', 'Next stop Harbour', 'b'], ['To End', 'Next stop Châtelet', 'a'], ['To Side', 'Last stop', 'c']]);
+  });
+  it('knows the day: one train more on Tuesday, none on Friday, and yesterday’s after midnight', () => {
+    expect(times(nextAt(r, t(), 0, sg(29, 8, 1)).find((n) => n.to === 3)!)).toEqual(['08:05', '08:10', '08:20']);
+    expect(nextAt(r, t(), 0, sg(1 + 31, 8)).flatMap(times)).toEqual([]); // New Year's Day
+    expect(times(nextAt(r, t(), 1, sg(29, 0, 0)).find((n) => n.to === 6)!)[0]).toBe('00:01');
+  });
+  it('says nothing about days it does not know, nor where a train ends', () => {
+    expect(nextAt(r, t(), 0, Date.UTC(2027, 0, 9))).toEqual([]);
+    expect(nextAt(r, t(), 3, sg(28, 8)).map((n) => n.name)).toEqual(['Airport']);
+    expect(nextAt(r, null, 0, sg(28, 8))).toEqual([]);
+  });
+  it('at a platform: all that leave from it, and the model’s train comes at that time', () => {
+    const now = sg(28, 8, 1), all = nextAt(r, t(), 1, now), side = { no: '1', marks: [], kind: 'metro' as const, to: ['End'], ways: ['a', 'c'] };
+    expect(times(ofPlatform(all, side)!)).toEqual(['08:02', '08:06', '08:12']);
+    expect(due(r, 1, side, undefined, now, all)).toEqual(ofPlatform(all, side)!.times);
+    expect(due(r, 1, { ...side, ways: ['b'] }, undefined, noon.getTime(), all)).toBeNull(); // only how often
+    expect([say(ofPlatform(all, { ways: ['b'] })!), say({ ...all[0]!, times: [], every: undefined })]).toEqual([{ first: 'Every 4 min', then: '' }, { first: 'Not now', then: '' }]);
+    expect(credits(t(), all)).toEqual([{ name: 'Us', terms: 'https://example.org' }]);
+  });
+  it('gives the clock at the station', () => {
+    const here = new Date(sg(28, 8, 2) + 8 * 3600_000 + new Date(sg(28, 8, 2)).getTimezoneOffset() * 60_000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    expect(say(nextAt(r, t(), 1, sg(28, 8, 1)).find((n) => n.to === 3)!).first).toBe(here);
   });
 });
