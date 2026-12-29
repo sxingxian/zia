@@ -28,6 +28,8 @@ finish() {
   local was=$?
   [ "$(timeout 20 adb get-state 2> /dev/null)" = device ] || { echo died > emulator/died; exit 3; }
   shot || true; adb logcat -d >> "emulator/${ONLY}log.txt" || true
+  # what the screen says, as a picture may show what the list does not have
+  [ "$was" = 0 ] || adb exec-out 'cat /sdcard/ui.xml 2> /dev/null' | grep -oE '(text|content-desc|bounds)="[^"]+"' | tail -300 > "emulator/${ONLY}list.txt" || true
   # another run may write over the pictures, so a walk that failed also says here what the app said last
   if [ "$was" != 0 ]; then adb logcat -d -b main,crash -s ReactNativeJS AndroidRuntime DEBUG libc ActivityManager:W | grep -v 'AndroidRuntime: \(>>>\|Using\|Leaving\|Calling\|Shutting\)' | tail -80 | cut -c1-300 || true; fi
   # it failed while the screen gave no answer, which says nothing about the app: one more try is allowed
@@ -101,7 +103,16 @@ leave() { tap 'End$|Done$'; sleep 5; [ -z "$(where 'Done$')" ] || tap 'Done$'; }
 
 # Letter by letter, once the keyboard is up: Android drops keys that a busy app does not take within seconds
 film() { tap 'Full map'; sleep 4; shot; sleep 12; shot; sees 'Play again'; shot; tap 'Back'; sleep 5; } # the way as a film
-zoom() { [ -n "$(where "Zoom $1")" ] || tap 'More buttons'; tap "Zoom $1"; }
+zoom() { # a busy screen gives no answer or one from a moment ago, so both buttons are looked for until one is there
+  local at; for _ in $(seq 40); do
+    [ -z "$(where "Zoom $1")" ] || break
+    at=$(where 'More buttons')
+    # shellcheck disable=SC2086
+    [ -z "$at" ] || adb shell input tap $at
+    sleep 2
+  done
+  tap "Zoom $1"
+}
 page() { adb shell am start -a android.intent.action.VIEW -d "'zia://$1'" "$app" > /dev/null; }
 type_in() { sleep 20; for k in "$@"; do adb shell input text "$k"; sleep 4; done; }
 
@@ -593,10 +604,11 @@ if [ "$ONLY" = flat ]; then
   look_inside 'd h o b y' 'Dhoby Ghaut'
   zoom in; sleep 20; shot
   for _ in 1 2 3 4 5; do zoom out; done; sleep 30; shot
+  for _ in 1 2 3 4; do zoom out; done; sleep 30; shot; for _ in 1 2 3 4; do zoom in; done # all of Singapore: another level of the map
   adb shell input swipe 700 1100 300 900 1500; sleep 20; shot # one finger moves it
   tap 'Buses$|Trains and buses$'; sleep 45
   [ -z "$(where 'Not on it')" ] || tap 'Not on it'
-  if [ -z "$(where 'Buses near you|Trains and buses near you')" ]; then tap 'Buses$|Trains and buses$'; sleep 45; fi
+  if [ "$(where 'Buses near you|Trains and buses near you' or)" = gone ]; then tap 'Buses$|Trains and buses$'; sleep 45; fi
   shot
   tap 'Opposite High Street Centre'; sleep 45; shot
   tap 'Hide buses|Hide trains and buses'
@@ -657,7 +669,7 @@ tap 'Buses$|Trains and buses$' # the pretend ones: the nearest stops, then the t
 sleep 45
 [ -z "$(where 'Not on it')" ] || tap 'Not on it' # Zia may have noticed the pretend bus, and its question covers the list
 # the question whether you are on a bus leaves by itself, and the buttons move down with it: the tap may have missed
-if [ -z "$(where 'Buses near you|Trains and buses near you')" ]; then tap 'Buses$|Trains and buses$'; sleep 45; fi
+if [ "$(where 'Buses near you|Trains and buses near you' or)" = gone ]; then tap 'Buses$|Trains and buses$'; sleep 45; fi
 shot
 tap 'Opposite High Street Centre'
 sleep 45; shot

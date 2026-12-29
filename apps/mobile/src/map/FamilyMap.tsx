@@ -688,17 +688,18 @@ export default function FamilyMap() {
   const card = { backgroundColor: c.card, borderColor: c.line, borderRadius: radius.md };
   const home = country?.places[0];
   const lessShown = !!(s.prefs.hideFamily || s.prefs.hidePhotos);
-  // `keep`: what stays longest when the card needs the room (arrange.ts)
-  const tools = failed || !manifest || t.going || film ? [] : fitting([
+  // `keep`: what stays longest when the card needs the room (arrange.ts). `more`: only behind "More buttons", which goes too where they would not fit
+  const fit: { keep: number; more?: boolean; label: string; on?: boolean; path: string; onPress: () => void }[] = failed || !manifest || t.going || film ? [] : fitting([
     ...(canRoute && !t.goal && !want && !seeking && !placing ? [{ keep: 5, label: 'Find a place', path: 'M11 4a7 7 0 100 14 7 7 0 000-14M16 16l4.5 4.5', onPress: seek }] : []),
     ...(!space && !placing && !t.goal && !want ? [{ keep: 6, label: lines ? (buses ? 'Hide trains and buses' : 'Trains and buses') : buses ? 'Hide buses' : 'Buses', on: buses, path: BUS_PATH, onPress: () => showBuses(!buses) }] : []),
-    ...(!space && !placing && !t.goal && !want && !seeking && group && (more || lessShown) ? [{ keep: 3, label: `Show on my map${lessShown ? ', something is hidden' : ''}`, on: lessShown, path: lessShown ? P.hidden : P.eye, onPress: () => { const open = !hiding; show(null); showBuses(false); setHiding(open); } }] : []),
-    ...(more ? [{ keep: 4, label: 'Zoom in', path: 'M12 5v14M5 12h14', onPress: () => scene?.zoom(1.8) },
-      { keep: 4, label: 'Zoom out', path: 'M5 12h14', onPress: () => scene?.zoom(1 / 1.8) },
-      ...(flat ? [] : [{ keep: 2, label: 'Face north', path: 'M12 4l5 15-5-3.5L7 19z', onPress: () => scene?.north() }]),
-      { keep: 1, label: `Go to ${home?.name}`, path: 'M4 11.5L12 5l8 6.5M6.5 10v9h11v-9', onPress: () => { if (home && space) scene?.turnTo(home); else if (home) { const [x, y] = spot(manifest, home); scene?.fly({ x, y, distance: 900 }); } } }] : []),
-    { keep: 7, label: more ? 'Fewer buttons' : 'More buttons', on: more, path: more ? 'M7 10l5 5 5-5' : 'M5 11.3a.7.7 0 100 1.4.7.7 0 000-1.4M12 11.3a.7.7 0 100 1.4.7.7 0 000-1.4M19 11.3a.7.7 0 100 1.4.7.7 0 000-1.4', onPress: () => setMore(!more) },
+    ...(!space && !placing && !t.goal && !want && !seeking && group ? [{ keep: lessShown ? 5 : 3, more: !lessShown, label: `Show on my map${lessShown ? ', something is hidden' : ''}`, on: lessShown, path: lessShown ? P.hidden : P.eye, onPress: () => { const open = !hiding; show(null); showBuses(false); setHiding(open); } }] : []),
+    { keep: 4, more: true, label: 'Zoom in', path: 'M12 5v14M5 12h14', onPress: () => scene?.zoom(1.8) },
+    { keep: 4, more: true, label: 'Zoom out', path: 'M5 12h14', onPress: () => scene?.zoom(1 / 1.8) },
+    ...(flat ? [] : [{ keep: 2, more: true, label: 'Face north', path: 'M12 4l5 15-5-3.5L7 19z', onPress: () => scene?.north() }]),
+    { keep: 1, more: true, label: `Go to ${home?.name}`, path: 'M4 11.5L12 5l8 6.5M6.5 10v9h11v-9', onPress: () => { if (home && space) scene?.turnTo(home); else if (home) { const [x, y] = spot(manifest, home); scene?.fly({ x, y, distance: 900 }); } } },
+    { keep: 4, label: more ? 'Fewer buttons' : 'More buttons', on: more, path: more ? 'M7 10l5 5 5-5' : 'M5 11.3a.7.7 0 100 1.4.7.7 0 000-1.4M12 11.3a.7.7 0 100 1.4.7.7 0 000-1.4M19 11.3a.7.7 0 100 1.4.7.7 0 000-1.4', onPress: () => setMore(!more) },
   ], covered, sosHere, size.current.height - inset.top - 76);
+  const tools = fit.filter((x) => !x.more || more);
 
   const freeArea = () => ({ width: size.current.width, top: inset.top + 80, bottom: size.current.height - covered, tools: column(tools.length, sosHere) }); // for names
   // what is written beside a beacon, or a bus
@@ -791,7 +792,7 @@ export default function FamilyMap() {
 
       <View pointerEvents="box-none" style={[s1.bottom, { paddingBottom: below }]}>
         <View pointerEvents="box-none" style={{ gap: GAP, zIndex: 5 }}>
-          {!!tools.length && <View style={[s1.tools, card]}>{tools.map(({ keep: _, ...b }) => <Icon key={b.path} {...b} />)}</View>}
+          {!!tools.length && <View style={[s1.tools, card]}>{tools.map(({ keep: _, more: _m, ...b }) => <Icon key={b.path} {...b} />)}</View>}
           <SosButton />
         </View>
         <View pointerEvents="box-none" onLayout={(e) => setSheet(e.nativeEvent.layout.height)} style={{ gap: 10 }}>

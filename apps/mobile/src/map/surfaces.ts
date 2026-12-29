@@ -61,7 +61,7 @@ const rooms = () => lit ??= (() => {
   t.generateMipmaps = true; t.anisotropy = 4; t.needsUpdate = true;
   return t;
 })();
-function lamplight(along: THREE.Node<'float'>, up: THREE.Node<'float'>, pu: number, ph: number) {
+export function lamplight(along: THREE.Node<'float'>, up: THREE.Node<'float'>, pu: number, ph: number) {
   const at = vec2(along.div(pu), up.div(ph));
   const small = smoothstep(0.15, 0.8, max(fwidth(at.x), fwidth(at.y))); // too small to tell apart: nearly even
   return mix(texture(rooms(), at.div(256)).rgb, vec3(0.13, 0.092, 0.047), small.mul(0.8));
