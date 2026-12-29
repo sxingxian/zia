@@ -6,15 +6,14 @@ export type Plat = [no: string, line: string, ...to: string[]]; // to: the next 
 export type Row = { at: [Plat, Plat | null]; side?: 1; joined?: 1 };
 export type Built = { no: string; street?: 1; hall?: string; shops?: 1; also?: string[]; rows?: Row[] }; // hall: '1', or the lines it belongs to
 // A ticket hall in its own shape. Metres from the middle of the platforms: x along the tracks, z across them
+type At = [x: number, z: number];
 export type Plan = {
-  long: number; street: [x: number, z: number][]; walls: [x: number, z: number][]; closed: Box[]; // the platforms' length; the ground above and the hall, corner by corner; rooms nobody may enter
-  mid: number; office: [x: number, z: number]; // the lift, with a way down on both sides; the passenger service
-  rails: [x0: number, z0: number, x1: number, z1: number][]; // between inside and outside the gates
-  gates: [x: number, z: number, many: number][]; // each row from its first post, along the tracks
-  out: { id: string; x: number; z: number; to: 'n' | 's'; up?: 1 }[]; // the exits: n is -z. up: its stairs reach the street here, else a door in the wall
-  signs: [x: number, z: number, words: string][]; ads: [x: number, z: number, long: number][]; maps: [x: number, z: number][]; machines: [x: number, z: number, many: number][]; shops: [x: number, z: number, long: number, words: string][];
+  no: string; long: number; street: At[]; walls: At[]; closed: At[][]; // its floor; the platforms' length; the ground above and the hall, corner by corner; rooms nobody may enter
+  mid: number; office: At; // the lift, with a way down on both sides; the passenger service
+  rails: [x0: number, z0: number, x1: number, z1: number][]; gates: [...At, many: number][]; // between inside and outside the gates; each row from its first post, along the tracks
+  out: { id: string; at: At; to: number; up?: 1 | 2 }[]; // the exits; to: degrees, 0 is along x and 90 along z. up: its stairs reach the street here (2: a wide one), else a door in the wall
+  signs: [...At, words: string][]; ads: [...At, long: number][]; maps: At[]; machines: [...At, many: number][]; shops: [...At, long: number, words: string][]; // but for the signs, all on the nearest wall
 };
-type Box = [x0: number, x1: number, z0: number, z1: number];
 export type Real = { floors: Built[]; plan?: Plan };
 
 const ALL: Record<string, Record<string, Real>> = { SG: sg as unknown as Record<string, Real> };

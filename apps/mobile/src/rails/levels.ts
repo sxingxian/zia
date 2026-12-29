@@ -105,7 +105,7 @@ function asBuilt(r: Rails, i: number, real: Real, exits: Exit[]): Level[] {
     const hall = f.hall ? (f.hall === '1' ? 'Ticket hall' : f.hall.includes('|') ? 'Ticket halls' : `${f.hall} ticket hall`) : '', used = rows.flatMap((x) => x.at).flatMap((s) => (s && !s.idle ? [s.no] : []));
     const has = [...(rows.length ? [platforms(used)] : []), ...(hall ? [hall] : []), ...(f.street ? ['Street'] : []), ...(f.also ?? [])];
     return level({ kind: rows.length ? 'plats' : hall ? 'hall' : f.street ? 'street' : 'link', high: street - n, no: f.no, rows: rows.map((x) => x.at), sides: rows.map((x) => !!x.side), joined: rows.map((x, q) => !!x.joined && q > 0), title: has[0]!, also: has.slice(1),
-      ground: !!f.street, hall: !!hall && !!rows.length, shops: !!f.shops, exits: f.street ? exits : [], ...(f.hall && real.plan && { plan: real.plan }) });
+      ground: !!f.street, hall: !!hall && !!rows.length, shops: !!f.shops, exits: f.street ? exits : [], ...(real.plan?.no === f.no && { plan: real.plan }) });
   });
 }
 const nexts = new WeakMap<Side, number>(); // the stop after this one

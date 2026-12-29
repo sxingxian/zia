@@ -128,9 +128,12 @@ export function slab(k: Kit, long: number, deep: number, thick: number, y: numbe
   plate(k, [[-long / 2, z + deep / 2], [long / 2, z + deep / 2], [long / 2, z - deep / 2], [-long / 2, z - deep / 2]], thick, y, holes, top, rest);
 }
 // The same for a floor of any shape: its corners, one after the other
-export function plate(k: Kit, corners: P2[], thick: number, y: number, holes: Hole[], top: [Look, string], rest: [Look, string]) {
+export function plate(k: Kit, corners: P2[], thick: number, y: number, holes: (Hole | P2[])[], top: [Look, string], rest: [Look, string]) {
   const s = new THREE.Shape(corners.map(([a, b]) => new THREE.Vector2(a, -b)));
-  for (const [x0, x1, z0, z1] of holes) s.holes.push(new THREE.Path([[x0, -z0], [x0, -z1], [x1, -z1], [x1, -z0]].map(([a, b]) => new THREE.Vector2(a, b))));
+  for (const o of holes) {
+    const [x0, x1, z0, z1] = o as Hole, its = typeof o[0] === 'number' ? [[x0, z0], [x0, z1], [x1, z1], [x1, z0]] : (o as P2[]);
+    s.holes.push(new THREE.Path(its.map(([a, b]) => new THREE.Vector2(a, -b!))));
+  }
   const g = new THREE.ExtrudeGeometry(s, { depth: thick, bevelEnabled: false }).rotateX(-Math.PI / 2).translate(0, y - thick, 0), flat = g.index ? g.toNonIndexed() : g;
   const [p, n] = [flat.getAttribute('position'), flat.getAttribute('normal')];
   for (const up of [true, false]) {
