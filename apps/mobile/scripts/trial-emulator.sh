@@ -103,7 +103,10 @@ leave() { tap 'End$|Done$'; sleep 5; [ -z "$(where 'Done$')" ] || tap 'Done$'; }
 
 # Letter by letter, once the keyboard is up: Android drops keys that a busy app does not take within seconds
 film() { tap 'Full map'; sleep 4; shot; sleep 12; shot; sees 'Play again'; shot; tap 'Back'; sleep 5; } # the way as a film
-zoom() { [ -n "$(where "Zoom $1")" ] || tap 'More buttons'; tap "Zoom $1"; }
+zoom() { # a busy screen gives no answer, which does not mean that the button is away
+  local at=; for _ in $(seq 30); do at=$(where "Zoom $1" or); [ -z "$at" ] || break; sleep 2; done
+  [ "$at" != gone ] || tap 'More buttons'; tap "Zoom $1"
+}
 page() { adb shell am start -a android.intent.action.VIEW -d "'zia://$1'" "$app" > /dev/null; }
 type_in() { sleep 20; for k in "$@"; do adb shell input text "$k"; sleep 4; done; }
 
