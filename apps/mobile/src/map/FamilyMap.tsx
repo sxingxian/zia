@@ -13,7 +13,6 @@ import { rider, useRider, wayOf } from '../bus/rider';
 import { atStop, coming, nearest, nearing, rowOf, soon, sorted, STALE, type Nearing } from '../bus/say';
 import { bus, useBus } from '../bus/store';
 import { codeOf } from '../rails/kept';
-import { levelsOf } from '../rails/levels';
 import { dots, inSight, near as stationsNear, same, SEEN_FROM, station as stationOf } from '../rails/rails';
 import { StationSheet } from '../rails/Station';
 import { rails, useRails } from '../rails/store';
@@ -52,6 +51,7 @@ import { Row, TextButton } from '../ui';
 import { onRoad, road } from '../bus/timetable';
 import { BUS_PATH, NearSheet, NoBuses, StopSheet } from './BusSheets';
 import { ChooseWay, GetRoads, NextTurn, OnTheWay, There, useReady } from './DirectionSheets';
+import { PlayWay } from './PlayWay';
 import { FindPlace, useKeyboard } from './FindPlace';
 import { Arriving, Below, Edge, NewMap, OnMyMap, Opening, PlaceSheet, Sheet, SlowMap, Update } from './Sheets';
 import { updates } from '../maps/engine';
@@ -252,6 +252,8 @@ export default function FamilyMap() {
   const helping = help && t.goal?.person === alarm.person.id; // on the way to them
   const way = t.ways[t.mode] ?? null;
   const [want, setWant] = useState<{ goal?: Goal; area: Area } | null>(null); // the roads have to come first
+  const [playing, setPlaying] = useState(false); // the way as a film, on the whole map
+  const film = playing && !!way && !t.going && !t.there;
   const [seeking, setSeeking] = useState<Area | null>(null); // looking for a place by name
   const [pin, setPin] = useState<Spot | null>(null); // held under a finger, until its name is known
   const hands = useRef(0); // when a finger was last on the map
@@ -300,7 +302,7 @@ export default function FamilyMap() {
     const [no, dir, from] = [byBus.no, byBus.dir, byBus.stops[0]!.code];
     rider.start({ cc: byBus.cc, no, from, off: byBus.stops.at(-1)!.code }, busWay(b.routes, b.stops, { no, dir }, from));
   }, [aboard, t.leg]);
-  function endTrip() { trip.close(); scene?.north(); }
+  function endTrip() { setPlaying(false); trip.close(); scene?.north(); }
   // where the person shares that they are; nothing new once they pause
   const met = people.find((p) => p.id === t.goal?.person)?.place;
   useEffect(() => { if (met) trip.follow(met); }, [met?.lon, met?.lat, t.goal?.person]);
@@ -327,11 +329,11 @@ export default function FamilyMap() {
     return { x: (w + e) / 2, y: (s0 + n) / 2, distance: Math.max(least, ((n - s0) * metre) / free.up, ((e - w) * metre) / free.across), turn: 0, tip: -0.5 };
   }
   useEffect(() => { // before it: all of it
-    if (!scene || !manifest || space || !way || t.going || t.there) return;
+    if (!scene || !manifest || space || !way || film || t.going || t.there) return;
     scene.fly(whole(way.points, 400));
-  }, [scene, manifest, space, way, t.going, covered]);
+  }, [scene, manifest, space, way, film, t.going, covered]);
 
-  const crowd = manifest ? shownOn(people, !!s.prefs.hideFamily, [f.me, picked, t.goal?.person]).flatMap((p) => {
+  const crowd = manifest ? shownOn(people, !!s.prefs.hideFamily || film, [f.me, picked, t.goal?.person]).flatMap((p) => {
     const at1 = p.id === f.me && t.goal ? onWay ?? t.here ?? p.place : p.place;
     if (!at1) return [];
     const [x, y] = spot(manifest, at1);
@@ -554,7 +556,7 @@ export default function FamilyMap() {
   useEffect(() => { if (follow && at && manifest) fly(at); }, [follow, at?.lon, at?.lat]);
   const back = useRef((): boolean => false);
   back.current = () => {
-    if (switching) setSwitching(false); else if (placing) { if (forEvent) { event1.change({ placing: false }); router.push('/events/new'); } else { draft.change({ placing: false }); router.push('/moments/new'); } } else if (choosing) setChoosing(false); else if (seeking) setSeeking(null); else if (want) setWant(null); else if (t.goal) endTrip();
+    if (switching) setSwitching(false); else if (placing) { if (forEvent) { event1.change({ placing: false }); router.push('/events/new'); } else { draft.change({ placing: false }); router.push('/moments/new'); } } else if (choosing) setChoosing(false); else if (seeking) setSeeking(null); else if (want) setWant(null); else if (film) setPlaying(false); else if (t.goal) endTrip();
     else if (boarding) setBoarding(null); else if (hiding) setHiding(false); else if (spotNow) rails.pick(null); else if (stop) bus.pick(null); else if (chosen) show(null); else if (buses) showBuses(false); else return false;
     return true;
   };
@@ -577,7 +579,7 @@ export default function FamilyMap() {
     // a station on the lines, as near to the finger as it can be meant
     const tap = !id && lines && view && view.distance < 9_000 && (!code || own1) && (tracks.length || (own1 && own1.kind === 'station')) ? scene?.at(x, y) : null;
     const hit1 = tap ? own1 && own1.kind === 'station' ? same(lines!, tap, own1.name) : own1 ? null : stationsNear(lines!, tap, 1, Math.max(0.02, (view!.distance * 0.83 * 24) / size.current.height / 1000))[0]?.i ?? null : null;
-    if (hit1 !== null && !(scene?.hitShot(x, y)?.length)) { const { name, lon: lon1, lat: lat1 } = stationOf(lines!, hit1); bus.pick(null); rails.pick({ cc: tr.cc!, name, lon: lon1, lat: lat1 }); if (levelsOf(lines!, hit1)) router.push('/trains/inside'); return; }
+    if (hit1 !== null && !(scene?.hitShot(x, y)?.length)) { const { name, lon: lon1, lat: lat1 } = stationOf(lines!, hit1); bus.pick(null); rails.pick({ cc: tr.cc!, name, lon: lon1, lat: lat1 }); return; }
     if (own1) {
       const [lon1, lat1] = unproject(manifest!.origin, own1.x, own1.y);
       const at1 = { lon: lon1, lat: lat1, name: own1.kind === 'halt' ? own1.name || 'Bus stop' : /station/i.test(own1.name) ? own1.name : `${own1.name} station` };
@@ -684,7 +686,7 @@ export default function FamilyMap() {
   const home = country?.places[0];
   const lessShown = !!(s.prefs.hideFamily || s.prefs.hidePhotos);
   // `keep`: what stays longest when the card needs the room (arrange.ts)
-  const tools = failed || !manifest || t.going ? [] : fitting([
+  const tools = failed || !manifest || t.going || film ? [] : fitting([
     ...(canRoute && !t.goal && !want && !seeking && !placing ? [{ keep: 5, label: 'Find a place', path: 'M11 4a7 7 0 100 14 7 7 0 000-14M16 16l4.5 4.5', onPress: seek }] : []),
     ...(!space && !placing ? [{ keep: 6, label: lines ? (buses ? 'Hide trains and buses' : 'Trains and buses') : buses ? 'Hide buses' : 'Buses', on: buses, path: BUS_PATH, onPress: () => showBuses(!buses) }] : []),
     ...(!space && !placing && !t.goal && !want && !seeking && group ? [{ keep: 3, label: `Show on my map${lessShown ? ', something is hidden' : ''}`, on: lessShown, path: lessShown ? P.hidden : P.eye, onPress: () => { const open = !hiding; show(null); showBuses(false); setHiding(open); } }] : []),
@@ -799,7 +801,8 @@ export default function FamilyMap() {
           : want ? <GetRoads area={want.area} onClose={() => { void roads.stop(); setWant(null); }} />
           : t.there ? <There person={chosen} home={!!group?.home && !group.ends && t.goal?.name !== 'Home'} onHome={() => goTo({ ...group!.home!, name: 'Home' })} onClose={endTrip} />
           : t.going ? <OnTheWay person={chosen} now={now} room={size.current.height * 0.25} onEnd={endTrip} />
-          : t.goal ? <ChooseWay person={t.goal.person ? chosen : undefined} now={now} room={size.current.height * 0.25} tells={seen1 ? tells : undefined} onTell={() => setTells(!tells)} onClose={endTrip} />
+          : film && manifest && !space ? <PlayWay me={f.me ?? ''} scene={scene} spot={(p) => spot(manifest, p)} look={(p, least) => scene?.fly(whole(p, least))} covered={covered} hands={() => hands.current} onClose={() => setPlaying(false)} />
+          : t.goal ? <ChooseWay person={t.goal.person ? chosen : undefined} now={now} room={size.current.height * 0.25} tells={seen1 ? tells : undefined} onTell={() => setTells(!tells)} onPlay={manifest && !space ? () => setPlaying(true) : undefined} onClose={endTrip} />
           : edge && !chosen && !stop && !s.countries[edge.country.code]?.version ? <Edge country={edge.country} at={edge.at} onClose={() => setEdge(null)} />
           : chosen && group && ride && !elsewhere && !plain ? <RideCard space={group} person={chosen} ride={ride} me={chosen.id === f.me} now={now}
               follow={follow} onFollow={() => setFollow(!follow)} onPlain={() => setPlain(true)} onClose={() => show(null)} />
@@ -808,7 +811,7 @@ export default function FamilyMap() {
           : chosen && group ? <PersonCard space={group} person={chosen} says={says(chosen.id)} from={f.here ?? people.find((p) => p.id === f.me)?.place ?? null} now={now}
               guardian={!group.ends && (group.role === 'owner' || group.role === 'guardian')} follow={follow} onFollow={() => setFollow(!follow)} onWay={() => goTo({ lon: chosen.place!.lon, lat: chosen.place!.lat, name: nameOf(chosen), person: chosen.id })} onClose={() => show(null)} />
           : hiding && group ? <OnMyMap event={!!group.ends} onChange={() => setPhoto1(undefined)} onClose={() => setHiding(false)} />
-          : spotNow ? <StationSheet i={spotNow.i} here={byMe || (mine && km(mine, spotNow) < 3) ? mine : null} room={size.current.height * 0.3} onWay={areaHere(spotNow) ? () => goTo({ lon: spotNow.lon, lat: spotNow.lat, name: /station/i.test(spotNow.name) ? spotNow.name : `${spotNow.name} station` }) : undefined} onClose={() => rails.pick(null)} />
+          : spotNow ? <StationSheet i={spotNow.i} flat={flat} here={byMe || (mine && km(mine, spotNow) < 3) ? mine : null} room={size.current.height * 0.3} onWay={areaHere(spotNow) ? () => goTo({ lon: spotNow.lon, lat: spotNow.lat, name: /station/i.test(spotNow.name) ? spotNow.name : `${spotNow.name} station` }) : undefined} onClose={() => rails.pick(null)} />
           : stop && boarding ? <BoardSheet line={boarding} stop={stop} spaces={f.spaces} people={f.people} me={f.me} room={size.current.height * 0.4}
               onClose={() => setBoarding(null)} onBoard={() => { setBoarding(null); bus.pick(null); show(f.me); }} />
           : stop ? <StopSheet stop={stop} now={ticks} room={size.current.height * 0.3} line={line} onLine={(l) => setLineRow(only === rowOf(l) ? null : rowOf(l))} onBoard={own.ride || !f.me ? undefined : setBoarding} onClose={() => bus.pick(null)} />

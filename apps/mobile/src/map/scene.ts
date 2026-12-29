@@ -832,6 +832,8 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
     hitShot: (x: number, y: number) => (space ? undefined : shots.hit(x, y)),
     // the way of a bus: driven up to `done`, still ahead after it
     route(points: Point[], done: number) { route.set(points, done); dirty = true; },
+    // The way as a film: `share` of it is behind them, and `id` stands there. null: it is over
+    play(p: Playing | null) { people?.carry(p); route.reach(p ? p.share : 1); dirty = true; },
     // the metro and tram lines in sight. Their stations have the signs of the map itself (fixed.ts), so only the 2D map takes the dots
     rails(bands: Band[], _dots: { x: number; y: number }[]) { rails.set(bands); dirty = true; },
     hitStop: (x: number, y: number) => (space ? undefined : buses.hit(x, y) ?? signs?.hit(x, y)),
@@ -948,5 +950,6 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
 }
 export type Scene = Awaited<ReturnType<typeof startScene>>;
 // What the map of the family needs of it: the 2D map (../flat/FlatMap.tsx) can do the same
-export type MapScene = Pick<Scene, 'open' | 'beside' | 'have' | 'people' | 'signs' | 'shots' | 'route' | 'rails' | 'fly' | 'zoom' | 'land' | 'toSpace' | 'cover' | 'at' | 'hit' | 'hitShot' | 'hitStop' | 'fixed'
+export type Playing = { id: string; x: number; y: number; share: number; trail: () => Point[] }; // trail: what is behind them, for the 2D map
+export type MapScene = Pick<Scene, 'play' | 'open' | 'beside' | 'have' | 'people' | 'signs' | 'shots' | 'route' | 'rails' | 'fly' | 'zoom' | 'land' | 'toSpace' | 'cover' | 'at' | 'hit' | 'hitShot' | 'hitStop' | 'fixed'
   | 'turned' | 'north' | 'turnTo' | 'under' | 'pins' | 'pan' | 'drive' | 'look' | 'fling' | 'swing' | 'pinch' | 'rest' | 'resize' | 'stop'>;

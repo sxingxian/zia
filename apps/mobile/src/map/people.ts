@@ -36,6 +36,7 @@ export async function makePeople(changed: () => void) {
   const red = new THREE.MeshBasicNodeMaterial({ color: 0xff3b3f, transparent: true, depthTest: false, depthWrite: false, fog: false });
   red.opacityNode = smoothstep(0.8, 0.84, out).mul(smoothstep(0.98, 0.94, out)).add(smoothstep(1, 0.96, out).mul(0.28));
   let all: One[] = [];
+  let held: { id: string; x: number; y: number } | null = null; // who is moved by hand, not by the news
 
   function make(m: Marker): One {
     const cell = uniform(new THREE.Vector2(...avatarCell(avatarOf({ id: m.id, avatar: null })))); // until a photo has come
@@ -91,12 +92,20 @@ export async function makePeople(changed: () => void) {
       for (const o of old.values()) { root.remove(o.mesh, o.ring); o.material.dispose(); o.own?.dispose(); }
       for (const o of all) if (o.shows !== o.avatar) void show(o).catch((e) => console.warn('map: no photo', e));
     },
+    // Someone goes exactly there, whatever is told of them, until null
+    carry(to: typeof held) {
+      const o = held && !to && all.find((x) => x.id === held!.id);
+      if (o) Object.assign(o.now, { x: o.x, y: o.y });
+      held = to;
+    },
     // A step towards where everyone is. True while something still moves.
     step(dt: number) {
       const k = 1 - Math.exp(-dt / 220);
       let moving = false;
       for (const o of all) {
-        const to = { x: o.x, y: o.y, size: o.picked || o.sos ? 1.3 : 1, aside: o.now.aside };
+        const by = held?.id === o.id ? held : null;
+        if (by) Object.assign(o.now, { x: by.x, y: by.y });
+        const to = { x: (by ?? o).x, y: (by ?? o).y, size: o.picked || o.sos ? 1.3 : 1, aside: o.now.aside };
         const far = Math.hypot(to.x - o.now.x, to.y - o.now.y) > 0.3 || Math.abs(to.size - o.now.size) > 0.004;
         moving ||= far;
         for (const p of ['x', 'y', 'size'] as const) o.now[p] = far ? o.now[p] + (to[p] - o.now[p]) * k : to[p];

@@ -40,7 +40,7 @@ export function Badges({ marks, most = 3 }: { marks: Mark[]; most?: number }) {
 }
 
 // `room`: how high the list may grow before it scrolls
-export function StationSheet({ i, here, room, onWay, onClose }: { i: number; here: LonLat | null; room: number; onWay?: () => void; onClose: () => void }) {
+export function StationSheet({ i, flat, here, room, onWay, onClose }: { i: number; flat: boolean; here: LonLat | null; room: number; onWay?: () => void; onClose: () => void }) {
   const { c, fonts } = useTheme();
   const { rails: r, cc } = useRails();
   const now = useNow(10_000);
@@ -91,7 +91,7 @@ export function StationSheet({ i, here, room, onWay, onClose }: { i: number; her
         ))}
       </ScrollView>
       <View style={{ flexDirection: 'row', gap: 10 }}>
-        {deep && <Button ghost grow={1} title="Levels" onPress={() => router.push('/trains/inside')} />}
+        {deep && <Button ghost grow={1} title={flat ? 'Levels' : '3D view'} onPress={() => router.push('/trains/inside')} />}
         <Button ghost grow={1} title={saved ? 'Saved' : 'Save'} onPress={() => rails.star(at)} />
         {onWay && <Button grow={1.4} title="Directions" onPress={onWay} />}
       </View>

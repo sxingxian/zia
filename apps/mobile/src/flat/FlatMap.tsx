@@ -14,7 +14,7 @@ import { guessed, Tag, type Said } from '../map/Names';
 import type { Marker as One, Placed } from '../map/people';
 import type { Band } from '../map/rails';
 import { prints, SHOT, type Print } from '../map/prints';
-import type { MapScene, Seen } from '../map/scene';
+import type { MapScene, Playing, Seen } from '../map/scene';
 import type { ShotAt } from '../map/shots';
 import { Fleet } from '../bus/drive';
 import type { BusSign } from '../map/buses';
@@ -33,7 +33,7 @@ const SIGNS = { stop: require('../../assets/map/sign-stop.webp') as number, open
   bus5aa82e: require('../../assets/map/bus-5aa82e.webp') as number, buse8f79: require('../../assets/map/bus-e8f79.webp') as number,
   'bus5aa82e-2': require('../../assets/map/bus-5aa82e-2.webp') as number, 'buse8f79-2': require('../../assets/map/bus-e8f79-2.webp') as number }; // the bus of map/coach.ts from above, by its paint; -2: a double decker
 const BUS = 0.45; // of its picture: 48 points long
-const DRIVEN = '#0E8F79', AHEAD = '#9DB3AE';
+const DRIVEN = '#0E8F79', AHEAD = '#9DB3AE', PALE = 0.4; // PALE: what is still to come while a way is played (line.ts)
 const CLOSEST = 19.5, FIRST = 900; // metres
 const STEPS_BACK: ExpressionSpecification = ['interpolate', ['linear'], ['zoom'], 14.5, 1, 16.5, 0.35]; // the metro lines, behind the streets from near
 const REGROUP = 0.2; // of a zoom step: who stands side by side is worked out again
@@ -61,6 +61,7 @@ export default function FlatMap({ hears, onStart, naming, area, quiet }: Props) 
   const [photos, setPhotos] = useState<ShotAt[]>([]);
   const [posts, setPosts] = useState<Sign[]>([]);
   const [way, setWay] = useState<{ points: Point[]; done: number }>({ points: [], done: -1 });
+  const [play, setPlay] = useState<(Omit<Playing, 'trail'> & { trail: Point[] }) | null>(null);
   const [bands, setBands] = useState<{ bands: Band[]; dots: { x: number; y: number }[] }>({ bands: [], dots: [] });
   const [camera, setCamera] = useState<Camera | null>(null); // where it rests
   const [, setWider] = useState(0);
@@ -96,7 +97,7 @@ export default function FlatMap({ hears, onStart, naming, area, quiet }: Props) 
     },
     beside: (all) => setLands(([m]) => (m ? [m, ...all.filter((o) => o.country !== m.country)] : [])),
     have: (shas) => setHeld((h) => (h.length === shas.length && h.every((x, i) => x === shas[i]) ? h : shas)),
-    people: setCrowd, shots: setPhotos, signs: (list) => { fleet.set(list.filter((s): s is BusSign => s.kind === 'bus'), Date.now()); setPosts(list); }, route: (points, done) => setWay({ points, done }), rails: (all, dots) => setBands({ bands: all, dots }),
+    people: setCrowd, shots: setPhotos, signs: (list) => { fleet.set(list.filter((s): s is BusSign => s.kind === 'bus'), Date.now()); setPosts(list); }, route: (points, done) => setWay({ points, done }), play: (p) => setPlay(p && { ...p, trail: p.trail() }), rails: (all, dots) => setBands({ bands: all, dots }),
     fly: ({ x, y, distance }) => go({ ...(x !== undefined && y !== undefined ? { x, y } : {}), ...(distance ? { distance } : {}) }),
     zoom: (by) => go({ distance: kept.goal.distance / by }, 260),
     land: (x, y) => go({ x, y, distance: 1_600 }, 0),
@@ -173,7 +174,7 @@ export default function FlatMap({ hears, onStart, naming, area, quiet }: Props) 
   // --- who and what stands on it ---
   const stand = useMemo(() => {
     if (!camera || !base || !size) return { people: [], placed: [], shots: [] };
-    const spots = crowd.map((o) => ({ o, at: lonLat(base, o), size: o.picked || o.sos ? 1.3 : 1 })).map((s) => ({ ...s, ...onScreen(s.at, camera, size), id: s.o.id }));
+    const spots = crowd.map((o) => (o.id === play?.id ? { ...o, x: play.x, y: play.y } : o)).map((o) => ({ o, at: lonLat(base, o), size: o.picked || o.sos ? 1.3 : 1 })).map((s) => ({ ...s, ...onScreen(s.at, camera, size), id: s.o.id }));
     const rows = group(spots.map(({ id, x, y }) => ({ id, x, y })), 0.6 * WIDE).map((row) => row.map((r, i) => ({ ...spots.find((s) => s.id === r.id)!, aside: (i - (row.length - 1) / 2) * APART })));
     const placed = rows.map((row): Placed => {
       const big = Math.max(...row.map((s) => s.size));
@@ -182,7 +183,7 @@ export default function FlatMap({ hears, onStart, naming, area, quiet }: Props) 
     const pics = photos.map((p) => ({ id: p.id, ...onScreen(lonLat(base, p), camera, size), d: 0 }));
     const shots = prints(pics, placed, SIDE).filter((g) => g.x > -size.width && g.x < 2 * size.width && g.y > -size.height && g.y < 2 * size.height).sort((a, b) => a.y - b.y);
     return { people: rows.flat().sort((a, b) => a.y - b.y || (a.id < b.id ? -1 : 1)), placed, shots };
-  }, [camera, base, size, crowd, photos]);
+  }, [camera, base, size, crowd, photos, play]);
   kept.people = stand.people.map((s) => ({ id: s.id, x: s.x + s.aside, y: s.y, size: s.size }));
   kept.shots = stand.shots;
   useEffect(() => tell.current.onPlaced(stand.placed), [stand]);
@@ -211,20 +212,15 @@ export default function FlatMap({ hears, onStart, naming, area, quiet }: Props) 
   const data = useMemo(() => {
     const at = (p: { x: number; y: number }) => { const { lon, lat } = lonLat(base!, p); return [lon, lat]; };
     const points = (list: (GeoJSON.GeoJsonProperties & { x: number; y: number })[]): GeoJSON.FeatureCollection => ({ type: 'FeatureCollection', features: base ? list.map(({ x, y, ...properties }) => ({ type: 'Feature', properties, geometry: { type: 'Point', coordinates: at({ x, y }) } })) : [] });
-    const parts: { tint: string; line: number[][] }[] = [];
-    if (base) way.points.forEach((p, i) => {
-      const before = way.points[i - 1];
-      if (!before) return;
-      const tint = p.tint ?? (i <= way.done ? DRIVEN : AHEAD), last = parts.at(-1);
-      if (last?.tint === tint) last.line.push(at(p)); else parts.push({ tint, line: [at(before), at(p)] });
-    });
     return {
-      way: { type: 'FeatureCollection', features: parts.map(({ tint, line }) => ({ type: 'Feature', properties: { tint }, geometry: { type: 'LineString', coordinates: line } })) } as GeoJSON.FeatureCollection,
       signs: points(posts.flatMap((s) => { const n = ORDER.indexOf(s.kind as 'stop'); return n < 0 ? [] : [{ x: s.x, y: s.y, icon: s.kind, size: SIZE[ORDER[n]!] / CELL, order: n, name: written(s) }]; })),
       buses: points(fleet.spots(Date.now()).map(({ it, x, y, dx, dy }) => ({ x, y, icon: `bus${it.paint.toString(16)}${it.deck === 2 ? '-2' : ''}`, turn: (Math.atan2(dx, dy) * 180) / Math.PI, name: written(it) }))),
       rings: points(crowd.filter((o) => o.picked || o.sos).map((o) => ({ x: o.x, y: o.y, sos: o.sos }))),
     };
-  }, [base, way, posts, crowd, drove]);
+  }, [base, posts, crowd, drove]);
+  // the way, and what of it has been played
+  const road = useMemo(() => coloured(base, way.points, way.done), [base, way]);
+  const trail = useMemo(() => coloured(base, play?.trail ?? [], Infinity), [base, play]);
 
   const lines = useMemo((): GeoJSON.FeatureCollection => ({
     type: 'FeatureCollection', features: base ? bands.bands.map((b) => ({ type: 'Feature', properties: { tint: b.colour }, geometry: { type: 'LineString', coordinates: b.points.map((p) => { const { lon, lat } = lonLat(base, p); return [lon, lat]; }) } })) : [],
@@ -249,9 +245,13 @@ export default function FlatMap({ hears, onStart, naming, area, quiet }: Props) 
           <GeoJSONSource id="platforms" data={dots}>
             <Layer id="platform" type="circle" beforeId={WAY_UNDER} paint={{ 'circle-radius': ['interpolate', ['linear'], ['zoom'], 11, 2.5, 14, 5], 'circle-color': '#FFFFFF', 'circle-stroke-color': '#15161D', 'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 11, 1.2, 14, 2.2] }} />
           </GeoJSONSource>
-          <GeoJSONSource id="way" data={data.way}>
-            <Layer id="way-edge" type="line" beforeId={WAY_UNDER} layout={{ 'line-cap': 'round', 'line-join': 'round' }} paint={{ 'line-color': '#FFFFFF', 'line-width': 9 }} />
-            <Layer id="way-line" type="line" beforeId={WAY_UNDER} layout={{ 'line-cap': 'round', 'line-join': 'round' }} paint={{ 'line-color': ['get', 'tint'], 'line-width': 5.5 }} />
+          <GeoJSONSource id="way" data={road}>
+            <Layer id="way-edge" type="line" beforeId={WAY_UNDER} layout={{ 'line-cap': 'round', 'line-join': 'round' }} paint={{ 'line-color': '#FFFFFF', 'line-width': 9, 'line-opacity': play ? PALE : 1 }} />
+            <Layer id="way-line" type="line" beforeId={WAY_UNDER} layout={{ 'line-cap': 'round', 'line-join': 'round' }} paint={{ 'line-color': ['get', 'tint'], 'line-width': 5.5, 'line-opacity': play ? PALE : 1 }} />
+          </GeoJSONSource>
+          <GeoJSONSource id="trail" data={trail}>
+            <Layer id="trail-edge" type="line" beforeId={WAY_UNDER} layout={{ 'line-cap': 'round', 'line-join': 'round' }} paint={{ 'line-color': '#FFFFFF', 'line-width': 9 }} />
+            <Layer id="trail-line" type="line" beforeId={WAY_UNDER} layout={{ 'line-cap': 'round', 'line-join': 'round' }} paint={{ 'line-color': ['get', 'tint'], 'line-width': 5.5 }} />
           </GeoJSONSource>
           <GeoJSONSource id="rings" data={data.rings}>
             <Layer id="ring" type="circle" paint={{ 'circle-radius': ['case', ['get', 'sos'], 48, 30], 'circle-color': ['case', ['get', 'sos'], '#FF3B3F', '#FFB86B'], 'circle-opacity': 0.25, 'circle-stroke-width': 4, 'circle-stroke-color': ['case', ['get', 'sos'], '#FF3B3F', '#FFB86B'] }} />
@@ -287,6 +287,19 @@ export default function FlatMap({ hears, onStart, naming, area, quiet }: Props) 
       )}
     </View>
   );
+}
+
+// A line in the colours of its parts; `done`: up to which point it has been driven
+function coloured(base: Manifest | null, points: Point[], done: number): GeoJSON.FeatureCollection {
+  const parts: { tint: string; line: number[][] }[] = [];
+  const at = (p: Point) => unproject(base!.origin, p.x, p.y) as number[];
+  if (base) points.forEach((p, i) => {
+    const before = points[i - 1];
+    if (!before) return;
+    const tint = p.tint ?? (i <= done ? DRIVEN : AHEAD), last = parts.at(-1);
+    if (last?.tint === tint) last.line.push(at(p)); else parts.push({ tint, line: [at(before), at(p)] });
+  });
+  return { type: 'FeatureCollection', features: parts.map(({ tint, line }) => ({ type: 'Feature', properties: { tint }, geometry: { type: 'LineString', coordinates: line } })) };
 }
 
 // The glass beacon with someone's picture. Its picture has two halves: as usual, and grey for a place that is old

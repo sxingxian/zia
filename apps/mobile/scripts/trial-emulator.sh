@@ -100,6 +100,7 @@ tap() {
 leave() { tap 'End$|Done$'; sleep 5; [ -z "$(where 'Done$')" ] || tap 'Done$'; }
 
 # Letter by letter, once the keyboard is up: Android drops keys that a busy app does not take within seconds
+film() { tap 'Full map'; sleep 4; shot; sleep 12; shot; sees 'Play again'; shot; tap 'All ways'; sleep 5; } # the way as a film
 page() { adb shell am start -a android.intent.action.VIEW -d "'zia://$1'" "$app" > /dev/null; }
 type_in() { sleep 20; for k in "$@"; do adb shell input text "$k"; sleep 4; done; }
 
@@ -256,14 +257,14 @@ case "$ONLY" in chat | plans | calendar | notes | moments) adb shell am start -a
 # A station from inside: found by its name, opened, turned, and one level by itself. On the 2D map the same page is a list
 look_inside() { # what to type, its name
   page stops; tap 'Name, .*number|Name or number'; type_in $1; adb shell input keyevent 4; tap "$2.*"; sleep 10; shot
-  tap 'Levels$'; sees 'Street'; sleep 25; shot
+  tap '3D view$|Levels$'; sees 'Street'; sleep 25; shot
   if [ "$ONLY" = flat ]; then sees 'Ticket hall'; tap 'Back'; sees 'Levels$'; adb shell input keyevent 4; sleep 5; return; fi # the card of the station closes too
   adb shell input swipe 300 1000 700 1050 900; sleep 6; shot
   adb shell input swipe 540 1000 540 700 900; sleep 6; shot
   tap 'Ticket hall$'; sees 'Gates, tickets and shops'; sleep 6; shot
   tap 'Platforms? .*|.* Line.*'; sees 'To .*|Trains end here'; sleep 6; shot; sleep 25; shot; sleep 25; shot # a train comes and goes
-  tap 'Back'; sees 'Levels$'; sleep 10; shot # the map is still there
-  tap 'Levels$'; sleep 20; shot; tap 'Back' # and it opens again
+  tap 'Back'; sees '3D view$'; sleep 10; shot # the map is still there
+  tap '3D view$'; sleep 20; shot; tap 'Back' # and it opens again
 }
 if [ "$ONLY" = station ]; then
   look_inside 'a d m i r a l t y' 'Admiralty'
@@ -295,7 +296,7 @@ if [ -n "$abroad" ]; then
   # shellcheck disable=SC2086
   type_in $far; sleep 20; shot
   tap "$station"; tap 'M?T.* and bus, [0-9].*'; sleep 30; shot # by train
-  tap 'Steps$'; sleep 5; shot
+  film; tap 'Steps$'; sleep 5; shot
   adb shell pidof "$app"
   adb logcat -d > emulator/log.txt
   clean emulator/log.txt '|ReactNativeJS.*(map:|map tile|way:|places:|roads:)'
@@ -602,7 +603,7 @@ if [ "$ONLY" = flat ]; then
   tap 'Directions$'; sleep 5; tap 'Get them, '
   for _ in 1 2 3 4 5; do if tap 'Walk, [0-9]'; then break; fi; if [ -n "$(where 'Try again')" ]; then tap 'Try again'; fi; done
   sleep 20; shot
-  tap 'Start$'; sleep 45; shot
+  film; tap 'Start$'; sleep 45; shot
   adb shell cmd uimode night yes; sleep 20; shot
   adb shell pidof "$app"
   adb shell am start -a android.intent.action.VIEW -d "'zia://maps'" "$app" > /dev/null; tap 'Change map'; tap '3D, .*'; sleep 2; shot; tap 'Download, .*'; sleep 60
@@ -633,7 +634,7 @@ if [ "${ONLY:-}" = directions ]; then
   tap 'UE Square.*'; tap 'MRT and bus, [0-9].*'; sleep 30; shot # with the pretend bus times
   tap 'Back'; tap 'Find a place'; type_in a n g %s m o %s k i o %s h u b; sleep 10; shot
   tap 'Ang Mo Kio Hub.*|AMK Hub.*'; tap 'MRT and bus, [0-9].*'; sleep 30; shot
-  tap 'Steps$'; sleep 5; shot
+  film; tap 'Steps$'; sleep 5; shot
   tap 'Start$'; sleep 60; shot
   for _ in 1 2 3 4 5 6 7 8; do if tap 'I.m on the train'; then break; fi; done # once the pretend walk is at the station
   sleep 30; shot

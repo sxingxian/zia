@@ -69,7 +69,7 @@ export function Dot({ name, size = 54 }: { name: keyof typeof ICONS; size?: numb
   const { c } = useTheme();
   return <View style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: c.bg, alignItems: 'center', justifyContent: 'center' }}><Icon name={name} color={c.accentText} /></View>;
 }
-function Head({ face, title, note, end }: { face: ReactNode; title: string; note: string; end?: ReactNode }) {
+export function Head({ face, title, note, end }: { face: ReactNode; title: string; note: string; end?: ReactNode }) {
   const { c, fonts } = useTheme();
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
@@ -149,7 +149,7 @@ function Save({ place }: { place: Goal }) {
 const MODES: { mode: Mode; name: string }[] = [{ mode: 'walk', name: 'Walk' }, { mode: 'drive', name: 'Drive' }, { mode: 'bus', name: 'Bus' }];
 
 // A bus or a train by what stands on its front; a train in the colour of its line
-function Badge({ ride, large }: { ride: Ride; large?: boolean }) {
+export function Badge({ ride, large }: { ride: Ride; large?: boolean }) {
   const { fonts } = useTheme();
   if (!ride.train) return <BusNumber no={ride.no} live small />;
   const { colour } = ride.train;
@@ -160,22 +160,23 @@ function Badge({ ride, large }: { ride: Ride; large?: boolean }) {
   );
 }
 const count = (n: number) => `${n} ${n === 1 ? 'stop' : 'stops'}`;
-const placeOf = (name: string, exit: string) => (exit ? `${name}, Exit ${exit}` : name);
+export const placeOf = (name: string, exit: string) => (exit ? `${name}, Exit ${exit}` : name);
 const direct = (way: Way) => way.rides?.length === 1 && !way.rides[0]!.train; // one bus all the way
 
+// Seconds and metres on foot in a leg of a way with rides
+export function onFoot(way: Way, leg: number) {
+  const [before, after] = [way.rides![(leg >> 1) - 1], way.rides![leg >> 1]];
+  const seconds = way.steps.filter((s) => (s.leg === leg && s.turn !== 'on' && s.turn !== 'train') || (s.leg === leg - 1 && s.turn === 'off')).reduce((n, s) => n + s.seconds, 0);
+  return { seconds, far: (after?.at[0] ?? way.metres) - (before?.at.at(-1) ?? 0) };
+}
 // All parts of a way with rides
 function Legs({ way, to, now, room }: { way: Way; to: string; now: number; room: number }) {
   const { c, fonts } = useTheme();
   const lines = useLines();
   const rides = way.rides!;
   const { leaves, starts } = timeLeft(way, 0, 0, lines, now);
-  const foot = (leg: number) => { // seconds and metres on foot
-    const [before, after] = [rides[(leg >> 1) - 1], rides[leg >> 1]];
-    const seconds = way.steps.filter((s) => (s.leg === leg && s.turn !== 'on' && s.turn !== 'train') || (s.leg === leg - 1 && s.turn === 'off')).reduce((n, s) => n + s.seconds, 0);
-    return { seconds, far: (after?.at[0] ?? way.metres) - (before?.at.at(-1) ?? 0) };
-  };
   const walk = (leg: number, name: string) => {
-    const { seconds, far } = foot(leg);
+    const { seconds, far } = onFoot(way, leg);
     return seconds >= 20 && far >= 20 ? [{ mark: <Icon name="walk" color={c.mute} />, text: `Walk to ${name}`, note: metres(far), end: minutes(seconds) }] : [];
   };
   const wait = leaves === null ? '' : leaves - now < 60_000 ? ', comes now' : `, comes in ${minutes((leaves - now) / 1000)}`;
@@ -252,7 +253,7 @@ function Trouble({ title, text }: { title: string; text: string }) {
   );
 }
 // tells: the family will see the ride by bus; undefined when nobody would
-export function ChooseWay({ person, now, room, tells, onTell, onClose }: { person?: Person; now: number; room: number; tells?: boolean; onTell: () => void; onClose: () => void }) {
+export function ChooseWay({ person, now, room, tells, onTell, onPlay, onClose }: { person?: Person; now: number; room: number; tells?: boolean; onTell: () => void; onPlay?: () => void; onClose: () => void }) {
   const t = useTrip();
   const lines = useLines();
   const { cc } = useBus();
@@ -297,10 +298,10 @@ export function ChooseWay({ person, now, room, tells, onTell, onClose }: { perso
       {steps && way && !rides && <Steps way={way} along={0} room={room} />}
       <View style={{ flexDirection: 'row', gap: 10 }}>
         {!plain && <Button ghost grow={1} title={steps ? 'Hide steps' : 'Steps'} disabled={!way} onPress={() => setSteps(!steps)} />}
-        {plain && tells !== undefined && <Button ghost grow={1.4} title={tells ? 'Don’t tell' : 'Tell my family'} onPress={onTell} />}
-        <Button grow={1.6} title="Start" disabled={!way} onPress={() => trip.start()} />
+        <Button ghost grow={1.2} title="Full map" disabled={!way || !onPlay} onPress={() => onPlay?.()} />
+        <Button grow={1.2} title="Start" disabled={!way} onPress={() => trip.start()} />
       </View>
-      {!plain && bus && tells !== undefined && <View style={{ alignItems: 'center' }}><TextButton title={tells ? 'Don’t tell my family about the bus' : 'Tell my family once I’m on the bus'} onPress={onTell} /></View>}
+      {bus && tells !== undefined && <View style={{ alignItems: 'center' }}><TextButton title={tells ? 'Don’t tell my family about the bus' : 'Tell my family once I’m on the bus'} onPress={onTell} /></View>}
       <Small>{small}</Small>
     </Panel>
   );
