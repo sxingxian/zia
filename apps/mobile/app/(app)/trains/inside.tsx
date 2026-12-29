@@ -29,7 +29,7 @@ export default function InsideStation() {
   const inset = useSafeAreaInsets(), { height } = useWindowDimensions();
   const { rails: r, cc, picked } = useRails();
   const flat = useMaps().prefs.look === 'flat'; // such a phone does without 3D
-  const [on, setOn] = useState(-1), [failed, setFailed] = useState(false), [card, setCard] = useState(0), [head, setHead] = useState(0);
+  const [on, setOn] = useState(-1), [failed, setFailed] = useState(false), [card, setCard] = useState(0), [head, setHead] = useState(0), [picker, setPicker] = useState(82);
   const now = useNow(10_000);
   const i = r && picked ? same(r, picked, picked.name) : null;
   const levels = useMemo(() => (r && i !== null ? levelsOf(r, i) : null), [r, i]);
@@ -82,11 +82,11 @@ export default function InsideStation() {
   const l = levels[on];
   return (
     <View style={{ flex: 1, backgroundColor: c.bg }}>
-      <Inside name={name} levels={levels} on={on} room={{ top: head, bottom: card, right: 64 }} due={(s) => (asked.length && !got && Date.now() - opened < WAITS ? [] : due(r, i, s, got, Date.now()))} onPick={(n) => setOn(n === on ? -1 : n)} onFail={() => setFailed(true)}>
+      <Inside name={name} levels={levels} on={on} room={{ top: head, bottom: card, right: picker + 20 }} due={(s) => (asked.length && !got && Date.now() - opened < WAITS ? [] : due(r, i, s, got, Date.now()))} onPick={(n) => setOn(n === on ? -1 : n)} onFail={() => setFailed(true)}>
         <View pointerEvents="box-none" style={{ position: 'absolute', left: 0, right: 0, top: 0 }} onLayout={(e) => setHead(e.nativeEvent.layout.height)}>
           <Head title={name} onBack={() => (router.canGoBack() ? router.back() : router.dismissTo('/map'))} />
         </View>
-        <View pointerEvents="box-none" style={{ position: 'absolute', right: 12, top: head + 6, bottom: card + 6 }}>
+        <View pointerEvents="box-none" style={{ position: 'absolute', right: 12, top: head + 6, bottom: card + 6 }} onLayout={(e) => setPicker(e.nativeEvent.layout.width)}>
           <ScrollView accessibilityRole="radiogroup" accessibilityLabel="Levels" style={{ flexGrow: 0, borderRadius: 24, borderWidth: 1, borderColor: c.line, backgroundColor: c.card }} contentContainerStyle={{ padding: 4, gap: 2 }} showsVerticalScrollIndicator={false}>
             {[undefined, ...levels].map((x, k) => {
               const n = k - 1, mine = n === on, ink = mine ? c.accentInk : c.ink, its = x ? [...new Map(numbers(x).filter(says).map((s) => [`${says(s)} ${s.marks[0]!.colour}`, s])).values()].slice(0, 4) : [];

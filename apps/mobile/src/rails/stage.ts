@@ -40,7 +40,7 @@ export async function startStage(screen: RNCanvasContext, o: { name: string; lev
   function fit() { // so that it fills the free part of the screen
     const free = Math.max(160, size.height - room.top - room.bottom), v = Math.tan((FOV / 2) * (Math.PI / 180)), f = model.floors[on];
     const tall = f ? f.half * 1.3 + 12 : model.top - model.foot + model.half + 12, across = f ? 62 : wide + 4;
-    return Math.max((tall * size.height) / free / 2 / v, across / 2 / ((v * (size.width - room.right)) / size.height));
+    return Math.max((tall * size.height) / free / 2 / v, across / 2 / ((v * (size.width - room.right)) / size.height) + (f ? f.half : 0)); // its front is nearer than its middle
   }
   function look() {
     const far = aim.far * zoom;
