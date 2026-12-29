@@ -110,9 +110,9 @@ function asBuilt(r: Rails, i: number, real: Real, exits: Exit[], drawn?: Hall): 
   return real.floors.map((f, n): Level => {
     const rows = (f.rows ?? []).flatMap((x) => { const [a, b] = x.at.map((p) => (p ? made.get(p) ?? null : null)); return a || b ? [{ ...x, at: [a ?? b!, a ? b ?? null : null] as [Side, Side | null] }] : []; }).slice(0, drawn ? undefined : MOST);
     const hall = f.hall ? (f.hall === '1' ? 'Ticket hall' : f.hall.includes('|') ? 'Ticket halls' : `${f.hall} ticket hall`) : '', used = rows.flatMap((x) => x.at).flatMap((s) => (s && !s.idle ? [s.no] : []));
-    const has = [...(rows.length ? [platforms(used)] : []), ...(hall ? [hall] : []), ...(f.street ? ['Street'] : []), ...(f.also ?? [])];
+    const plan = [real.plan, real.under].find((p) => p?.no === f.no), has = [...(rows.length ? [platforms(used)] : []), ...(hall ? [hall] : []), ...(f.street ? [real.plan?.inside ? 'Arrival halls' : 'Street'] : []), ...(f.also ?? [])];
     return level({ kind: rows.length ? 'plats' : hall ? 'hall' : f.street ? 'street' : 'link', high: street - n, no: f.no, rows: rows.map((x) => x.at), sides: rows.map((x) => !!x.side), joined: rows.map((x, q) => !!x.joined && q > 0), title: has[0]!, also: has.slice(1),
-      ground: !!f.street, hall: !!hall && !!rows.length, shops: !!f.shops, exits: f.street ? exits : [], ...(real.plan?.no === f.no && { plan: real.plan }), ...(drawn && { drawn }) });
+      ground: !!f.street, hall: !!hall && !!rows.length, shops: !!f.shops, exits: f.street ? exits : [], ...(plan && { plan }), ...(drawn && { drawn }) });
   });
 }
 const nexts = new WeakMap<Side, number>(); // the stop after this one
