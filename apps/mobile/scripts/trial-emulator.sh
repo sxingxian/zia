@@ -28,6 +28,8 @@ finish() {
   local was=$?
   [ "$(timeout 20 adb get-state 2> /dev/null)" = device ] || { echo died > emulator/died; exit 3; }
   shot || true; adb logcat -d >> "emulator/${ONLY}log.txt" || true
+  # what the screen says, as a picture may show what the list does not have
+  [ "$was" = 0 ] || adb exec-out 'cat /sdcard/ui.xml 2> /dev/null' | grep -oE '(text|content-desc|bounds)="[^"]+"' | tail -300 > "emulator/${ONLY}list.txt" || true
   # another run may write over the pictures, so a walk that failed also says here what the app said last
   if [ "$was" != 0 ]; then adb logcat -d -b main,crash -s ReactNativeJS AndroidRuntime DEBUG libc ActivityManager:W | grep -v 'AndroidRuntime: \(>>>\|Using\|Leaving\|Calling\|Shutting\)' | tail -80 | cut -c1-300 || true; fi
   # it failed while the screen gave no answer, which says nothing about the app: one more try is allowed
