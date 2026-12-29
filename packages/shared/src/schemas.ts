@@ -178,10 +178,11 @@ export const TRAINS: Partial<Record<string, { name: string; box: readonly [west:
   MY: { name: 'Train', box: [101.3, 2.6, 101.95, 3.45] },
 };
 export const trainsAt = (cc: string | null | undefined, p: LonLat | null | undefined) => { const t = TRAINS[cc ?? '']; return t && p && p.lon > t.box[0] && p.lon < t.box[2] && p.lat > t.box[1] && p.lat < t.box[3] ? t.name : null; };
+export type Rails = { version: string; countries: string[]; timed: string[] }; // where there are metro or tram lines to show (zia-maps, bus/rails.py); countries: two letters, the United States as one; timed: those with timetables
 export const BUS_STOPS_AT_ONCE = 3;
-// What a phone may ask the times of, by country: up to 3 stops
+// What a phone may ask the times of, by country: up to 3 stops. In Hong Kong also trains: T, a line of the MTR and a station; L, a stop of the Light Rail
 const MTR_SIGN = '[0-9A-Z]{2,5}-[A-Za-z]{1,2}\\d{3}'; // one for each of its lines at a stop
-const HK_STOP = `(K[0-9A-F]{16}|C\\d{6}|N\\d{1,4}|G\\d{8}|M${MTR_SIGN}(\\.${MTR_SIGN}){0,15})`;
+const HK_STOP = `(K[0-9A-F]{16}|C\\d{6}|N\\d{1,4}|G\\d{8}|T[A-Z]{3}-[A-Z]{3}|L\\d{1,3}|M${MTR_SIGN}(\\.${MTR_SIGN}){0,15})`;
 export const BUS_STOP_IDS: Partial<Record<string, RegExp>> = {
   SG: /^\d{5}(,\d{5}){0,2}$/,
   HK: new RegExp(`^${HK_STOP}(,${HK_STOP}){0,14}$`), // each stop has a number from each of up to 5 companies

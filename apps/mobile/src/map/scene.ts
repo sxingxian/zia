@@ -1,16 +1,18 @@
 // The 3D map: streams tiles from the files on the phone, moves the camera, draws only when something changed.
 // Positions are the pack's metres (x east, y north) in full precision; the scene itself is kept near zero,
 // because the graphics chip only has 32-bit floats.
-import { PixelRatio } from 'react-native';
+import { AccessibilityInfo, PixelRatio } from 'react-native';
 import type { RNCanvasContext } from 'react-native-webgpu';
 import * as THREE from 'three/webgpu';
 import { context, mix, normalWorldGeometry, renderOutput, smoothstep, texture, vec4 } from 'three/tsl';
 import { unproject, type Archive, type Lod, type Manifest } from '../maps/pack.ts';
+import { closeRenderer, direct, openRenderer } from './chip.ts';
 import { degrees, FAR, LAND, makeGlobe, NEAR, whole, type Globe, type GlobeView, type Sharp } from './globe.ts';
 import { clearTip, FURTHEST, Land, lean, NEAREST, pieces, reach, tipped, walk, type Piece, type View } from './levels.ts';
 import { Cover, makeMaterials, night } from './materials.ts';
 import { makePeople, type Marker, type People, type Placed } from './people.ts';
 import { makeLine, type Point } from './line.ts';
+import { makeRails, type Band } from './rails.ts';
 import { fixedOf, shown as withSigns, type Fixed } from './fixed.ts';
 import { makeShots, type ShotAt } from './shots.ts';
 import { makeBuses, type BusSign } from './buses.ts';
@@ -67,24 +69,15 @@ const ABOVE = 4; // metres the camera keeps over a roof
 export type Still = { x: number; y: number; distance: number; turn: number; tip: number }; // where a film has the camera
 export type Drive = { right: number; ahead: number; turn: number; zoom: number }; // held keys, each -1 to 1
 
-// The graphics chip as the map has opened it. A second scene beside it, the picture of an invitation, uses the same one: opening
-// it twice costs memory and time.
-type Chip = GPUDevice & { lost: Promise<unknown> };
-let chip: Chip | null = null;
-
 export async function startScene(screen: RNCanvasContext, deps: Deps) {
   const canvas = screen.canvas as unknown as HTMLCanvasElement;
-  const renderer = new THREE.WebGPURenderer({ canvas, context: screen, antialias: true, ...(chip && { device: chip }) });
-  await renderer.init();
-  const own = chip ? null : (renderer.backend as unknown as { device: Chip }).device;
-  if (own) { chip = own; void own.lost.then(() => { if (chip === own) chip = null; }); }
+  const renderer = await openRenderer(screen);
   const light3 = !!deps.light;
   const [coarsest, keep, tall] = light3 ? [COARSEST.light, LIGHT_KEEP, 'area' as const] : [COARSEST.full, KEEP, 'street' as const]; // tall: the level that knows how high the roofs are
   let dots = Math.min(PixelRatio.get(), light3 ? 1.5 : 2); // of the screen to a point
   renderer.setPixelRatio(dots);
-  // Each thing is drawn in its final colours straight onto the screen. three.js's usual way, a large picture in half floats that
-  // is copied over at the end, costs a phone more than the whole town. Only the globe, which adds light on light, takes it.
-  const [plain, final] = [renderer.contextNode, context({ getOutput: (out: THREE.Node<'vec4'>, b: THREE.NodeBuilder) => (b.renderer.getRenderTarget() ? out : renderOutput(out, THREE.ACESFilmicToneMapping, THREE.SRGBColorSpace)) })];
+  // Straight onto the screen (chip.ts). Only the globe, which adds light on light, takes three.js's usual way.
+  const [plain, final] = [renderer.contextNode, direct()];
   let paper: THREE.RenderTarget | null = null; // a picture for a file, in its final colours too; shadows are pictures as well and stay as they are
   const onPaper = context({ getOutput: (out: THREE.Node<'vec4'>, b: THREE.NodeBuilder) => (b.renderer.getRenderTarget() === paper ? renderOutput(out, THREE.ACESFilmicToneMapping, THREE.SRGBColorSpace) : out) });
   function straight(on: boolean) {
@@ -162,9 +155,11 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
   // is recorded too, last of all and afresh for each picture. Inside, three.js keeps the order of the children.
   const above = new THREE.BundleGroup();
   const route = makeLine();
+  const rails = makeRails();
   const buses = makeBuses();
+  void AccessibilityInfo.isReduceMotionEnabled().then((v) => { buses.fleet.still = v; }, () => undefined);
   buses.root.renderOrder = 1.2;
-  above.add(route.root, shots.root, buses.root);
+  above.add(rails.root, route.root, shots.root, buses.root);
   let drew = 0;
   let keys: Drive | null = null;
   const arm = { now: 1, goal: 1 }; // how much of its distance the camera keeps: it comes nearer when a building stands right before it
@@ -649,11 +644,12 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
     dirty = moving || steps; // one more frame after the last move, exactly on the spot
     place(moving);
     route.place(camera, origin, canvas.clientHeight);
+    rails.place(camera, origin, canvas.clientHeight);
     const faces = people?.place(camera, origin, canvas.clientHeight) ?? [];
     const placed = [...faces, ...shots.place(camera, origin, canvas.clientHeight, faces), ...(signs?.place(camera, origin, canvas.clientHeight) ?? []), ...buses.place(camera, origin, canvas.clientHeight, Date.now())];
     deps.onMoved(placed);
-    // the app hears of people who walk on a map that rests ten times a second
-    if (moving) { if (resting) deps.onPlaced(null); } else if (!dirty || time - told > 100) { told = time; deps.onPlaced(placed); }
+    // the app hears of people who walk, and buses that drive, on a map that rests ten times a second
+    if (moving) { if (resting) deps.onPlaced(null); } else if (!walking || time - told > 100) { told = time; deps.onPlaced(placed); }
     resting = !moving;
     cull();
     for (const g of above.children) g.children.sort((a, b) => a.renderOrder - b.renderOrder);
@@ -836,6 +832,10 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
     hitShot: (x: number, y: number) => (space ? undefined : shots.hit(x, y)),
     // the way of a bus: driven up to `done`, still ahead after it
     route(points: Point[], done: number) { route.set(points, done); dirty = true; },
+    // The way as a film: `share` of it is behind them, and `id` stands there. null: it is over
+    play(p: Playing | null) { people?.carry(p); route.reach(p ? p.share : 1); dirty = true; },
+    // the metro and tram lines in sight. Their stations have the signs of the map itself (fixed.ts), so only the 2D map takes the dots
+    rails(bands: Band[], _dots: { x: number; y: number }[]) { rails.set(bands); dirty = true; },
     hitStop: (x: number, y: number) => (space ? undefined : buses.hit(x, y) ?? signs?.hit(x, y)),
     pins(list: Pin[]) { pins = list; space?.pins(list); dirty = true; },
     // The map as it stands, once all of it is in (`coming`: also what is still to be fetched) or after `within` ms: side x side dots of red, green, blue and
@@ -921,10 +921,10 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
       buses.dispose();
       shots.dispose();
       route.dispose();
+      rails.dispose();
       leafy.near.geometry.dispose(); (leafy.near.material as THREE.Material).dispose(); leafy.near.dispose(); sea.geometry.dispose();
       material.dispose();
-      if (chip === own) chip = null; // it goes with the renderer that opened it
-      renderer.dispose();
+      closeRenderer(renderer);
     },
   };
   api.resize();
@@ -950,5 +950,6 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
 }
 export type Scene = Awaited<ReturnType<typeof startScene>>;
 // What the map of the family needs of it: the 2D map (../flat/FlatMap.tsx) can do the same
-export type MapScene = Pick<Scene, 'open' | 'beside' | 'have' | 'people' | 'signs' | 'shots' | 'route' | 'fly' | 'zoom' | 'land' | 'toSpace' | 'cover' | 'at' | 'hit' | 'hitShot' | 'hitStop' | 'fixed'
+export type Playing = { id: string; x: number; y: number; share: number; trail: () => Point[] }; // trail: what is behind them, for the 2D map
+export type MapScene = Pick<Scene, 'play' | 'open' | 'beside' | 'have' | 'people' | 'signs' | 'shots' | 'route' | 'rails' | 'fly' | 'zoom' | 'land' | 'toSpace' | 'cover' | 'at' | 'hit' | 'hitShot' | 'hitStop' | 'fixed'
   | 'turned' | 'north' | 'turnTo' | 'under' | 'pins' | 'pan' | 'drive' | 'look' | 'fling' | 'swing' | 'pinch' | 'rest' | 'resize' | 'stop'>;

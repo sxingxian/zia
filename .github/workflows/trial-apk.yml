@@ -11,9 +11,13 @@ on:
       only:
         description: Try only this on the emulator
         type: choice
-        options: ['', look, flat, directions, malaysia, hongkong, trains, sos, chat, plans, calendar, moments, notes, sharing, year, chat+plans+moments+notes, over]
+        options: ['', look, flat, directions, malaysia, hongkong, trains, station, sos, chat, plans, calendar, moments, notes, sharing, year, chat+plans+moments+notes, station+flat, over]
       share:
         description: For people. Once its tests have passed, put the app on the page test-app
+        type: boolean
+        default: false
+      built:
+        description: Try the newest app of this branch, without building one
         type: boolean
         default: false
   pull_request:
@@ -22,11 +26,11 @@ permissions:
   contents: read
   actions: read
 concurrency:
-  group: trial-apk-${{ github.ref }}
+  group: trial-apk-${{ github.ref }}-${{ inputs.only }}${{ inputs.built && '-built' || '' }}
   cancel-in-progress: true
 jobs:
   build:
-    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'trial-apk'
+    if: (github.event_name == 'workflow_dispatch' && !inputs.built) || github.event.label.name == 'trial-apk'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
@@ -60,12 +64,12 @@ jobs:
   # its own machine: the build leaves too little disk for the emulator
   open:
     needs: build
-    if: ${{ !cancelled() && (needs.build.result == 'success' || github.event.label.name == 'trial-open') }}
+    if: ${{ !cancelled() && (needs.build.result == 'success' || inputs.built || github.event.label.name == 'trial-open') }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
     strategy: # several at once, each on an emulator of its own
       fail-fast: false
-      matrix: { only: "${{ fromJSON(inputs.only == 'chat+plans+moments+notes' && '[\"chat\", \"plans\", \"moments\", \"notes\"]' || inputs.only == 'trains' && '[\"directions\", \"hongkong\", \"malaysia\"]' || format('[\"{0}\"]', inputs.only)) }}" }
+      matrix: { only: "${{ fromJSON(inputs.only == 'chat+plans+moments+notes' && '[\"chat\", \"plans\", \"moments\", \"notes\"]' || inputs.only == 'station+flat' && '[\"station\", \"flat\"]' || inputs.only == 'trains' && '[\"directions\", \"hongkong\", \"malaysia\"]' || format('[\"{0}\"]', inputs.only)) }}" }
     permissions:
       contents: write # to put the app on the release page
       actions: read
@@ -75,9 +79,11 @@ jobs:
       PAGE: ${{ matrix.only || 'map' }}-trial
     steps:
       - uses: actions/checkout@v5
-      - name: Get the app this run built, or for "trial-open" the newest one of this branch
+      - name: Get the app this run built, or the newest one of this branch
         run: |
-          id=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=zia-map-trial&per_page=100" --jq '.artifacts | (map(select(.workflow_run.id == (env.GITHUB_RUN_ID | tonumber)))[0] // (map(select(.workflow_run.head_branch == env.GITHUB_HEAD_REF)) | max_by(.created_at))).id')
+          export branch=${GITHUB_HEAD_REF:-$GITHUB_REF_NAME}
+          read -r id run < <(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=zia-map-trial&per_page=100" --jq '.artifacts | (map(select(.workflow_run.id == (env.GITHUB_RUN_ID | tonumber)))[0] // (map(select(.workflow_run.head_branch == env.branch)) | max_by(.created_at))) | "\(.id) \(.workflow_run.id)"')
+          echo "NUMBER=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq .run_number)" >> "$GITHUB_ENV" # the app says it too
           gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > app.zip
           unzip app.zip -d apk
       - name: Let the emulator use hardware virtualisation
@@ -97,7 +103,7 @@ jobs:
           script: bash apps/mobile/scripts/trial-emulator.sh
       # Installing it over an older app with an old map must bring the new map
       - name: Install it over an older one, on an emulator
-        if: ${{ inputs.share && inputs.only != 'over' && (inputs.only != 'trains' || matrix.only == 'directions') }}
+        if: ${{ inputs.share && inputs.only != 'over' && (!contains(fromJSON('["trains", "station+flat"]'), inputs.only) || matrix.only == 'directions' || matrix.only == 'station') }}
         env: { ONLY: over }
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -142,12 +148,12 @@ jobs:
           find emulator -empty -delete # GitHub takes no empty file
           gh release upload "$PAGE" --clobber emulator/*
       - name: Put the app on the page for people
-        if: ${{ inputs.share && (inputs.only != 'trains' || matrix.only == 'directions') }} # once, not by each of several
+        if: ${{ inputs.share && (!contains(fromJSON('["trains", "station+flat"]'), inputs.only) || matrix.only == 'directions' || matrix.only == 'station') }} # once, not by each of several
         run: |
-          f=zia-test-$GITHUB_RUN_NUMBER.apk; cp apk/*.apk "$f"
-          note="The newest test app of Zia. Open $f on an Android phone; it replaces an older test app. Inside, the line under the family's name says Test $GITHUB_RUN_NUMBER."
+          f=zia-test-$NUMBER.apk; cp apk/*.apk "$f"
+          note="The newest test app of Zia. Open $f on an Android phone; it replaces an older test app. Inside, the line under the family's name says Test $NUMBER."
           gh release view test-app > /dev/null || gh release create test-app --prerelease --title "Zia test app" --notes "$note"
           gh release upload test-app --clobber "$f"
-          gh release edit test-app --title "Zia test app $GITHUB_RUN_NUMBER" --notes "$note"
+          gh release edit test-app --title "Zia test app $NUMBER" --notes "$note"
           # only the newest one stays
           gh release view test-app --json assets --jq '.assets[].name' | grep '^zia-test-' | grep -vxF "$f" | while read -r old; do gh release delete-asset test-app "$old" --yes; done

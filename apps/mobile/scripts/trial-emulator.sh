@@ -100,6 +100,9 @@ tap() {
 leave() { tap 'End$|Done$'; sleep 5; [ -z "$(where 'Done$')" ] || tap 'Done$'; }
 
 # Letter by letter, once the keyboard is up: Android drops keys that a busy app does not take within seconds
+film() { tap 'Full map'; sleep 4; shot; sleep 12; shot; sees 'Play again'; shot; tap 'Back'; sleep 5; } # the way as a film
+zoom() { [ -n "$(where "Zoom $1")" ] || tap 'More buttons'; tap "Zoom $1"; }
+page() { adb shell am start -a android.intent.action.VIEW -d "'zia://$1'" "$app" > /dev/null; }
 type_in() { sleep 20; for k in "$@"; do adb shell input text "$k"; sleep 4; done; }
 
 # the emulator is slow, and "Pixel Launcher isn't responding" would cover the app
@@ -117,7 +120,6 @@ adb logcat -c
 # On an emulator of its own: ending an app that draws a map can take the emulator's graphics down with it.
 if [ "$ONLY" = ride ]; then
 for p in ACCESS_FINE_LOCATION ACCESS_COARSE_LOCATION ACCESS_BACKGROUND_LOCATION POST_NOTIFICATIONS; do adb shell pm grant "$app" "android.permission.$p"; done
-page() { adb shell am start -a android.intent.action.VIEW -d "'zia://$1'" "$app" > /dev/null; }
 page 'family/closed?space=trial'
 tap 'Keep sharing$'
 sleep 5; shot
@@ -152,7 +154,6 @@ fi
 
 # --- Installed over an older app, with an old map on the phone: ONLY=over ---
 if [ "$ONLY" = over ]; then
-page() { adb shell am start -a android.intent.action.VIEW -d "'zia://$1'" "$app" > /dev/null; }
 notes() { adb shell cat "/data/data/$app/files/maps.json"; }
 ask() { notes | python3 -c "import json,sys; s=json.load(sys.stdin); c=s['countries'].get('SG',{}); print($1)" 2> /dev/null || true; }
 newest=$(gh api "repos/$GITHUB_REPOSITORY_OWNER/zia-maps/git/matching-refs/tags/sg-" --jq '.[].ref' | sed 's/.*sg-//' | sort -V | tail -1)
@@ -197,14 +198,17 @@ fi
 hold() { local at; for _ in $(seq 60); do at=$(where 'SOS$'); [ -z "$at" ] || break; sleep 2; done; [ -n "$at" ] || { echo 'no SOS button'; return 1; }; echo "hold at $at for $1 ms"; adb shell input swipe $at $at "$1"; }
 sees() { for _ in $(seq 30); do alive; [ -z "$(where "$1")" ] || { echo "saw: $1"; return; }; sleep 2; done; echo "never saw: $1"; return 1; }
 
-if [[ "$ONLY" =~ ^(directions|malaysia|hongkong)$ ]]; then # trains do not run at night: here it is ten in the morning, whatever the time
+if [[ "$ONLY" =~ ^(directions|malaysia|hongkong|station|flat)$ ]]; then # trains do not run at night: here it is ten in the morning, whatever the time
   h=$(( (34 - $(date -u +%-H)) % 24 )); if [ $h -le 12 ]; then h=-$h; else h=+$((24 - h)); fi # this kind of name counts the other way
   adb shell settings put global auto_time_zone 0; adb shell cmd alarm set-timezone "Etc/GMT$h" || adb shell service call alarm 3 s16 "Etc/GMT$h"
   adb shell date
 fi
+# The emulator starts without animations, which the app takes as a wish for less motion. A station is to be seen with its trains driving
+[ "$ONLY" != station ] || adb shell settings put global transition_animation_scale 1
 adb shell monkey -p "$app" -c android.intent.category.LAUNCHER 1 > /dev/null
 abroad='' home=Singapore first='City centre first'
 case "$ONLY" in
+  station) home='Hong%sKong' ;;
   malaysia) abroad='101.7117 3.1579' home=Malaysia first='Kuala Lumpur first' word='b a t u %s c a v e s' goal='Batu Caves.*' far='k l %s s e n t r a l' station='.*KL Sentral.*' ;; # from beside the Petronas towers
   hongkong) abroad='114.1582 22.2820' home='Hong%sKong' word='f e r r y' goal='.*Ferry.*' far='n e w %s t o w n %s p l a z a' station='.*New Town Plaza.*' ;; # from Central
 esac
@@ -251,6 +255,25 @@ case "$ONLY" in
 esac
 # The question about a bus slides in at the top of any screen, and would take the next touch there
 case "$ONLY" in chat | plans | calendar | notes | moments) adb shell am start -a android.intent.action.VIEW -d "'zia://family/rides?space=trial'" "$app" > /dev/null; tap 'Share my bus rides' last; sleep 3 ;; esac
+# A station from inside: found by its name, opened, turned, and one level by itself. On the 2D map the same page is a list
+look_inside() { # what to type, its name
+  page stops; tap 'Name, .*number|Name or number'; type_in $1; adb shell input keyevent 4; tap "$2.*"; sleep 10; shot
+  tap '3D view$|Levels$'; sees 'Street'; sleep 25; shot
+  if [ "$ONLY" = flat ]; then sees 'Ticket hall'; tap 'Back'; sees 'Levels$'; adb shell input keyevent 4; sleep 5; return; fi # the card of the station closes too
+  adb shell input swipe 300 1000 700 1050 900; sleep 6; shot
+  adb shell input swipe 540 1000 540 700 900; sleep 6; shot
+  tap 'Ticket hall$'; sees 'Gates, tickets and shops'; sleep 6; shot
+  tap 'Platforms? .*|.* Line.*'; sees 'To .*|Trains end here'; sleep 6; shot; sleep 25; shot; sleep 25; shot # a train comes and goes
+  tap 'Back'; sees '3D view$'; sleep 10; shot # the map is still there
+  tap '3D view$'; sleep 20; shot; tap 'Back' # and it opens again
+}
+if [ "$ONLY" = station ]; then
+  look_inside 'a d m i r a l t y' 'Admiralty'
+  adb shell pidof "$app"
+  adb logcat -d > emulator/log.txt
+  clean emulator/log.txt '|ReactNativeJS.*(map:|map tile|station:)'
+  exit
+fi
 if [ -n "$abroad" ]; then
   tap 'Find a place'; sleep 5; shot
   tap 'Get them, '
@@ -274,7 +297,7 @@ if [ -n "$abroad" ]; then
   # shellcheck disable=SC2086
   type_in $far; sleep 20; shot
   tap "$station"; tap 'M?T.* and bus, [0-9].*'; sleep 30; shot # by train
-  tap 'Steps$'; sleep 5; shot
+  film; tap 'Steps$'; sleep 5; shot
   adb shell pidof "$app"
   adb logcat -d > emulator/log.txt
   clean emulator/log.txt '|ReactNativeJS.*(map:|map tile|way:|places:|roads:)'
@@ -282,7 +305,6 @@ if [ -n "$abroad" ]; then
 fi
 if [ "$ONLY" = chat ]; then
   adb shell am force-stop "$app"
-  page() { adb shell am start -a android.intent.action.VIEW -d "'zia://$1'" "$app" > /dev/null; }
   # back in the chat until this is well in view
   older() {
     for _ in $(seq 10); do if [ -n "$(where "$1")" ]; then adb shell input swipe 540 1000 540 1300 800; sleep 3; echo "saw: $1"; return; fi; adb shell input swipe 540 1000 540 1600 800; sleep 3; done
@@ -342,7 +364,6 @@ if [ "$ONLY" = chat ]; then
 fi
 if [ "$ONLY" = plans ]; then
   adb shell am force-stop "$app"
-  page() { adb shell am start -a android.intent.action.VIEW -d "'zia://$1'" "$app" > /dev/null; }
   adb shell appops set "$app" SCHEDULE_EXACT_ALARM allow # else Android may let it ring some minutes late
   page plans; sees 'Football,.*'; shot
   tap 'December.*|January.*|.*Show the month'; sees '.*Show the week'; shot; tap '.*Show the week'
@@ -381,7 +402,6 @@ if [ "$ONLY" = plans ]; then
   exit
 fi
 if [ "$ONLY" = calendar ]; then
-  page() { adb shell am start -a android.intent.action.VIEW -d "'zia://$1'" "$app" > /dev/null; }
   # a calendar on this phone: once, every Monday and Wednesday, whole days, over midnight, and with a link that must not come along
   who='account_name=walk&account_type=LOCAL'
   adb shell "content insert --uri 'content://com.android.calendar/calendars?caller_is_syncadapter=true&$who' --bind account_name:s:walk --bind account_type:s:LOCAL --bind name:s:own --bind calendar_displayName:s:Own --bind calendar_color:i:-16776961 --bind calendar_access_level:i:700 --bind ownerAccount:s:walk --bind visible:i:1 --bind sync_events:i:1"
@@ -415,7 +435,6 @@ if [ "$ONLY" = calendar ]; then
 fi
 if [ "$ONLY" = moments ]; then
   adb shell am force-stop "$app"
-  page() { adb shell am start -a android.intent.action.VIEW -d "'zia://$1'" "$app" > /dev/null; }
   shot; adb push "emulator/${ONLY}1.png" /sdcard/Pictures/walk.png > /dev/null # a photo to choose
   adb shell content call --method scan_volume --uri content://media --arg external_primary > /dev/null; sleep 5
   page moments; sees 'Photo from Aiden.*'; shot
@@ -440,7 +459,7 @@ if [ "$ONLY" = moments ]; then
   sees 'New moment'; tap 'Where$|Where,.*'; tap 'Show it on the map'; sleep 40; shot; tap 'Put it here'; sees 'New moment'; shot; tap 'Share$'
   page map; sleep 60; shot
   # photos hidden on this phone's own map
-  tap 'Show on my map'; tap 'Photos' last; sees '.*something is hidden'; sleep 10; shot; tap 'Close'; sleep 10; shot
+  tap 'More buttons'; tap 'Show on my map'; tap 'Photos' last; sees '.*something is hidden'; sleep 10; shot; tap 'Close'; sleep 10; shot
   adb shell pidof "$app"
   adb logcat -d > emulator/log.txt
   clean emulator/log.txt '|ReactNativeJS.*(map:|map tile|push:|moments:)'
@@ -448,7 +467,6 @@ if [ "$ONLY" = moments ]; then
 fi
 if [ "$ONLY" = notes ]; then
   adb shell am force-stop "$app"
-  page() { adb shell am start -a android.intent.action.VIEW -d "'zia://$1'" "$app" > /dev/null; }
   page family; sees 'Fridge door, .*'; shot
   page notes; sees '.*Shopping.*'; shot
   # a note comes off when it is held, and lies on top where it is let go
@@ -516,7 +534,7 @@ if [ "$ONLY" = sos ]; then
   sees 'Lena is safe'; shot; tap 'Done'
   # the map rests behind another screen, and draws again afterwards
   adb shell am start -a android.intent.action.VIEW -d 'zia://numbers' "$app" > /dev/null; sees 'Emergency numbers'; adb shell input keyevent 4; sleep 5
-  tap 'Zoom out'; sleep 60; shot
+  zoom out; sleep 60; shot
   # before it is needed: whose phone would ring, a practice, and the shortcut for the phone's home screen
   adb shell am start -a android.intent.action.VIEW -d 'zia://ready' "$app" > /dev/null; sees 'Would the alarm ring.*'; shot
   tap 'Practice run'; sees 'Got it'; shot; tap 'End the practice'; sees 'Practice SOS from Lena.*'; shot
@@ -543,7 +561,6 @@ if [ "$ONLY" = year ]; then # the film of the year, with 2 pictures a second: 30
   exit
 fi
 if [ "$ONLY" = sharing ]; then
-  page() { adb shell am start -a android.intent.action.VIEW -d "'zia://$1'" "$app" > /dev/null; }
   chooser() { for _ in $(seq 20); do ! adb shell dumpsys activity activities | grep -qE 'ResumedActivity.*(Chooser|Resolver)' || { echo 'the chooser is open'; sleep 6; shot; adb shell input keyevent 4; sleep 3; return; }; sleep 2; done; echo 'no chooser'; return 1; }
   # an invitation, with its picture
   page family; tap 'Invite someone'; tap 'Next$'; sees 'A 3D picture of a town.*'; sleep 5; shot
@@ -573,20 +590,21 @@ tap 'Grandpa, ' # the pretend family: fly to him, with his card open. He has a p
 sleep 60; shot
 if [ "$ONLY" = flat ]; then
   tap 'Close'; sleep 20; shot
-  tap 'Zoom in'; sleep 20; shot
-  for _ in 1 2 3 4 5; do tap 'Zoom out'; done; sleep 30; shot
+  look_inside 'd h o b y' 'Dhoby Ghaut'
+  zoom in; sleep 20; shot
+  for _ in 1 2 3 4 5; do zoom out; done; sleep 30; shot
   adb shell input swipe 700 1100 300 900 1500; sleep 20; shot # one finger moves it
-  tap 'Buses'; sleep 45
+  tap 'Buses$|Trains and buses$'; sleep 45
   [ -z "$(where 'Not on it')" ] || tap 'Not on it'
-  if [ -z "$(where 'Buses near you')" ]; then tap 'Buses'; sleep 45; fi
+  if [ -z "$(where 'Buses near you|Trains and buses near you')" ]; then tap 'Buses$|Trains and buses$'; sleep 45; fi
   shot
   tap 'Opposite High Street Centre'; sleep 45; shot
-  tap 'Hide buses'
+  tap 'Hide buses|Hide trains and buses'
   tap 'Grandpa, '; sleep 20
   tap 'Directions$'; sleep 5; tap 'Get them, '
   for _ in 1 2 3 4 5; do if tap 'Walk, [0-9]'; then break; fi; if [ -n "$(where 'Try again')" ]; then tap 'Try again'; fi; done
   sleep 20; shot
-  tap 'Start$'; sleep 45; shot
+  film; tap 'Start$'; sleep 45; shot
   adb shell cmd uimode night yes; sleep 20; shot
   adb shell pidof "$app"
   adb shell am start -a android.intent.action.VIEW -d "'zia://maps'" "$app" > /dev/null; tap 'Change map'; tap '3D, .*'; sleep 2; shot; tap 'Download, .*'; sleep 60
@@ -617,13 +635,13 @@ if [ "${ONLY:-}" = directions ]; then
   tap 'UE Square.*'; tap 'MRT and bus, [0-9].*'; sleep 30; shot # with the pretend bus times
   tap 'Back'; tap 'Find a place'; type_in a n g %s m o %s k i o %s h u b; sleep 10; shot
   tap 'Ang Mo Kio Hub.*|AMK Hub.*'; tap 'MRT and bus, [0-9].*'; sleep 30; shot
-  tap 'Steps$'; sleep 5; shot
+  film; tap 'Steps$'; sleep 5; shot
   tap 'Start$'; sleep 60; shot
   for _ in 1 2 3 4 5 6 7 8; do if tap 'I.m on the train'; then break; fi; done # once the pretend walk is at the station
   sleep 30; shot
   tap 'I.m at .*'; sleep 30; shot # changing trains, or out in the street
   leave
-  for _ in 1 2 3 4 5 6 7 8 9; do if [ -n "$(where 'Earth$')" ]; then break; fi; tap 'Zoom out'; done # a place can be looked for from the globe too
+  for _ in 1 2 3 4 5 6 7 8 9; do if [ -n "$(where 'Earth$')" ]; then break; fi; zoom out; done # a place can be looked for from the globe too
   sleep 30; shot
   tap 'Find a place'; type_in l i b r a r y; sleep 10; shot
   tap '.*Library.*'; tap 'Walk, [0-9].*'; sleep 45; shot
@@ -633,13 +651,13 @@ if [ "${ONLY:-}" = directions ]; then
   exit
 fi
 tap 'Close'
-tap 'Zoom out'; tap 'Zoom out'
+zoom out; zoom out
 sleep 30; shot
-tap 'Buses' # the pretend ones: the nearest stops, then the times at one
+tap 'Buses$|Trains and buses$' # the pretend ones: the nearest stops, then the times at one
 sleep 45
 [ -z "$(where 'Not on it')" ] || tap 'Not on it' # Zia may have noticed the pretend bus, and its question covers the list
 # the question whether you are on a bus leaves by itself, and the buttons move down with it: the tap may have missed
-if [ -z "$(where 'Buses near you')" ]; then tap 'Buses'; sleep 45; fi
+if [ -z "$(where 'Buses near you|Trains and buses near you')" ]; then tap 'Buses$|Trains and buses$'; sleep 45; fi
 shot
 tap 'Opposite High Street Centre'
 sleep 45; shot
@@ -647,7 +665,7 @@ tap 'I.m on bus' # share a ride, look at it, and end it
 tap 'Yes, share ride'
 sleep 45; shot
 tap 'I got off'
-tap 'Hide buses'
+tap 'Hide buses|Hide trains and buses'
 tap 'Lena, (?!.*Open the chat|\d+:\d\d)' # not her last message, which stands above the family; she is on a pretend bus most of the time
 sleep 60; shot
 tap 'Close'
@@ -657,15 +675,14 @@ shot
 # To the globe. A card that says what is being downloaded comes and goes, and moves the buttons: a tap may land on the buses
 for _ in $(seq 12); do
   if [ -n "$(where 'Earth$')" ]; then break; fi
-  if [ -n "$(where 'Hide buses')" ]; then tap 'Hide buses'; fi
-  tap 'Zoom out'
+  if [ -n "$(where 'Hide buses|Hide trains and buses')" ]; then tap 'Hide buses|Hide trains and buses'; fi
+  zoom out
 done
 sees 'Earth$'
 sleep 60; shot
 adb shell pidof "$app"
 if [ "${ONLY:-}" = look ]; then
   # Light 3D and back: there at once, and the full map again after its download
-  page() { adb shell am start -a android.intent.action.VIEW -d "'zia://$1'" "$app" > /dev/null; }
   other() { page maps; tap 'Change map'; tap "$1, .*"; sleep 2; shot; tap "$2"; sleep 5; page map; sleep 60; shot; }
   other 'Light 3D' 'Use Light 3D'
   other '3D' 'Download, .*|Use 3D'

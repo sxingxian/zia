@@ -13,7 +13,7 @@ export type Way = { mode: Mode; points: LonLat[]; at: number[]; metres: number; 
 // ride before ends; exits: the doors of its two stations, '' where they stay inside
 export type Ride = {
   cc: string; no: string; dir: number; end: string; stops: BusStop[]; at: number[]; secs: number[]; wait: number; leaves: number | null; change: boolean;
-  train?: { id: string; name: string; colour: string; exits: [string, string] };
+  train?: { by?: 'live' | 'by timetable'; id: string; name: string; colour: string; exits: [string, string] };
 };
 
 // Only the two ends of the way are in it, and it never leaves the phone

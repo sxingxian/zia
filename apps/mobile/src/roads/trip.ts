@@ -207,7 +207,7 @@ export class Trip {
     return this.atStop(w, r) && on.along > first + STAYS.on && (f.speed ?? 0) > ABOARD.speed ? leg + 1 : leg;
   }
 
-  // Without a position, on the way by train: they get on after the usual wait, and off when it should be there
+  // Without a position, on the way by train: they get on when it leaves or after the usual wait, and off when it should be there
   private look() {
     this.tock?.();
     this.tock = this.s.going && this.way?.rides?.some((r) => r.train) ? this.d.later(TRAIN.tick, () => { this.tick(); this.look(); }) : undefined;
@@ -218,7 +218,7 @@ export class Trip {
     const r = w?.rides?.[leg >> 1];
     if (!w || !r?.train || finding || now - this.seen < TRAIN.blind) return;
     const past = now - this.since;
-    if (leg % 2 === 0) { if (!this.waits && this.atStop(w, r) && past > r.wait * 1000) this.aboard(); return; }
+    if (leg % 2 === 0) { if (!this.waits && this.atStop(w, r) && (r.leaves !== null && r.leaves > this.since ? now > r.leaves : past > r.wait * 1000)) this.aboard(); return; }
     if (past > r.secs.at(-1)! * 1000 + TRAIN.open) return this.off();
     const by = between(past / 1000, r.secs, r.at);
     if (by > along) { this.walked += by - along; this.set({ along: by }); this.ahead(w, by, 0); }
