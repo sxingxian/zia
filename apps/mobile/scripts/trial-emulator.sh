@@ -201,7 +201,8 @@ if [[ "$ONLY" =~ ^(directions|malaysia|hongkong|station|flat)$ ]]; then # trains
   adb shell settings put global auto_time_zone 0; adb shell cmd alarm set-timezone "Etc/GMT$h" || adb shell service call alarm 3 s16 "Etc/GMT$h"
   adb shell date
 fi
-case "$ONLY" in '' | look | flat) adb shell settings put global transition_animation_scale 0 ;; esac # less motion: with buses that drive all the time Android's tool never gets to list the screen
+# The emulator starts without animations, which the app takes as a wish for less motion. A station is to be seen with its trains driving
+[ "$ONLY" != station ] || adb shell settings put global transition_animation_scale 1
 adb shell monkey -p "$app" -c android.intent.category.LAUNCHER 1 > /dev/null
 abroad='' home=Singapore first='City centre first'
 case "$ONLY" in
