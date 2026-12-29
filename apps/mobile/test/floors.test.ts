@@ -5,6 +5,8 @@ import { lookOf } from '../src/rails/looks.ts';
 import looks from '../src/rails/looks-sg.json';
 import type { Rails, Way } from '../src/rails/rails.ts';
 import { realOf, type Real } from '../src/rails/real.ts';
+import my from '../src/rails/real-my.json';
+import tw from '../src/rails/real-tw.json';
 import real from '../src/rails/real-sg.json';
 
 const pack = (all: number[][]) => { // a road the way the line files hold it
@@ -94,4 +96,13 @@ test('a station drawn from its whole plan: its own floors and as many platforms 
   expect(levels[3]!.rows.map(([s]) => [s.no, s.ways, !!s.idle])).toEqual([['1', ['there'], false], ['2', ['back'], false], ['3', ['back'], false], ['4', [], true]]);
   expect(levels.every((l) => l.left && l.drawn === hall)).toBe(true);
   expect(reach(hall)).toEqual([90, 10]);
+});
+
+test('knows the floors of Taiwan and Malaysia from the top down, each with one street and a hall', () => {
+  for (const [name, { floors }] of Object.entries({ ...tw, ...my } as unknown as Record<string, Real>)) {
+    const high = floors.map((f) => (f.no === 'G' ? 0 : Number(f.no.slice(1)) * (f.no[0] === 'B' ? -1 : 1)));
+    expect(high, name).toEqual([...new Set(high)].sort((a, b) => b - a));
+    expect(floors.filter((f) => f.street), name).toHaveLength(1);
+    expect(floors.some((f) => f.hall) && floors.some((f) => f.rows?.length), name).toBe(true);
+  }
 });
