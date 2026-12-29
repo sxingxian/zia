@@ -190,7 +190,12 @@ export function ride({ isDark, still, onButton, onLeave }) {
     document.documentElement.classList.toggle('riding', seen);
     if (seen) { last = 0; next(); }
   });
-  $$('.sky').forEach((s) => eye.observe(s));
+  // the lift's buttons only while its floors are where one reads, so they never lie on what follows
+  const middle = new Set(), reads = new IntersectionObserver((list) => {
+    for (const e of list) if (e.isIntersecting) middle.add(e.target); else middle.delete(e.target);
+    document.documentElement.classList.toggle('lift', middle.size > 0);
+  }, { rootMargin: '-40% 0px -40% 0px' });
+  $$('.sky').forEach((s) => { eye.observe(s); reads.observe(s); });
 
   async function start() {
     try {

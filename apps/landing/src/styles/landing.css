@@ -63,7 +63,7 @@ html:not(.riding) .house { visibility: hidden; }
 
 /* the buttons of the lift */
 .panel { position: fixed; z-index: 15; right: max(16px, calc(var(--side) / 2 - 26px)); top: 50%; transform: translateY(-50%); display: grid; gap: 4px; padding: 8px; border-radius: 34px; background: color-mix(in srgb, var(--card) 88%, transparent); border: 1px solid var(--line); transition: opacity .2s, visibility .2s; }
-html:not(.riding) .panel { opacity: 0; visibility: hidden; }
+html:not(.lift) .panel { opacity: 0; visibility: hidden; }
 .panel a { display: grid; place-items: center; width: 46px; height: 46px; border-radius: 50%; font-weight: 800; font-size: 17px; text-decoration: none; transition: background .2s, box-shadow .2s, transform .16s; }
 .panel a:active { transform: scale(.92); }
 .panel a[data-on] { background: var(--glow); color: #2B1700; box-shadow: 0 0 0 4px color-mix(in srgb, var(--glow) 35%, transparent), 0 0 22px var(--glow); }
