@@ -263,7 +263,7 @@ look_inside() { # what to type, its name
   adb shell input swipe 300 1000 700 1050 900; sleep 6; shot
   adb shell input swipe 540 1000 540 700 900; sleep 6; shot
   tap '.*Ticket hall$'; sees 'Gates.*tickets.*'; sleep 6; shot
-  tap 'Platforms? .*|.* Line.*'; sees 'To .*|Trains end here'; sleep 6; shot; sleep 25; shot; sleep 25; shot # a train comes and goes
+  tap '.*Platforms? .*|.* Line.*'; sees 'To .*|Trains end here'; sleep 6; shot; sleep 25; shot; sleep 25; shot # a train comes and goes
   tap 'Back'; sees '3D view$'; sleep 10; shot # the map is still there
   tap '3D view$'; sleep 20; shot; tap 'Back' # and it opens again
   tap 'Close'; sleep 8; tap "$2\$"; sees '3D view$'; sleep 5; shot # its name on the map opens it as well, and never the directions

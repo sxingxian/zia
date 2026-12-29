@@ -67,7 +67,7 @@ export async function startStage(screen: RNCanvasContext, o: { name: string; lev
       aim = { y: from.y + (goal() - from.y) * p, far: from.far + (to - from.far) * p };
       tip = from.tip + ((on < 0 ? 1.18 : 0.95) - from.tip) * p;
       if (t - from.t >= MOVE || o.still) from = null;
-    }
+    } else if (model.long > 60) aim = { ...aim, far: aim.far + (fit() - aim.far) * (o.still ? 1 : 1 - Math.exp(-dt / 400)) }; // a long one stays whole as it turns
     look();
     const now = Date.now();
     model.step(o.still ? 0 : t / 1000, (s) => { const x = berths.get(s)!.at(now, o.due(s)); return x !== null && o.still ? 0 : x; });
