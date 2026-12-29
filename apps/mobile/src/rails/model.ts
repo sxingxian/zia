@@ -31,8 +31,8 @@ const breath = () => new Promise<void>((go) => setTimeout(go, 0));
 // It takes a phone a second or more, so the screen gets a turn after each level
 export async function build(name: string, levels: Level[], sheet: THREE.Texture): Promise<Model> {
   // Where we know the hall, the station has its real length and the ways down are where they are; elsewhere a piece of 60 m stands for it
-  const real = levels.find((l) => l.plan)?.plan, drawn = levels[0]!.drawn, L = drawn ? reach(drawn)[0] * 2 : real?.long ?? 60, mid = real?.mid ?? 0, more = L / 60, outs = levels.flatMap((l) => l.plan?.out ?? []);
-  const along = (usual: number[], step: number) => (real ? Array.from({ length: Math.floor((L - 8) / step) + 1 }, (_, i) => (i - Math.floor((L - 8) / step) / 2) * step) : usual);
+  const real = levels.find((l) => l.plan)?.plan, drawn = levels[0]!.drawn, L = drawn ? reach(drawn)[0] * 2 : real?.long ?? levels[0]!.long ?? 60, mid = real?.mid ?? 0, more = L / 60, u = real || drawn ? 1 : more, outs = levels.flatMap((l) => l.plan?.out ?? []);
+  const along = (usual: number[], step: number) => (real ? Array.from({ length: Math.floor((L - 8) / step) + 1 }, (_, i) => (i - Math.floor((L - 8) / step) / 2) * step) : usual.map((v) => v * u)); // u: a short station has the same things closer together
   const around = (all: readonly (readonly [number, number])[]): View => { const [xs, zs] = [all.map((p) => p[0]), all.map((p) => p[1])], [a, b, c, d] = [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)]; return { x: (a + b) / 2, z: (c + d) / 2, w: b - a, d: d - c }; };
   let seed = 7;
   const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647, pick = <V,>(a: readonly V[]) => a[Math.floor(rnd() * a.length)]!;
@@ -70,7 +70,7 @@ export async function build(name: string, levels: Level[], sheet: THREE.Texture)
   // ---------- the ways between two levels ----------
   const lands = (l: Level | undefined) => { const z = l && plan(l).hall; return z === null || z === undefined ? [W / 2 - 4, 4 - W / 2] : [z + 4.6, z - 4.6]; }; // where the stairs to the street are
   type Stair = { x: number; z: number; s: 1 | -1 };
-  const stairs = (sides: number[]): Stair[] => sides.flatMap((z) => [{ x: -24.5, z, s: 1 as const }, { x: 24.5, z, s: -1 as const }]);
+  const stairs = (sides: number[]): Stair[] => sides.flatMap((z) => [{ x: -24.5 * u, z, s: 1 as const }, { x: 24.5 * u, z, s: -1 as const }]);
   const outside = { down: down && !real ? stairs(up ? lands(levels[street + 1]).slice(0, 1) : lands(levels[street + 1])) : [], up: up && !levels[street - 1]!.plan ? stairs(down ? lands(levels[street - 1]).slice(1) : lands(levels[street - 1])) : [] }; // where both lead from the street, one pavement each
   type Bank = { x0: number; x1: number; z: number };
   const lane = (i: number) => (i % 2 ? 1.9 : -1.9); // the ways down of two levels lie side by side
@@ -78,7 +78,7 @@ export async function build(name: string, levels: Level[], sheet: THREE.Texture)
   const banks = levels.map((l, i): Bank[] => {
     const next = levels[i + 1];
     if (!next || l.kind === 'street' || next.kind === 'street' || (next.plan && l.kind !== 'plats')) return []; // from a real hall the ways out lead past the floors above it
-    const long = falls[i]! / RISE, at = (one ? [[-4, -4 - long], [4, 4 + long]] : i % 2 ? [[-25.4, -25.4 + long], [25.4, 25.4 - long]] : [[-7.4, -7.4 - long], [7.4, 7.4 + long]]).map((x) => x.map((v) => v + mid));
+    const long = falls[i]! / RISE, at = (one ? [[-4, -4 - long], [4, 4 + long]] : i % 2 || u < 0.9 ? [[-25.4 * u, -25.4 * u + long], [25.4 * u, 25.4 * u - long]] : [[-7.4, -7.4 - long], [7.4, 7.4 + long]]).map((x) => x.map((v) => v + mid));
     const own = l.kind === 'plats' ? strips(l).map((p) => p.z) : null, land = next.kind === 'plats' ? strips(next).map((p) => p.z) : null, rows = own ?? land ?? [0];
     const met = rows.filter((z) => !land || land.some((q) => Math.abs(q - z) < 4));
     return (met.length ? met : rows.slice(0, 1)).flatMap((z) => at.map(([x0, x1]) => ({ x0: x0!, x1: x1!, z: z + (one ? 0 : lane(i)) })));
@@ -225,7 +225,7 @@ export async function build(name: string, levels: Level[], sheet: THREE.Texture)
       k.soft(5, 1.05, 3.2, x, 0, g, 'matt', SKIN.white, 0.3, 1).soft(4.8, 1.25, 3, x, 1.05, g, 'shiny', '#8fa9b0', 0.3, 0).soft(5.1, 0.75, 3.3, x, 2.3, g, 'matt', SKIN.white, 0.3, 0);
       for (const q of [-1, 1]) k.box(4, 0.4, 0.04, x, 2.68, g + q * 1.67, 'matt', SKIN.board).text('Passenger service', 0.26, x, 2.68, g + q * 1.7, q > 0 ? 0 : Math.PI, '#ffffff');
       }
-      for (let n = 0; n < (small ? 2 : 5); n++) { const mx = (n - 2) * 1.3 - e * 22, mz = z + e * (half - 0.9); k.soft(1.1, 2, 0.8, mx, 0, mz, 'matt', n % 2 ? '#dfe3e6' : '#2d6a9f', 0.08, 0.9).box(0.7, 0.55, 0.04, mx, 1.45, mz - e * 0.41, 'lamp', SKIN.screen); }
+      for (let n = 0; n < (small ? 2 : 5); n++) { const mx = (n - 2) * 1.3 - e * 22 * u, mz = z + e * (half - 0.9); k.soft(1.1, 2, 0.8, mx, 0, mz, 'matt', n % 2 ? '#dfe3e6' : '#2d6a9f', 0.08, 0.9).box(0.7, 0.55, 0.04, mx, 1.45, mz - e * 0.41, 'lamp', SKIN.screen); }
       if (l.shops) for (const [n, sx] of [-7, 7].entries()) {
         const w = 8, sz = z + e * (half - 1.95), tint = [look.side, SKIN.white][n]!;
         k.soft(w, 3.1, 3, sx, 0, sz, 'matt', tint, 0.1, 0.9);
@@ -242,11 +242,11 @@ export async function build(name: string, levels: Level[], sheet: THREE.Texture)
     const k = new Kit(), h = (falls[i - 1] ?? 5.4) - 0.7, ways = [...(levels[i + 1]?.kind === 'street' ? outside.up : []), ...(levels[i - 1]?.kind === 'street' ? outside.down : [])];
     slab(k, L, W, 0.7, 0, 0, [...holes, LIFT], ['tiles', look.hall], ['grain', SKIN.cut]);
     for (const z of [-4.6, 4.6]) k.box(L - 0.1, 0.012, 0.5, 0, 0.007, z, 'tiles', look.band);
-    for (const x of [-26.5, -9, 9, 26.5]) for (const z of [-6.2, 6.2]) column(k, x, z, h, look, 0.5);
+    for (const x of [-26.5, -9, 9, 26.5].map((v) => v * u)) for (const z of [-6.2, 6.2]) column(k, x, z, h, look, 0.5);
     const paid = Math.max(8.4, W / 2 - 8.6);
     if (!plain) {
-      fittings(k, l, look, 0, W / 2, [-paid, paid], [[-17, 5], [0, 7], [17, 5]]);
-      for (const x of [-28.5, 28.5]) railing(k, x, x, -paid, paid, 6);
+      fittings(k, l, look, 0, W / 2, [-paid, paid], u < 0.9 ? [[-17 * u, 5], [17 * u, 5]] : [[-17, 5], [0, 7], [17, 5]]);
+      for (const x of [-28.5 * u, 28.5 * u]) railing(k, x, x, -paid, paid, 6);
     }
     lift(k, 0, h);
     if (open && !i) roof(f, look.roof === 'none' ? { ...look, roof: 'flat' } : look, -W / 2, W / 2); // nothing lies over this hall but its roof
@@ -254,7 +254,7 @@ export async function build(name: string, levels: Level[], sheet: THREE.Texture)
     for (const [x, its] of [[-6, said.slice(0, 5)], [6, said.length > 5 ? said.slice(5, 10) : said]] as const) sign(k, x, 0, 7.4, [{ words: name }, ...its]);
     const exits = l.exits.filter((e) => canWrite(e.id));
     for (const e of [-1, 1]) {
-      const n = new Kit(), z = e * (W / 2 - 0.25), doors = l.ground ? [-16, 16] : [], parts = l.ground ? [[-30, -19.5], [-12.5, 12.5], [19.5, 30]] : [[-30, 30]];
+      const n = new Kit(), z = e * (W / 2 - 0.25), doors = l.ground ? [-16 * u, 16 * u] : [], parts = (l.ground ? [[-30, -19.5], [-12.5, 12.5], [19.5, 30]] : [[-30, 30]]).map((x) => x.map((v) => v * u));
       for (const [a, b] of parts as [number, number][]) {
         const [m, w] = [(a + b) / 2, b - a];
         if (!open) { n.box(w, h, 0.5, m, h / 2, z, 'wall', look.side); continue; }
@@ -268,7 +268,7 @@ export async function build(name: string, levels: Level[], sheet: THREE.Texture)
         for (const t of [-1, 1]) if (id) n.text(`Exit ${id}`, 0.42, x, 3.4, z + e * 0.2 + t * 0.17, t > 0 ? 0 : Math.PI, '#ffffff');
       });
       if (!open) board(n, h / 2 + 0.3, z - e * 0.28, -e);
-      for (let q = 0; !open && q < 5; q++) if (q !== 2 && !(l.shops && Math.abs(q - 2) === 1)) poster(n, q, -14.5 + q * 7.2, 3.6, z - e * 0.28, -e);
+      for (let q = 0; !open && q < 5; q++) if (q !== 2 && !(l.shops && Math.abs(q - 2) === 1)) poster(n, q, (-14.5 + q * 7.2) * u, 3.6, z - e * 0.28, -e);
       n.done(wall(f, 0, e), all);
       const w = new Kit(), x = e * (L / 2 - 0.25);
       if (!open) w.box(0.5, h, W, x, h / 2, 0, 'wall', look.side); else w.box(0.3, 0.9, W, x, 0.45, 0, 'matt', look.side).box(0.06, 2.3, W, x, 2.05, 0, 'glass', SKIN.glass).box(0.3, 0.3, W, x, 3.35, 0, 'matt', look.side);
@@ -277,12 +277,12 @@ export async function build(name: string, levels: Level[], sheet: THREE.Texture)
     if (l.ground) for (const e of [-1, 1]) { // the pavement around it
       const z = e * (W / 2 + YARD / 2);
       k.box(L, 0.7, YARD, 0, -0.36, z, 'tiles', SKIN.path);
-      for (const [x, r] of [[-26, 1.3], [-6, 1.5], [5, 1.3], [26, 1.4]] as const) tree(k, x, 0, z + e * 1.4, r);
-      for (const x of [-16, 16]) k.box(3.4, 0.02, YARD, x, 0, z, 'matt', SKIN.white);
+      for (const [x, r] of [[-26, 1.3], [-6, 1.5], [5, 1.3], [26, 1.4]] as const) tree(k, x * u, 0, z + e * 1.4, r);
+      for (const x of [-16 * u, 16 * u]) k.box(3.4, 0.02, YARD, x, 0, z, 'matt', SKIN.white);
     }
     const busy = [...k.shade, ...clear(holes), ...ways.map((s): Kit['shade'][number] => [s.x + s.s * 9, s.z, 14, 3.6, 0])];
     k.done(f.root, all, l.ground); contact(f.root, L, W, 0, 0, k.shade);
-    people(f, Array.from({ length: plain ? 44 : 84 }, () => [(rnd() - 0.5) * 54, (rnd() > 0.5 ? 1 : -1) * (rnd() > 0.4 ? paid + 1.4 + rnd() * 3 : 3 + rnd() * (paid - 6)), rnd() * 7]), busy);
+    people(f, Array.from({ length: plain ? 44 : 84 }, () => [(rnd() - 0.5) * 54 * u, (rnd() > 0.5 ? 1 : -1) * (rnd() > 0.4 ? paid + 1.4 + rnd() * 3 : 3 + rnd() * (paid - 6)), rnd() * 7]), busy);
   }
   const tree = (k: Kit, x: number, y: number, z: number, r: number) => {
     k.tube(0.16, 2.6, x, y, z, 'matt', SKIN.bark, 0.1, 8).on(1.5, 0.06, 1.5, x, y, z, 'matt', SKIN.grass, 0.3);
@@ -294,8 +294,8 @@ export async function build(name: string, levels: Level[], sheet: THREE.Texture)
   };
   const clear = (holes: Hole[]): Kit['shade'] => holes.map(([a, b, c, d]) => [(a + b) / 2, (c + d) / 2, b - a + 3, d - c, 0]);
   function gates(k: Kit, z: number, at: [number, number][]) {
-    let x = -28.5;
-    for (const [a, b] of [...at.map(([m, n]) => [m - n / 2, m + n / 2]), [28.5, 28.5]] as [number, number][]) { if (a > x) railing(k, x, a, z, z, Math.max(1, Math.round((a - x) / 2.4))); x = b; }
+    let x = -28.5 * u;
+    for (const [a, b] of [...at.map(([m, n]) => [m - n / 2, m + n / 2]), [28.5 * u, 28.5 * u]] as [number, number][]) { if (a > x) railing(k, x, a, z, z, Math.max(1, Math.round((a - x) / 2.4))); x = b; }
     for (const [m, n] of at) gateRow(k, m - n / 2, z, n);
   }
   function gateRow(k: Kit, from: number, z: number, n: number) {
@@ -345,7 +345,7 @@ export async function build(name: string, levels: Level[], sheet: THREE.Texture)
       const free = (x: number) => !busyAt(x, z0 - 1.9) && !busyAt(x, z0 + 1.9) && Math.abs(x - mid) > 2.6;
       // under a roof two rows of columns stand beside the stairs, below ground one row in the middle
       const rows1 = up1 ? (solo && !more ? [z0 - solo * (half - 0.7)] : [z0 - 4, z0 + 4]) : [z0];
-      for (const z of rows1) for (const x of up1 ? [-25.6, -17.3, -9, 9, 17.3, 25.6] : along([-22, -15, -8.6, -4.6, 4.6, 8.6, 15, 22], 8).filter(free)) if (!busyAt(x, z)) column(k, x, z, posts, look, up1 ? 0.34 : 0.42);
+      for (const z of rows1) for (const x of up1 ? [-25.6, -17.3, -9, 9, 17.3, 25.6].map((v) => v * u) : along([-22, -15, -8.6, -4.6, 4.6, 8.6, 15, 22], 8).filter(free)) if (!busyAt(x, z)) column(k, x, z, posts, look, up1 ? 0.34 : 0.42);
       if (up1) for (const z of rows1) k.box(L - 1, 0.42, 0.34, 0, 4.9, z, 'matt', look.trim);
       for (const x of along([-18.5, -12, 12, 18.5], 13).filter(free)) { k.on(2.4, 0.12, 0.6, x, 0.36, z0, 'matt', '#a7a39b', 0.8); for (const s of [-0.9, 0.9]) k.box(0.16, 0.38, 0.5, x + s, 0.19, z0, 'matt', '#8d8a84'); }
       lift(k, z0, posts);
@@ -458,7 +458,7 @@ export async function build(name: string, levels: Level[], sheet: THREE.Texture)
     const side = f.level.kind === 'plats'; // beside the platforms: it has no ways down of its own
     plate(k, p.walls, 0.7, 0, side || f.level.kind === 'link' ? [] : [...holes, LIFT], ['tiles', look.hall], ['grain', SKIN.cut]);
     if (f.level.ground) { // the pavement around it
-      plate(k, p.street, 0.7, -0.03, p.out.filter((o) => o.down).map((o) => wellUp(o, -13, -1.3, 1.05)), ['tiles', SKIN.path], ['grain', SKIN.soil]);
+      plate(k, p.street, 0.7, -0.03, [...(side ? [] : [...holes, LIFT]), ...p.out.filter((o) => o.down).map((o) => wellUp(o, -13, -1.3, 1.05))], ['tiles', SKIN.path], ['grain', SKIN.soil]);
       const free = (x: number, z: number) => within(p.street, x, z) && ![0, 1, 2, 3].some((q) => within(p.walls, x + 2.4 * Math.cos((q * Math.PI) / 2), z + 2.4 * Math.sin((q * Math.PI) / 2))) && !p.out.some((o) => Math.hypot(o.at[0] - x, o.at[1] - z) < 7);
       for (let x = -L / 2 + 4; x < L / 2; x += 13) for (const e of [-1, 1]) for (let z = 40; z > 6; z -= 0.8) if (free(x, e * z)) { tree(k, x, 0, e * z, 1.3 + rnd() * 0.3); break; }
     }

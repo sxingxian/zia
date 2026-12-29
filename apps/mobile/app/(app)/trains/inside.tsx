@@ -114,7 +114,7 @@ export default function InsideStation() {
                 {!live && !!l?.rows.length && trains.some((n) => n.times.length) && <><Ic path={P.clock} color={c.mute} size={16} /><Text style={{ color: c.mute, fontFamily: fonts.bold, fontSize: 13 }}>Timetable</Text></>}
                 {live && !!l?.rows.length && <><View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: c.accent }} /><Text style={{ color: c.accentText, fontFamily: fonts.bold, fontSize: 13 }}>Live</Text></>}
               </View>
-              {l ? <ScrollView style={{ maxHeight: height * 0.26, flexGrow: 0 }}>{inside(l)}</ScrollView> : <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 14, lineHeight: 20 }}>Drag to turn, tap a level to look inside. {levels[0]!.drawn ? `${EXACT} ${halls!.credit}.` : levels.some((x) => x.plan) ? DRAWN : levels.some((x) => x.no) ? (cc === 'SG' ? BUILT : FLOORS) : TYPICAL}</Text>}
+              {l ? <ScrollView style={{ maxHeight: height * 0.26, flexGrow: 0 }}>{inside(l)}</ScrollView> : <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 14, lineHeight: 20 }}>Drag to turn, tap a level to look inside. {levels[0]!.drawn ? `${EXACT} ${halls!.credit}.` : levels.some((x) => x.plan) ? DRAWN : levels.some((x) => x.no) ? (cc === 'SG' ? `${BUILT}${levels[0]!.long ? ' Length: URA, data.gov.sg.' : ''}` : FLOORS) : TYPICAL}</Text>}
               {!!l?.rows.length && (live ? <Source cc={cc} /> : <Planners all={credits(plan, trains)} />)}
             </View>
           </Panel>

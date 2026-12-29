@@ -53,7 +53,7 @@ test('every floor of every station in Singapore makes sense', () => {
   }
 });
 test('the colours are colours, of stations that exist, on lines that stop there', () => {
-  const lines = (n: string) => realOf('SG', n)?.floors.flatMap((f) => (f.rows ?? []).flatMap((x) => x.at)).flatMap((p) => (p ? [p[1]] : [])) ?? [], row = /^(-|none|gable|vault|flat)( (-|[0-9a-f]{6}|(?<=^\S+ \S+ \S+ )[0-9a-f]{6}o)){0,8}$/;
+  const lines = (n: string) => (n === 'Tampines' ? ['EW', 'DT'] : ['']).flatMap((l) => realOf('SG', n, [l])?.floors ?? []).flatMap((f) => (f.rows ?? []).flatMap((x) => x.at)).flatMap((p) => (p ? [p[1]] : [])) ?? [], row = /^(-|none|gable|vault|flat)( (-|[0-9a-f]{6}|(?<=^\S+ \S+ \S+ )[0-9a-f]{6}o)){0,8}$/;
   for (const [name, its] of Object.entries(looks.stations as Record<string, Record<string, string>>)) for (const [no, x] of Object.entries(its)) {
     expect(x, name).toMatch(row);
     if (no !== '*') expect(lines(name), name).toContain(no);
@@ -105,4 +105,8 @@ test('knows the floors of Taiwan and Malaysia from the top down, each with one s
     expect(floors.filter((f) => f.street), name).toHaveLength(1);
     expect(floors.some((f) => f.hall) && floors.some((f) => f.rows?.length), name).toBe(true);
   }
+});
+test('two stations of one name are told apart by their lines', () => {
+  expect(shape(three('Tampines', 'EW', 2, 14), 'SG')).toEqual([['L2', 'plats', 'middle AB'], ['L1', 'hall']]);
+  expect(shape(three('Tampines', 'DT', -2, 14), 'SG')).toEqual([['L1', 'street'], ['B1', 'link'], ['B2', 'hall'], ['B3', 'plats', 'middle AB']]);
 });

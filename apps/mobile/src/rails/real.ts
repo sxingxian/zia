@@ -17,7 +17,8 @@ export type Plan = {
   out: { id: string; at: At; to: number; up?: 1 | 2; down?: 1 }[]; // the exits; to: degrees, 0 is along x and 90 along z. up: its stairs reach the street here (2: a wide one), down: its stairs lead down from a bridge; else a door in the wall
   signs: [...At, words: string][]; ads: [...At, long: number][]; maps: At[]; machines: [...At, many: number][]; shops: [...At, long: number, words: string][]; // but for the signs, all on the nearest wall
 };
-export type Real = { floors: Built[]; plan?: Plan; under?: Plan }; // under: the underpass its exits lead through
+export type Real = { floors: Built[]; plan?: Plan; under?: Plan; long?: number }; // under: the underpass its exits lead through, or a second hall; long: a station without a plan, in metres (URA)
 
 const ALL: Record<string, Record<string, Real>> = { SG: sg as unknown as Record<string, Real>, TW: tw as unknown as Record<string, Real>, MY: my as unknown as Record<string, Real> };
-export const realOf = (cc: string | null | undefined, name: string): Real | undefined => ALL[cc ?? '']?.[name];
+// lines: those that stop here, as two stations can have one name (Tampines)
+export const realOf = (cc: string | null | undefined, name: string, lines: string[]): Real | undefined => { const its = ALL[cc ?? '']; return its?.[name] ?? lines.map((l) => its?.[`${name} ${l}`]).find(Boolean); };

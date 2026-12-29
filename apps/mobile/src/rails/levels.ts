@@ -15,6 +15,7 @@ export type Level = {
   looks: Look[]; // of each row, or of the hall
   drawn?: Hall; // the whole station as it is, where its plan is public; its floors are the levels
   plan?: Plan; // the ticket hall in its real shape, where we know it
+  long?: number; // the length of the station in metres, where there is no plan
 };
 export type Exit = { id: string; at: string }; // at: what is there
 
@@ -26,7 +27,7 @@ const level = (l: Partial<Level> & Pick<Level, 'kind' | 'high' | 'title'>): Leve
 
 // From the top. Null where all trains stop on the ground: nothing to take apart
 export function levelsOf(r: Rails, i: number, cc?: string | null, halls?: Halls | null): Level[] | null {
-  const drawn = halls?.stations[r.stations[i]![0]], out = floorsOf(r, i, drawn ? realFrom(drawn) : realOf(cc, r.stations[i]![0]), drawn);
+  const drawn = halls?.stations[r.stations[i]![0]], out = floorsOf(r, i, drawn ? realFrom(drawn) : realOf(cc, r.stations[i]![0], waysAt(r, i).map((w) => w.no)), drawn);
   if (!out) return null;
   const name = r.stations[i]![0], street = out.find((l) => l.kind === 'street' || l.ground)?.high ?? 0, first = (all: Level[]) => all.flatMap((l) => l.rows).find(Boolean)?.[0].marks[0];
   const look = (m: Mark | undefined, up: boolean) => lookOf(cc, name, m?.no ?? '', up, m?.colour ?? '#7c8791');
@@ -112,7 +113,7 @@ function asBuilt(r: Rails, i: number, real: Real, exits: Exit[], drawn?: Hall): 
     const hall = f.hall ? (f.hall === '1' ? 'Ticket hall' : f.hall.includes('|') ? 'Ticket halls' : `${f.hall} ticket hall`) : '', used = rows.flatMap((x) => x.at).flatMap((s) => (s && !s.idle ? [s.no] : []));
     const plan = [real.plan, real.under].find((p) => p?.no === f.no), has = [...(rows.length ? [platforms(used)] : []), ...(hall ? [hall] : []), ...(f.street ? [real.plan?.inside ? 'Arrival halls' : 'Street'] : []), ...(f.also ?? [])];
     return level({ kind: rows.length ? 'plats' : hall ? 'hall' : f.street ? 'street' : 'link', high: street - n, no: f.no, rows: rows.map((x) => x.at), sides: rows.map((x) => !!x.side), joined: rows.map((x, q) => !!x.joined && q > 0), title: has[0]!, also: has.slice(1),
-      ground: !!f.street, hall: !!hall && !!rows.length, shops: !!f.shops, exits: f.street ? exits : [], ...(plan && { plan }), ...(drawn && { drawn }) });
+      ground: !!f.street, hall: !!hall && !!rows.length, shops: !!f.shops, exits: f.street ? exits : [], ...(plan && { plan }), ...(real.long && { long: real.long }), ...(drawn && { drawn }) });
   });
 }
 const nexts = new WeakMap<Side, number>(); // the stop after this one
