@@ -9,6 +9,7 @@ import { unproject, type Archive, type Lod, type Manifest } from '../maps/pack.t
 import { closeRenderer, direct, openRenderer } from './chip.ts';
 import { degrees, FAR, LAND, makeGlobe, NEAR, whole, type Globe, type GlobeView, type Sharp } from './globe.ts';
 import { clearTip, FURTHEST, Land, lean, NEAREST, pieces, reach, tipped, walk, type Piece, type View } from './levels.ts';
+import { plainly } from './light.ts';
 import { Cover, makeMaterials, night } from './materials.ts';
 import { makePeople, type Marker, type People, type Placed } from './people.ts';
 import { makeLine, type Point } from './line.ts';
@@ -53,7 +54,7 @@ const AHEAD = 900; // ms: how far ahead of a moving map tiles are fetched
 const BLOCKS = 4; // opened files kept, up to 8 MB each
 const JOBS = 2;
 const REBASE = 4_000;
-const COARSEST = { full: 1.5, light: 1 };
+const COARSEST = { full: 1.5, light: 1.25 };
 const LIGHT_KEEP = 80e6;
 const FEWEST = 0.55;
 const SHADOWS = 300; // ms
@@ -74,7 +75,7 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
   const renderer = await openRenderer(screen);
   const light3 = !!deps.light;
   const [coarsest, keep, tall] = light3 ? [COARSEST.light, LIGHT_KEEP, 'area' as const] : [COARSEST.full, KEEP, 'street' as const]; // tall: the level that knows how high the roofs are
-  let dots = Math.min(PixelRatio.get(), light3 ? 1.5 : 2); // of the screen to a point
+  let dots = Math.min(PixelRatio.get(), 2); // of the screen to a point
   renderer.setPixelRatio(dots);
   // Straight onto the screen (chip.ts). Only the globe, which adds light on light, takes three.js's usual way.
   const [plain, final] = [renderer.contextNode, direct()];
@@ -101,7 +102,7 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
   sun.shadow.autoUpdate = false; // the city stands still: redraw shadows only after a real move
   const camera = new THREE.PerspectiveCamera(45, 1, 1, 1000);
   const recorded = new Recorded(renderer, sun.shadow.camera);
-  const material = light3 ? makeMaterials() : makeMaterials(detailed);
+  const material = makeMaterials(light3 ? plainly : detailed);
   // packs leave out tiles that are only open sea, so the sea lies under everything
   const sea = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), material('water'));
   scene.add(air, sun, sun.target, sea);
@@ -143,6 +144,8 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
   let work = 0;
   let fine = light3 ? 0 : 1; // of the streets, on a phone that cannot keep up
   let slow = 0; // how often in a row the map moved too slowly
+  let busy = false; // tiles came in meanwhile: that says little about the phone
+  let drawing = true; // it is the drawing that takes the time, not our own code: only then do fewer dots help
   let people: People | null = null;
   let crowd: Marker[] = [];
   let signs: Signs | null = null;
@@ -555,7 +558,8 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
     fog.color.copy(sky);
     air.color.copy(colour(0xe4f0ff, 0xffd9c0, 0x6684b4, day, dusk));
     air.groundColor.copy(colour(0x8a8273, 0x6b5a5c, 0x3a3440, day, dusk));
-    power = [0.9, byMoon ? 0.15 + 0.35 * moon : 0.3 + 2.1 * day];
+    if (light3) air.color.copy(colour(0xe9f1ff, 0xf0e2dc, 0x93a3c8, day, dusk)); // with no shadows to stand out from, a red evening only turns to mud
+    power = [light3 ? 1.15 : 0.9, byMoon ? 0.15 + 0.35 * moon : 0.3 + 2.1 * day];
     shine();
     sun.color.copy(colour(0xfff0d8, 0xffa565, 0xa9b8e0, day, dusk));
     night.value = 1 - day;
@@ -660,17 +664,19 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
     renderer.render(scene, camera);
     screen.present?.();
     if (moving) work += performance.now() - began; // someone walking on a map that rests is not part of the 30
+    if (moving && (loading.size || ready.length)) busy = true;
     if (moving && speed.push(dt) === 30) {
       const fps = 30_000 / speed.reduce((a, b) => a + b);
       speed = [];
-      slow = fps < 45 ? slow + 1 : 0;
+      if (!busy) { slow = fps < 45 ? slow + 1 : 0; drawing = work / 30 < 500 / fps; }
+      busy = false;
       deps.onSpeed?.(fps, work / 30);
       work = 0;
     }
     // a phone that cannot keep up draws a little coarser from the next rest on, and then fewer streets in the distance
-    if (!moving && slow > 2 && (dots > coarsest || fine > FEWEST)) {
+    if (!moving && slow > 2 && ((drawing && dots > coarsest) || fine > FEWEST)) {
       slow = 0;
-      if (dots > coarsest) { dots = Math.max(coarsest, dots - 0.25); renderer.setPixelRatio(dots); } else fine = Math.max(FEWEST, fine - 0.15);
+      if (drawing && dots > coarsest) { dots = Math.max(coarsest, dots - 0.25); renderer.setPixelRatio(dots); } else fine = Math.max(FEWEST, fine - 0.15);
       dirty = replan = true;
     }
   }
