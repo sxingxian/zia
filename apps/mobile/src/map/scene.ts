@@ -668,7 +668,8 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
     if (moving && speed.push(dt) === 30) {
       const fps = 30_000 / speed.reduce((a, b) => a + b);
       speed = [];
-      if (!busy) { slow = fps < 45 ? slow + 1 : 0; drawing = work / 30 < 500 / fps; }
+      if (!busy || !light3) slow = fps < 45 ? slow + 1 : 0;
+      if (!busy && light3) drawing = work / 30 < 500 / fps;
       busy = false;
       deps.onSpeed?.(fps, work / 30);
       work = 0;

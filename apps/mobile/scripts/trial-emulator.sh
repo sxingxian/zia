@@ -598,7 +598,7 @@ if [ "$ONLY" = flat ]; then
   adb shell input swipe 700 1100 300 900 1500; sleep 20; shot # one finger moves it
   tap 'Buses$|Trains and buses$'; sleep 45
   [ -z "$(where 'Not on it')" ] || tap 'Not on it'
-  if [ -z "$(where 'Buses near you|Trains and buses near you')" ]; then tap 'Buses$|Trains and buses$'; sleep 45; fi
+  if [ "$(where 'Buses near you|Trains and buses near you' or)" = gone ]; then tap 'Buses$|Trains and buses$'; sleep 45; fi
   shot
   tap 'Opposite High Street Centre'; sleep 45; shot
   tap 'Hide buses|Hide trains and buses'
@@ -659,7 +659,7 @@ tap 'Buses$|Trains and buses$' # the pretend ones: the nearest stops, then the t
 sleep 45
 [ -z "$(where 'Not on it')" ] || tap 'Not on it' # Zia may have noticed the pretend bus, and its question covers the list
 # the question whether you are on a bus leaves by itself, and the buttons move down with it: the tap may have missed
-if [ -z "$(where 'Buses near you|Trains and buses near you')" ]; then tap 'Buses$|Trains and buses$'; sleep 45; fi
+if [ "$(where 'Buses near you|Trains and buses near you' or)" = gone ]; then tap 'Buses$|Trains and buses$'; sleep 45; fi
 shot
 tap 'Opposite High Street Centre'
 sleep 45; shot
