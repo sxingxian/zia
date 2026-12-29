@@ -220,7 +220,7 @@ export function hkSource(keep: Keep, f: typeof fetch = fetch): BusSource {
 
 // ---------- London: Transport for London ----------
 // Stops and lines come from zia-maps too (bus/london.py), where one direction of a line can have several ways: "24:outbound:1"
-type TflBus = { lineId: string; lineName: string; direction?: string; vehicleId?: string; destinationName?: string; expectedArrival?: string };
+type TflBus = { destinationNaptanId?: string; platformName?: string; lineId: string; lineName: string; direction?: string; vehicleId?: string; destinationName?: string; expectedArrival?: string };
 
 export function tflSource(withKey: WithKey, keep: Keep, f: typeof fetch = fetch): BusSource {
   return {
@@ -237,8 +237,10 @@ export function tflSource(withKey: WithKey, keep: Keep, f: typeof fetch = fetch)
       for (const b of buses) {
         const at = Date.parse(b.expectedArrival ?? '');
         if (Number.isNaN(at)) continue;
-        const to = `${b.lineId}:${b.direction ? `${b.direction}:` : ''}`;
-        const says = b.destinationName?.trim().slice(0, 60); // some buses stop short of the end of the line
+        const train = stop.startsWith('940G'); // the Underground and the DLR, bus/rails_london.py there: where it goes and the platform
+        if (train && (b.destinationNaptanId === stop || !b.destinationName)) continue; // it ends here, or nobody knows where it goes
+        const to = train ? b.destinationName!.replace(/ (Underground|DLR) Station$/, '').slice(0, 60) : `${b.lineId}:${b.direction ? `${b.direction}:` : ''}`;
+        const says = (train ? b.platformName?.replace(' - ', ', ') : b.destinationName)?.trim().slice(0, 60); // some buses stop short of the end of the line
         const key = `${to}${says ?? ''}`;
         const line = lines.get(key) ?? { no: b.lineName, to, ...(says && { says }), times: [] };
         line.times.push({ at, live: !!b.vehicleId, load: null, place: null }); // it never says how full, nor where

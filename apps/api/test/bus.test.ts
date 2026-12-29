@@ -147,6 +147,10 @@ describe('London', () => {
       { no: 'N8', to: 'n8:outbound:', says: 'Banstead', times: [bus(12), bus(20)] }, { no: 'N8', to: 'n8:outbound:', says: 'Epsom, Hospital', times: [bus(30)] },
     ]);
   });
+  it('says where trains go and from which platform', async () => {
+    const { gb } = london(() => Response.json([row(12, { lineName: 'Central', destinationName: 'Epping Underground Station', platformName: 'Eastbound - Platform 6' }), row(20, { lineName: 'Central', destinationName: 'Bank Underground Station', destinationNaptanId: '940GZZLUBNK' }), row(30, { lineName: 'Central' })]));
+    expect(await gb.lines('940GZZLUBNK')).toEqual([{ no: 'Central', to: 'Epping', says: 'Eastbound, Platform 6', times: [bus(12)] }]);
+  });
   it('tells a wrong key from too many questions, and names no stop', async () => {
     await expect(london(() => new Response('Invalid app_key is provided.', { status: 429 })).gb.lines('490015832E')).rejects.toThrow(KeyRefused);
     await expect(london(() => new Response('{"message":"Rate limit is exceeded."}', { status: 429 })).gb.lines('490015832E')).rejects.toThrow(/^tfl 429$/);

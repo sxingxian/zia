@@ -3,7 +3,7 @@
 import type { BusTimes } from '@zia/shared';
 import { coming, STALE } from '../bus/say.ts';
 import type { Side } from './levels.ts';
-import { ofSide } from './live.ts';
+import { isOf, ofSide } from './live.ts';
 import { gap, waysAt, type Rails } from './rails.ts';
 import { ofPlatform, type Next } from './times.ts';
 
@@ -13,7 +13,7 @@ const SAME = 60_000; // a train whose time was corrected by less than this is st
 
 export function due(r: Rails, i: number, s: Side, got: { times: BusTimes; at: number } | undefined, now: number, plan: Next[] = []): Due {
   const live = got && now - got.at <= STALE ? got.times : null, its = waysAt(r, i).filter((w) => s.ways.includes(w.id));
-  if (live && s.to.length && Object.values(live).flat().some((l) => its.some((w) => w.no === l.no))) return ofSide(r, i, s, live).flatMap((l) => coming(l, now).map((t) => t.at)).sort((a, b) => a - b);
+  if (live && s.to.length && Object.values(live).flat().some((l) => its.some((w) => isOf(w, l.no)))) return ofSide(r, i, s, live).flatMap((l) => coming(l, now).map((t) => t.at)).sort((a, b) => a - b);
   const timed = ofPlatform(plan, s);
   if (timed && !timed.every) return timed.times;
   return its.length && its.every((w) => gap(w, new Date(now)) === null) ? [] : null; // at night the platform stays empty

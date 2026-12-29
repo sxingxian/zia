@@ -1,4 +1,5 @@
-// When the next trains come, where someone tells us: in Hong Kong the MTR and its Light Rail, by DATA.GOV.HK, through our server.
+// When the next trains come, where someone tells us: in Hong Kong the MTR and its Light Rail, by DATA.GOV.HK, and in London the
+// Underground and the DLR, by Transport for London, through our server.
 // It is asked only for the station that is open on the screen. Pure, tested in Node.
 import type { BusLine, BusTimes, LonLat } from '@zia/shared';
 import { coming, sorted, STALE, when } from '../bus/say.ts';
@@ -15,37 +16,41 @@ const NAME = new Map(MTR);
 
 // What to ask our server about a station; empty: nobody tells
 export function asks(cc: string, r: Rails, i: number): string[] {
+  if (cc === 'GB') return (r.stations[i]![4] ?? []).filter((k) => k.startsWith('940GZZ')).slice(0, 3); // zia-maps, bus/rails_london.py
   if (cc !== 'HK') return [];
   const { name } = station(r, i), ways = waysAt(r, i), sign = SIGN.get(name);
   const lines = sign ? new Set(ways.filter((w) => w.kind === 'metro').map((w) => `T${w.no}-${sign}`)) : [];
   return [...lines, ...(ways.some((w) => w.kind === 'light') ? (LIGHT.get(name) ?? []).map((n) => `L${n}`) : [])];
 }
 
+// London says "Bank Underground Station" on the "Central" line; the map says "Bank" on the "Central line"
+const plain = (s: string) => s.replace(/\s*\([^)]*\)|\bStation$/gi, '').replace(/['’.]/g, '').replace(/&/g, 'and').replace(/\s+/g, ' ').trim().toLowerCase();
+export const isOf = (w: Mark | Way, no: string) => w.no === no || w.name === no || w.name === `${no} line`;
 export type Row = { key: string; mark: Mark; to: string; note: string; first: string; then: string; way?: Way };
 // The next trains, by line, where they go and platform. Null: too old to be called live
 export function board(r: Rails, i: number, got: { times: BusTimes; at: number } | undefined, now: number): Row[] | null {
   if (!got || now - got.at > STALE) return null;
   const ways = waysAt(r, i);
-  return sorted(Object.values(got.times).flat(), now).sort((a, b) => ways.findIndex((w) => w.no === a.no) - ways.findIndex((w) => w.no === b.no)).flatMap((l: BusLine) => {
-    const its = ways.filter((w) => w.no === l.no), to = NAME.get(l.to) ?? l.to;
+  return sorted(Object.values(got.times).flat(), now).sort((a, b) => ways.findIndex((w) => isOf(w, a.no)) - ways.findIndex((w) => isOf(w, b.no))).flatMap((l: BusLine) => {
+    const its = ways.filter((w) => isOf(w, l.no)), to = NAME.get(l.to) ?? l.to;
     if (!its[0]) return [];
     const way = wayOf(r, i, its, to);
     const { first, then } = when(l, now);
     return coming(l, now).length ? [{ key: `${l.no} ${l.to} ${l.says}`, mark: its[0], to: to === 'TSW Circular' ? 'Goes in a circle' : `To ${to}`, note: l.says ?? '', first, then, way }] : [];
   });
 }
-const wayOf = (r: Rails, i: number, its: Way[], to: string) => its.find((w) => w.stops.slice(w.stops.indexOf(i) + 1).some((s) => r.stations[s]![0] === to)); // it may end before the line does
+const wayOf = (r: Rails, i: number, its: Way[], to: string) => its.find((w) => w.stops.slice(w.stops.indexOf(i) + 1).some((s) => plain(r.stations[s]![0]) === plain(to))); // it may end before the line does
 // Those of them that leave from one side of a platform. The way decides, not the number: the map may have an older one
 export function ofSide(r: Rails, i: number, side: Side, times: BusTimes): BusLine[] {
   const ways = waysAt(r, i);
-  return Object.values(times).flat().filter((l) => { const way = wayOf(r, i, ways.filter((w) => w.no === l.no), NAME.get(l.to) ?? l.to); return !!way && side.ways.includes(way.id); });
+  return Object.values(times).flat().filter((l) => { const way = wayOf(r, i, ways.filter((w) => isOf(w, l.no)), NAME.get(l.to) ?? l.to); return !!way && side.ways.includes(way.id); });
 }
 // When the first train leaves that goes along these stops, for someone on the platform at `ready`; undefined: none is told
 export function leaves(r: Rails, stops: LonLat[], times: BusTimes, ready: number): number | undefined {
   const [next, last] = [stops[1]!, stops.at(-1)!].map((p) => stationsAt(r, p));
   const all = stationsAt(r, stops[0]!).flatMap((i) => Object.values(times).flat().flatMap((l) => {
-    const way = wayOf(r, i, waysAt(r, i).filter((w) => w.no === l.no), NAME.get(l.to) ?? l.to), rest = way?.stops.slice(way.stops.indexOf(i) + 1) ?? [];
-    const end = rest.findIndex((s) => r.stations[s]![0] === (NAME.get(l.to) ?? l.to));
+    const way = wayOf(r, i, waysAt(r, i).filter((w) => isOf(w, l.no)), NAME.get(l.to) ?? l.to), rest = way?.stops.slice(way.stops.indexOf(i) + 1) ?? [];
+    const end = rest.findIndex((s) => plain(r.stations[s]![0]) === plain(NAME.get(l.to) ?? l.to));
     return next!.includes(rest[0]!) && rest.slice(0, end + 1).some((s) => last!.includes(s)) ? l.times.map((t) => t.at).filter((x) => x >= ready) : [];
   }));
   return all.length ? Math.min(...all) : undefined;

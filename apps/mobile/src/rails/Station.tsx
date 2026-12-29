@@ -95,7 +95,7 @@ export function StationSheet({ i, here, room, onWay, onClose }: { i: number; her
         <Button ghost grow={1} title={saved ? 'Saved' : 'Save'} onPress={() => rails.star(at)} />
         {onWay && <Button grow={1.4} title="Directions" onPress={onWay} />}
       </View>
-      {live ? <Source /> : <Planners all={credits(plan, trains)} />}
+      {live ? <Source cc={cc} /> : <Planners all={credits(plan, trains)} />}
     </Panel>
   );
 }
@@ -108,6 +108,8 @@ const Small = ({ children }: { children: ReactNode }) => {
   const { c, fonts } = useTheme();
   return <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 12, lineHeight: 17 }}>{children}</Text>;
 };
-export const Source = () => <Small>Train times from MTR via DATA.GOV.HK, under its <Terms url="https://data.gov.hk/en/terms-and-conditions">terms of use</Terms>.</Small>;
+export const Source = ({ cc }: { cc: string | null }) => (cc === 'GB'
+  ? <Small>Powered by TfL Open Data, under its <Terms url="https://tfl.gov.uk/corporate/terms-and-conditions/transport-data-service">terms</Terms>. Contains OS data © Crown copyright and database rights 2016 and Geomni UK Map data © and database rights 2019.</Small>
+  : <Small>Train times from MTR via DATA.GOV.HK, under its <Terms url="https://data.gov.hk/en/terms-and-conditions">terms of use</Terms>.</Small>);
 // Who published the timetables; adapted by us, which some of them want said
 export const Planners = ({ all }: { all: { name: string; terms: string }[] }) => (all.length ? <Small>Timetable, adapted: {all.map((x, n) => <Fragment key={x.name}>{n ? ', ' : ''}<Terms url={x.terms}>{x.name}</Terms></Fragment>)}</Small> : null);

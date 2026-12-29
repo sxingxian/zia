@@ -124,6 +124,12 @@ describe('the next trains', () => {
     expect(asks('HK', hk, 4)).toHaveLength(2);
     expect(asks('SG', hk, 0)).toEqual([]);
   });
+  it('finds London’s lines and stations by the names it uses', () => {
+    const gb: Rails = { ...hk, stations: [['Bank', -8910, 5151263, [], ['940GZZLUBNK']], ['Liverpool Street', -8200, 5151800, []], ["King's Cross St Pancras", 11409, 5169400, []]], lines: [{ ...line('', 'metro', [0, 1, 2]), id: 'c', name: 'Central line' }] };
+    const now = 1_000_000_000, got = { at: now, times: { '940GZZLUBNK': [{ no: 'Central', to: "King's Cross St. Pancras", says: 'Eastbound, Platform 6', times: [{ at: now + 120_001, live: true, load: null, place: null }] }] } };
+    expect(asks('GB', gb, 0)).toEqual(['940GZZLUBNK']);
+    expect(board(gb, 0, got, now)!.map((x) => [x.note, x.first, x.way?.id])).toEqual([['Eastbound, Platform 6', '2 min', 'c']]);
+  });
   it('says where they go, until the times are old', () => {
     const now = 1_000_000_000, t = (m: number) => ({ at: now + m * 60_000 + 1, live: true, load: null, place: null });
     const got = { at: now, times: { 'TISL-ADM': [{ no: 'ISL', to: 'CEN', says: 'Platform 2', times: [t(-3), t(0), t(5)] }, { no: 'ISL', to: 'KET', says: 'Platform 2', times: [t(-3)] }, { no: 'XXX', to: 'KET', times: [t(1)] }] } };

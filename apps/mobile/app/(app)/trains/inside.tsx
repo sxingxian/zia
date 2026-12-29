@@ -80,7 +80,7 @@ export default function InsideStation() {
   if (flat || failed) return (
     <Place title={name} note={`${levels.length} levels`}>
       {levels.map((l, n) => <Lines key={n}><View style={{ paddingVertical: 12, gap: 6 }}>{title(l.title)}{inside(l)}</View></Lines>)}
-      {live ? <Source /> : <Planners all={credits(plan, trains)} />}
+      {live ? <Source cc={cc} /> : <Planners all={credits(plan, trains)} />}
     </Place>
   );
   const l = levels[on];
@@ -113,7 +113,7 @@ export default function InsideStation() {
                 {live && !!l?.rows.length && <><View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: c.accent }} /><Text style={{ color: c.accentText, fontFamily: fonts.bold, fontSize: 13 }}>Live</Text></>}
               </View>
               {l ? <ScrollView style={{ maxHeight: height * 0.26, flexGrow: 0 }}>{inside(l)}</ScrollView> : <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 14, lineHeight: 20 }}>Drag to turn, tap a level to look inside. {TYPICAL}</Text>}
-              {!!l?.rows.length && (live ? <Source /> : <Planners all={credits(plan, trains)} />)}
+              {!!l?.rows.length && (live ? <Source cc={cc} /> : <Planners all={credits(plan, trains)} />)}
             </View>
           </Panel>
         </View>
