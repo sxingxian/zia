@@ -2,7 +2,7 @@
 // Zia's. To the rest of Zia it is a `MapScene`, as the 3D one is, with everything in the metres of the first country's map.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ExpressionSpecification } from '@maplibre/maplibre-gl-style-spec';
-import { Image, StyleSheet, View } from 'react-native';
+import { AccessibilityInfo, Image, StyleSheet, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import { Camera as Eye, GeoJSONSource, Images, Layer, Map as MapLibre, Marker, type CameraRef, type ViewStateChangeEvent } from '@maplibre/maplibre-react-native';
 import { Face } from '../family/Face';
@@ -66,6 +66,7 @@ export default function FlatMap({ hears, onStart, naming, area, quiet }: Props) 
   const [, setWider] = useState(0);
   const [drove, setDrove] = useState(0); // counts up while buses drive
   const [fleet] = useState(() => new Fleet<BusSign>());
+  useEffect(() => { void AccessibilityInfo.isReduceMotionEnabled().then((v) => { fleet.still = v; }, () => undefined); }, []);
   const kept = useRef({ goal: { x: 0, y: 0, distance: FIRST } as Goal, lift: 0, now: null as Camera | null, ready: false, base: null as Manifest | null, size: { width: 1, height: 1 }, people: [] as { id: string; x: number; y: number; size: number }[], shots: [] as Print[], posts: [] as Sign[], side: new Map<string, 0 | 1>(), wide: new Map<string, number>() }).current;
   const base = lands[0] ?? null;
   Object.assign(kept, { base, posts });

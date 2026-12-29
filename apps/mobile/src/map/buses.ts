@@ -23,7 +23,7 @@ export function makeBuses() {
   const mesh = new Map<string, { bus: THREE.Mesh; under: THREE.Mesh; x: number; y: number }>();
 
   return {
-    root,
+    root, fleet,
     set(list: BusSign[], now: number) {
       fleet.set(list, now);
       for (const [id, m] of mesh) if (!list.some((s) => s.id === id)) { root.remove(m.bus, m.under); mesh.delete(id); }

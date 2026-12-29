@@ -23,6 +23,15 @@ describe('how a bus drives between two answers', () => {
     expect(f.spots(99_000)[0]).toMatchObject({ x: 500, y: 100, dx: 0, dy: 1 });
     expect(f.moving(99_000)).toBe(false);
   });
+  it('does not drive for who wants less motion', () => {
+    const f = new Fleet();
+    f.still = true;
+    f.set([bus(400, 0)], 0);
+    expect(f.spots(0)[0]).toMatchObject({ x: 400, y: 0 });
+    f.set([bus(500, 100)], 20_000);
+    expect(f.spots(20_000)[0]).toMatchObject({ x: 500, y: 100 });
+    expect(f.moving(20_001)).toBe(false);
+  });
   it('goes on when the same place is told again, and never drives backwards for a rough one', () => {
     const f = new Fleet();
     f.set([bus(400, 0)], 0);

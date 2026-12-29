@@ -40,6 +40,7 @@ export function from(road: XY[], s: number): XY[] {
 
 type One<T> = { it: T; road: XY[]; s0: number; s1: number; t0: number };
 export class Fleet<T extends Driven> {
+  still = false; // for who asked their phone for less motion: each stands where it was seen
   private all: One<T>[] = [];
 
   set(list: T[], now: number) {
@@ -55,6 +56,7 @@ export class Fleet<T extends Driven> {
       const far = long(is, it), rest = near ? from(it.road, on.s) : it.road.slice(-1);
       return { it, road: [far < JUMP ? is : it, it, ...rest], s0: 0, s1: far < JUMP ? far : 0, t0: now };
     });
+    if (this.still) for (const o of this.all) o.s0 = o.s1;
   }
   private along(o: One<T>, now: number) { return o.s0 + (o.s1 - o.s0) * Math.max(0, Math.min(1, (now - o.t0) / TAKES)); }
   private at(o: One<T>, now: number) { return spotAt(o.road, this.along(o, now)); }

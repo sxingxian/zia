@@ -1,7 +1,7 @@
 // The 3D map: streams tiles from the files on the phone, moves the camera, draws only when something changed.
 // Positions are the pack's metres (x east, y north) in full precision; the scene itself is kept near zero,
 // because the graphics chip only has 32-bit floats.
-import { PixelRatio } from 'react-native';
+import { AccessibilityInfo, PixelRatio } from 'react-native';
 import type { RNCanvasContext } from 'react-native-webgpu';
 import * as THREE from 'three/webgpu';
 import { context, mix, normalWorldGeometry, renderOutput, smoothstep, texture, vec4 } from 'three/tsl';
@@ -157,6 +157,7 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
   const route = makeLine();
   const rails = makeRails();
   const buses = makeBuses();
+  void AccessibilityInfo.isReduceMotionEnabled().then((v) => { buses.fleet.still = v; }, () => undefined);
   buses.root.renderOrder = 1.2;
   above.add(rails.root, route.root, shots.root, buses.root);
   let drew = 0;
@@ -647,8 +648,8 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
     const faces = people?.place(camera, origin, canvas.clientHeight) ?? [];
     const placed = [...faces, ...shots.place(camera, origin, canvas.clientHeight, faces), ...(signs?.place(camera, origin, canvas.clientHeight) ?? []), ...buses.place(camera, origin, canvas.clientHeight, Date.now())];
     deps.onMoved(placed);
-    // the app hears of people who walk on a map that rests ten times a second
-    if (moving) { if (resting) deps.onPlaced(null); } else if (!dirty || time - told > 100) { told = time; deps.onPlaced(placed); }
+    // the app hears of people who walk, and buses that drive, on a map that rests ten times a second
+    if (moving) { if (resting) deps.onPlaced(null); } else if (!walking || time - told > 100) { told = time; deps.onPlaced(placed); }
     resting = !moving;
     cull();
     for (const g of above.children) g.children.sort((a, b) => a.renderOrder - b.renderOrder);
