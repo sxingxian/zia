@@ -3,7 +3,7 @@
 import type { Tile } from './tile.ts';
 
 export type Fixed = { id: string; kind: 'station' | 'halt'; x: number; y: number; name: string; codes: [code: string, colour: string][] }; // halt: a bus stop
-const SHOWN = { station: { from: 9_000, within: 2, least: 900, apart: 0.09 }, halt: { from: 700, within: 0.9, least: 300, apart: 0.05 } }; // from: the highest camera, metres; within: times that height around the middle, stations up to where the tilted map ends; apart: also times the height, closer together only one of two has a sign, and a station's has room for its name
+const SHOWN = { station: { from: 9_000, within: 2, least: 900, apart: 0.11 }, halt: { from: 700, within: 0.9, least: 300, apart: 0.05 } }; // from: the highest camera, metres; within: times that height around the middle, stations up to where the tilted map ends; apart: also times the height, closer together only one of two has a sign, and a station's has room for its name
 const MOST = 60; // the nearest
 
 export const fixedOf = (t: Pick<Tile, 'stations' | 'stops'>, by: number, x: number, y: number): Fixed[] => [

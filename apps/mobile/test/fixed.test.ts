@@ -42,7 +42,7 @@ describe('the stations and bus stops of the map', () => {
         signs = new Set(now.map((f) => f.id)); sides = names;
       }
       expect(gone / seen, `${distance} m`).toBeLessThan(0.002);
-      expect(bare / seen, `${distance} m`).toBeLessThan(0.1);
+      expect(bare / seen, `${distance} m`).toBeLessThan(0.01);
     }
   });
 });
