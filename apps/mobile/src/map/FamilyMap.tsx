@@ -65,7 +65,6 @@ import { tiles } from '../flat/disk';
 import FlatMap from '../flat/FlatMap';
 import { gestures } from './gestures';
 import { space as earthPictures } from '../maps/space';
-import { NAMED } from './fixed';
 import { Names, type Moved } from './Names';
 import type { Placed } from './people';
 import type { MapScene, Seen } from './scene';
@@ -738,7 +737,7 @@ export default function FamilyMap() {
   // what is written beside a beacon, or a bus
   const naming = (ids: string[]) => {
     const [kind] = ids[0]!.split(':');
-    if (kind === 'station') { const s2 = !stop && view && view.distance < NAMED && scene?.fixed(ids[0]!); return s2 ? { title: s2.name, note: '', codes: s2.codes } : null; }
+    if (kind === 'station') { const s2 = scene?.fixed(ids[0]!); return s2 ? { title: s2.name, note: '', codes: s2.codes, loose: true } : null; }
     const sign = signs.find((x) => x.id === ids[0]);
     if (sign?.says) return { ...sign.says, first: true };
     if (`${kind}:` === SHOT) return ids.length > 1 ? { title: `${ids.length} photos`, note: '' } : null;

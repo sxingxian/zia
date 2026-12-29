@@ -268,8 +268,16 @@ look_inside() { # what to type, its name
   tap '3D view$'; sleep 20; shot; tap 'Back' # and it opens again
   tap 'Close'; sleep 8; tap "$2\$"; sees '3D view$'; sleep 5; shot # its name on the map opens it as well, and never the directions
 }
+# The names of the stations stay with their signs while the map moves and from further up
+wander() {
+  local s
+  zoom out; sleep 6; zoom out; sleep 8; shot
+  for s in '700 1100 400 1000' '700 900 400 1100' '540 800 540 1100'; do adb shell input swipe $s 900; sleep 1; shot; sleep 6; shot; done
+  zoom out; sleep 8; shot; zoom 'in'; sleep 8; shot
+}
 if [ "$ONLY" = station ]; then
   look_inside 'a d m i r a l t y' 'Admiralty'
+  tap 'Close'; sleep 3; wander
   adb shell pidof "$app"
   adb logcat -d > emulator/log.txt
   clean emulator/log.txt '|ReactNativeJS.*(map:|map tile|station:)'
@@ -597,6 +605,7 @@ sleep 60; shot
 if [ "$ONLY" = flat ]; then
   tap 'Close'; sleep 20; shot
   look_inside 'd h o b y' 'Dhoby Ghaut'
+  wander
   zoom in; sleep 20; shot
   for _ in 1 2 3 4 5; do zoom out; done; sleep 30; shot
   adb shell input swipe 700 1100 300 900 1500; sleep 20; shot # one finger moves it

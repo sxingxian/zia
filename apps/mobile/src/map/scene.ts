@@ -452,7 +452,7 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
 
   // The signs the app asks for, over those of the map itself
   function post() {
-    fixed = deps.bare ? [] : withSigns([...tiles.values()].flatMap((t) => t?.fixed ?? []), goal, stopsToo);
+    fixed = deps.bare ? [] : withSigns([...tiles.values()].flatMap((t) => t?.fixed ?? []), goal, stopsToo, new Set(fixed.map((f) => f.id)));
     signs?.set([...fixed, ...posts.filter((s) => s.kind !== 'bus')]);
     buses.set(posts.filter((s): s is BusSign => s.kind === 'bus'), Date.now());
     dirty = true;
