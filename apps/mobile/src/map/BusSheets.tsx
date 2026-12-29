@@ -110,15 +110,17 @@ export function NearSheet({ around, here, room, onPick, onClose }: { around: Lon
 function Line({ line, now, to, first, live, planned, picked, onPress }: { line: BusLine; now: number; to?: string; first: boolean; live: boolean; planned: boolean; picked: boolean; onPress: () => void }) {
   const { c, fonts } = useTheme();
   const w = when(line, now, planned);
+  const next = coming(line, now)[0];
   const says = note(line, now, planned);
-  const on = live && !!coming(line, now)[0]?.live;
+  const on = live && !!next?.live, double = on && next!.deck === 2;
   return (
-    <Pressable accessibilityRole="radio" accessibilityState={{ checked: picked }} onPress={onPress} accessibilityLabel={`${upper(byBus(line.no))}${to ? ` to ${to}` : ''}, ${w.first}${w.then ? `, ${w.then}${on || !planned ? ' minutes' : ''}` : ''}. ${says}`}
+    <Pressable accessibilityRole="radio" accessibilityState={{ checked: picked }} onPress={onPress} accessibilityLabel={`${upper(byBus(line.no))}${to ? ` to ${to}` : ''}, ${w.first}${w.then ? `, ${w.then}${on || !planned ? ' minutes' : ''}` : ''}. ${[says, double && 'Double decker'].filter(Boolean).join('. ')}`}
       style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 58, padding: 8, borderWidth: 2, borderRadius: 14, borderColor: picked ? c.accent : 'transparent', marginTop: first ? 0 : 2, opacity: pressed ? 0.6 : 1 })}>
       <Number no={line.no} live={on} />
       <View style={{ flex: 1, gap: 2 }}>
         <Text numberOfLines={1} style={{ color: c.ink, fontFamily: fonts.bold, fontSize: 15 }}>{to ? `To ${to}` : upper(byBus(line.no))}</Text>
         {!!says && <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 13 }}>{says}</Text>}
+        {double && <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 13 }}>Double decker</Text>}
       </View>
       <View style={{ alignItems: 'flex-end' }}>
         <Text style={{ color: c.ink, fontFamily: fonts.heavy, fontSize: 19, fontVariant: ['tabular-nums'] }}>{w.first}</Text>
@@ -130,10 +132,9 @@ function Line({ line, now, to, first, live, planned, picked, onPress }: { line: 
 
 // `room`: how high the list may grow before it scrolls
 // `line`: the bus whose way the map shows; "I’m on this bus" is about that one
-export function StopSheet({ stop, room, line, onLine, onBoard, onClose }: { stop: BusStop; room: number; line?: BusLine; onLine: (l: BusLine) => void; onBoard?: (l: BusLine) => void; onClose: () => void }) {
+export function StopSheet({ stop, now, room, line, onLine, onBoard, onClose }: { stop: BusStop; now: number; room: number; line?: BusLine; onLine: (l: BusLine) => void; onBoard?: (l: BusLine) => void; onClose: () => void }) {
   const { c, fonts } = useTheme();
   const s = useBus();
-  const now = useNow(10_000);
   const planned = !s.asks;
   const t = s.times[stop.code];
   const lines = sorted(t?.lines ?? [], now);
@@ -141,7 +142,8 @@ export function StopSheet({ stop, room, line, onLine, onBoard, onClose }: { stop
   const live = !!t && now - t.at < STALE;
   const saved = s.saved.includes(stop.code);
   const anyLive = live && lines.some((l) => coming(l, now)[0]?.live);
-  const says = !t ? s.failed ?? 'Getting the times.' : s.failed && !live ? `Can’t get new times. These are from ${clock(t.at)}.` : planned && !anyLive ? 'Timetable, works offline' : fresh(t.at, now);
+  const hidden = anyLive && !lines.some((l) => coming(l, now).some((x) => x.live && x.place)); // times, but not where the buses are
+  const says = !t ? s.failed ?? 'Getting the times.' : s.failed && !live ? `Can’t get new times. These are from ${clock(t.at)}.` : planned && !anyLive ? 'Timetable, works offline' : `${fresh(t.at, now)}${hidden ? '. Bus positions aren’t published here.' : ''}`;
   return (
     <Panel onClose={onClose}>
       <Head title={stop.name} note={!stop.road ? says : `${stop.road}${s.planned ? '' : `, stop ${stop.code}`}\n${says}`} end={anyLive ? (

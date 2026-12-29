@@ -27,7 +27,7 @@ const EVERY = ['AM_Peak_Freq', 'AM_Offpeak_Freq', 'PM_Peak_Freq', 'PM_Offpeak_Fr
 const often = (s = '') => { const n = s.match(/\d+/g)?.map(Number) ?? []; return n.length ? Math.round(n.reduce((a, b) => a + b) / n.length) : 0; };
 const minute = (s = '') => (/^\d{4}$/.test(s) ? Number(s.slice(0, 2)) * 60 + Number(s.slice(2)) : null);
 const hours = (c: LtaCall) => (['WD', 'SAT', 'SUN'] as const).map((d): [number, number] | null => { const [a, b] = [minute(c[`${d}_FirstBus`]), minute(c[`${d}_LastBus`])]; return a === null || b === null ? null : [a % 1440, b % 1440]; });
-type LtaBus = { DestinationCode?: string; EstimatedArrival?: string; Monitored?: number; Latitude?: string; Longitude?: string; Load?: string };
+type LtaBus = { DestinationCode?: string; EstimatedArrival?: string; Monitored?: number; Latitude?: string; Longitude?: string; Load?: string; Type?: string };
 type LtaLine = { ServiceNo: string; NextBus?: LtaBus; NextBus2?: LtaBus; NextBus3?: LtaBus };
 
 type LtaTrains = { Status?: number; AffectedSegments?: { Line?: string; Stations?: string }[]; Message?: { Content?: string; CreatedDate?: string }[] };
@@ -49,7 +49,7 @@ export function ltaSource(withKey: WithKey, keep: Keep, f: typeof fetch = fetch)
     if (!b || Number.isNaN(at)) return [];
     const [lat, lon] = [Number(b.Latitude), Number(b.Longitude)]; // 0 when it is not known
     // Monitored 0: the bus sends no position, so this is only the timetable
-    return [{ at, live: b.Monitored === 1, load: LOAD[b.Load ?? ''] ?? null, place: b.Monitored === 1 && lat && lon ? { lat, lon } : null }];
+    return [{ at, live: b.Monitored === 1, load: LOAD[b.Load ?? ''] ?? null, place: b.Monitored === 1 && lat && lon ? { lat, lon } : null, ...(b.Type === 'DD' && { deck: 2 as const }) }];
   };
   // How often each line runs
   const services = () => keep('sg/services', 86_400, async () => {

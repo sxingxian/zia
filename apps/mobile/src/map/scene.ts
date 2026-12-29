@@ -13,6 +13,7 @@ import { makePeople, type Marker, type People, type Placed } from './people.ts';
 import { makeLine, type Point } from './line.ts';
 import { fixedOf, shown as withSigns, type Fixed } from './fixed.ts';
 import { makeShots, type ShotAt } from './shots.ts';
+import { makeBuses, type BusSign } from './buses.ts';
 import { makeSigns, type Sign, type Signs } from './signs.ts';
 import { Recorded } from './record.ts';
 import { litPart, moonAt, sunAt, toward, type Spot } from './sky.ts';
@@ -61,6 +62,7 @@ const once = <T>(make: () => T) => { let v: T | undefined; return () => (v ??= m
 const TURN = 0.006; // radians a point, as in Zorix
 const TIP = 0.004;
 const AROUND = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]] as const;
+const DRIVE = 45; // ms between two pictures while only buses drive: smooth enough, and easy on the battery
 const ABOVE = 4; // metres the camera keeps over a roof
 export type Still = { x: number; y: number; distance: number; turn: number; tip: number }; // where a film has the camera
 export type Drive = { right: number; ahead: number; turn: number; zoom: number }; // held keys, each -1 to 1
@@ -160,7 +162,10 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
   // is recorded too, last of all and afresh for each picture. Inside, three.js keeps the order of the children.
   const above = new THREE.BundleGroup();
   const route = makeLine();
-  above.add(route.root, shots.root);
+  const buses = makeBuses();
+  buses.root.renderOrder = 1.2;
+  above.add(route.root, shots.root, buses.root);
+  let drew = 0;
   let keys: Drive | null = null;
   const arm = { now: 1, goal: 1 }; // how much of its distance the camera keeps: it comes nearer when a building stands right before it
   const over = { now: 0, goal: 0 }; // metres the camera stands higher than it would, to clear a roof
@@ -453,7 +458,8 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
   // The signs the app asks for, over those of the map itself
   function post() {
     fixed = deps.bare ? [] : withSigns([...tiles.values()].flatMap((t) => t?.fixed ?? []), goal, stopsToo);
-    signs?.set([...fixed, ...posts]);
+    signs?.set([...fixed, ...posts.filter((s) => s.kind !== 'bus')]);
+    buses.set(posts.filter((s): s is BusSign => s.kind === 'bus'), Date.now());
     dirty = true;
   }
 
@@ -636,13 +642,15 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
     pace.fromX = goal.x; pace.fromY = goal.y;
     const off = Math.hypot(goal.x - planned.x, goal.y - planned.y);
     if (replan || off > 60 + size / 12 || Math.abs(Math.log(size / planned.distance)) > 0.08) plan();
-    const walking = [people?.step(dt), signs?.step(dt)].some(Boolean);
+    const steps = !!people?.step(dt), walking = steps || buses.moving(Date.now());
+    if (walking && !steps && !moving && !dirty && time - drew < DRIVE) return;
     if (!moving && !dirty && !walking) { speed = []; work = 0; return; }
-    dirty = moving || walking; // one more frame after the last move, exactly on the spot
+    drew = time;
+    dirty = moving || steps; // one more frame after the last move, exactly on the spot
     place(moving);
     route.place(camera, origin, canvas.clientHeight);
     const faces = people?.place(camera, origin, canvas.clientHeight) ?? [];
-    const placed = [...faces, ...shots.place(camera, origin, canvas.clientHeight, faces), ...(signs?.place(camera, origin, canvas.clientHeight) ?? [])];
+    const placed = [...faces, ...shots.place(camera, origin, canvas.clientHeight, faces), ...(signs?.place(camera, origin, canvas.clientHeight) ?? []), ...buses.place(camera, origin, canvas.clientHeight, Date.now())];
     deps.onMoved(placed);
     // the app hears of people who walk on a map that rests ten times a second
     if (moving) { if (resting) deps.onPlaced(null); } else if (!dirty || time - told > 100) { told = time; deps.onPlaced(placed); }
@@ -828,7 +836,7 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
     hitShot: (x: number, y: number) => (space ? undefined : shots.hit(x, y)),
     // the way of a bus: driven up to `done`, still ahead after it
     route(points: Point[], done: number) { route.set(points, done); dirty = true; },
-    hitStop: (x: number, y: number) => (space ? undefined : signs?.hit(x, y)),
+    hitStop: (x: number, y: number) => (space ? undefined : buses.hit(x, y) ?? signs?.hit(x, y)),
     pins(list: Pin[]) { pins = list; space?.pins(list); dirty = true; },
     // The map as it stands, once all of it is in (`coming`: also what is still to be fetched) or after `within` ms: side x side dots of red, green, blue and
     // alpha, from the top. The canvas must be square. null: there is nothing to see here.
@@ -910,6 +918,7 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
       void globe?.then((g) => g.dispose(), () => undefined);
       people?.dispose();
       signs?.dispose();
+      buses.dispose();
       shots.dispose();
       route.dispose();
       leafy.near.geometry.dispose(); (leafy.near.material as THREE.Material).dispose(); leafy.near.dispose(); sea.geometry.dispose();
