@@ -248,6 +248,10 @@ describe('on the map', () => {
     expect(labels([w('a', 100)], area, [], new Map([['a', 1]]))[0]!.side).toBe(0);
     expect(labels([w('a', 100, 60)], area)).toEqual([]); // under the bar
     expect(labels([w('a', -5)], area)).toEqual([]); // the picture has left the screen
+    const post = { ...w('s', 350), half: 15, loose: true }; // a station: whole where it can be, else cut like its sign
+    expect(labels([post], area)[0]).toMatchObject({ side: 1 });
+    expect(labels([{ ...post, x: 398, width: 390 }], area)).toHaveLength(1);
+    expect(labels([{ ...post, y: 60 }], area)).toEqual([]);
     expect(labels([w('a', 230, 560)], { ...area, tools: 200 })[0]!.left).toBeLessThan(230); // the buttons are on the right
   });
   it('gives everyone a picture that exists', () => {

@@ -31,10 +31,13 @@ export function labels(wants: Want[], area: { width: number; top: number; bottom
     if (w.loose) {
       const was = before?.get(w.key), left = w.x - w.width / 2;
       const all4: Pick<Label, 'side' | 'left' | 'top'>[] = [{ side: 0, left: w.x + w.half + 2, top: w.y - TALL / 2 }, { side: 1, left: w.x - w.half - 2 - w.width, top: w.y - TALL / 2 }, { side: 2, left, top: w.y + w.half + 2 }, { side: 3, left, top: w.y - w.half - 2 - TALL }];
-      for (const p of was === undefined ? all4 : [all4[was]!, ...all4]) {
+      if (w.y < area.top) return; // its sign is under the bar as well
+      // whole and beside the buttons where it can be, else partly out of sight like its sign
+      for (const whole of [true, false]) for (const p of was === undefined ? all4 : [all4[was]!, ...all4]) {
         const give = p.side === was ? 5 : 0; // where it is it may stay, even when another comes a little close
         const b = { x0: p.left + give, y0: p.top + give, x1: p.left + w.width - give, y1: p.top + TALL - give };
-        if (b.x0 > area.width || b.x1 < 0 || b.y0 > area.bottom || b.y1 < 0 || taken.some((t) => t !== taken[n] && over(b, t))) continue;
+        if (whole ? b.x0 < 0 || b.x1 > area.width || b.y0 < area.top || b.y1 > area.bottom || over(b, tools) : b.x0 > area.width || b.x1 < 0 || b.y0 > area.bottom) continue;
+        if (taken.some((t) => t !== taken[n] && over(b, t))) continue;
         taken.push(b); out.push({ key: w.key, ...p, width: w.width });
         return;
       }
