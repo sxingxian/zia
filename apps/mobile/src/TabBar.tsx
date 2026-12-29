@@ -1,6 +1,6 @@
 // The bar at the bottom: it floats over the screen, and the open tab is a pill with its name. Everything that moves is
 // moved by the phone's own animation driver, so it stays smooth while the map is busy.
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { AccessibilityInfo, Animated, Platform, Pressable, Text, View } from 'react-native';
 import { SafeAreaInsetsContext, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useKeyboard } from './map/FindPlace';
@@ -13,10 +13,19 @@ const HIGH = 64, IN = 8, ICON = 23, GAP = 7;
 export type Tab = { name: string; title: string; path: string; n?: number };
 
 const foot = (inset: number) => Math.max(inset + 4, 14); // the room under it
+// The map takes the bar's place while someone chooses a way. Any other tab always has it
+let gone = false;
+const hear = new Set<() => void>();
+const useGone = () => useSyncExternalStore((f) => { hear.add(f); return () => hear.delete(f); }, () => gone, () => gone);
+export function useNoBar(on: boolean) {
+  useEffect(() => { if (gone !== on) { gone = on; hear.forEach((f) => f()); } }, [on]);
+  useEffect(() => () => { gone = false; hear.forEach((f) => f()); }, []);
+}
 // How much of the bottom of a tab's screen the bar covers. Nothing while someone types: then it is away
-export function useBar() {
+export function useBar(map = false) {
   const { bottom } = useSafeAreaInsets();
-  return useKeyboard() ? 0 : foot(bottom) + HIGH + 10;
+  const none = useGone() && map;
+  return useKeyboard() ? 0 : foot(bottom) + (none ? 0 : HIGH + 10);
 }
 // For a screen that stands on the bottom of the phone elsewhere, and in a tab on the bar
 export function OnBar({ children }: { children: ReactNode }) {
@@ -27,7 +36,7 @@ export function OnBar({ children }: { children: ReactNode }) {
 let still = false; // this phone wants less movement
 export function TabBar({ tabs, now, go }: { tabs: readonly Tab[]; now: string; go: (name: string) => void }) {
   const { c, scheme } = useTheme();
-  const bottom = useSafeAreaInsets().bottom, away = useKeyboard() > 0;
+  const bottom = useSafeAreaInsets().bottom, away = [useKeyboard() > 0, useGone() && now === 'map'].some(Boolean);
   const [wide, setWide] = useState(0), [words, setWords] = useState<Record<string, number>>({});
   useEffect(() => {
     void AccessibilityInfo.isReduceMotionEnabled().then((v) => { still = v; }, () => undefined);

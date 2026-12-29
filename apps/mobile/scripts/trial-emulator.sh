@@ -100,7 +100,8 @@ tap() {
 leave() { tap 'End$|Done$'; sleep 5; [ -z "$(where 'Done$')" ] || tap 'Done$'; }
 
 # Letter by letter, once the keyboard is up: Android drops keys that a busy app does not take within seconds
-film() { tap 'Full map'; sleep 4; shot; sleep 12; shot; sees 'Play again'; shot; tap 'All ways'; sleep 5; } # the way as a film
+film() { tap 'Full map'; sleep 4; shot; sleep 12; shot; sees 'Play again'; shot; tap 'Back'; sleep 5; } # the way as a film
+zoom() { [ -n "$(where "Zoom $1")" ] || tap 'More buttons'; tap "Zoom $1"; }
 page() { adb shell am start -a android.intent.action.VIEW -d "'zia://$1'" "$app" > /dev/null; }
 type_in() { sleep 20; for k in "$@"; do adb shell input text "$k"; sleep 4; done; }
 
@@ -458,7 +459,7 @@ if [ "$ONLY" = moments ]; then
   sees 'New moment'; tap 'Where$|Where,.*'; tap 'Show it on the map'; sleep 40; shot; tap 'Put it here'; sees 'New moment'; shot; tap 'Share$'
   page map; sleep 60; shot
   # photos hidden on this phone's own map
-  tap 'Show on my map'; tap 'Photos' last; sees '.*something is hidden'; sleep 10; shot; tap 'Close'; sleep 10; shot
+  tap 'More buttons'; tap 'Show on my map'; tap 'Photos' last; sees '.*something is hidden'; sleep 10; shot; tap 'Close'; sleep 10; shot
   adb shell pidof "$app"
   adb logcat -d > emulator/log.txt
   clean emulator/log.txt '|ReactNativeJS.*(map:|map tile|push:|moments:)'
@@ -533,7 +534,7 @@ if [ "$ONLY" = sos ]; then
   sees 'Lena is safe'; shot; tap 'Done'
   # the map rests behind another screen, and draws again afterwards
   adb shell am start -a android.intent.action.VIEW -d 'zia://numbers' "$app" > /dev/null; sees 'Emergency numbers'; adb shell input keyevent 4; sleep 5
-  tap 'Zoom out'; sleep 60; shot
+  zoom out; sleep 60; shot
   # before it is needed: whose phone would ring, a practice, and the shortcut for the phone's home screen
   adb shell am start -a android.intent.action.VIEW -d 'zia://ready' "$app" > /dev/null; sees 'Would the alarm ring.*'; shot
   tap 'Practice run'; sees 'Got it'; shot; tap 'End the practice'; sees 'Practice SOS from Lena.*'; shot
@@ -590,8 +591,8 @@ sleep 60; shot
 if [ "$ONLY" = flat ]; then
   tap 'Close'; sleep 20; shot
   look_inside 'd h o b y' 'Dhoby Ghaut'
-  tap 'Zoom in'; sleep 20; shot
-  for _ in 1 2 3 4 5; do tap 'Zoom out'; done; sleep 30; shot
+  zoom in; sleep 20; shot
+  for _ in 1 2 3 4 5; do zoom out; done; sleep 30; shot
   adb shell input swipe 700 1100 300 900 1500; sleep 20; shot # one finger moves it
   tap 'Buses$|Trains and buses$'; sleep 45
   [ -z "$(where 'Not on it')" ] || tap 'Not on it'
@@ -640,7 +641,7 @@ if [ "${ONLY:-}" = directions ]; then
   sleep 30; shot
   tap 'I.m at .*'; sleep 30; shot # changing trains, or out in the street
   leave
-  for _ in 1 2 3 4 5 6 7 8 9; do if [ -n "$(where 'Earth$')" ]; then break; fi; tap 'Zoom out'; done # a place can be looked for from the globe too
+  for _ in 1 2 3 4 5 6 7 8 9; do if [ -n "$(where 'Earth$')" ]; then break; fi; zoom out; done # a place can be looked for from the globe too
   sleep 30; shot
   tap 'Find a place'; type_in l i b r a r y; sleep 10; shot
   tap '.*Library.*'; tap 'Walk, [0-9].*'; sleep 45; shot
@@ -650,7 +651,7 @@ if [ "${ONLY:-}" = directions ]; then
   exit
 fi
 tap 'Close'
-tap 'Zoom out'; tap 'Zoom out'
+zoom out; zoom out
 sleep 30; shot
 tap 'Buses$|Trains and buses$' # the pretend ones: the nearest stops, then the times at one
 sleep 45
@@ -675,7 +676,7 @@ shot
 for _ in $(seq 12); do
   if [ -n "$(where 'Earth$')" ]; then break; fi
   if [ -n "$(where 'Hide buses|Hide trains and buses')" ]; then tap 'Hide buses|Hide trains and buses'; fi
-  tap 'Zoom out'
+  zoom out
 done
 sees 'Earth$'
 sleep 60; shot

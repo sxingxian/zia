@@ -37,7 +37,7 @@ import { drawn as drawnWay, rideOf } from '../roads/rides';
 import { heading, point } from '../roads/way';
 import { SosSheet, SosTop } from '../sos/Alarm';
 import { SosButton } from '../sos/SosButton';
-import { useBar } from '../TabBar';
+import { useBar, useNoBar } from '../TabBar';
 import { P } from '../paths';
 import { column, fitting, GAP } from './arrange';
 import { useAlarms } from '../sos/store';
@@ -50,7 +50,7 @@ import { TRIAL } from '../trial';
 import { Row, TextButton } from '../ui';
 import { onRoad, road } from '../bus/timetable';
 import { BUS_PATH, NearSheet, NoBuses, StopSheet } from './BusSheets';
-import { ChooseWay, GetRoads, NextTurn, OnTheWay, There, useReady } from './DirectionSheets';
+import { ChooseWay, GetRoads, NextTurn, OnTheWay, Save, There, useReady, wayNote } from './DirectionSheets';
 import { PlayWay } from './PlayWay';
 import { FindPlace, useKeyboard } from './FindPlace';
 import { Arriving, Below, Edge, NewMap, OnMyMap, Opening, PlaceSheet, Sheet, SlowMap, Update } from './Sheets';
@@ -252,6 +252,7 @@ export default function FamilyMap() {
   const helping = help && t.goal?.person === alarm.person.id; // on the way to them
   const way = t.ways[t.mode] ?? null;
   const [want, setWant] = useState<{ goal?: Goal; area: Area } | null>(null); // the roads have to come first
+  const [more, setMore] = useState(false); // all of the map's buttons, not only the ones used most
   const [playing, setPlaying] = useState(false); // the way as a film, on the whole map
   const film = playing && !!way && !t.going && !t.there;
   const [seeking, setSeeking] = useState<Area | null>(null); // looking for a place by name
@@ -306,7 +307,9 @@ export default function FamilyMap() {
   // where the person shares that they are; nothing new once they pause
   const met = people.find((p) => p.id === t.goal?.person)?.place;
   useEffect(() => { if (met) trip.follow(met); }, [met?.lon, met?.lat, t.goal?.person]);
-  const typing = useKeyboard(), bar = useBar();
+  const typing = useKeyboard(), bar = useBar(true);
+  const planning = !!t.goal && !t.going && !t.there; // choosing a way: only the way is on the map, and no bar below
+  useNoBar(planning);
   const below = bar || typing + 12; // on the bottom bar, or on the keyboard while someone types
   const covered = sheet && sheet + below; // by the card at the bottom
   const sosHere = !f.ready || !!families(f.spaces).length; // as SosButton: nobody to tell, no button
@@ -333,7 +336,7 @@ export default function FamilyMap() {
     scene.fly(whole(way.points, 400));
   }, [scene, manifest, space, way, film, t.going, covered]);
 
-  const crowd = manifest ? shownOn(people, !!s.prefs.hideFamily || film, [f.me, picked, t.goal?.person]).flatMap((p) => {
+  const crowd = manifest ? shownOn(people, !!s.prefs.hideFamily || planning, [f.me, picked, t.goal?.person]).flatMap((p) => {
     const at1 = p.id === f.me && t.goal ? onWay ?? t.here ?? p.place : p.place;
     if (!at1) return [];
     const [x, y] = spot(manifest, at1);
@@ -688,12 +691,13 @@ export default function FamilyMap() {
   // `keep`: what stays longest when the card needs the room (arrange.ts)
   const tools = failed || !manifest || t.going || film ? [] : fitting([
     ...(canRoute && !t.goal && !want && !seeking && !placing ? [{ keep: 5, label: 'Find a place', path: 'M11 4a7 7 0 100 14 7 7 0 000-14M16 16l4.5 4.5', onPress: seek }] : []),
-    ...(!space && !placing ? [{ keep: 6, label: lines ? (buses ? 'Hide trains and buses' : 'Trains and buses') : buses ? 'Hide buses' : 'Buses', on: buses, path: BUS_PATH, onPress: () => showBuses(!buses) }] : []),
-    ...(!space && !placing && !t.goal && !want && !seeking && group ? [{ keep: 3, label: `Show on my map${lessShown ? ', something is hidden' : ''}`, on: lessShown, path: lessShown ? P.hidden : P.eye, onPress: () => { const open = !hiding; show(null); showBuses(false); setHiding(open); } }] : []),
-    { keep: 4, label: 'Zoom in', path: 'M12 5v14M5 12h14', onPress: () => scene?.zoom(1.8) },
-    { keep: 4, label: 'Zoom out', path: 'M5 12h14', onPress: () => scene?.zoom(1 / 1.8) },
-    ...(flat ? [] : [{ keep: 2, label: 'Face north', path: 'M12 4l5 15-5-3.5L7 19z', onPress: () => scene?.north() }]),
-    { keep: 1, label: `Go to ${home?.name}`, path: 'M4 11.5L12 5l8 6.5M6.5 10v9h11v-9', onPress: () => { if (home && space) scene?.turnTo(home); else if (home) { const [x, y] = spot(manifest, home); scene?.fly({ x, y, distance: 900 }); } } },
+    ...(!space && !placing && !t.goal && !want ? [{ keep: 6, label: lines ? (buses ? 'Hide trains and buses' : 'Trains and buses') : buses ? 'Hide buses' : 'Buses', on: buses, path: BUS_PATH, onPress: () => showBuses(!buses) }] : []),
+    ...(!space && !placing && !t.goal && !want && !seeking && group && (more || lessShown) ? [{ keep: 3, label: `Show on my map${lessShown ? ', something is hidden' : ''}`, on: lessShown, path: lessShown ? P.hidden : P.eye, onPress: () => { const open = !hiding; show(null); showBuses(false); setHiding(open); } }] : []),
+    ...(more ? [{ keep: 4, label: 'Zoom in', path: 'M12 5v14M5 12h14', onPress: () => scene?.zoom(1.8) },
+      { keep: 4, label: 'Zoom out', path: 'M5 12h14', onPress: () => scene?.zoom(1 / 1.8) },
+      ...(flat ? [] : [{ keep: 2, label: 'Face north', path: 'M12 4l5 15-5-3.5L7 19z', onPress: () => scene?.north() }]),
+      { keep: 1, label: `Go to ${home?.name}`, path: 'M4 11.5L12 5l8 6.5M6.5 10v9h11v-9', onPress: () => { if (home && space) scene?.turnTo(home); else if (home) { const [x, y] = spot(manifest, home); scene?.fly({ x, y, distance: 900 }); } } }] : []),
+    { keep: 7, label: more ? 'Fewer buttons' : 'More buttons', on: more, path: more ? 'M7 10l5 5 5-5' : 'M5 11.3a.7.7 0 100 1.4.7.7 0 000-1.4M12 11.3a.7.7 0 100 1.4.7.7 0 000-1.4M19 11.3a.7.7 0 100 1.4.7.7 0 000-1.4', onPress: () => setMore(!more) },
   ], covered, sosHere, size.current.height - inset.top - 76);
 
   const freeArea = () => ({ width: size.current.width, top: inset.top + 80, bottom: size.current.height - covered, tools: column(tools.length, sosHere) }); // for names
@@ -742,8 +746,9 @@ export default function FamilyMap() {
               <Icon label="Back" path="M15 5l-7 7 7 7" onPress={() => back.current()} />
               <View style={{ flex: 1, paddingRight: 12 }}>
                 <Text accessibilityRole="header" numberOfLines={1} style={{ color: c.ink, fontFamily: fonts.bold, fontSize: 17 }}>{placing ? (forEvent ? 'Where is it?' : 'Where was it?') : seeking ? 'Find a place' : want ? 'Directions' : t.there ? t.goal!.name : `To ${t.goal!.name}`}</Text>
-                <Text numberOfLines={1} style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 13 }}>{placing ? 'Move the map' : seeking ? seeking.name : want ? want.area.name : t.there ? 'You are there' : 'From where you are'}</Text>
+                <Text numberOfLines={1} style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 13 }}>{placing ? 'Move the map' : seeking ? seeking.name : want ? want.area.name : t.there ? 'You are there' : wayNote(t, t.goal!.person ? chosen : undefined, now)}</Text>
               </View>
+              {!!t.goal && !t.there && !t.goal.person && t.goal.name !== 'Home' && <Save place={t.goal} />}
             </>
           ) : (
             <>
@@ -802,7 +807,7 @@ export default function FamilyMap() {
           : t.there ? <There person={chosen} home={!!group?.home && !group.ends && t.goal?.name !== 'Home'} onHome={() => goTo({ ...group!.home!, name: 'Home' })} onClose={endTrip} />
           : t.going ? <OnTheWay person={chosen} now={now} room={size.current.height * 0.25} onEnd={endTrip} />
           : film && manifest && !space ? <PlayWay me={f.me ?? ''} scene={scene} spot={(p) => spot(manifest, p)} look={(p, least) => scene?.fly(whole(p, least))} covered={covered} hands={() => hands.current} onClose={() => setPlaying(false)} />
-          : t.goal ? <ChooseWay person={t.goal.person ? chosen : undefined} now={now} room={size.current.height * 0.25} tells={seen1 ? tells : undefined} onTell={() => setTells(!tells)} onPlay={manifest && !space ? () => setPlaying(true) : undefined} onClose={endTrip} />
+          : t.goal ? <ChooseWay now={now} room={size.current.height * 0.25} tells={seen1 ? tells : undefined} onTell={() => setTells(!tells)} onPlay={manifest && !space ? () => setPlaying(true) : undefined} onClose={endTrip} />
           : edge && !chosen && !stop && !s.countries[edge.country.code]?.version ? <Edge country={edge.country} at={edge.at} onClose={() => setEdge(null)} />
           : chosen && group && ride && !elsewhere && !plain ? <RideCard space={group} person={chosen} ride={ride} me={chosen.id === f.me} now={now}
               follow={follow} onFollow={() => setFollow(!follow)} onPlain={() => setPlain(true)} onClose={() => show(null)} />

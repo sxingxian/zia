@@ -1,7 +1,7 @@
 // The way on the whole map, played as a little film: the camera goes from part to part while the person's own marker walks,
 // rides and drives along it. A finger on the map keeps the camera where it was put.
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, Animated, Pressable, View } from 'react-native';
+import { AccessibilityInfo, Animated, View } from 'react-native';
 import type { LonLat } from '@zia/shared';
 import { byBus, upper } from '../family/say';
 import { P } from '../paths';
@@ -12,7 +12,7 @@ import { metres, minutes, part, point } from '../roads/way';
 import { Ic } from '../sos/parts';
 import { useTheme } from '../theme';
 import { Button } from '../ui';
-import { Badge, Dot, Head, onFoot, placeOf } from './DirectionSheets';
+import { Badge, Dot, Head, onFoot, placeOf, Round } from './DirectionSheets';
 import { Panel } from './FamilySheets';
 import type { MapScene } from './scene';
 
@@ -81,12 +81,8 @@ export function PlayWay({ me, scene, spot, look, covered, hands, onClose }: {
         ))}
       </View>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-        <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={() => (over ? begin() : setRuns(!runs))}
-          style={({ pressed }) => ({ width: 52, height: 52, borderRadius: 26, borderWidth: 1, borderColor: c.line, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.6 : 1 })}>
-          <Ic path={over ? P.again : runs ? P.pause : P.play} color={c.ink} size={24} />
-        </Pressable>
-        <Button ghost grow={1} title="All ways" onPress={onClose} />
-        <Button grow={1.3} title="Start" onPress={() => trip.start()} />
+        <Round label={label} onPress={() => (over ? begin() : setRuns(!runs))}><Ic path={over ? P.again : runs ? P.pause : P.play} color={c.ink} size={24} /></Round>
+        <Button grow={1} title="Start" onPress={() => trip.start()} />
       </View>
     </Panel>
   );

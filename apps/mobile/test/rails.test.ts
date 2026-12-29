@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { Kept } from '../src/rails/kept.ts';
 import { asks, board, leaves } from '../src/rails/live.ts';
 import { due } from '../src/rails/arrive.ts';
-import { around, dots, entry, gap, going, inSight, near, often, rhythm, same, search, station, stopsOf, toOf, type Rails, type Way } from '../src/rails/rails.ts';
+import { around, dots, entry, gap, byLine, going, inSight, near, often, rhythm, same, search, station, stopsOf, toOf, type Rails, type Way } from '../src/rails/rails.ts';
 import { credits, nextAt, ofPlatform, planned, say, trainFor, type Times } from '../src/rails/times.ts';
 
 // About 1.1 km between two stations along the equator; a tram stop beside the first; a ring; a branch; another city
@@ -29,6 +29,7 @@ describe('metro and tram lines', () => {
   it('from a station each way once, not to where the train ends, and a ring by its next stop', () => {
     expect(going(r, 1).map((g) => [g.way.no, g.loop ? g.next : g.to])).toEqual([['CC', 'Châtelet'], ['NE', 'End'], ['NE', 'Harbour'], ['NE', 'Side']]);
     expect(going(r, 3).map((g) => g.to)).toEqual(['Harbour']);
+    expect(byLine(going(r, 1), () => 'Every 5 min').map((x) => [x.way.no, x.to])).toEqual([['CC', 'Goes in a circle'], ['NE', 'To End, Harbour or Side']]);
   });
   it('says how often only where somebody says so', () => {
     const [a, , c] = r.lines as [Way, Way, Way];

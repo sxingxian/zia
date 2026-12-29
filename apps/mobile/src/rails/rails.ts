@@ -50,6 +50,16 @@ export function same(r: Rails, at: LonLat, name?: string, within = 0.35): number
   return (all.find((s) => s.name === name) ?? all[0])?.i ?? null;
 }
 
+// One row for each line: its ways to the same `says` (how often they come) stand together
+export function byLine(all: Going[], says: (g: Going) => string): { way: Way; says: string; to: string }[] {
+  const rows = new Map<string, { way: Way; says: string; to: string[] }>();
+  for (const g of all) {
+    const key = `${g.way.line} ${says(g)}`, row = rows.get(key) ?? { way: g.way, says: says(g), to: [] };
+    if (!g.loop && !row.to.includes(g.to)) row.to.push(g.to);
+    rows.set(key, row);
+  }
+  return [...rows.values()].map((r) => ({ ...r, to: !r.to.length ? 'Goes in a circle' : `To ${r.to.length > 1 ? `${r.to.slice(0, -1).join(', ')} or ` : ''}${r.to.at(-1)}` }));
+}
 // Where trains go from here, each way once
 export function going(r: Rails, i: number): Going[] {
   const out = new Map<string, Going>();

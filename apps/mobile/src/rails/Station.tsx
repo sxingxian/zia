@@ -7,14 +7,14 @@ import { fresh, walk } from '../bus/say';
 import { far } from '../family/say';
 import { useNow } from '../family/store';
 import { inkOn } from '../map/labels';
-import { Panel } from '../map/FamilySheets';
+import { Panel, Star } from '../map/FamilySheets';
 import { km } from '../maps/pack';
 import { P } from '../paths';
 import { Ic } from '../sos/parts';
 import { useTheme } from '../theme';
 import { Button } from '../ui';
 import { levelsOf } from './levels';
-import { gap, going, often, station, type Mark } from './rails';
+import { byLine, gap, going, often, station, type Mark } from './rails';
 import { asks, board, type Row } from './live';
 import { rails, useRails, useTimes, useTimetable } from './store';
 import { credits, nextAt, planned } from './times';
@@ -51,9 +51,8 @@ export function StationSheet({ i, flat, here, room, onWay, onClose }: { i: numbe
   const known = table.length > 0 || all.some((g) => g.way.every), clocked = trains.some((n) => n.times.length);
   const next = board(r, i, got, now), live = !!next?.length;
   const row = (x: Row) => ({ ...x, wayId: x.way?.id });
-  const list = next?.length ? next.map(row) : [...table.map(row), ...all.filter((g) => !table.some((x) => x.mark.line === g.way.line)).map((g, n) => ({
-    key: `${g.way.id} ${n}`, mark: g.way, to: g.loop ? `By ${g.next}` : `To ${g.to}`, note: g.loop ? 'Goes in a circle' : g.next === g.to ? 'Last stop' : `Next stop ${g.next}`,
-    first: timed.has(g.way.line) ? 'Not now' : often(gap(g.way, new Date(now))), then: '', wayId: g.way.id,
+  const list = next?.length ? next.map(row) : [...table.map(row), ...byLine(all.filter((g) => !table.some((x) => x.mark.line === g.way.line)), (g) => (timed.has(g.way.line) ? 'Not now' : often(gap(g.way, new Date(now))))).map((g) => ({
+    key: `${g.way.line} ${g.says}`, mark: g.way, to: g.way.name || g.to, note: g.way.name ? g.to : '', first: g.says, then: '', wayId: undefined as string | undefined,
   }))];
   const deep = !!levelsOf(r, i);
   const at = { cc, name: s.name, lon: s.lon, lat: s.lat }, saved = rails.isSaved(at);
@@ -62,7 +61,7 @@ export function StationSheet({ i, flat, here, room, onWay, onClose }: { i: numbe
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
         <View style={{ flex: 1, gap: 2 }}>
           <Text accessibilityRole="header" numberOfLines={2} style={{ color: c.ink, fontFamily: fonts.bold, fontSize: 19 }}>{s.name}</Text>
-          <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 13, lineHeight: 18 }}>{here ? `${far(here, s)}, ${walk(km(here, s))}` : live ? fresh(got!.at, now) : clocked ? 'By the timetable' : known ? 'How often trains usually come' : 'No times for this station yet'}</Text>
+          {(!!here || live || !known) && <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 13, lineHeight: 18 }}>{here ? `${far(here, s)}, ${walk(km(here, s))}` : live ? fresh(got!.at, now) : 'No times for this station yet'}</Text>}
         </View>
         {(live || known) && (
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
@@ -70,6 +69,7 @@ export function StationSheet({ i, flat, here, room, onWay, onClose }: { i: numbe
             <Text style={{ color: live ? c.accentText : c.mute, fontFamily: fonts.bold, fontSize: 13 }}>{live ? 'Live' : clocked ? 'Timetable' : 'Usual times'}</Text>
           </View>
         )}
+        <View style={{ marginRight: -8 }}><Star on={saved} label="stops" onPress={() => rails.star(at)} /></View>
       </View>
       <ScrollView style={{ maxHeight: room, flexGrow: 0 }}>
         {list.map((x, n) => (
@@ -79,7 +79,7 @@ export function StationSheet({ i, flat, here, room, onWay, onClose }: { i: numbe
             <Badge mark={x.mark} />
             <View style={{ flex: 1, gap: 2 }}>
               <Text numberOfLines={1} style={{ color: c.ink, fontFamily: fonts.bold, fontSize: 15 }}>{x.to}</Text>
-              <Text numberOfLines={1} style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 13 }}>{x.note}</Text>
+              <Text numberOfLines={2} style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 13, lineHeight: 18 }}>{x.note}</Text>
             </View>
             {x.first ? (
               <View style={{ alignItems: 'flex-end' }}>
@@ -92,7 +92,6 @@ export function StationSheet({ i, flat, here, room, onWay, onClose }: { i: numbe
       </ScrollView>
       <View style={{ flexDirection: 'row', gap: 10 }}>
         {deep && <Button ghost grow={1} title={flat ? 'Levels' : '3D view'} onPress={() => router.push('/trains/inside')} />}
-        <Button ghost grow={1} title={saved ? 'Saved' : 'Save'} onPress={() => rails.star(at)} />
         {onWay && <Button grow={1.4} title="Directions" onPress={onWay} />}
       </View>
       {live ? <Source cc={cc} /> : <Planners all={credits(plan, trains)} />}
