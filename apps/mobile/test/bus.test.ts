@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { BusLine, BusOff, BusStop } from '@zia/shared';
 import { Bus, withRoads } from '../src/bus/bus';
-import { find, fresh, minutes, nearest, note, sorted, towards, when } from '../src/bus/say';
+import { atStop, find, fresh, minutes, nearest, nearing, note, rowOf, sorted, towards, when } from '../src/bus/say';
 import { byBus, clock } from '../src/family/say';
 
 const stop = (code: string, lon: number, lat: number, name = `Stop ${code}`, road = 'Main Rd'): BusStop => ({ code, name, road, lon, lat });
@@ -47,6 +47,35 @@ describe('what the bus screens say', () => {
     expect(find(all, '170').map((s) => s.code)).toEqual(['17009']);
     expect(find(all, 'ementi')).toEqual([]);
     expect(find(all, '  ')).toEqual([]);
+  });
+});
+
+describe('the next few buses on the map', () => {
+  const seen = (no: string, ...at: [number, number][]): BusLine => ({ no, to: '1', times: at.map(([m, lon]) => ({ at: NOW + m * min, live: true, load: null, place: { lon, lat: 1.3 } })) });
+  it('shows the soonest few, or those of the chosen line', () => {
+    const all = [seen('14', [2, 1], [9, 2], [20, 3]), seen('65', [1, 4], [5, 5], [30, 6])];
+    expect(nearing(all, NOW, null).map((x) => [x.no, x.place.lon])).toEqual([['65', 4], ['14', 1], ['65', 5], ['14', 2]]);
+    expect(nearing(all, NOW, rowOf(all[0]!)).map((x) => x.place.lon)).toEqual([1, 2, 3]);
+  });
+  it('never shows a bus that nobody sees, or one that has left', () => {
+    const l = seen('14', [-2, 1], [3, 2], [9, 3], [12, 4]);
+    l.times[1]!.live = false;
+    l.times[2]!.place = null;
+    expect(nearing([l], NOW, null).map((x) => x.place.lon)).toEqual([4]);
+  });
+  it('keeps a bus the same bus when the one before it has left', () => {
+    const first = nearing([seen('14', [0, 1], [9, 2], [20, 3])], NOW, null);
+    expect(new Set(first.map((x) => x.id)).size).toBe(3);
+    const then = nearing([seen('14', [8.5, 2.1], [21, 3.1], [30, 4])], NOW, null, first);
+    expect(then.slice(0, 2).map((x) => x.id)).toEqual([first[1]!.id, first[2]!.id]);
+    expect(first.map((x) => x.id)).not.toContain(then[2]!.id);
+  });
+  it('tells the times at the stop where nobody says where the buses are', () => {
+    expect(atStop([line('14', 3, 9), line('GMB-65', 0.5)], NOW, null, false)).toEqual({ title: '65: Now', note: '14: 3 min, 14: 9 min' });
+    const plan = line('14', 3);
+    plan.times[0]!.live = false;
+    expect(atStop([plan], NOW, null, true)).toEqual({ title: `14: ${clock(NOW + 3 * min)}`, note: '' });
+    expect(atStop([], NOW, null, false)).toBeUndefined();
   });
 });
 

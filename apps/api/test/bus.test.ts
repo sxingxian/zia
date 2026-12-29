@@ -20,7 +20,7 @@ describe('LTA', () => {
     let asked: { url: string; key: string | null } | undefined;
     const lta = ltaSource((ask) => ask('secret'), straight, async (url, init) => { asked = { url: String(url), key: new Headers(init?.headers).get('AccountKey') }; return Response.json(answer); });
     expect(await lta.lines('03031')).toEqual([{ no: '14', to: '17009', times: [
-      { at: Date.UTC(2026, 11, 24, 8, 12), live: true, load: 'seats', place: { lat: 1.2874, lon: 103.8478 } },
+      { at: Date.UTC(2026, 11, 24, 8, 12), live: true, load: 'seats', place: { lat: 1.2874, lon: 103.8478 }, deck: 2 },
       { at: Date.UTC(2026, 11, 24, 8, 21), live: false, load: 'full', place: null },
     ] }]);
     expect(asked).toEqual({ url: 'https://datamall2.mytransport.sg/ltaodataservice/v3/BusArrival?BusStopCode=03031', key: 'secret' });

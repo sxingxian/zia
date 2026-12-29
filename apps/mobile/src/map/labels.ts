@@ -11,7 +11,7 @@ export function group(spots: Spot2[], near: number): Spot2[][] {
   return groups;
 }
 
-export type Want = { key: string; x: number; y: number; half: number; width: number };
+export type Want = { key: string; x: number; y: number; half: number; width: number; must?: boolean }; // must: a bus; where there is no room beside it, over other pictures, or below or above it
 export type Label = { key: string; left: number; top: number; width: number; side: 0 | 1 }; // side 1: left of the picture
 const TALL = 44;
 type Box = { x0: number; y0: number; x1: number; y1: number };
@@ -21,18 +21,23 @@ const over = (a: Box, b: Box) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.
 // the row at the bottom of the map still names everyone. `keepOff`: pictures without a name. `before`: the side each name
 // has now; it stays there while it fits, so names don't jump about while the map moves.
 export function labels(wants: Want[], area: { width: number; top: number; bottom: number; tools?: number }, keepOff: Omit<Want, 'key' | 'width'>[] = [], before?: ReadonlyMap<string, 0 | 1>): Label[] {
-  const taken: Box[] = [...wants, ...keepOff].map((w) => ({ x0: w.x - w.half, y0: w.y - 26, x1: w.x + w.half, y1: w.y + 44 }));
+  const taken: Box[] = [...wants, ...keepOff].map((w) => ({ x0: w.x - w.half, y0: w.y - 26, x1: w.x + w.half, y1: w.y + ('must' in w && w.must ? 26 : 44) })); // a beacon has its tip below
+  const all = taken.length; // and then the names
   // the buttons stand on the right, just above the card
   const tools: Box = { x0: area.width - 72, y0: area.bottom - (area.tools ?? 0), x1: area.width, y1: area.bottom };
   const out: Label[] = [];
+  const own = wants.flatMap((w, i) => (w.must ? [i] : []));
   wants.forEach((w, n) => {
     if (w.x < 0 || w.x > area.width) return; // no name without its picture
-    for (const side of before?.get(w.key) ? ([1, 0] as const) : ([0, 1] as const)) {
-      const left = side ? w.x - w.half - 4 - w.width : w.x + w.half + 4;
-      const b = { x0: left, y0: w.y - TALL / 2, x1: left + w.width, y1: w.y + TALL / 2 };
-      if (b.x0 < 8 || b.x1 > area.width - 8 || b.y0 < area.top || b.y1 > area.bottom || over(b, tools) || taken.some((t, i) => i !== n && over(b, t))) continue;
+    const sides = before?.get(w.key) ? ([1, 0] as const) : ([0, 1] as const);
+    const spots = sides.map((side) => ({ side, left: side ? w.x - w.half - 4 - w.width : w.x + w.half + 4, top: w.y - TALL / 2 }));
+    const under = [w.y + w.half + 4, w.y - w.half - 4 - TALL].map((top) => ({ side: 0 as const, left: w.x - w.width / 2, top }));
+    const tries = w.must ? [[spots, taken], [[...spots, ...under], [...own.map((i) => taken[i]!), ...taken.slice(all)]]] as const : [[spots, taken]] as const;
+    for (const [places, near] of tries) for (const { side, left, top } of places) {
+      const b = { x0: left, y0: top, x1: left + w.width, y1: top + TALL };
+      if (b.x0 < 8 || b.x1 > area.width - 8 || b.y0 < area.top || b.y1 > area.bottom || over(b, tools) || near.some((t) => t !== taken[n] && over(b, t))) continue;
       taken.push(b);
-      out.push({ key: w.key, left, top: b.y0, width: w.width, side });
+      out.push({ key: w.key, left, top, width: w.width, side });
       return;
     }
   });
