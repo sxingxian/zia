@@ -595,6 +595,7 @@ if [ "$ONLY" = flat ]; then
   look_inside 'd h o b y' 'Dhoby Ghaut'
   zoom in; sleep 20; shot
   for _ in 1 2 3 4 5; do zoom out; done; sleep 30; shot
+  for _ in 1 2 3 4; do zoom out; done; sleep 30; shot; for _ in 1 2 3 4; do zoom in; done # all of Singapore: another level of the map
   adb shell input swipe 700 1100 300 900 1500; sleep 20; shot # one finger moves it
   tap 'Buses$|Trains and buses$'; sleep 45
   [ -z "$(where 'Not on it')" ] || tap 'Not on it'
