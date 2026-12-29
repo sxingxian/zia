@@ -1,9 +1,13 @@
-// zia.midnightpoetry.studio: static landing page (no Worker code, assets only).
+// zia.midnightpoetry.studio: the landing page, plain files. Only the privacy policy and the terms pass through a Worker
+// (src/worker.ts), which asks zia-app for the published text: deploy zia-app first, or this has nothing to ask.
 // /admin will be a separate Worker route behind Cloudflare Access.
 {
   "$schema": "../../node_modules/wrangler/config-schema.json",
   "name": "zia-landing",
+  "main": "src/worker.ts",
   "compatibility_date": "2026-12-01",
   "routes": [{ "pattern": "zia.midnightpoetry.studio", "custom_domain": true }],
-  "assets": { "directory": "./dist", "not_found_handling": "404-page" }
+  "services": [{ "binding": "APP", "service": "zia-app" }],
+  "assets": { "directory": "./dist", "binding": "ASSETS", "not_found_handling": "404-page", "run_worker_first": ["/privacy", "/privacy/", "/terms", "/terms/"] },
+  "observability": { "logs": { "enabled": true, "invocation_logs": false } }
 }

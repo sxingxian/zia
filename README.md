@@ -4,7 +4,7 @@ A private family app: spaces, chat, shared calendar, live map, photos on the map
 
 | Part | Where | Code |
 | --- | --- | --- |
-| Landing page | zia.midnightpoetry.studio | `apps/landing` (Astro, static assets Worker) |
+| Landing page | zia.midnightpoetry.studio | `apps/landing` (Astro, static files; a small Worker for the privacy policy and the terms) |
 | App (web) + API | ziaapp.midnightpoetry.studio | `apps/mobile` (Expo web export) served by `apps/api` (Hono Worker, `/api/v1`) |
 | Admin portal | zia.midnightpoetry.studio/admin | `apps/admin` (Hono Worker behind Cloudflare Access) |
 | Phone apps | App Store / Play | `apps/mobile` (Expo, built with EAS) |
@@ -33,6 +33,7 @@ For the API locally, copy `apps/api/.dev.vars.example` to `apps/api/.dev.vars`, 
 - The API connects as `zia_api`, a member of `app_user`: Postgres row-level security keeps families apart even if a query is wrong. Sign-in tables are not readable by it at all.
 - Admins see counts, names of spaces and what a family reported, never a place, a chat, a note or a photo. A report can be closed, removed from the family's room, or end in a closed account; each is in the audit log. Reports go after 90 days.
 - Keys for outside services are added in the admin portal, tested, encrypted (AES-256-GCM) and stored in Postgres. Only the two Workers hold the secret that opens them, nobody can read a key back, and every change is in the audit log.
+- The privacy policy and the terms are edited in the portal, checked, and published from a chosen day. A published version cannot be changed or removed there. The website shows them with everything but a few tags of our own as text.
 - Audit log is hash-chained and append-only.
 - Strict Content-Security-Policy on both sites, no inline scripts, fonts self-hosted.
 
@@ -45,7 +46,7 @@ For the API locally, copy `apps/api/.dev.vars.example` to `apps/api/.dev.vars`, 
 - Build variable (secret): `DATABASE_URL_MIGRATE` = Neon owner connection string. Migrations only run when the branch is `main`.
 - Worker secrets (Settings → Variables and secrets): `DATABASE_URL` (the `zia_api` connection string from the Neon console, pooled host), `AUTH_PEPPER` (`openssl rand -hex 32`), and `KEYS_SECRET` (another `openssl rand -hex 32`).
 
-**Worker `zia-landing`**: build `pnpm install --frozen-lockfile && pnpm --filter @zia/landing build`, deploy `cd apps/landing && npx wrangler deploy`.
+**Worker `zia-landing`** (deploy it after `zia-app`, which it asks for the published texts): build `pnpm install --frozen-lockfile && pnpm --filter @zia/landing build`, deploy `cd apps/landing && npx wrangler deploy`.
 
 **Worker `zia-admin`** (deploy it after `zia-app`, which runs the migrations and holds the families' live rooms that it reaches into):
 
