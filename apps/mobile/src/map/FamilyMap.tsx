@@ -489,7 +489,7 @@ export default function FamilyMap() {
   }, [moments, manifest, view, space, group?.id, says1, f.me, s.prefs.hidePhotos, photo1]);
   const quietMap = !!t.goal || placing; // nothing but what it is about
   const stopsToo = !riding && !track && !quietMap;
-  useEffect(() => scene?.signs(signs, stopsToo), [scene, signs, stopsToo]);
+  useEffect(() => scene?.signs(signs, stopsToo, c), [scene, signs, stopsToo, c]);
   // The lines of the station that is open; all of the city only for who asked for them, as they fill the map. Never under a way or a ride
   const tracks = useMemo(() => (lines && looking && view && (tr.on || spotNow) && !space && !quietMap && !track && view.distance < SEEN_FROM ? inSight(lines, looking, view.distance, spotNow?.marks.map((m) => m.line)) : []), [lines, view, tr.on, platform, space, quietMap, !track]);
   const platforms = useMemo(() => (flat && tr.on && tracks.length && lines && looking ? dots(lines, looking, view!.distance) : []), [tracks]);
@@ -737,7 +737,7 @@ export default function FamilyMap() {
   // what is written beside a beacon, or a bus
   const naming = (ids: string[]) => {
     const [kind] = ids[0]!.split(':');
-    if (kind === 'station') { const s2 = scene?.fixed(ids[0]!); return s2 ? { title: s2.name, note: '', codes: s2.codes, loose: true } : null; }
+    if (kind === 'station') { const s2 = scene?.fixed(ids[0]!); return s2 ? { title: s2.name, note: '', codes: s2.codes } : null; } // only those that the map cannot write itself (map/tags.ts)
     const sign = signs.find((x) => x.id === ids[0]);
     if (sign?.says) return { ...sign.says, first: true };
     if (`${kind}:` === SHOT) return ids.length > 1 ? { title: `${ids.length} photos`, note: '' } : null;

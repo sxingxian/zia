@@ -277,7 +277,10 @@ look_inside() { # what to type, its name
   tap '.*Platforms? .*|.* Line.*'; sees 'To .*|Trains end here'; sleep 6; shot; sleep 25; shot; sleep 25; shot # a train comes and goes
   tap 'Back'; sees '3D view$'; sleep 10; shot # the map is still there
   tap '3D view$'; sleep 20; shot; tap 'Back' # and it opens again
-  tap 'Close'; sleep 8; tap "$2\$"; sees '3D view$'; sleep 5; shot # its name on the map opens it as well, and never the directions
+  # its name on the map opens it as well, and never the directions. It is part of the picture, in the middle, so a finger has to find it
+  tap 'Close'; sleep 8; shot
+  local y; for y in 1240 1160 1320 1080 1400; do adb shell input tap 540 $y; sleep 5; [ -z "$(where '3D view$')" ] || break; done
+  sees '3D view$'; shot
 }
 # The names of the stations stay with their signs while the map moves and from further up
 wander() {
@@ -285,6 +288,9 @@ wander() {
   zoom out; sleep 6; zoom out; sleep 8; shot
   for s in '700 1100 400 1000' '700 900 400 1100' '540 800 540 1100'; do adb shell input swipe $s 900; sleep 1; shot; sleep 6; shot; done
   zoom out; sleep 8; shot; zoom 'in'; sleep 8; shot
+  # and many of them coming and going at once, as with a hurried finger, do not close the app
+  for _ in $(seq 6); do for s in '800 1000 200 1300' '300 800 700 1500' '300 1300 900 900' '700 1500 300 800'; do adb shell input swipe $s 150; sleep 1; done; done
+  sleep 10; shot
 }
 if [ "$ONLY" = station ]; then
   look_inside 'a d m i r a l t y' 'Admiralty'

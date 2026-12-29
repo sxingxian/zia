@@ -68,7 +68,7 @@ export default function FlatMap({ hears, onStart, naming, area, quiet }: Props) 
   const [drove, setDrove] = useState(0); // counts up while buses drive
   const [fleet] = useState(() => new Fleet<BusSign>());
   useEffect(() => { void AccessibilityInfo.isReduceMotionEnabled().then((v) => { fleet.still = v; }, () => undefined); }, []);
-  const kept = useRef({ goal: { x: 0, y: 0, distance: FIRST } as Goal, lift: 0, now: null as Camera | null, ready: false, base: null as Manifest | null, size: { width: 1, height: 1 }, people: [] as { id: string; x: number; y: number; size: number }[], shots: [] as Print[], posts: [] as Sign[], side: new Map<string, 0 | 1 | 2 | 3>(), wide: new Map<string, number>() }).current;
+  const kept = useRef({ goal: { x: 0, y: 0, distance: FIRST } as Goal, lift: 0, now: null as Camera | null, ready: false, base: null as Manifest | null, size: { width: 1, height: 1 }, people: [] as { id: string; x: number; y: number; size: number }[], shots: [] as Print[], posts: [] as Sign[], side: new Map<string, 0 | 1>(), wide: new Map<string, number>() }).current;
   const base = lands[0] ?? null;
   Object.assign(kept, { base, posts });
 

@@ -59,6 +59,17 @@ const PLACE = new Map([...letters.chars].map((c, i) => [c, i]));
 export const canWrite = (text: string) => [...text].every((c) => PLACE.has(c));
 export const wide = (text: string) => [...text].reduce((n, c) => n + (letters.wide[PLACE.get(c) ?? 0] ?? 0), 0); // times the size of the letters
 
+// The corners of each letter's two triangles: from 0 on, with the middle of a capital at 0
+export function* corners(words: string, size: number): Generator<[x: number, y: number, u: number, v: number]> {
+  const { cols, rows, cell, left, foot } = letters;
+  let at = 0;
+  for (const c of words) {
+    const i = PLACE.get(c)!, [u, v] = [(i % cols) / cols, Math.floor(i / cols) / rows];
+    for (const [a, b] of [[0, 0], [1, 0], [1, 1], [0, 0], [1, 1], [0, 1]] as const) yield [at + (a * cell - left) * size, (b * cell - foot - 0.35) * size, u + a / cols, v + (1 - b) / rows];
+    at += letters.wide[i]! * size;
+  }
+}
+
 const colour = new THREE.Color();
 export class Kit {
   private by = new Map<Look, Part>();
@@ -107,16 +118,8 @@ export class Kit {
     let to = this.by.get('ink');
     if (!to) this.by.set('ink', (to = { at: [], normal: [], color: [], uv: [] }));
     colour.set(tint);
-    const [cos, sin] = [Math.cos(turn), Math.sin(turn)], { cols, rows, cell, left, foot } = letters;
-    let at = from === 'middle' ? (-wide(words) * size) / 2 : 0;
-    for (const c of words) {
-      const i = PLACE.get(c)!, [u, v] = [(i % cols) / cols, Math.floor(i / cols) / rows], [x0, y0] = [at - left * size, y - (foot + 0.35) * size]; // y is the middle of a capital
-      for (const [a, b] of [[0, 0], [1, 0], [1, 1], [0, 0], [1, 1], [0, 1]] as const) {
-        const across1 = x0 + a * cell * size;
-        this.place(to.at, to.normal, x + across1 * cos, y0 + b * cell * size, z - across1 * sin, sin, 0, cos); to.color.push(colour.r, colour.g, colour.b); to.uv.push(u + a / cols, v + (1 - b) / rows);
-      }
-      at += letters.wide[i]! * size;
-    }
+    const [cos, sin] = [Math.cos(turn), Math.sin(turn)], from0 = from === 'middle' ? (-wide(words) * size) / 2 : 0;
+    for (const [a, b, u, v] of corners(words, size)) { const across1 = from0 + a; this.place(to.at, to.normal, x + across1 * cos, y + b, z - across1 * sin, sin, 0, cos); to.color.push(colour.r, colour.g, colour.b); to.uv.push(u, v); }
     return this;
   }
   done(into: THREE.Object3D, all: Looks, sun = false) {
