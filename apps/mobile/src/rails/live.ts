@@ -1,9 +1,10 @@
 // When the next trains come, where someone tells us: in Hong Kong the MTR and its Light Rail, by DATA.GOV.HK, through our server.
 // It is asked only for the station that is open on the screen. Pure, tested in Node.
-import type { BusLine, BusTimes } from '@zia/shared';
+import type { BusLine, BusTimes, LonLat } from '@zia/shared';
 import { coming, sorted, STALE, when } from '../bus/say.ts';
 import type { Side } from './levels.ts';
 import { station, waysAt, type Mark, type Rails, type Way } from './rails.ts';
+import { stationsAt } from './times.ts';
 
 // The stations as the MTR writes them in its lists, opendata.mtr.com.hk, 28 Dec 2026: its three letters and the name
 const MTR = "AWEAsiaWorld-Expo;AIRAirport;TSYTsing Yi;KOWKowloon;HOKHong Kong;SUNSunny Bay;DISDisneyland Resort;LOWLo Wu;SHSSheung Shui;FANFanling;TWOTai Wo;TAPTai Po Market;UNIUniversity;FOTFo Tan;SHTSha Tin;TAWTai Wai;KOTKowloon Tong;MKKMong Kok East;HUHHung Hom;EXCExhibition Centre;ADMAdmiralty;LMCLok Ma Chau;CHWChai Wan;HFCHeng Fa Chuen;SKWShau Kei Wan;SWHSai Wan Ho;TAKTai Koo;QUBQuarry Bay;NOPNorth Point;FOHFortress Hill;TIHTin Hau;CABCauseway Bay;WACWan Chai;CENCentral;SHWSheung Wan;SYPSai Ying Pun;HKUHKU;KETKennedy Town;TIKTiu Keng Leng;YATYau Tong;LATLam Tin;KWTKwun Tong;NTKNgau Tau Kok;KOBKowloon Bay;CHHChoi Hung;DIHDiamond Hill;WTSWong Tai Sin;LOFLok Fu;SKMShek Kip Mei;PREPrince Edward;MOKMong Kok;YMTYau Ma Tei;HOMHo Man Tin;WHAWhampoa;WKSWu Kai Sha;MOSMa On Shan;HEOHeng On;TSHTai Shui Hang;SHMShek Mun;CIOCity One;STWSha Tin Wai;CKTChe Kung Temple;HIKHin Keng;KATKai Tak;SUWSung Wong Toi;TKWTo Kwa Wan;ETSEast Tsim Sha Tsui;AUSAustin;NACNam Cheong;MEFMei Foo;TWWTsuen Wan West;KSRKam Sheung Road;YULYuen Long;LOPLong Ping;TISTin Shui Wai;SIHSiu Hong;TUMTuen Mun;TUCTung Chung;LAKLai King;OLYOlympic;POAPo Lam;HAHHang Hau;TKOTseung Kwan O;LHPLOHAS Park;TSWTsuen Wan;TWHTai Wo Hau;KWHKwai Hing;KWFKwai Fong;LCKLai Chi Kok;CSWCheung Sha Wan;SSPSham Shui Po;JORJordan;TSTTsim Sha Tsui;OCPOcean Park;WCHWong Chuk Hang;LETLei Tung;SOHSouth Horizons".split(';').map((s) => [s.slice(0, 3), s.slice(3)] as const);
@@ -38,4 +39,14 @@ const wayOf = (r: Rails, i: number, its: Way[], to: string) => its.find((w) => w
 export function ofSide(r: Rails, i: number, side: Side, times: BusTimes): BusLine[] {
   const ways = waysAt(r, i);
   return Object.values(times).flat().filter((l) => { const way = wayOf(r, i, ways.filter((w) => w.no === l.no), NAME.get(l.to) ?? l.to); return !!way && side.ways.includes(way.id); });
+}
+// When the first train leaves that goes along these stops, for someone on the platform at `ready`; undefined: none is told
+export function leaves(r: Rails, stops: LonLat[], times: BusTimes, ready: number): number | undefined {
+  const [next, last] = [stops[1]!, stops.at(-1)!].map((p) => stationsAt(r, p));
+  const all = stationsAt(r, stops[0]!).flatMap((i) => Object.values(times).flat().flatMap((l) => {
+    const way = wayOf(r, i, waysAt(r, i).filter((w) => w.no === l.no), NAME.get(l.to) ?? l.to), rest = way?.stops.slice(way.stops.indexOf(i) + 1) ?? [];
+    const end = rest.findIndex((s) => r.stations[s]![0] === (NAME.get(l.to) ?? l.to));
+    return next!.includes(rest[0]!) && rest.slice(0, end + 1).some((s) => last!.includes(s)) ? l.times.map((t) => t.at).filter((x) => x >= ready) : [];
+  }));
+  return all.length ? Math.min(...all) : undefined;
 }

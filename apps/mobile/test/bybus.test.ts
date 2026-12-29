@@ -172,6 +172,16 @@ describe('with changes', () => {
     expect(timed(x!, 0, {}, () => null)).toBeNull();
     expect(timed(x!, 0, {}, (_, ready) => ready + 20 * MIN)!.there).toBeGreaterThan(timed(x!, 0, {})!.there);
   });
+  it('takes the times of trains where someone says them', async () => {
+    const [x] = await ideas(both, spot(0.3, 4), spot(4, 0.3), NOON, rest), plain = timed(x!, 0)!;
+    const y = timed(x!, 0, {}, undefined, (h, ready, i) => (i ? { leaves: null, wait: 60, by: 'by timetable' } : { leaves: ready + 10 * MIN, ride: h.secs.at(-1)! * 2, by: 'live' }))!;
+    expect(y.hops.map((h) => [h.by, h.wait, h.secs.at(-1)! / x!.hops[0]!.secs.at(-1)!])).toEqual([['live', plain.hops[0]!.wait, 2], ['by timetable', 180, 1]]);
+    expect(y.hops[0]!.leaves).toBeCloseTo(x!.feet[0]! * 1000 + 12 * MIN, -1);
+    expect(timed(x!, 0, {}, undefined, () => null)).toBeNull();
+    const w = join('HK', y, [null, null, null], spot(0.3, 4), spot(4, 0.3)), late = y.hops[0]!.leaves! + 5 * MIN;
+    expect(w.rides!.map((r) => r.train!.by)).toEqual(['live', 'by timetable']);
+    expect(timeLeft(w, w.rides![0]!.at[0]!, 0, undefined, late).starts.get(w.rides![0]!)).toBe(late + w.rides![0]!.wait * 1000); // gone: the next one
+  });
   it('shows another way only when it saves a change or a walk', () => {
     const way = (min: number, rides: number, walk: number) => ({ there: min * MIN, hops: Array(rides).fill(null), feet: [walk * 60] });
     const shown = best([way(40, 3, 5), way(42, 3, 6), way(45, 2, 9), way(48, 3, 1), way(90, 1, 1)] as never, 0);

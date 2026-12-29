@@ -183,12 +183,12 @@ function Legs({ way, to, now, room }: { way: Way; to: string; now: number; room:
     const [first, last, n] = [r.stops[0]!, r.stops.at(-1)!, r.stops.length - 1];
     const mark = <Badge ride={r} />;
     const on = starts.get(r)!;
-    const begin = r.change ? [{ mark: <TurnIcon turn="change" size={24} color={c.mute} />, text: `Change inside ${first.name}`, note: 'Usual walk and wait', end: minutes(r.wait) }]
+    const begin = r.change ? [{ mark: <TurnIcon turn="change" size={24} color={c.mute} />, text: `Change inside ${first.name}`, note: r.leaves === null ? 'Usual walk and wait' : 'Walk and wait', end: minutes(i ? (on - starts.get(rides[i - 1]!)!) / 1000 - rides[i - 1]!.secs.at(-1)! : r.wait) }]
       : walk(i * 2, r.train ? placeOf(first.name, r.train.exits[0]) : first.name);
     return [...begin, ...(direct(way) ? [
       { mark, text: `Get on at ${first.name}`, note: `${count(n)}${wait}`, end: leaves ? clock(on) : '' },
       { mark, text: `Get off at ${last.name}`, note: 'Zia tells you one stop before', end: leaves ? clock(on + r.secs.at(-1)! * 1000) : '' },
-    ] : [r.train ? { mark, text: `${r.train.name} to ${last.name}`, note: `${count(n)}, first ${r.stops[1]!.name}`, end: clock(on) }
+    ] : [r.train ? { mark, text: `${r.train.name} to ${last.name}`, note: `${count(n)}, first ${r.stops[1]!.name}${r.train.by ? `, ${r.train.by}` : ''}`, end: clock(on) }
       : { mark, text: `${upper(byBus(r.no))} to ${last.name}`, note: `${count(n)}${i ? ', live times later' : wait}`, end: clock(on) }])];
   });
   return (
@@ -269,7 +269,7 @@ export function ChooseWay({ person, now, room, tells, onTell, onClose }: { perso
   ].filter(Boolean).join(' ');
   const small = t.mode === 'drive' ? 'The time is for clear roads. Always follow the signs. Worked out on this phone. Zia tells nobody where you are going.'
     : bus && tells ? 'Once you are on the bus, your family sees which one, the next stop and when you get off.'
-    : trains ? `${isLate(new Date(now)) ? 'It is late: check when the last train goes.' : 'Trains come every few minutes, so Zia adds the usual wait.'}${t.notice === undefined ? ' Zia could not check for disruptions.' : ''} Worked out on this phone.`
+    : trains ? `${isLate(new Date(now)) ? 'It is late: check when the last train goes.' : rides!.every((r) => !r.train || r.train.by) ? 'Trains can be late: look at the signs too.' : 'Trains come every few minutes, so Zia adds the usual wait.'}${t.notice === undefined ? ' Zia could not check for disruptions.' : ''} Worked out on this phone.`
     : rides ? 'Worked out on this phone. Zia only asks for the bus times near you.' : 'Worked out on this phone. Zia tells nobody where you are going.';
   return (
     <Panel onClose={onClose}>
@@ -326,7 +326,8 @@ export function NextTurn({ now }: { now: number }) {
     if (r!.change) { turn = 'change'; [big, text] = ['Change here', `Follow the signs to the ${r!.train!.name}`]; }
     else if (!there) { text = `Go to ${placeOf(r!.stops[0]!.name, r!.train!.exits[0])}`; }
     else big = r!.stops[0]!.name;
-    then = there ? `Take the train whose next stop is ${r!.stops[1]!.name}` : `Then take the ${r!.train!.name} to ${r!.stops.at(-1)!.name}`;
+    const { leaves } = timeLeft(way, t.along, t.leg, lines, now), soon = leaves !== null && leaves > now;
+    then = there ? `Take the train${soon ? ` at ${clock(leaves)}` : ''} whose next stop is ${r!.stops[1]!.name}` : `Then take the ${r!.train!.name} to ${r!.stops.at(-1)!.name}`;
   } else if (s.turn === 'on' && there) {
     const { leaves } = timeLeft(way, t.along, t.leg, lines, now);
     big = leaves === null ? upper(byBus(r!.no)) : leaves - now < 60_000 ? 'Now' : minutes((leaves - now) / 1000);

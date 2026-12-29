@@ -19,7 +19,7 @@ export type Going = { way: Way; at: number; to: string; next: string; loop: bool
 const TIDY = new Intl.Collator('en', { numeric: true });
 const KINDS = ['metro', 'light', 'mono', 'tram'];
 const TRAMS = 4; // times: a tram stop counts as this much further away than a metro station
-const place = (r: Rails, i: number): LonLat => ({ lon: r.stations[i]![1] / 1e5, lat: r.stations[i]![2] / 1e5 });
+export const place = (r: Rails, i: number): LonLat => ({ lon: r.stations[i]![1] / 1e5, lat: r.stations[i]![2] / 1e5 });
 const isLoop = (w: Way) => { const n = w.stops.length / 2; return n >= 3 && w.stops[0] === w.stops[n]; };
 const markOf = (w: Way): Mark => ({ line: w.line, no: w.no, name: w.name, colour: w.colour });
 

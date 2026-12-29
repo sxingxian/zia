@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { Kept } from '../src/rails/kept.ts';
-import { asks, board } from '../src/rails/live.ts';
+import { asks, board, leaves } from '../src/rails/live.ts';
 import { due } from '../src/rails/arrive.ts';
 import { around, dots, entry, gap, going, inSight, near, often, rhythm, same, search, station, stopsOf, toOf, type Rails, type Way } from '../src/rails/rails.ts';
-import { credits, nextAt, ofPlatform, planned, say, type Times } from '../src/rails/times.ts';
+import { credits, nextAt, ofPlatform, planned, say, trainFor, type Times } from '../src/rails/times.ts';
 
 // About 1.1 km between two stations along the equator; a tram stop beside the first; a ring; a branch; another city
 const at = (x: number, y = 0): [number, number] => [Math.round(x * 1000), Math.round(y * 1000)];
@@ -130,6 +130,8 @@ describe('the next trains', () => {
     expect(board(hk, 0, got, now)!.map((x) => [x.to, x.note, x.first, x.then, x.way?.id])).toEqual([['To Central', 'Platform 2', 'Now', 'then 5', 'ISL']]);
     expect(board(hk, 0, got, now + 100_000)).toBeNull();
     expect(board(hk, 0, undefined, now)).toBeNull();
+    const ride = (stops: number[], ready: number) => leaves(hk, stops.map((i) => ({ lon: hk.stations[i]![1] / 1e5, lat: hk.stations[i]![2] / 1e5 })), { ...got.times, more: [{ no: 'ISL', to: 'KET', times: [t(7)] }] }, ready);
+    expect([ride([0, 1], now), ride([0, 1, 2], now), ride([0, 1], now + 6 * 60_000), ride([0, 1], now + 9 * 60_000)]).toEqual([now + 1, now + 7 * 60_000 + 1, now + 7 * 60_000 + 1, undefined]); // that to Central does not go on
   });
 });
 
@@ -167,6 +169,13 @@ describe('the timetable', () => {
     expect(due(r, 1, { ...side, ways: ['b'] }, undefined, noon.getTime(), all)).toBeNull(); // only how often
     expect([say(ofPlatform(all, { ways: ['b'] })!), say({ ...all[0]!, times: [], every: undefined })]).toEqual([{ first: 'Every 4 min', then: '' }, { first: 'Not now', then: '' }]);
     expect(credits(t(), all)).toEqual([{ name: 'Us', terms: 'https://example.org' }]);
+  });
+  it('finds the train that is there first for a ride, from the platform on', () => {
+    const spot = (i: number) => ({ lon: r.stations[i]![1] / 1e5 + 0.001, lat: r.stations[i]![2] / 1e5 }), ride = (stops: number[], now: number, file = t()) => trainFor(r, file, stops.map(spot), now);
+    expect(ride([0, 1, 2, 3], sg(28, 8, 1))).toMatchObject({ leaves: sg(28, 8, 10), ride: 360, by: 'by timetable' });
+    expect(ride([0, 1], sg(28, 8, 1))).toMatchObject({ leaves: sg(28, 8, 4), ride: 120 }); // the one to Side does it too
+    expect(ride([2, 1, 0], sg(28, 8, 1))).toMatchObject({ leaves: null, wait: 120, ride: 240 });
+    expect([ride([0, 1, 2], sg(28, 3)), ride([0, 1, 2], sg(1 + 31, 8)), ride([0, 1, 2], Date.UTC(2027, 0, 9)), ride([7, 8], sg(28, 8))]).toEqual([null, null, undefined, undefined]);
   });
   it('gives the clock at the station', () => {
     const here = new Date(sg(28, 8, 2) + 8 * 3600_000 + new Date(sg(28, 8, 2)).getTimezoneOffset() * 60_000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });

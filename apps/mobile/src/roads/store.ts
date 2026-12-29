@@ -1,6 +1,6 @@
 // The app's one Roads and one Trip, wired to this phone. Where someone goes stays here: nothing of a trip is sent, kept or logged.
 import { useSyncExternalStore } from 'react';
-import { BUS_COUNTRIES, BUS_PLANNED, type LonLat, type TrainAlert } from '@zia/shared';
+import { BUS_COUNTRIES, BUS_PLANNED, BUS_STOPS_AT_ONCE, type LonLat, type TrainAlert } from '@zia/shared';
 import { requireOptionalNativeModule } from 'expo';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import * as Location from 'expo-location';
@@ -8,6 +8,10 @@ import * as Speech from 'expo-speech';
 import { download } from '../api';
 import { free } from '../maps/disk';
 import { bus } from '../bus/store';
+import { asks, leaves } from '../rails/live';
+import { codeOf } from '../rails/kept';
+import { rails } from '../rails/store';
+import { stationsAt, trainFor, type Train } from '../rails/times';
 import { countryAt } from '../maps/countries';
 import { km } from '../maps/pack';
 import { checks, maps, wait } from '../maps/maps';
@@ -18,7 +22,7 @@ import engine from './engine.json';
 import { index, nameAt, type Names } from './names';
 import { forgetPlaces } from './places';
 import { build, shut, type Gone, type Net, type Stop } from './net';
-import { best, between, door, ideas, join, notice, timed, toAsk, type Hop, type Timed } from './rides';
+import { best, between, door, ideas, join, notice, timed, toAsk, type Hop, type Idea, type Timed } from './rides';
 import { areaOf, cellsAway, Roads } from './roads';
 import { Trip, type Deps, type Fix } from './trip';
 import { parseWay, point, question, sayable, type Mode, type Way } from './way';
@@ -61,6 +65,22 @@ async function netOf(cc: string, alert: TrainAlert | null | undefined) {
   }
   return net;
 }
+// When the trains come: live at the stations near this phone where someone tells, else by the timetable on this phone. Undefined:
+// neither, or its file is slow to come: then the usual waits do, and it is there the next time
+const SLOW = 4_000;
+async function trainsOf(cc: string, all: Idea[]): Promise<((h: Hop, ready: number, i: number) => Train | null | undefined) | undefined> {
+  const { cc: open } = rails.get();
+  if (!all.some((x) => x.hops.some((h) => h.line.train)) || (open && open !== codeOf(cc))) return; // the map looks at another country
+  await Promise.race([rails.open(cc).then(() => rails.timed()), new Promise((r) => setTimeout(r, SLOW))]);
+  const { rails: r, times } = rails.get();
+  if (!r) return;
+  const ask = [...new Set(all.flatMap(({ hops: [h] }) => (h!.line.train ? stationsAt(r, h!.stops[0]!).flatMap((i) => asks(cc, r, i)) : [])))].slice(0, BUS_STOPS_AT_ONCE);
+  const live = ask.length ? await bus.timesOf(cc, ask).catch(() => ({})) : {};
+  return (h, ready, i) => {
+    const at = i ? undefined : leaves(r, h.stops, live, ready);
+    return at === undefined ? times ? trainFor(r, times, h.stops, ready) : undefined : { leaves: at, by: 'live' };
+  };
+}
 // By train and bus. The server hears of the stops near this phone, as it does when someone opens "Buses near you", and of
 // nothing else: not where they change, nor where they get off
 async function byRide(from: LonLat, to: LonLat): ReturnType<Deps['rides']> {
@@ -74,9 +94,10 @@ async function byRide(from: LonLat, to: LonLat): ReturnType<Deps['rides']> {
   if (!all.length) return { ways: [], notice: told };
   const ask = toAsk(all);
   const times = ask.length ? await bus.timesOf(cc, ask).catch((e: Error) => { console.warn('times:', e.message); return {}; }) : {};
+  const trains = await trainsOf(cc, all);
   const now = Date.now();
   const planned = (h: Hop, ready: number) => bus.planned(h.stops[0]!.code, h.line.no, h.line.route!.stops.at(-1)!, ready);
-  const good = best(all.flatMap((x) => timed(x, now, times, planned) ?? []), now);
+  const good = best(all.flatMap((x) => timed(x, now, times, planned, trains) ?? []), now);
   const foot = async (a: LonLat, b: LonLat) => (km(a, b) < 0.03 ? null : (await route('walk', a, b)) ?? undefined);
   const real: { x: Timed; feet: (Way | null)[] }[] = []; // with the true ways on foot, which can change what is best
   for (const x of good) {
@@ -86,7 +107,7 @@ async function byRide(from: LonLat, to: LonLat): ReturnType<Deps['rides']> {
     const feet: (Way | null | undefined)[] = [];
     for (const [i, [a, b]] of ends.entries()) feet.push(i && i < x.hops.length && x.hops[i - 1]!.stops.at(-1) === x.hops[i]!.stops[0] ? null : await foot(a, b));
     if (feet.includes(undefined)) continue;
-    const y = timed({ hops: x.hops, feet: feet.map((f) => f?.seconds ?? 0) }, now, times, planned);
+    const y = timed({ hops: x.hops, feet: feet.map((f) => f?.seconds ?? 0) }, now, times, planned, trains);
     if (y) real.push({ x: y, feet: feet as (Way | null)[] });
   }
   return { notice: told, ways: best(real.map((y) => y.x), now).map((x) => join(cc, x, real.find((y) => y.x === x)!.feet, from, to)) };
