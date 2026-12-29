@@ -22,7 +22,7 @@ import { useTheme } from '../../../src/theme';
 import { Body } from '../../../src/ui';
 
 const WAITS = 6_000; // ms: until the real times are here no train comes, so that none has to go again
-const TYPICAL = 'Halls and stairs are typical, not the real plan.', BUILT = 'Floors and platforms are the real ones, colours are close. Stairs, lifts and gates are typical.', DRAWN = 'Floors, platforms, the shape of the ticket hall and its exits are the real ones. Gates, stairs and colours are close.';
+const TYPICAL = 'Halls and stairs are typical, not the real plan.', BUILT = 'Floors and platforms are the real ones, colours are close. Stairs, lifts and gates are typical.', DRAWN = 'Floors, platforms, the shape of the ticket hall and its exits are the real ones. Gates, stairs and colours are close. Outlines: URA, data.gov.sg.';
 const says = (s: Side) => s.no || s.marks[0]!.no;
 const numbers = (l: Level) => l.rows.flat().filter((s): s is Side => !!s && !s.idle);
 

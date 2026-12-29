@@ -544,7 +544,7 @@ export async function build(name: string, levels: Level[], sheet: THREE.Texture)
       for (const e of [-0.6, 0.6]) k.box(0.05, 0.12, 0.34, x + d * 2.18, 0.95, z + e, 'lamp', SKIN.lamp).box(0.05, 0.12, 0.3, x - d * 2.17, 0.98, z + e, 'matt', SKIN.red);
       k.shade.push([x, z, 4.6, 1.9, 1]);
     };
-    car(-15, 1.5, SKIN.white, 1); car(17, 4.2, SKIN.red, 1); car(24.5, -1.5, SKIN.blue, -1); if (real) { car(-58, 1.5, SKIN.blue, 1); car(66, 1.5, SKIN.white, 1); car(52, -4.2, SKIN.red, -1); }
+    car(-15, 1.5, SKIN.white, 1); car(17, 4.2, SKIN.red, 1); car(24.5, -1.5, SKIN.blue, -1); if (L > 140) { car(-58, 1.5, SKIN.blue, 1); car(66, 1.5, SKIN.white, 1); car(52, -4.2, SKIN.red, -1); }
     k.soft(11, 2.95, 2.5, -20.5, 0.55, -4.3, 'shiny', SKIN.teal, 0.2, 0).soft(11.03, 1.25, 2.53, -20.5, 1.65, -4.3, 'shiny', SKIN.black, 0.2, 0).soft(10, 0.16, 2, -20.5, 3.48, -4.3, 'matt', SKIN.white, 0.05, 1);
     for (const a of [-3.6, 3.2]) for (const e of [-1.08, 1.08]) wheel(-20.5 + a, -4.3 + e, 0.48);
     k.done(f.root, all, true); contact(f.root, L, W, 0.19, 0, k.shade.map(([a, b, c, d, s]) => [a, b, c, d, s * 0.55]), 0, 0);
