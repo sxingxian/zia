@@ -142,7 +142,7 @@ export default function FlatMap({ hears, onStart, naming, area, quiet }: Props) 
   };
   // only the countries in sight, as each one means more to draw
   const drawn = lands.filter((m, i) => m.flat && (!i || (camera && inSight(camera, m).length))).map((m) => ({ cc: m.country, zooms: m.flat!.zooms }));
-  const style = useMemo(() => (fonts ? flatStyle(dark, `${folder()}${laid % 2 ? '/.' : ''}`, fonts, drawn) : null), [dark, fonts, laid, JSON.stringify(drawn)]); // another way to write the same folder: so that it is read again
+  const style = useMemo(() => (fonts ? flatStyle(dark, `${folder()}${'/.'.repeat(laid % 4)}`, fonts, drawn) : null), [dark, fonts, laid, JSON.stringify(drawn)]); // another way to write the same folder, so that it is read again; four of them, as two steps can come at once
 
   // --- moving ---
   function moved({ center, zoom, userInteraction }: ViewStateChangeEvent, rests: boolean) {
