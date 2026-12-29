@@ -16,6 +16,7 @@ import { FilmIn } from '../videos/Film';
 import type { Line, Message } from './chat';
 import { pieces, type Spot } from './mentions';
 import { PollIn } from './Poll';
+import { Swipe } from './Swipe';
 import { wide } from './wide';
 
 export type Who = { id: string; name: string; avatar: string | null };
@@ -76,19 +77,20 @@ function Photo({ m, ink, from }: { m: Message; ink: string; from: string | null 
   return <View style={{ width, aspectRatio: Math.max(0.75, Math.min(1.9, w / h)), borderRadius: 14, overflow: 'hidden', backgroundColor: c.line }}>{uri && <Image source={{ uri }} resizeMode="cover" fadeDuration={150} style={{ width: '100%', height: '100%' }} />}</View>;
 }
 
-export const Bubble = memo(function Bubble({ space, line, mine, who, seen, of, onHold, onAgain, onOpen }: { space: string; line: Extract<Line, { m: Message }>; mine: boolean; who: (id: string) => Who; seen: number; of: number; onHold: (m: Message) => void; onAgain: () => void; onOpen: (m: Message) => void }) {
+export const Bubble = memo(function Bubble({ space, line, mine, who, seen, of, onHold, onReply, onAgain, onOpen }: { space: string; line: Extract<Line, { m: Message }>; mine: boolean; who: (id: string) => Who; seen: number; of: number; onHold: (m: Message) => void; onReply?: (m: Message) => void; onAgain: () => void; onOpen: (m: Message) => void }) {
   const { c, fonts } = useTheme();
   const { m } = line, by = who(m.by), failed = m.state === 'failed' || m.state === 'full';
   const small = { color: c.mute, fontFamily: fonts.medium, fontSize: 12, lineHeight: 16 } as const;
   const foot = [clock(m.at), seen > 0 && (seen === of ? 'Seen by all' : `Seen by ${seen}`)].filter(Boolean).join(', ');
   const marks = m.reactions.map((r) => `${r.e}${r.by.length > 1 ? ` ${r.by.length}` : ''}`);
+  const reply = onReply && m.state === 'sent' ? () => onReply(m) : undefined;
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'flex-end', justifyContent: mine ? 'flex-end' : 'flex-start', gap: 8, paddingTop: line.name ? 8 : 3 }}>
+    <Swipe onReply={reply}><View style={{ flexDirection: 'row', alignItems: 'flex-end', justifyContent: mine ? 'flex-end' : 'flex-start', gap: 8, paddingTop: line.name ? 8 : 3 }}>
       {!mine && <View style={{ width: FACE, alignSelf: 'flex-end', marginBottom: line.foot ? 20 : 0 }}>{line.face && <Face id={avatarOf(by)} size={FACE} />}</View>}
       <View style={{ maxWidth: '80%', alignItems: mine ? 'flex-end' : 'flex-start' }}>
         {line.name && <Text numberOfLines={1} style={{ ...small, fontFamily: fonts.semibold, fontSize: 13, paddingLeft: 4, paddingBottom: 3 }}>{by.name}</Text>}
         <Pressable accessible={!m.poll} accessibilityRole="button" accessibilityLabel={`${mine ? 'You' : by.name}: ${m.video ? `${m.video.round ? 'Video note' : 'Video'}, ${length(m.video.ms)}. ${m.text}` : m.pic ? `Photo. ${m.text}` : m.poll ? `Poll: ${m.text}` : m.plan ? `Plan: ${m.text}` : m.file ? `File ${titleOf(m.file.name)}, ${kindOf(m.file.name)}, ${mb(m.file.bytes)}` : m.text}. ${foot}${marks.length ? `. Reactions: ${marks.join(', ')}` : ''}`} accessibilityHint="Hold for choices" delayLongPress={280} onLongPress={() => onHold(m)}
-          accessibilityActions={[{ name: 'longpress', label: 'Choices' }]} onAccessibilityAction={() => onHold(m)} onPress={failed ? onAgain : m.video ? () => onOpen(m) : m.pic ? () => { if (isHere(m.id)) onOpen(m); } : m.file || m.poll || m.plan ? () => onOpen(m) : undefined}
+          accessibilityActions={[{ name: 'longpress', label: 'Choices' }, ...(reply ? [{ name: 'reply', label: 'Reply' }] : [])]} onAccessibilityAction={(e) => { if (e.nativeEvent.actionName === 'reply') reply?.(); else onHold(m); }} onPress={failed ? onAgain : m.video ? () => onOpen(m) : m.pic ? () => { if (isHere(m.id)) onOpen(m); } : m.file || m.poll || m.plan ? () => onOpen(m) : undefined}
           style={({ pressed }) => ({ opacity: pressed ? 0.8 : 1 })}>
           <Said space={space} m={m} mine={mine} who={who} of={of + 1} onHold={() => onHold(m)} />
         </Pressable>
@@ -103,6 +105,6 @@ export const Bubble = memo(function Bubble({ space, line, mine, who, seen, of, o
               <Text style={{ ...small, color: failed ? c.dangerText : c.mute }}>{m.state === 'full' ? 'Not sent: no room for more photos' : failed ? 'Not sent. Tap to try again' : m.state === 'making' ? <Made id={m.id} /> : 'Waiting to be sent'}</Text>
             </View>)}
       </View>
-    </View>
+    </View></Swipe>
   );
 });

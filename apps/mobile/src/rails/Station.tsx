@@ -42,7 +42,7 @@ export function Badges({ marks, most = 3 }: { marks: Mark[]; most?: number }) {
 // `room`: how high the list may grow before it scrolls
 export function StationSheet({ i, flat, here, room, onWay, onClose }: { i: number; flat: boolean; here: LonLat | null; room: number; onWay?: () => void; onClose: () => void }) {
   const { c, fonts } = useTheme();
-  const { rails: r, cc } = useRails();
+  const { rails: r, cc, halls } = useRails();
   const now = useNow(10_000);
   const got = useTimes(cc, r && cc && r.stations[i] ? asks(cc, r, i) : []);
   const plan = useTimetable();
@@ -54,7 +54,7 @@ export function StationSheet({ i, flat, here, room, onWay, onClose }: { i: numbe
   const list = next?.length ? next.map(row) : [...table.map(row), ...byLine(all.filter((g) => !table.some((x) => x.mark.line === g.way.line)), (g) => (timed.has(g.way.line) ? 'Not now' : often(gap(g.way, new Date(now))))).map((g) => ({
     key: `${g.way.line} ${g.says}`, mark: g.way, to: g.way.name || g.to, note: g.way.name ? g.to : '', first: g.says, then: '', wayId: undefined as string | undefined,
   }))];
-  const deep = !!levelsOf(r, i);
+  const deep = !!levelsOf(r, i, cc, halls);
   const at = { cc, name: s.name, lon: s.lon, lat: s.lat }, saved = rails.isSaved(at);
   return (
     <Panel onClose={onClose}>

@@ -9,10 +9,10 @@ import { Kept } from './kept';
 export const rails = new Kept({ api, bytes: (path, max) => download(path, AbortSignal.timeout(60_000), max), load, save, now: Date.now });
 export const useRails = () => useSyncExternalStore(rails.subscribe, rails.get, rails.get);
 
-// The timetables, from when a station is open
+// The timetables, from when a station is open; the plans of the stations come with them
 export function useTimetable() {
-  const { rails: r, times } = useRails();
-  useEffect(() => { void rails.timed(); }, [r, times]);
+  const { rails: r, times, halls } = useRails();
+  useEffect(() => { void rails.timed(); }, [r, times, halls]);
   return times;
 }
 

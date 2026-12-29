@@ -80,7 +80,7 @@ export function flatStyle(dark: boolean, folder: string, letters: string, lands:
       } as unknown as LayerSpecification)),
       towns('wide', land), towns('near', land),
       { id: `${source}-stations`, type: 'symbol', source, 'source-layer': 'names', minzoom: 13, filter: kind('station'),
-        layout: { 'text-field': name, 'text-font': bold, 'text-size': ['interpolate', ['linear'], ['zoom'], 13, 11, 16, 13], 'text-max-width': 9, 'text-padding': 4 }, paint: { 'text-color': c.station, ...halo } },
+        layout: { 'text-field': name, 'text-font': bold, 'text-size': ['interpolate', ['linear'], ['zoom'], 13, 11, 16, 13], 'text-max-width': 9, 'text-padding': 2, 'text-variable-anchor': ['center', 'top', 'bottom', 'left', 'right'], 'text-radial-offset': 0.4, 'text-justify': 'auto' }, paint: { 'text-color': c.station, ...halo } },
     ];
   };
   return {

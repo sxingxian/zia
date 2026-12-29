@@ -12,6 +12,7 @@ export const IN = 5_000, WAIT = 20_000, OUT = 5_000; // ms to glide in, to stand
 const SAME = 60_000; // a train whose time was corrected by less than this is still the same one
 
 export function due(r: Rails, i: number, s: Side, got: { times: BusTimes; at: number } | undefined, now: number, plan: Next[] = []): Due {
+  if (s.idle) return [];
   const live = got && now - got.at <= STALE ? got.times : null, its = waysAt(r, i).filter((w) => s.ways.includes(w.id));
   if (live && s.to.length && Object.values(live).flat().some((l) => its.some((w) => isOf(w, l.no)))) return ofSide(r, i, s, live).flatMap((l) => coming(l, now).map((t) => t.at)).sort((a, b) => a - b);
   const timed = ofPlatform(plan, s);

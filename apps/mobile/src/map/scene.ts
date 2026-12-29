@@ -18,6 +18,7 @@ import { fixedOf, shown as withSigns, type Fixed } from './fixed.ts';
 import { makeShots, type ShotAt } from './shots.ts';
 import { makeBuses, type BusSign } from './buses.ts';
 import { makeSigns, type Sign, type Signs } from './signs.ts';
+import { type Look } from './tags.ts';
 import { Recorded } from './record.ts';
 import { litPart, moonAt, sunAt, toward, type Spot } from './sky.ts';
 import { detailed, farTree, grove, nearTree, skyLow, skyTop, sunGlow, toLight } from './surfaces.ts';
@@ -149,6 +150,7 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
   let people: People | null = null;
   let crowd: Marker[] = [];
   let signs: Signs | null = null;
+  let paint: Look = { card: '#ffffff', line: '#e6e2da', ink: '#1a1a2e' };
   const shots = makeShots(() => { dirty = true; });
   shots.root.renderOrder = 1.5;
   let posts: Sign[] = [];
@@ -455,8 +457,8 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
 
   // The signs the app asks for, over those of the map itself
   function post() {
-    fixed = deps.bare ? [] : withSigns([...tiles.values()].flatMap((t) => t?.fixed ?? []), goal, stopsToo);
-    signs?.set([...fixed, ...posts.filter((s) => s.kind !== 'bus')]);
+    fixed = deps.bare ? [] : withSigns([...tiles.values()].flatMap((t) => t?.fixed ?? []), goal, stopsToo, new Set(fixed.map((f) => f.id)));
+    signs?.set([...fixed, ...posts.filter((s) => s.kind !== 'bus')], paint);
     buses.set(posts.filter((s): s is BusSign => s.kind === 'bus'), Date.now());
     dirty = true;
   }
@@ -650,7 +652,8 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
     route.place(camera, origin, canvas.clientHeight);
     rails.place(camera, origin, canvas.clientHeight);
     const faces = people?.place(camera, origin, canvas.clientHeight) ?? [];
-    const placed = [...faces, ...shots.place(camera, origin, canvas.clientHeight, faces), ...(signs?.place(camera, origin, canvas.clientHeight) ?? []), ...buses.place(camera, origin, canvas.clientHeight, Date.now())];
+    const placed = [...faces, ...shots.place(camera, origin, canvas.clientHeight, faces), ...(signs?.place(camera, origin, canvas.clientHeight, dt) ?? []), ...buses.place(camera, origin, canvas.clientHeight, Date.now())];
+    if (signs?.fading()) dirty = true;
     deps.onMoved(placed);
     // the app hears of people who walk, and buses that drive, on a map that rests ten times a second
     if (moving) { if (resting) deps.onPlaced(null); } else if (!walking || time - told > 100) { told = time; deps.onPlaced(placed); }
@@ -828,8 +831,9 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
     },
     hit: (x: number, y: number) => (space ? undefined : people?.hit(x, y)),
     // bus stops, and the buses on their way to one
-    signs(list: Sign[], stops: boolean) {
+    signs(list: Sign[], stops: boolean, look: Look) {
       posts = list;
+      paint = look;
       stopsToo = stops;
       post();
     },
