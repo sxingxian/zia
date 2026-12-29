@@ -478,7 +478,7 @@ export async function build(name: string, levels: Level[], sheet: THREE.Texture)
     const N = p.walls.length, sum = p.walls.reduce((n, [x, z], q) => { const [a, b] = p.walls[(q + 1) % N]!; return n + x * b - a * z; }, 0);
     p.walls.forEach((c0, q) => {
       const c1 = p.walls[(q + 1) % N]!, [a, b] = sum > 0 ? [c0, c1] : [c1, c0], long = Math.hypot(b[0] - a[0], b[1] - a[1]), [dx, dz] = [(b[0] - a[0]) / long, (b[1] - a[1]) / long], [m, r] = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
-      if (side && Math.min(a[1], b[1]) > -SLIM / 2 - 0.3 && Math.max(Math.abs(a[0] - mid), Math.abs(b[0] - mid)) < 19.5) return; // the way to the platform
+      if (side && Math.max(Math.abs(a[1] + SLIM / 2), Math.abs(b[1] + SLIM / 2)) < 0.3 && Math.max(Math.abs(a[0] - mid), Math.abs(b[0] - mid)) < 19.5) return; // the way to the platform
       const n = new Kit(), here = ([x, z]: readonly [number, number, ...unknown[]]) => { const u = (x - m) * dx + (z - r) * dz; return Math.abs(-(x - m) * dz + (z - r) * dx) < 1.2 && Math.abs(u) < long / 2 ? [u] : []; }; // where on this wall
       const doors = p.out.filter((o) => !o.up).flatMap((o) => here(o.at).map((u) => ({ id: o.id, u: Math.min(long / 2 - 2.6, Math.max(2.6 - long / 2, u)) }))).sort((x, y) => x.u - y.u);
       let from = -long / 2;
