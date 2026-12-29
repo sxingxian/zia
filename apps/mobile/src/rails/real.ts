@@ -1,6 +1,7 @@
 // Stations as they were really built: their floors with the names on their own signs, which platform is where, and their colours.
 // For Singapore, read from public descriptions and photos of each station (facts only, no picture was taken over). Pure.
 import sg from './real-sg.json';
+import tw from './real-tw.json';
 
 export type Plat = [no: string, line: string, ...to: string[]]; // to: the next big stops as its signs say; '': trains end here; none: no train uses it
 export type Row = { at: [Plat, Plat | null]; side?: 1; joined?: 1 };
@@ -17,5 +18,5 @@ export type Plan = {
 };
 export type Real = { floors: Built[]; plan?: Plan; under?: Plan }; // under: the underpass its exits lead through
 
-const ALL: Record<string, Record<string, Real>> = { SG: sg as unknown as Record<string, Real> };
+const ALL: Record<string, Record<string, Real>> = { SG: sg as unknown as Record<string, Real>, TW: tw as unknown as Record<string, Real> };
 export const realOf = (cc: string | null | undefined, name: string): Real | undefined => ALL[cc ?? '']?.[name];
