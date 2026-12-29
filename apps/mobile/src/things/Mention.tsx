@@ -1,6 +1,6 @@
 // The list that comes up above the box when someone writes @
 import { useRef, useState } from 'react';
-import { Platform, Pressable, ScrollView, Text, View, type TextInputInstance, type TextInputSelectionChangeEvent } from 'react-native';
+import { Keyboard, Platform, Pressable, ScrollView, Text, View, type TextInputInstance, type TextInputSelectionChangeEvent } from 'react-native';
 import { avatarOf } from '../family/avatars';
 import { Face } from '../family/Face';
 import { P } from '../paths';
@@ -35,5 +35,5 @@ export function useMention(space: string | undefined, text: string, write: (v: s
       </ScrollView>
     </View>
   );
-  return { list, box: { ref, onSelectionChange: (e: TextInputSelectionChangeEvent) => setCursor(e.nativeEvent.selection.end) }, focus: () => ref.current?.focus() };
+  return { list, box: { ref, onSelectionChange: (e: TextInputSelectionChangeEvent) => setCursor(e.nativeEvent.selection.end) }, /* Android’s back button hides the keyboard alone */ focus: () => { if (ref.current?.isFocused() && !Keyboard.isVisible()) ref.current.blur(); ref.current?.focus(); } };
 }

@@ -113,7 +113,9 @@ function Talk({ in: { id: space, name, ...of } }: { in: Space }) {
   const toEnd = useRef(false), goDown = () => { if (toEnd.current) list.current?.scrollToOffset({ offset: 0, animated: false }); toEnd.current = false; };
 
   const write = (v: string) => { setText(v); drafts.set(space, v); };
-  const mention = useMention(space, text, write);
+  const mention = useMention(space, text, write), focus = useRef(mention.focus);
+  focus.current = mention.focus;
+  const answer = useCallback((m: Message) => { setRe(m); setTimeout(() => focus.current(), 200); }, []); // once it is back, or the menu is gone
 
   // mentions of this person that came since they last looked, until each was on the screen
   const from = useRef<number | null>(null), [met, setMet] = useState<ReadonlySet<string>>(new Set());
@@ -158,7 +160,7 @@ function Talk({ in: { id: space, name, ...of } }: { in: Space }) {
           maintainVisibleContentPosition={{ minIndexForVisible: 0, autoscrollToTopThreshold: 120 }}
           renderItem={({ item }) => ('day' in item ? <Day name={dayName(item.day, day)} />
             : 'note' in item ? item.shut ? <Note>{`${item.shut === 1 ? 'A message' : `${item.shut} messages`} from before this phone was in the chat`}</Note> : newPhone(item.by!, item.phone!)
-            : <Bubble space={space} line={item} mine={item.m.by === f.me} who={who} seen={item.m === last && item.m.by === f.me && item.m.state === 'sent' ? seenBy(item.m, all, others).length : 0} of={others.length} onHold={setHeld} onAgain={() => (item.m.video && !item.m.pic?.print ? again(item.m.id) : chat.again(space, item.m.id))} onOpen={look} />)} />
+            : <Bubble space={space} line={item} mine={item.m.by === f.me} who={who} seen={item.m === last && item.m.by === f.me && item.m.state === 'sent' ? seenBy(item.m, all, others).length : 0} of={others.length} onHold={setHeld} onReply={over ? undefined : answer} onAgain={() => (item.m.video && !item.m.pic?.print ? again(item.m.id) : chat.again(space, item.m.id))} onOpen={look} />)} />
       )}
       {over ? <View style={{ padding: 16, alignItems: 'center' }}><Body mute>{`The event is over. All of it is deleted on ${goneOn({ id: space, name, ...of })}.`}</Body></View> : <View style={{ paddingHorizontal: 16, paddingTop: 6, paddingBottom: 10, gap: 8, width: '100%', maxWidth: 560, alignSelf: 'center' }}>
         {missed && !mention.list && (
@@ -195,7 +197,7 @@ function Talk({ in: { id: space, name, ...of } }: { in: Space }) {
       {shown && <PaperSheet space={space} m={shown} mine={shown.by === f.me} from={shown.by === f.me ? 'you' : who(shown.by).name} onClose={() => setPaper(null)} />}
       {asked?.poll && <PollSheet space={space} m={asked} p={asked.poll} me={f.me} who={who} onClose={() => setVotes(null)} />}
       {give && <GiveChat space={space} {...give} onClose={() => setGive(null)} />}
-      {held && <MessageMenu space={space} m={all.messages.find((x) => x.id === held.id) ?? held} all={all} who={who} others={others} onReply={() => { setRe(held); setHeld(null); setTimeout(() => mention.focus(), 200); }} onClose={() => setHeld(null)} />}
+      {held && <MessageMenu space={space} m={all.messages.find((x) => x.id === held.id) ?? held} all={all} who={who} others={others} onReply={() => { setHeld(null); answer(held); }} onClose={() => setHeld(null)} />}
     </View>
   );
 }

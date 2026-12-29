@@ -13,7 +13,7 @@ export function group(spots: Spot2[], near: number): Spot2[][] {
 
 export type Want = { key: string; x: number; y: number; half: number; width: number; must?: boolean }; // must: a bus; where there is no room beside it, over other pictures, or below or above it
 export type Label = { key: string; left: number; top: number; width: number; side: 0 | 1 }; // side 1: left of the picture
-const TALL = 44;
+export const TALL = 44;
 type Box = { x0: number; y0: number; x1: number; y1: number };
 const over = (a: Box, b: Box) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
 

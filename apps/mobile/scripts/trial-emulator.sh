@@ -266,6 +266,7 @@ look_inside() { # what to type, its name
   tap 'Platforms? .*|.* Line.*'; sees 'To .*|Trains end here'; sleep 6; shot; sleep 25; shot; sleep 25; shot # a train comes and goes
   tap 'Back'; sees '3D view$'; sleep 10; shot # the map is still there
   tap '3D view$'; sleep 20; shot; tap 'Back' # and it opens again
+  tap 'Close'; sleep 8; tap "$2\$"; sees '3D view$'; sleep 5; shot # its name on the map opens it as well, and never the directions
 }
 if [ "$ONLY" = station ]; then
   look_inside 'a d m i r a l t y' 'Admiralty'
@@ -316,6 +317,10 @@ if [ "$ONLY" = chat ]; then
   adb logcat -d -s ReactNativeJS | grep 'trial: video works' || { adb logcat -d -s ReactNativeJS | grep 'trial: video' || echo 'the video check never ended'; exit 1; }
   tap 'Chicken rice, 2 votes'; sees 'Chicken rice, 3 votes'; shot # a poll
   tap 'Grandpa mentioned you.*'; sees 'Grandpa: @You.*'; sleep 3; [ -z "$(where 'Grandpa mentioned you.*')" ] || { echo 'the mention still counts as missed'; exit 1; }; shot
+  # a message is pulled to the left to answer it; let go early, nothing happens
+  pull() { local x y; read -r x y <<< "$(where 'Grandpa: @You.*')"; adb shell input motionevent DOWN "$x" "$y"; for d in 40 $2; do adb shell input motionevent MOVE $((x - d)) "$y"; done; [ -z "$3" ] || shot; adb shell input motionevent UP $((x - $1)) "$y"; sleep 3; }
+  pull 90 '60 90' ''; [ -z "$(where 'Do not answer this message')" ] || { echo 'a short pull answered'; exit 1; }
+  pull 260 '120 200 260' yes; sees 'Do not answer this message'; shot; tap 'Do not answer this message'; adb shell input keyevent 4; sleep 3
   tap 'Message to The Tans'; type_in h e l l o; shot # above the keyboard
   tap 'Send$'; adb shell input keyevent 4; sees 'You: hello.*'; sees 'Dad: .*'; shot
   # a mention, chosen from the list; what is typed next stands behind it

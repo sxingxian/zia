@@ -152,7 +152,17 @@ function Line({ line, now, to, first, live, planned, picked, onPress }: { line: 
 
 // `room`: how high the list may grow before it scrolls
 // `line`: the bus whose way the map shows; "I’m on this bus" is about that one
-export function StopSheet({ stop, now, room, line, onLine, onBoard, onClose }: { stop: BusStop; now: number; room: number; line?: BusLine; onLine: (l: BusLine) => void; onBoard?: (l: BusLine) => void; onClose: () => void }) {
+// A station or stop of the map before its times are here, or where nobody publishes any
+export function PostSheet({ name, note, onWay, onClose }: { name: string; note: string; onWay?: () => void; onClose: () => void }) {
+  return (
+    <Panel onClose={onClose}>
+      <Head title={name} note={note} />
+      {onWay && <View style={{ flexDirection: 'row' }}><Button grow={1} title="Directions" onPress={onWay} /></View>}
+    </Panel>
+  );
+}
+
+export function StopSheet({ stop, now, room, line, onLine, onBoard, onWay, onClose }: { stop: BusStop; now: number; room: number; line?: BusLine; onLine: (l: BusLine) => void; onBoard?: (l: BusLine) => void; onWay?: () => void; onClose: () => void }) {
   const { c, fonts } = useTheme();
   const s = useBus();
   const planned = !s.asks;
@@ -184,7 +194,8 @@ export function StopSheet({ stop, now, room, line, onLine, onBoard, onClose }: {
           {lines.map((l, i) => <Line key={rowOf(l)} line={l} picked={!!line && rowOf(l) === rowOf(line)} onPress={() => onLine(l)} now={now} to={l.says ?? towards(name.get(l.to) ?? '')} first={!i} live={live} planned={planned} />)}
         </ScrollView>
       ) : !!t && <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 15, lineHeight: 22 }}>{planned ? 'No bus is planned here in the next 6 hours.' : 'No bus is on its way here right now.'}</Text>}
-      {(!!s.failed || (!!line && !!onBoard)) && <View style={{ flexDirection: 'row', gap: 10 }}>
+      {(!!s.failed || !!onWay || (!!line && !!onBoard)) && <View style={{ flexDirection: 'row', gap: 10 }}>
+        {onWay && <Button ghost={!!s.failed || (!!line && !!onBoard)} grow={1} title="Directions" onPress={onWay} />}
         {!!s.failed && <Button grow={1} title="Try again" onPress={() => bus.again()} />}
         {!s.failed && line && onBoard && <Button grow={1.4} title={`I’m on ${byBus(line.no)}`} onPress={() => onBoard(line)} />}
       </View>}
