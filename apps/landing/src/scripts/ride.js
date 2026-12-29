@@ -114,7 +114,7 @@ export function ride({ isDark, still, onButton, onLeave }) {
 
     for (const c of home.clouds) if (!still) c.position.x = c.userData.x + Math.sin(now / 9000 + c.userData.x) * 0.7;
     home.table.rotation.y = still ? 0.5 : now / 14000;
-    for (const f of home.photos ?? []) { f.rotation.y = -home.table.rotation.y + blend('side'); }
+    for (const f of home.photos) { f.rotation.y = -home.table.rotation.y + blend('side'); }
     home.knob.position.y = FLOOR + mix(1.03, 0.92, pressed || alarmOn ? 1 : 0);
     for (const n of home.notes) { const s = n === held ? 1.14 : 1; n.userData.grow = mix(n.userData.grow, s, 1 - Math.exp(-dt * 16)); n.scale.setScalar(n.userData.grow); n.rotation.z = mix(n.rotation.z, n === held ? 0 : n.userData.turn, soon); }
 
@@ -204,7 +204,6 @@ export function ride({ isDark, still, onButton, onLeave }) {
       dpr = Math.min(devicePixelRatio, 2);
       [home] = await Promise.all([House.open(canvas), document.fonts?.load("800 40px 'Plus Jakarta Sans'")]);
       for (const [id, pal] of [['you', $('#pick :checked').value], ['mum', 'bunny'], ['dad', 'bear'], ['aiden', 'fox'], ['grandpa', 'owl']]) home.pal(id, `/pals/${pal}.svg`);
-      home.photo('/photos/wheel.webp', 0.62, -0.75, 0.62); home.photo('/photos/trees.webp', 0.85, 0.45, 0.42); home.photo('/photos/dome.webp', -0.5, 0.3, 0.55);
       home.changed = poke;
       canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); home = null; box.classList.add('plain'); });
       box.classList.add('ready');

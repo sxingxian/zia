@@ -4,14 +4,14 @@ import {
   Plane, PlaneGeometry, Raycaster, Scene, ShaderMaterial, SphereGeometry, TextureLoader, Vector2, Vector3, WebGLRenderer,
 } from 'three';
 import houseFile from '../assets/house.bin.gz?url';
-import cityFile from '../assets/near.bin.gz?url';
 import dayLight from '../assets/house-day.webp';
 import nightLight from '../assets/house-night.webp';
+import { town } from './town.js';
 
 export const FLOOR = 3.2; // metres from one floor to the next
 export { Vector3 };
 
-// ---------- the files, see scripts/house.py and scripts/bake-city.mjs ----------
+// ---------- the file, see scripts/house.py ----------
 async function open(url, name) {
   const r = await fetch(url);
   if (!r.ok) throw new Error(`${url}: ${r.status}`);
@@ -49,12 +49,6 @@ async function readHouse() {
   f.steps(new Int16Array(f.n * 3), 'position');
   f.steps(new Uint16Array(f.n * 2), 'uv', true);
   f.bytes(4, 'tint', true);
-  return f.done();
-}
-async function readCity() {
-  const f = await open(cityFile, 'ZIAC');
-  f.steps(new Int16Array(f.n * 3), 'position');
-  f.bytes(2, 'look');
   return f.done();
 }
 
@@ -97,16 +91,16 @@ void main() {
   gl_FragColor = vec4(finish(pow(t.rgb, vec3(2.2)) * light, vAt.y), t.a * uShow);
 }`,
 };
-// Zia's own map of Marina Bay, small, on the table
+// the town on the table
 const cityShader = {
-  vertexShader: 'attribute vec2 look; varying vec3 vAt; varying float vKind; void main() { vAt = position * 0.2; vKind = look.x; gl_Position = projectionMatrix * modelViewMatrix * vec4(vAt * vec3(1.0, 1.7, 1.0), 1.0); }',
+  vertexShader: 'attribute float kind; varying vec3 vAt; varying float vKind; void main() { vAt = position; vKind = kind; gl_Position = projectionMatrix * modelViewMatrix * vec4(vAt * vec3(1.0, 1.7, 1.0), 1.0); }',
   fragmentShader: /* glsl */ `uniform float uNight, uAlarm; uniform vec3 uSun; varying vec3 vAt; varying float vKind;
 void main() {
   float d = length(vAt.xz); if (d > 1230.0) discard;
   vec3 n = normalize(cross(dFdx(vAt), dFdy(vAt))); if (n.y < 0.0) n = -n;
   float s = 0.62 + 0.38 * max(dot(n, uSun), 0.0);
   vec3 c = vKind < 0.5 ? vec3(0.09, 0.27, 0.31) : vKind < 1.5 ? vec3(0.10, 0.42, 0.33) : vKind < 2.5 ? vec3(0.03, 0.15, 0.22) : vKind < 3.5 ? vec3(0.2, 0.42, 0.45) : vKind < 4.5 ? vec3(1.0, 0.72, 0.42)
-    : mix(vec3(0.22, 0.66, 0.6), vec3(0.8, 1.0, 0.95), clamp(vAt.y / 210.0, 0.0, 1.0)) * s;
+    : mix(vec3(0.22, 0.66, 0.6), vec3(0.8, 1.0, 0.95), clamp(vAt.y / 260.0, 0.0, 1.0)) * s;
   c = mix(c, vec3(1.0, 0.25, 0.25) * dot(c, vec3(0.5)), uAlarm * 0.7);
   gl_FragColor = vec4(c + vec3(0.2, 0.75, 0.65) * smoothstep(1190.0, 1226.0, d), 1.0);
 }`,
@@ -144,16 +138,12 @@ export class House {
     this.#button();
     this.#bus();
     this.#clouds();
-    // the map is not needed for the first picture
     this.table = new Group();
     this.table.position.set(0.2, 5 * FLOOR + 0.66, 0.1);
     this.scene.add(this.table);
-    readCity().then((g) => {
-      const c = new Mesh(g, new ShaderMaterial({ ...cityShader, uniforms: this.u, side: DoubleSide }));
-      c.scale.setScalar(1.46 / 1230); c.frustumCulled = false;
-      this.table.add(c);
-      this.changed?.();
-    }).catch(() => {}); // the table then stays empty
+    const t = this.add(this.table, town(), new ShaderMaterial({ ...cityShader, uniforms: this.u, side: DoubleSide }));
+    t.scale.setScalar(1.46 / 1230); t.frustumCulled = false;
+    this.#photos();
   }
 
   paint(color, more = {}) {
@@ -198,10 +188,10 @@ export class House {
   // ---------- the kitchen: notes one can move ----------
   #fridge() {
     this.notes = [
-      ['#FFE98A', -1.6, 1.72, 0.06, (c) => { c.font = font(800, 40); c.fillText('Shopping', 24, 62); c.font = font(600, 36); c.fillText('Milk', 24, 118); c.fillText('Bread', 24, 168); c.fillText('Kaya!!', 24, 218); c.fillRect(20, 105, 86, 5); }],
+      ['#FFE98A', -1.6, 1.72, 0.06, (c) => { c.font = font(800, 40); c.fillText('Shopping', 24, 62); c.font = font(600, 36); c.fillText('Milk', 24, 118); c.fillText('Bread', 24, 168); c.fillText('Jam!!', 24, 218); c.fillRect(20, 105, 86, 5); }],
       ['#FFC9DD', -1.14, 1.8, -0.08, (c) => { c.font = font(600, 38); c.fillText('Love you', 32, 74); c.fillText('Mum', 32, 120); c.strokeStyle = '#C8262A'; c.lineWidth = 10; c.lineCap = 'round'; c.beginPath(); c.moveTo(164, 222); c.bezierCurveTo(70, 170, 110, 118, 160, 156); c.bezierCurveTo(206, 112, 250, 172, 164, 222); c.stroke(); }],
       ['#BFE3FF', -1.56, 1.22, -0.05, (c) => { c.font = font(600, 36); c.fillText('Football', 24, 76); c.fillText('boots: size', 24, 124); c.fillText('6 now', 24, 172); }],
-      ['#C6F3D3', -1.16, 1.28, 0.07, (c) => { c.font = font(600, 34); c.fillText('Kopi at the', 24, 70); c.fillText('park, Sunday', 24, 114); c.fillText('8am?', 24, 158); c.font = font(800, 34); c.fillText('Grandpa', 24, 216); }],
+      ['#C6F3D3', -1.16, 1.28, 0.07, (c) => { c.font = font(600, 34); c.fillText('Coffee at the', 24, 70); c.fillText('park, Sunday', 24, 114); c.fillText('8am?', 24, 158); c.font = font(800, 34); c.fillText('Grandpa', 24, 216); }],
     ].map(([color, x, y, turn, write], i) => {
       const map = sheet(256, 256, (c, w, h) => { c.fillStyle = color; c.beginPath(); c.roundRect(2, 2, w - 4, h - 4, [8, 8, 54, 8]); c.fill(); c.fillStyle = '#15161D'; write(c); });
       const n = this.add(this.scene, new PlaneGeometry(0.44, 0.44), this.paint(color, { map }), x, 3 * FLOOR + y, -1.165 + i * 0.006);
@@ -260,18 +250,22 @@ export class House {
     });
   }
 
-  // a photo on a stem over the map
-  photo(url, x, z, up) {
-    new TextureLoader().load(url, (map) => {
-      map.colorSpace = '';
+  // photos on stems over the map: drawn, of nowhere
+  #photos() {
+    const sky = (c, w, h, a, b) => { const g = c.createLinearGradient(0, 0, 0, h); g.addColorStop(0, a); g.addColorStop(1, b); c.fillStyle = g; c.fillRect(0, 0, w, h); };
+    const disc = (c, color, x, y, r) => { c.fillStyle = color; c.beginPath(); c.arc(x, y, r, 0, 7); c.fill(); };
+    const shape = (c, color, ...p) => { c.fillStyle = color; c.beginPath(); p.forEach(([x, y]) => c.lineTo(x, y)); c.fill(); };
+    const beach = (c, w, h) => { sky(c, w, h, '#FF9E80', '#FFE0A3'); disc(c, '#FFF6D8', 168, 88, 30); c.fillStyle = '#2E9CB0'; c.fillRect(0, 96, w, 44); c.fillStyle = '#F7D9A0'; c.fillRect(0, 134, w, 70); c.fillStyle = '#8A4B3A'; c.fillRect(82, 92, 5, 84); shape(c, '#E8504F', [28, 104], [84, 62], [142, 104]); shape(c, '#FFF6E9', [66, 104], [84, 62], [104, 104]); };
+    const hills = (c, w, h) => { sky(c, w, h, '#7CC4F2', '#DDF4FB'); shape(c, '#6C8FB8', [-20, 160], [84, 38], [190, 160]); shape(c, '#FFFFFF', [60, 66], [84, 38], [109, 67], [92, 76], [82, 66], [72, 76]); shape(c, '#4F9F78', [80, 170], [190, 78], [300, 170]); c.fillStyle = '#3C8B62'; c.fillRect(0, 148, w, 60); shape(c, '#FFB347', [104, 172], [138, 124], [172, 172]); shape(c, '#7A4A1E', [128, 172], [138, 142], [148, 172]); };
+    const cake = (c, w, h) => { sky(c, w, h, '#3A2350', '#7A3B62'); disc(c, 'rgb(255 200 120 / .35)', 135, 70, 76); c.fillStyle = '#FFF1E0'; c.beginPath(); c.roundRect(66, 104, 138, 66, 10); c.fill(); c.fillStyle = '#F2799B'; c.beginPath(); c.roundRect(66, 98, 138, 24, 10); c.fill(); ['#7FD1FF', '#FFE27A', '#8FE3B4'].forEach((f, i) => { c.fillStyle = f; c.fillRect(96 + i * 36, 62, 8, 38); disc(c, '#FFD27A', 100 + i * 36, 54, 8); }); };
+    this.photos = [[beach, 0.62, -0.75, 0.62], [cake, 0.85, 0.45, 0.42], [hills, -0.8, 0.45, 0.5]].map(([draw, x, z, up]) => {
       const g = new Group();
       this.add(g, new BoxGeometry(0.012, up, 0.012), this.paint('#FFFFFF', { glow: 0.7 }), 0, up / 2, 0);
       this.add(g, new BoxGeometry(0.5, 0.42, 0.015), this.paint('#FFFFFF', { glow: 0.5 }), 0, up + 0.2, 0);
-      this.add(g, new PlaneGeometry(0.45, 0.34), this.paint('#fff', { map, glow: 0.6 }), 0, up + 0.22, 0.009);
+      this.add(g, new PlaneGeometry(0.45, 0.34), this.paint('#fff', { map: sheet(270, 204, draw), glow: 0.6 }), 0, up + 0.22, 0.009);
       g.position.set(x, 0, z);
-      (this.photos ??= []).push(g);
       this.table.add(g);
-      this.changed?.();
+      return g;
     });
   }
 
