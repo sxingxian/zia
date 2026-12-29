@@ -109,6 +109,29 @@ details img,.paper{display:block;width:100%;max-width:420px;border-radius:14px}
 .empty{text-align:center;padding:44px 22px}
 .choice small{display:block;font-size:13px;color:var(--mute);line-height:1.4}
 .choice:has(small){align-items:flex-start;padding:11px 0}
+.write{max-width:820px}
+.write textarea{font-size:15px;border-color:var(--line);background:var(--card);min-height:60vh}
+.write .two{position:sticky;bottom:0;background:var(--bg);padding:12px 0;margin-top:10px}
+.write code{font:600 13px ui-monospace,monospace;color:var(--ink)}
+.write .box:not(.refused){background:var(--card);border:1px solid var(--line)}
+.write summary{padding:0;min-height:0}
+.write .box ul{margin-top:8px}
+.write .box li{margin-left:18px}
+.pad>label:first-of-type{margin-top:0}
+.turn .main{color:var(--accentInk)}
+input[type=date]{max-width:220px}
+.diff{padding:12px 0;overflow-wrap:anywhere}
+ins{background:var(--good);color:var(--accentText);text-decoration:none;border-radius:4px;font-weight:600}
+del{background:var(--badBg);color:var(--bad);border-radius:4px}
+.prose{max-width:68ch;overflow-wrap:anywhere}
+.prose .draft{padding:12px 16px;border-radius:14px;background:var(--waitBg);color:var(--wait);margin-bottom:18px}
+.prose .lead{font-size:17px;margin-top:14px}
+.prose .mute{color:var(--mute)}
+.prose>h2{font-size:19px;margin-top:28px}
+.prose h3{margin-top:18px}
+.prose p{margin-top:8px}
+.prose ul{padding-left:20px}
+.prose li{margin-top:7px}
 @media (max-width:1000px){.tiles{grid-template-columns:1fr 1fr}.tiles li:last-child:nth-child(odd){grid-column:1/-1}}
 @media (max-width:760px){
   body{display:block}
