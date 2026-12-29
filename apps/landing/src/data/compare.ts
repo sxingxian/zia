@@ -16,12 +16,7 @@ export const gaps: [what: string, ...Cell[]][] = [
   ['Bus times and shared rides', ['yes', 'In five places so far'], none, none, none, none],
   ['No ads, no selling where you are', ['yes', 'Never'], ['no', 'May share exact places with partners'], ['part', 'Ads in the Updates tab, not in chats'], ['part', 'Its App Store label lists tracking'], ['no', 'Ads in the free plan']],
 ];
-// It would not be fair to leave these out
-export const ahead: [what: string, ...Cell[]][] = [
-  ['Updates while the app is closed', ['no', 'Planned, needs Google’s approval'], ['yes', 'Yes'], ['part', 'Not stated where we looked'], ['yes', 'Yes'], ['no', 'No location listed']],
-  ['Notices a car crash', ['no', 'No'], ['yes', 'Yes'], none, none, none],
-  ['On iPhone', ['no', 'After Android'], ['yes', 'Yes'], ['yes', 'Yes'], ['yes', 'Yes'], ['yes', 'Yes']],
-];
+// Where all of this was read. The page does not show it (the owner's wish): it is kept for when someone asks.
 export const sources: [app: string, ...[name: string, url: string][]][] = [
   ['Life360', ['plans', 'https://www.life360.com/plans-pricing-ap'], ['SOS', 'https://support.life360.com/hc/en-us/articles/23053474049687'], ['privacy policy', 'https://legal.corp.life360.com/hc/en-us/articles/16038777217175'], ['App Store', 'https://apps.apple.com/us/app/-/id384830320']],
   ['WhatsApp', ['live location', 'https://blog.whatsapp.com/share-your-live-location'], ['how long it lasts (TechRadar)', 'https://www.techradar.com/how-to/how-to-share-location-on-whatsapp'], ['events', 'https://faq.whatsapp.com/3313983622238973/'], ['ads (Engadget)', 'https://www.engadget.com/apps/whatsapp-has-ads-now-but-only-in-the-updates-tab-144829657.html']],
