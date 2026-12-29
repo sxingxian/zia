@@ -19,7 +19,7 @@ import { madeBy, signedBy, toAdd, toSignIn, unb64 } from './passkeys';
 import { inWords, named } from './niko';
 import { COUNTRY, FILE, RECHECK_MS, VERSION, archiveOf, key, openArchive, readEntry, readManifest, type MapSource, type MapStore, type Range, type Tiles } from './maps';
 import type { Trips } from './trips';
-import { isText, type TextName, type TextVersion } from '@zia/shared/texts';
+import { isText, type TextName, type TextNews, type TextVersion } from '@zia/shared/texts';
 
 export type Maps = { store: MapStore; source: MapSource; limitBytes: number };
 export type Rooms = {
@@ -40,7 +40,7 @@ export type Rooms = {
   live(space: string): Promise<s.Live[]>; // everyone's latest, by the same rules as on the map
   clear?(space: string): Promise<void>; // an event that is long over
 };
-export type Deps = { db: Db; mail: Mailer; pepper: string; maps?: Maps; rooms?: Rooms; trips?: Trips; bus?: Partial<Record<string, BusSource>>; feed?: AskFeed; plans?: Plans; roads?: Roads; switches?: () => Promise<s.BusSwitches>; texts?: (name: TextName) => Promise<TextVersion[]>; shop?: Shop; secret?: string; signers?: () => Promise<string[]>; reviewer?: (email: string) => Promise<string | null> };
+export type Deps = { db: Db; mail: Mailer; pepper: string; maps?: Maps; rooms?: Rooms; trips?: Trips; bus?: Partial<Record<string, BusSource>>; feed?: AskFeed; plans?: Plans; roads?: Roads; switches?: () => Promise<s.BusSwitches>; texts?: (name: TextName) => Promise<TextVersion[]>; textNews?: () => Promise<TextNews[]>; shop?: Shop; secret?: string; signers?: () => Promise<string[]>; reviewer?: (email: string) => Promise<string | null> };
 type Env = { Variables: { deps: Deps; userId: string; tokenHash: string } };
 
 type PlusRow = { state: 'pending' | 'on' | 'unpaid' | 'ended'; until: number | null; renews: boolean; age: number; iv: string; sealed: string };
@@ -218,6 +218,8 @@ export function createApp(getDeps: (env: unknown) => Deps) {
     await next();
   });
 
+  // For the app's notice of a change. Public too, so it costs no look at the session
+  app.get('/texts', async (c) => c.json({ news: (await c.get('deps').textNews?.()) ?? [] }));
   // The published privacy policy or terms, for the website. Public, and nobody has to be signed in
   app.get('/texts/:name', async (c) => {
     const name = c.req.param('name'), { texts } = c.get('deps');

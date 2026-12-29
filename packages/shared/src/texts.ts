@@ -1,6 +1,6 @@
 // The privacy policy and the terms: written in a few signs, edited in the admin portal, shown on the website.
 //   ## Heading   ### Smaller heading   - point   **bold**   [words](/page or https://…)   ## Heading {#name} for links to it
-// Not in index.ts, so that the app does not carry it.
+// Not in index.ts: the app takes only what it needs for its notice of a change.
 export const TEXTS = { privacy: 'Privacy policy', terms: 'Terms of use' } as const;
 export type TextName = keyof typeof TEXTS;
 export const isText = (s: string): s is TextName => Object.hasOwn(TEXTS, s);
@@ -8,6 +8,9 @@ export const TEXT_MOST = 60_000; // letters; the same in 0025_texts.sql
 
 // What the website may show: the version in force, and one that is announced. `starts` is a day, 2027-01-31.
 export type TextVersion = { text: string; starts: string; now: boolean };
+// What the app tells people about a new version, in the owner's words
+export type TextNews = { name: TextName; n: number; starts: string; now: boolean; news: string };
+export const NEWS_MOST = 400; // the same in 0026_text_news.sql
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const goes = (to: string) => /^(https:\/\/|mailto:|#|\/(?![/\\]))[^\\*"<>]*$/.test(to);

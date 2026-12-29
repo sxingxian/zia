@@ -117,6 +117,7 @@ details img,.paper{display:block;width:100%;max-width:420px;border-radius:14px}
 .write summary{padding:0;min-height:0}
 .write .box ul{margin-top:8px}
 .write .box li{margin-left:18px}
+input+.note,textarea+.note{margin-top:8px}
 .pad>label:first-of-type{margin-top:0}
 .turn .main{color:var(--accentInk)}
 input[type=date]{max-width:220px}
