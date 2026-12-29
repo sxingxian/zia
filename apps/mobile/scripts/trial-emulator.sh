@@ -100,6 +100,7 @@ tap() {
 leave() { tap 'End$|Done$'; sleep 5; [ -z "$(where 'Done$')" ] || tap 'Done$'; }
 
 # Letter by letter, once the keyboard is up: Android drops keys that a busy app does not take within seconds
+page() { adb shell am start -a android.intent.action.VIEW -d "'zia://$1'" "$app" > /dev/null; }
 type_in() { sleep 20; for k in "$@"; do adb shell input text "$k"; sleep 4; done; }
 
 # the emulator is slow, and "Pixel Launcher isn't responding" would cover the app
@@ -117,7 +118,6 @@ adb logcat -c
 # On an emulator of its own: ending an app that draws a map can take the emulator's graphics down with it.
 if [ "$ONLY" = ride ]; then
 for p in ACCESS_FINE_LOCATION ACCESS_COARSE_LOCATION ACCESS_BACKGROUND_LOCATION POST_NOTIFICATIONS; do adb shell pm grant "$app" "android.permission.$p"; done
-page() { adb shell am start -a android.intent.action.VIEW -d "'zia://$1'" "$app" > /dev/null; }
 page 'family/closed?space=trial'
 tap 'Keep sharing$'
 sleep 5; shot
@@ -152,7 +152,6 @@ fi
 
 # --- Installed over an older app, with an old map on the phone: ONLY=over ---
 if [ "$ONLY" = over ]; then
-page() { adb shell am start -a android.intent.action.VIEW -d "'zia://$1'" "$app" > /dev/null; }
 notes() { adb shell cat "/data/data/$app/files/maps.json"; }
 ask() { notes | python3 -c "import json,sys; s=json.load(sys.stdin); c=s['countries'].get('SG',{}); print($1)" 2> /dev/null || true; }
 newest=$(gh api "repos/$GITHUB_REPOSITORY_OWNER/zia-maps/git/matching-refs/tags/sg-" --jq '.[].ref' | sed 's/.*sg-//' | sort -V | tail -1)
@@ -302,7 +301,6 @@ if [ -n "$abroad" ]; then
 fi
 if [ "$ONLY" = chat ]; then
   adb shell am force-stop "$app"
-  page() { adb shell am start -a android.intent.action.VIEW -d "'zia://$1'" "$app" > /dev/null; }
   # back in the chat until this is well in view
   older() {
     for _ in $(seq 10); do if [ -n "$(where "$1")" ]; then adb shell input swipe 540 1000 540 1300 800; sleep 3; echo "saw: $1"; return; fi; adb shell input swipe 540 1000 540 1600 800; sleep 3; done
@@ -362,7 +360,6 @@ if [ "$ONLY" = chat ]; then
 fi
 if [ "$ONLY" = plans ]; then
   adb shell am force-stop "$app"
-  page() { adb shell am start -a android.intent.action.VIEW -d "'zia://$1'" "$app" > /dev/null; }
   adb shell appops set "$app" SCHEDULE_EXACT_ALARM allow # else Android may let it ring some minutes late
   page plans; sees 'Football,.*'; shot
   tap 'December.*|January.*|.*Show the month'; sees '.*Show the week'; shot; tap '.*Show the week'
@@ -401,7 +398,6 @@ if [ "$ONLY" = plans ]; then
   exit
 fi
 if [ "$ONLY" = calendar ]; then
-  page() { adb shell am start -a android.intent.action.VIEW -d "'zia://$1'" "$app" > /dev/null; }
   # a calendar on this phone: once, every Monday and Wednesday, whole days, over midnight, and with a link that must not come along
   who='account_name=walk&account_type=LOCAL'
   adb shell "content insert --uri 'content://com.android.calendar/calendars?caller_is_syncadapter=true&$who' --bind account_name:s:walk --bind account_type:s:LOCAL --bind name:s:own --bind calendar_displayName:s:Own --bind calendar_color:i:-16776961 --bind calendar_access_level:i:700 --bind ownerAccount:s:walk --bind visible:i:1 --bind sync_events:i:1"
@@ -435,7 +431,6 @@ if [ "$ONLY" = calendar ]; then
 fi
 if [ "$ONLY" = moments ]; then
   adb shell am force-stop "$app"
-  page() { adb shell am start -a android.intent.action.VIEW -d "'zia://$1'" "$app" > /dev/null; }
   shot; adb push "emulator/${ONLY}1.png" /sdcard/Pictures/walk.png > /dev/null # a photo to choose
   adb shell content call --method scan_volume --uri content://media --arg external_primary > /dev/null; sleep 5
   page moments; sees 'Photo from Aiden.*'; shot
@@ -468,7 +463,6 @@ if [ "$ONLY" = moments ]; then
 fi
 if [ "$ONLY" = notes ]; then
   adb shell am force-stop "$app"
-  page() { adb shell am start -a android.intent.action.VIEW -d "'zia://$1'" "$app" > /dev/null; }
   page family; sees 'Fridge door, .*'; shot
   page notes; sees '.*Shopping.*'; shot
   # a note comes off when it is held, and lies on top where it is let go
@@ -563,7 +557,6 @@ if [ "$ONLY" = year ]; then # the film of the year, with 2 pictures a second: 30
   exit
 fi
 if [ "$ONLY" = sharing ]; then
-  page() { adb shell am start -a android.intent.action.VIEW -d "'zia://$1'" "$app" > /dev/null; }
   chooser() { for _ in $(seq 20); do ! adb shell dumpsys activity activities | grep -qE 'ResumedActivity.*(Chooser|Resolver)' || { echo 'the chooser is open'; sleep 6; shot; adb shell input keyevent 4; sleep 3; return; }; sleep 2; done; echo 'no chooser'; return 1; }
   # an invitation, with its picture
   page family; tap 'Invite someone'; tap 'Next$'; sees 'A 3D picture of a town.*'; sleep 5; shot
@@ -686,7 +679,6 @@ sleep 60; shot
 adb shell pidof "$app"
 if [ "${ONLY:-}" = look ]; then
   # Light 3D and back: there at once, and the full map again after its download
-  page() { adb shell am start -a android.intent.action.VIEW -d "'zia://$1'" "$app" > /dev/null; }
   other() { page maps; tap 'Change map'; tap "$1, .*"; sleep 2; shot; tap "$2"; sleep 5; page map; sleep 60; shot; }
   other 'Light 3D' 'Use Light 3D'
   other '3D' 'Download, .*|Use 3D'
