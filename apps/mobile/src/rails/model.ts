@@ -121,6 +121,11 @@ export async function build(name: string, levels: Level[], sheet: THREE.Texture)
     k.box(3.1, 2, 0.05, x, h, z, 'matt', SKIN.white).box(2.9, 1.8, 0.05, x, h, z + e * 0.02, 'matt', a);
     k.add(n % 2 ? new THREE.CircleGeometry(0.6, 28) : new THREE.ShapeGeometry(new THREE.Shape([[-1.4, -0.85], [-0.4, 0.45], [0.25, -0.35], [0.7, 0.1], [1.4, -0.85]].map(([p, q]) => new THREE.Vector2(p, q)))), 'matt', b, x + (n % 2 ? 0.5 * e : 0), h, z + e * 0.06, turn);
   };
+  const board = (k: Kit, h: number, z: number, e: number) => { // the name of the station, large, on a wall
+    if (!canWrite(name)) return;
+    const size = Math.min(1.5, 11 / wide(name));
+    k.box(wide(name) * size + 1.2, size * 1.5, 0.06, 0, h, z, 'matt', SKIN.night).text(name, size, 0, h, z + e * 0.05, e > 0 ? 0 : Math.PI, '#ffffff');
+  };
   function people(f: Floor, places: [number, number, number][], keep: Kit['shade'], base = 0, sun = false) {
     const at = places.filter(([x, z]) => !keep.some(([a, b, w, d]) => Math.abs(x - a) < w / 2 + 0.35 && Math.abs(z - b) < d / 2 + 0.35));
     if (!at.length) return;
@@ -194,13 +199,14 @@ export async function build(name: string, levels: Level[], sheet: THREE.Texture)
     k.soft(4.4, 1.1, 1.6, 0, 0, 5, 'matt', SKIN.teal, 0.1, 0.8).soft(4.7, 0.1, 1.9, 0, 1.1, 5, 'matt', SKIN.white, 0.04, 0);
     lift(k, 0, h);
     const sides = levels.filter((l) => l.kind === 'plats' && l.high > 0 === f.level.high > 0).flatMap((l) => l.rows.flat()).filter((s): s is Side => !!s), said = [...new Map(sides.filter(label).map((s) => [label(s), { side: s }])).values()];
-    sign(k, -6, 0, 5.2, said.slice(0, 5)); sign(k, 6, 0, 5.2, said.length > 5 ? said.slice(5, 10) : said);
+    for (const [x, its] of [[-6, said.slice(0, 5)], [6, said.length > 5 ? said.slice(5, 10) : said]] as const) sign(k, x, 0, 7.4, [{ words: name }, ...its]);
     for (const e of [-1, 1]) {
       const n = new Kit(), z = e * (W / 2 - 0.25);
       if (above) n.box(L, h, 0.1, 0, h / 2, z, 'glass', SKIN.glass); else n.box(L, h, 0.5, 0, h / 2, z, 'wall', SKIN.wall);
       for (let q = 0; above && q <= 10; q++) n.box(0.16, h, 0.2, -L / 2 + 0.1 + (q * (L - 0.2)) / 10, h / 2, z, 'shiny', SKIN.steel);
       n.box(L - 0.08, 0.3, 0.56, 0, 0.15, z, 'matt', SKIN.dark);
-      for (let q = 0; !above && q < 5; q++) poster(n, q, -14.5 + q * 7.2, 3.6, z - e * 0.28, -e);
+      board(n, h / 2 + 0.3, z - e * 0.28, -e);
+      for (let q = 0; !above && q < 5; q++) if (q !== 2) poster(n, q, -14.5 + q * 7.2, 3.6, z - e * 0.28, -e);
       n.done(wall(f, 0, e), all);
       const w = new Kit();
       if (above) w.box(0.1, h, W, e * (L / 2 - 0.25), h / 2, 0, 'glass', SKIN.glass).box(0.2, 0.3, W, e * (L / 2 - 0.25), h - 0.15, 0, 'shiny', SKIN.steel); else w.box(0.5, h, W, e * (L / 2 - 0.25), h / 2, 0, 'wall', SKIN.wall);
@@ -276,12 +282,12 @@ export async function build(name: string, levels: Level[], sheet: THREE.Texture)
     for (const e of [-1, 1]) {
       const row = l.rows[e > 0 ? l.rows.length - 1 : 0]!, s = (e > 0 ? row[0] : row[1]) ?? row[0], line = s.marks[0]!.colour, z = e * (wideAll / 2 - 0.2), n = new Kit(), high = up1 ? 1.1 : h;
       n.box(L, high - BED, 0.4, 0, (BED + high) / 2, z, up1 ? 'grain' : 'wall', up1 ? SKIN.stone : SKIN.wall).box(L - 0.08, 0.5, 0.5, 0, BED + 0.25, z, 'matt', SKIN.dark);
-      if (up1) n.box(L - 0.08, 0.3, 0.46, 0, 0.6, z, 'matt', line);
-      else {
-        n.box(L - 0.08, 1.1, 0.46, 0, 1.75, z, 'matt', line);
-        for (const x of [-19, 0, 19]) n.text(name, Math.min(0.62, 8 / Math.max(1, wide(name))), x, 1.75, z - e * 0.25, e > 0 ? Math.PI : 0, inkOn(line));
-        for (const x of [-9.5, 9.5]) poster(n, (x > 0 ? 2 : 0) + (e > 0 ? 1 : 0), x, 3.7, z - e * 0.23, -e);
-      }
+      const [tall, at, most] = up1 ? [0.66, 0.62, 0.5] : [1.1, 1.75, 0.85];
+      n.box(L - 0.08, tall, 0.46, 0, at, z, 'matt', line);
+      for (const x of [-19, 0, 19]) n.text(name, Math.min(most, 11 / Math.max(1, wide(name))), x, at, z - e * 0.25, e > 0 ? Math.PI : 0, inkOn(line));
+      board(n, 3.95, z - e * 0.23, -e); // above the trains that stand before it
+      if (up1) for (const x of [-2.5, 2.5]) n.box(0.16, 3, 0.16, x, 2.4, z, 'shiny', SKIN.steel);
+      if (!up1) for (const x of [-9.5, 9.5]) poster(n, (x > 0 ? 2 : 0) + (e > 0 ? 1 : 0), x, 3.7, z - e * 0.23, -e);
       n.done(wall(f, 0, e), all);
       if (up1) continue;
       const shape = new THREE.Shape([[-wideAll / 2, BED], [wideAll / 2, BED], [wideAll / 2, h], [-wideAll / 2, h]].map(([a, b]) => new THREE.Vector2(a, b))), w = new Kit(); // the ends, with the mouths of the tunnels
