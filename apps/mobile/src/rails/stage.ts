@@ -22,31 +22,35 @@ export async function startStage(screen: RNCanvasContext, o: { name: string; lev
   renderer.shadowMap.enabled = true;
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(FOV, 1, 5, 900), model = await build(o.name, o.levels, sheet);
   const sun = new THREE.DirectionalLight(o.dark ? '#c6d2ff' : '#fff2dc', o.dark ? 1.5 : 2.6), sky = new THREE.HemisphereLight('#ffffff', '#cbbba6', o.dark ? 1.5 : 2.1);
-  sun.position.set(-34, 60, 42); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.05;
-  const reach = model.half + 22;
-  Object.assign(sun.shadow.camera, { left: -52, right: 52, top: reach, bottom: -reach, near: 5, far: 180 });
+  sun.position.set(-34, 60, 42).multiplyScalar(model.long / 60 > 1 ? 2 : 1); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.05;
+  const reach = model.half + 22, side = model.long / 2 + 22;
+  Object.assign(sun.shadow.camera, { left: -side, right: side, top: side - 52 + reach, bottom: 52 - side - reach, near: 5, far: 180 + side });
   sun.shadow.autoUpdate = false; sun.shadow.needsUpdate = true;
   scene.add(model.root, sun, sun.target, sky);
   renderer.setClearColor(new THREE.Color().setStyle(o.ground, THREE.LinearSRGBColorSpace), 1); // as it is: this is no part of the lit scene
 
   const berths = new Map(model.floors.flatMap((f) => f.trains.map((t) => [t.side, new Berth()] as const)));
   let size = { width: 1, height: 1 }, room = { top: 0, bottom: 0, right: 0 }; // what lies over the picture
-  let on = -1, turn = 0.9, tip = 1.2, zoom = 1, spin = o.still ? 0 : 0.00006, fast = 0; // radians a ms
-  let aim = { y: 0, far: 300 }, from: { t: number; up: number[]; y: number; far: number; tip: number } | null = null;
+  let on = -1, turn = model.long > 60 ? 1.15 : 0.9, tip = 1.2, zoom = 1, spin = o.still ? 0 : 0.00006, fast = 0; // radians a ms
+  let aim = { y: 0, far: 300 }, aside = { x: 0, z: 0 }, from: { t: number; up: number[]; y: number; far: number; tip: number } | null = null;
   let last = 0, drawn = 0, busy = 0, gone = false, shown = false;
 
-  const wide = Math.hypot(60, model.half * 2);
+  const wide = Math.hypot(model.long, model.half * 2);
   const goal = () => (on < 0 ? (model.top + model.foot) / 2 : model.floors[on]!.y + 1.5);
   function fit() { // so that it fills the free part of the screen
     const free = Math.max(160, size.height - room.top - room.bottom), v = Math.tan((FOV / 2) * (Math.PI / 180)), f = model.floors[on];
-    const tall = f ? f.half * 1.3 + 12 : model.top - model.foot + model.half + 12, across = f ? 62 : wide + 4;
+    const tall = f ? f.half * 1.3 + 12 : model.top - model.foot + model.half + 12, across = f ? model.long + 2 : wide + 4;
+    if (model.long > 60) { // a whole station is long: as it lies now, seen from here
+      const [w, d] = [model.long, f ? f.half * 2 : model.half * 2 + 20], [cos, sin] = [Math.abs(Math.cos(turn)), Math.abs(Math.sin(turn))], flat = Math.cos(on < 0 ? 1.18 : 0.95);
+      return Math.max((((w * sin + d * cos) * flat + (f ? 6 : model.top - model.foot)) * size.height) / free / 2 / v, (w * cos + d * sin) / 2 / ((v * (size.width - room.right)) / size.height)) + w * 0.18 * sin;
+    }
     return Math.max((tall * size.height) / free / 2 / v, across / 2 / ((v * (size.width - room.right)) / size.height) + (f ? f.half : 0)); // its front is nearer than its middle
   }
   function look() {
     const far = aim.far * zoom;
-    camera.position.setFromSphericalCoords(far, tip, turn).add(new THREE.Vector3(0, aim.y, 0));
-    camera.lookAt(0, aim.y, 0);
-    camera.near = Math.max(1, far - 90); camera.far = far + 260;
+    camera.position.setFromSphericalCoords(far, tip, turn).add(new THREE.Vector3(aside.x, aim.y, aside.z));
+    camera.lookAt(aside.x, aim.y, aside.z);
+    camera.near = Math.max(1, far - model.long * 1.5); camera.far = far + 260 + model.long;
     camera.aspect = size.width / size.height;
     camera.setViewOffset(size.width, size.height, room.right / 2, (room.bottom - room.top) / 2, size.width, size.height);
   }
@@ -71,7 +75,7 @@ export async function startStage(screen: RNCanvasContext, o: { name: string; lev
     if (!shown) { shown = true; o.onDrawn(); }
   }
   function go(level: number) {
-    on = level; zoom = 1; busy = performance.now();
+    on = level; zoom = 1; aside = { x: 0, z: 0 }; busy = performance.now();
     from = { t: performance.now(), up: model.floors.map((f) => f.root.position.y - f.y), y: aim.y, far: aim.far, tip };
   }
   const touch = () => { busy = performance.now(); spin = 0; };
@@ -92,7 +96,7 @@ export async function startStage(screen: RNCanvasContext, o: { name: string; lev
       let best = { d: Infinity, i: -1 };
       model.floors.forEach((f, i) => {
         if (!f.root.visible) return;
-        box.min.set(-30, f.root.position.y - 1.6, -f.half); box.max.set(30, f.root.position.y + (i ? 3.4 : 5), f.half);
+        box.min.set(-model.long / 2, f.root.position.y - 1.6, -f.half); box.max.set(model.long / 2, f.root.position.y + (i ? 3.4 : 5), f.half);
         if (ray.ray.intersectBox(box, at)) { const d = at.distanceTo(ray.ray.origin); if (d < best.d) best = { d, i }; }
       });
       if (best.i >= 0) o.onTap(best.i);
@@ -100,8 +104,13 @@ export async function startStage(screen: RNCanvasContext, o: { name: string; lev
     // for gestures.ts, as on the map
     look(dx: number, dy: number) { touch(); fast = 0; turn -= dx * 0.006; if (from) from.tip = clamp(from.tip - dy * 0.005, HIGH, LOW); else tip = clamp(tip - dy * 0.005, HIGH, LOW); },
     swing(vx: number) { touch(); if (!o.still) fast = clamp(-vx * 0.006, -0.012, 0.012); },
-    pinch(by: number) { touch(); zoom = clamp(zoom / by, 0.35, 1.5); },
-    pan() {}, fling() {},
+    pinch(by: number) { touch(); zoom = clamp(zoom / by, model.long > 60 ? 0.12 : 0.35, 1.5); },
+    pan(dx: number, dy: number) { // the floor stays under the fingers
+      touch();
+      const k = (2 * aim.far * zoom * Math.tan((FOV / 2) * (Math.PI / 180))) / size.height, [cos, sin] = [Math.cos(turn), Math.sin(turn)], deep = dy / Math.max(0.35, Math.cos(tip)), most = model.long / 2;
+      aside = { x: clamp(aside.x - (dx * cos + deep * sin) * k, -most, most), z: clamp(aside.z + (dx * sin - deep * cos) * k, -most, most) };
+    },
+    fling() {},
     dispose() { gone = true; void renderer.setAnimationLoop(null); model.dispose(); sheet.dispose(); closeRenderer(renderer); },
   };
 }

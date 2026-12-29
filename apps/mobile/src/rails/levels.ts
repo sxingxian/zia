@@ -3,7 +3,7 @@
 import { road } from '../bus/timetable.ts';
 import { waysAt, type Mark, type Rails, type Way } from './rails.ts';
 import { lookOf, type Look } from './looks.ts';
-import { realOf, type Plat, type Real } from './real.ts';
+import { realOf, type Plan, type Plat, type Real } from './real.ts';
 
 export type Side = { no: string; marks: Mark[]; kind: Way['kind']; to: string[]; ways: string[]; idle?: true }; // no: the platform, where it is known; to: empty where trains end; idle: built, but no train uses it
 export type Level = {
@@ -11,6 +11,7 @@ export type Level = {
   rows: [Side, Side | null][]; sides: boolean[]; joined: boolean[]; // for each row: the platforms are outside, with both tracks between them; its near track is also that of the row before
   title: string; exits: Exit[]; also: string[]; ground: boolean; hall: boolean; shops: boolean; // also: what else is on this floor; ground: the street lies around it; hall: beside the platforms
   looks: Look[]; // of each row, or of the hall
+  plan?: Plan; // the ticket hall in its real shape, where we know it
 };
 export type Exit = { id: string; at: string }; // at: what is there
 
@@ -104,7 +105,7 @@ function asBuilt(r: Rails, i: number, real: Real, exits: Exit[]): Level[] {
     const hall = f.hall ? (f.hall === '1' ? 'Ticket hall' : f.hall.includes('|') ? 'Ticket halls' : `${f.hall} ticket hall`) : '', used = rows.flatMap((x) => x.at).flatMap((s) => (s && !s.idle ? [s.no] : []));
     const has = [...(rows.length ? [platforms(used)] : []), ...(hall ? [hall] : []), ...(f.street ? ['Street'] : []), ...(f.also ?? [])];
     return level({ kind: rows.length ? 'plats' : hall ? 'hall' : f.street ? 'street' : 'link', high: street - n, no: f.no, rows: rows.map((x) => x.at), sides: rows.map((x) => !!x.side), joined: rows.map((x, q) => !!x.joined && q > 0), title: has[0]!, also: has.slice(1),
-      ground: !!f.street, hall: !!hall && !!rows.length, shops: !!f.shops, exits: f.street ? exits : [] });
+      ground: !!f.street, hall: !!hall && !!rows.length, shops: !!f.shops, exits: f.street ? exits : [], ...(f.hall && real.plan && { plan: real.plan }) });
   });
 }
 const nexts = new WeakMap<Side, number>(); // the stop after this one
