@@ -282,9 +282,7 @@ export async function build(name: string, levels: Level[], sheet: THREE.Texture)
     for (const e of [-1, 1]) {
       const row = l.rows[e > 0 ? l.rows.length - 1 : 0]!, s = (e > 0 ? row[0] : row[1]) ?? row[0], line = s.marks[0]!.colour, z = e * (wideAll / 2 - 0.2), n = new Kit(), high = up1 ? 1.1 : h;
       n.box(L, high - BED, 0.4, 0, (BED + high) / 2, z, up1 ? 'grain' : 'wall', up1 ? SKIN.stone : SKIN.wall).box(L - 0.08, 0.5, 0.5, 0, BED + 0.25, z, 'matt', SKIN.dark);
-      const [tall, at, most] = up1 ? [0.66, 0.62, 0.5] : [1.1, 1.75, 0.85];
-      n.box(L - 0.08, tall, 0.46, 0, at, z, 'matt', line);
-      for (const x of [-19, 0, 19]) n.text(name, Math.min(most, 11 / Math.max(1, wide(name))), x, at, z - e * 0.25, e > 0 ? Math.PI : 0, inkOn(line));
+      n.box(L - 0.08, up1 ? 0.3 : 1.1, 0.46, 0, up1 ? 0.6 : 1.75, z, 'matt', line);
       board(n, 3.95, z - e * 0.23, -e); // above the trains that stand before it
       if (up1) for (const x of [-2.5, 2.5]) n.box(0.16, 3, 0.16, x, 2.4, z, 'shiny', SKIN.steel);
       if (!up1) for (const x of [-9.5, 9.5]) poster(n, (x > 0 ? 2 : 0) + (e > 0 ? 1 : 0), x, 3.7, z - e * 0.23, -e);
