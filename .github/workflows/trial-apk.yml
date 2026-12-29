@@ -11,7 +11,7 @@ on:
       only:
         description: Try only this on the emulator
         type: choice
-        options: ['', look, flat, directions, malaysia, hongkong, trains, station, sos, chat, plans, calendar, moments, notes, sharing, year, chat+plans+moments+notes, over]
+        options: ['', look, flat, directions, malaysia, hongkong, trains, station, sos, chat, plans, calendar, moments, notes, sharing, year, chat+plans+moments+notes, station+flat, over]
       share:
         description: For people. Once its tests have passed, put the app on the page test-app
         type: boolean
@@ -65,7 +65,7 @@ jobs:
     timeout-minutes: 120
     strategy: # several at once, each on an emulator of its own
       fail-fast: false
-      matrix: { only: "${{ fromJSON(inputs.only == 'chat+plans+moments+notes' && '[\"chat\", \"plans\", \"moments\", \"notes\"]' || inputs.only == 'trains' && '[\"directions\", \"hongkong\", \"malaysia\"]' || format('[\"{0}\"]', inputs.only)) }}" }
+      matrix: { only: "${{ fromJSON(inputs.only == 'chat+plans+moments+notes' && '[\"chat\", \"plans\", \"moments\", \"notes\"]' || inputs.only == 'station+flat' && '[\"station\", \"flat\"]' || inputs.only == 'trains' && '[\"directions\", \"hongkong\", \"malaysia\"]' || format('[\"{0}\"]', inputs.only)) }}" }
     permissions:
       contents: write # to put the app on the release page
       actions: read
