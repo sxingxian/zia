@@ -12,7 +12,7 @@ const GROUND: Record<string, [number, number, number]> = {
 };
 const BLUE = vec3(0.34, 0.38, 0.5); // what the night leaves of a colour
 const dim = (c: THREE.Node<'vec3'>) => c.mul(mix(vec3(1), BLUE, night));
-const lift = (c: THREE.Node<'vec3'>) => c.mul(0.82).add(0.07); // no roof or wall is black, and none cries out
+const lift = (c: THREE.Node<'vec3'>) => c.mul(0.9).add(0.035); // no roof or wall is black, and none cries out
 
 export function plainly(name: string) {
   const windows = name.startsWith('wall_') ? WINDOWS[name.slice(5)] : undefined;
