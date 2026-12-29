@@ -35,7 +35,14 @@ function along(n: number): LonLat {
 const seven: BusStop[] = Array.from({ length: 14 }, (_, i) => ({ code: `888${10 + i}`, name: `Test stop ${i + 1}`, road: 'Test Road', lon: 103.83 + i * 0.004, lat: 1.33 })); // far from the others, which are looked for by name
 let pocket: LonLat | null = null;
 export const trialHere = (h: LonLat) => { pocket = { lon: h.lon, lat: h.lat }; };
+// pretend trains of Hong Kong: "TISL-ADM" goes to both ends of its line
+const ENDS: Record<string, string[]> = { AEL: ['AWE', 'HOK'], TCL: ['TUC', 'HOK'], TML: ['TUM', 'WKS'], TKL: ['POA', 'NOP'], EAL: ['LOW', 'ADM'], SIL: ['SOH', 'ADM'], TWL: ['TSW', 'CEN'], ISL: ['CHW', 'KET'], KTL: ['TIK', 'WHA'], DRL: ['SUN', 'DIS'] };
+function trains(code: string): BusLine[] {
+  const no = code.slice(1, 4), gap = 4 * 60_000;
+  return (ENDS[no] ?? []).flatMap((to, n) => to === code.slice(5) ? [] : [{ no, to, says: `Platform ${n + 1}`, times: [0, 1, 2].map((k) => ({ at: Date.now() + gap - ((Date.now() + n * 90_000) % gap) + k * gap, live: true, load: null, place: null })) }]);
+}
 function lines(code: string): BusLine[] {
+  if (/^[TL]/.test(code)) return trains(code);
   if (seven.some((s) => s.code === code)) return pocket ? [{ no: '7', to: seven.at(-1)!.code, times: [{ at: Date.now() + 60_000, live: true, load: 'seats', place: pocket }] }] : [];
   const i = stops.findIndex((s) => s.code === code);
   const at = stops[i];
@@ -193,9 +200,11 @@ function asked({ person, yes }: { person?: string | null; yes?: boolean }) {
   if (person) setTimeout(() => { if (space.offer !== person) return; own(person); space.offer = null; setTimeout(() => { space.offer = 'trial'; }, 20_000); }, 20_000);
 }
 
+const RAILS = 'DZ AR AM AU AT AZ BD BY BE BO BA BR BG CA CL CN CO HR CZ DK DO EC EG EE ET FI FR GE DE GR HK HU IN ID IR IE IL IT JP KZ KP KR LV LU MO MY MU MX MA NL NG NO PK PA PE PH PL PT QA RO RU SA RS SG SK ES SE CH TW TH TN TR UA AE GB US UZ VE VN'.split(' ');
 const keys: Passkey[] = [{ id: 'tab', name: 'Galaxy Tab', usedAt: Date.now() - 15 * 86_400_000, here: false }]; // may sign in with a fingerprint
 export function trialApi<T>(path: string, body?: unknown): T {
   if (path.startsWith('/trains/')) return { version: '0' } as T; // the real ones: the newest, see trialUrl
+  if (path === '/rails') return { version: new Date().toDateString(), countries: RAILS, timed: RAILS } as T; // the newest too, looked for once a day
   if (path === '/me/plus') { const p = trialPlus(!!body); space.plus = hasPlus(p, Date.now()); return p as T; }
   if (path === '/bus/SG/plan') return { version: '0', areas: [] } as T; // the roads are in the routes already
   if (path === '/bus/SG/trains') return { alert: null } as T;
@@ -392,6 +401,7 @@ async function newest(name: string, signal: AbortSignal) {
 // Our server's path -> where the same bytes are on GitHub
 export async function trialUrl(path: string, signal: AbortSignal): Promise<{ url: string; headers?: Record<string, string> } | { json: unknown } | { bytes: Uint8Array }> {
   if (path.startsWith('/photos/')) return { bytes: Uint8Array.from(atob(BEACH), (x) => x.charCodeAt(0)) };
+  if (path.startsWith('/rails/')) return { url: `https://github.com/${REPO}/releases/download/rails-${await newest('rails', signal)}/${path.split('/').pop()!.toLowerCase()}.json` };
   if (path.startsWith('/trains/')) { const name = `trains-${path.split('/')[2]!.toLowerCase()}`; return { url: `https://github.com/${REPO}/releases/download/${name}-${await newest(name, signal)}/trains.json` }; }
   if (path.includes(line(86))) throw new HttpError(409, 'not_yet', '');
   if (path.includes('size=p') && path.includes(line(92))) throw new HttpError(409, 'not_yet', '');

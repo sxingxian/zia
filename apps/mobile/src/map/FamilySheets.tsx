@@ -22,6 +22,16 @@ export { Face };
 
 const why = (e: unknown) => (e as Error).message || 'Something went wrong.';
 
+// Keeps a place, a stop or a station; the same star on every card
+export function Star({ on, label, onPress }: { on: boolean; label: string; onPress: () => void }) {
+  const { c } = useTheme();
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={on ? `Remove from your ${label}` : `Save to your ${label}`} accessibilityState={{ selected: on }} hitSlop={8} onPress={onPress}
+      style={({ pressed }) => ({ width: 44, height: 44, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.5 : 1 })}>
+      <Svg width={24} height={24} viewBox="0 0 24 24"><Path d="M12 4l2.4 5.1 5.6.7-4.1 3.9 1.1 5.5-5-2.8-5 2.8 1.1-5.5L4 9.8l5.6-.7z" stroke={on ? c.accentText : c.mute} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" fill={on ? c.accentText : 'none'} /></Svg>
+    </Pressable>
+  );
+}
 export function Panel({ children, onClose }: { children: ReactNode; onClose?: () => void }) {
   const { c, radius } = useTheme();
   return (

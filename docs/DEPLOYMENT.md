@@ -20,7 +20,7 @@ Everything fits Cloudflare's free plan and uses no cron triggers. Never put a ke
 
 ## 2. The three Workers
 
-Cloudflare → Workers & Pages → Create → connect the GitHub repository `sxingxian/zia`, once for each row. The names must match exactly. Create `zia-app` first: `zia-admin` needs what it sets up.
+Cloudflare → Workers & Pages → Create → connect the GitHub repository `sxingxian/zia`, once for each row. The names must match exactly. Create `zia-app` first and let it deploy once: the other two are connected to it, and their deploys fail without it.
 
 | Worker | Build command | Deploy command |
 | --- | --- | --- |
@@ -40,7 +40,7 @@ The same for all three:
 | Worker | Include |
 | --- | --- |
 | `zia-app` | `apps/api/*`, `apps/mobile/*`, `apps/trip/*`, `packages/*`, `db/*`, `package.json`, `pnpm-lock.yaml` |
-| `zia-landing` | `apps/landing/*`, `package.json`, `pnpm-lock.yaml` |
+| `zia-landing` | `apps/landing/*`, `packages/*`, `package.json`, `pnpm-lock.yaml` |
 | `zia-admin` | `apps/admin/*`, `apps/api/*`, `packages/*`, `package.json`, `pnpm-lock.yaml` |
 
 ### Variables and secrets
@@ -86,7 +86,7 @@ Keys for outside services are not Cloudflare settings. They are added at `zia.mi
 
 Worth turning on once, so that nothing untested reaches `main`: GitHub → Settings → Branches → a rule for `main` that requires a pull request and the checks `check` and `lock`.
 
-**Writing a migration:** for a short time the old version runs on the new database. So add first, and take away only in a later release. A change to the portal that needs a new migration should be merged after the migration, as the order of the three builds is not fixed.
+**Writing a migration:** for a short time the old version runs on the new database. So add first, and take away only in a later release. A change to the portal or the website that needs something new in `zia-app` or the database should be merged after it, as the order of the three builds is not fixed.
 
 ## 6. When something goes wrong
 
@@ -94,6 +94,7 @@ Worth turning on once, so that nothing untested reaches `main`: GitHub → Setti
   - `DATABASE_URL_MIGRATE is not set`: add it as a **build** variable, not a Worker secret.
   - `was changed after it was applied`: put the old file back and write a new migration.
   - R2 bucket not found: create `zia-maps`.
+  - `zia-landing` or `zia-admin` can't find `zia-app`: deploy `zia-app` first, then retry.
 - **The new version is bad:** Cloudflare → the Worker → Deployments → an earlier version → Rollback. This does not undo the database, and it cannot go back past a deploy that added a kind of room (`migrations` in `apps/api/wrangler.jsonc`). Then revert the pull request, or the next merge brings the fault back.
 - **Data was damaged:** Neon → Restore. On the present plan it goes back 6 hours, so act at once.
 - **A key leaked:** make a new one at its service and replace it in the portal. For a database password, reset the role in Neon and replace the address here. Change `AUTH_PEPPER` only if it leaked: sign-in codes, invitations, trip links and the passes of closed phones made with the old one stop working, and purchases of Zia Plus are tied to it too. Change `KEYS_SECRET` only if it leaked: the portal's keys and the photos of moments are lost with the old one.

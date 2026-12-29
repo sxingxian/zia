@@ -6,11 +6,13 @@ import { byBus, clock } from '../family/say.ts';
 import { km } from '../maps/pack.ts';
 import { choices, departs } from './bybus.ts';
 import { FOOT, IN, OUT, PACE, search, WINDING, type Door, type Gone, type Line, type Net, type Stop } from './net.ts';
+import type { Train } from '../rails/times.ts';
 import { nextStep, part, type Line as Drawn, type Ride, type Step, type Way } from './way.ts';
 
 const MIN = 60; // seconds
 const USUAL = 8 * MIN; // the wait for a bus nobody says anything about
 const SHOWN = 3;
+const LATE = 30_000; // ms: that train has left, the next one takes its usual time
 const WORSE = { times: 1.4, more: 10 * MIN }; // than the quickest: not worth showing
 const TRAINS = { from: 5.5 * 60, to: 24 * 60, late: 23 * 60 }; // minutes of the day
 const DAY = [6.5 * 60, 23 * 60] as const;
@@ -33,7 +35,7 @@ export function usual(l: { train?: { every?: [number, number]; from?: number }; 
   return gap ? (gap * MIN) / 2 : USUAL;
 }
 
-export type Hop = { line: Line; stops: Stop[]; secs: number[]; wait: number; leaves: number | null };
+export type Hop = { line: Line; stops: Stop[]; secs: number[]; wait: number; leaves: number | null; by?: Train['by'] }; // by: who says when this train comes, else its times are the usual ones
 export type Idea = { hops: Hop[]; feet: number[] }; // feet: seconds on foot before, between and after; 0: a change inside a station
 export type Timed = Idea & { there: number }; // ms
 
@@ -87,16 +89,19 @@ export async function ideas(n: Net, from: LonLat, to: LonLat, now: Date, rest: (
 export const toAsk = (all: Idea[]) => [...new Set(all.flatMap(({ hops: [h] }) => (h!.line.train ? [] : h!.stops[0]!.code)))].slice(0, BUS_STOPS_AT_ONCE);
 
 // With the buses that really come. times: at the stops asked; planned: when a later bus leaves by the timetable on this phone,
-// undefined where there is none. Null: one of them does not run.
-export function timed(x: Idea, now: number, times?: BusTimes, planned?: (h: Hop, ready: number) => number | null | undefined): Timed | null {
+// undefined where there is none. trains: the same for trains, from the platform. Null: one of them does not run.
+export function timed(x: Idea, now: number, times?: BusTimes, planned?: (h: Hop, ready: number) => number | null | undefined, trains?: (h: Hop, ready: number, i: number) => Train | null | undefined): Timed | null {
   let t = now;
   const hops: Hop[] = [];
   for (const [i, h] of x.hops.entries()) {
     t += x.feet[i]! * 1000;
-    const leaves = h.line.train || !times ? undefined : i ? planned?.(h, t) : departs(times[h.stops[0]!.code], { no: h.line.no, end: h.line.route!.stops.at(-1)! }, t);
+    const train = h.line.train && trains?.(h, t + IN * 1000, i);
+    if (train === null) return null;
+    const leaves = train ? train.leaves ?? undefined : h.line.train || !times ? undefined : i ? planned?.(h, t) : departs(times[h.stops[0]!.code], { no: h.line.no, end: h.line.route!.stops.at(-1)! }, t);
     if (leaves === null) return null;
-    hops.push({ ...h, leaves: leaves ?? null });
-    t = (leaves === undefined ? t + h.wait * 1000 : Math.max(t, leaves)) + (h.secs.at(-1)! + (h.line.train ? OUT : 0)) * 1000;
+    const wait = train?.wait === undefined ? h.wait : train.wait + IN, usual = h.secs.at(-1)!, ride = train?.ride || usual;
+    hops.push({ ...h, wait, leaves: leaves ?? null, secs: h.secs.map((s) => (s * ride) / (usual || 1)), by: train?.by });
+    t = (leaves === undefined ? t + wait * 1000 : Math.max(t, leaves)) + (ride + (h.line.train ? OUT : 0)) * 1000;
   }
   return { hops, feet: x.feet, there: t + x.feet.at(-1)! * 1000 };
 }
@@ -143,7 +148,7 @@ export function join(cc: string, x: Timed, feet: (Way | null)[], from: LonLat, t
     const next = x.hops[i + 1]?.stops[0];
     rides.push({
       cc, no: h.line.no, dir: h.line.dir, end: h.line.route?.stops.at(-1) ?? '', stops: h.stops, at: stopsAt, secs: h.secs, wait: h.wait, leaves: h.leaves, change: before === first,
-      ...(h.line.train && { train: { id: h.line.train.id, name: h.line.train.name, colour: h.line.train.colour, exits: [before === first ? '' : door(first, feet[i]?.points.at(-1) ?? first)!.name, last === next ? '' : door(last, feet[i + 1]?.points[0] ?? last)!.name] } }),
+      ...(h.line.train && { train: { by: h.by, id: h.line.train.id, name: h.line.train.name, colour: h.line.train.colour, exits: [before === first ? '' : door(first, feet[i]?.points.at(-1) ?? first)!.name, last === next ? '' : door(last, feet[i + 1]?.points[0] ?? last)!.name] } }),
     });
     steps.push({ turn: h.line.train ? 'train' : 'on', text: text(h), at: stopsAt[0]!, seconds: h.secs.at(-1)!, leg: i * 2 });
     steps.push({ turn: 'off', text: `Get off at ${last.name}`, at: stopsAt.at(-1)!, seconds: h.line.train && last !== next ? OUT : 0, leg: i * 2 + 1 });
@@ -182,7 +187,7 @@ export function timeLeft(w: Way, along: number, leg: number, lines: BusLine[] | 
       const r = w.rides![s.leg! >> 1]!;
       const known = s.leg === leg && lines && s.turn === 'on' ? departs(lines, r, now + seconds * 1000) : r.leaves;
       if (s.leg === leg) leaves = known;
-      seconds = known === null ? seconds + r.wait : Math.max(seconds, (known - now) / 1000);
+      seconds = known === null || (r.train && known < now + seconds * 1000 - LATE) ? seconds + r.wait : Math.max(seconds, (known - now) / 1000);
       starts.set(r, now + seconds * 1000);
     }
     seconds += s.seconds;

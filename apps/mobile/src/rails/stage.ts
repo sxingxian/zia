@@ -1,0 +1,107 @@
+// The model of a station on the screen: it turns, comes closer, and shows one level by itself
+import { PixelRatio } from 'react-native';
+import type { RNCanvasContext } from 'react-native-webgpu';
+import * as THREE from 'three/webgpu';
+import { closeRenderer, direct, openRenderer } from '../map/chip';
+import { picture } from '../map/picture';
+import { Berth, type Due } from './arrive';
+import type { Level, Side } from './levels';
+import { build } from './model';
+
+const LIFT = 70, MOVE = 900; // metres a level moves out of the way, and ms
+const IDLE = 33; // ms between pictures while nobody touches it
+const FOV = 26, LOW = 1.52, HIGH = 0.3; // how far down and up one may look, from straight above
+const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+
+export type Stage = Awaited<ReturnType<typeof startStage>>;
+export async function startStage(screen: RNCanvasContext, o: { name: string; levels: Level[]; ground: string; dark: boolean; still: boolean; due: (s: Side) => Due; onTap: (level: number) => void; onDrawn: () => void }) {
+  const canvas = screen.canvas as unknown as HTMLCanvasElement;
+  const [renderer, sheet] = await Promise.all([openRenderer(screen), picture(require('../../assets/map/sign-letters.webp'), THREE.NoColorSpace)]);
+  renderer.setPixelRatio(Math.min(PixelRatio.get(), 2));
+  renderer.contextNode = direct(); renderer.toneMapping = THREE.NoToneMapping; renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
+  renderer.shadowMap.enabled = true;
+  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(FOV, 1, 5, 900), model = await build(o.name, o.levels, sheet);
+  const sun = new THREE.DirectionalLight(o.dark ? '#c6d2ff' : '#fff2dc', o.dark ? 1.5 : 2.6), sky = new THREE.HemisphereLight('#ffffff', '#cbbba6', o.dark ? 1.5 : 2.1);
+  sun.position.set(-34, 60, 42); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.05;
+  const reach = model.half + 22;
+  Object.assign(sun.shadow.camera, { left: -52, right: 52, top: reach, bottom: -reach, near: 5, far: 180 });
+  sun.shadow.autoUpdate = false; sun.shadow.needsUpdate = true;
+  scene.add(model.root, sun, sun.target, sky);
+  renderer.setClearColor(new THREE.Color().setStyle(o.ground, THREE.LinearSRGBColorSpace), 1); // as it is: this is no part of the lit scene
+
+  const berths = new Map(model.floors.flatMap((f) => f.trains.map((t) => [t.side, new Berth()] as const)));
+  let size = { width: 1, height: 1 }, room = { top: 0, bottom: 0, right: 0 }; // what lies over the picture
+  let on = -1, turn = 0.9, tip = 1.2, zoom = 1, spin = o.still ? 0 : 0.00006, fast = 0; // radians a ms
+  let aim = { y: 0, far: 300 }, from: { t: number; up: number[]; y: number; far: number; tip: number } | null = null;
+  let last = 0, drawn = 0, busy = 0, gone = false, shown = false;
+
+  const wide = Math.hypot(60, model.half * 2);
+  const goal = () => (on < 0 ? (model.top + model.foot) / 2 : model.floors[on]!.y + 1.5);
+  function fit() { // so that it fills the free part of the screen
+    const free = Math.max(160, size.height - room.top - room.bottom), v = Math.tan((FOV / 2) * (Math.PI / 180)), f = model.floors[on];
+    const tall = f ? f.half * 1.3 + 12 : model.top - model.foot + model.half + 12, across = f ? 62 : wide + 4;
+    return Math.max((tall * size.height) / free / 2 / v, across / 2 / ((v * (size.width - room.right)) / size.height) + (f ? f.half : 0)); // its front is nearer than its middle
+  }
+  function look() {
+    const far = aim.far * zoom;
+    camera.position.setFromSphericalCoords(far, tip, turn).add(new THREE.Vector3(0, aim.y, 0));
+    camera.lookAt(0, aim.y, 0);
+    camera.near = Math.max(1, far - 90); camera.far = far + 260;
+    camera.aspect = size.width / size.height;
+    camera.setViewOffset(size.width, size.height, room.right / 2, (room.bottom - room.top) / 2, size.width, size.height);
+  }
+  function frame(t: number) {
+    if (gone || (!from && t - busy > 250 && t - drawn < IDLE)) return;
+    const dt = Math.min(60, t - last); last = drawn = t;
+    turn += (spin + fast) * dt; fast *= Math.exp(-dt / 260);
+    if (Math.abs(fast) > 0.00002) busy = t;
+    if (from) { // lift off what is above, and come closer
+      const p = o.still ? 1 : 1 - (1 - Math.min(1, (t - from.t) / MOVE)) ** 4, to = fit();
+      model.floors.forEach((f, i) => { const up = on < 0 || i === on ? 0 : i < on ? LIFT : -LIFT, at = from!.up[i]! + (up - from!.up[i]!) * p; f.root.position.y = f.y + at; f.root.visible = Math.abs(at) < LIFT * 0.82; });
+      aim = { y: from.y + (goal() - from.y) * p, far: from.far + (to - from.far) * p };
+      tip = from.tip + ((on < 0 ? 1.18 : 0.95) - from.tip) * p;
+      if (t - from.t >= MOVE || o.still) from = null;
+    }
+    look();
+    const now = Date.now();
+    model.step(o.still ? 0 : t / 1000, (s) => { const x = berths.get(s)!.at(now, o.due(s)); return x !== null && o.still ? 0 : x; });
+    model.seen(camera.position, on);
+    renderer.render(scene, camera);
+    screen.present?.();
+    if (!shown) { shown = true; o.onDrawn(); }
+  }
+  function go(level: number) {
+    on = level; zoom = 1; busy = performance.now();
+    from = { t: performance.now(), up: model.floors.map((f) => f.root.position.y - f.y), y: aim.y, far: aim.far, tip };
+  }
+  const touch = () => { busy = performance.now(); spin = 0; };
+
+  return {
+    go,
+    resize(to: typeof size, over: typeof room) {
+      if (!to.width || !to.height) return;
+      const first = size.width === 1;
+      size = to; room = over;
+      renderer.setSize(to.width, to.height, false);
+      if (first) { aim = { y: goal(), far: fit() * (o.still ? 1 : 1.25) }; void renderer.setAnimationLoop(frame); }
+      go(on);
+    },
+    tap(x: number, y: number) {
+      const ray = new THREE.Raycaster(), box = new THREE.Box3(), at = new THREE.Vector3();
+      camera.updateMatrixWorld(); ray.setFromCamera(new THREE.Vector2((x / size.width) * 2 - 1, 1 - (y / size.height) * 2), camera);
+      let best = { d: Infinity, i: -1 };
+      model.floors.forEach((f, i) => {
+        if (!f.root.visible) return;
+        box.min.set(-30, f.root.position.y - 1.6, -f.half); box.max.set(30, f.root.position.y + (i ? 3.4 : 5), f.half);
+        if (ray.ray.intersectBox(box, at)) { const d = at.distanceTo(ray.ray.origin); if (d < best.d) best = { d, i }; }
+      });
+      if (best.i >= 0) o.onTap(best.i);
+    },
+    // for gestures.ts, as on the map
+    look(dx: number, dy: number) { touch(); fast = 0; turn -= dx * 0.006; if (from) from.tip = clamp(from.tip - dy * 0.005, HIGH, LOW); else tip = clamp(tip - dy * 0.005, HIGH, LOW); },
+    swing(vx: number) { touch(); if (!o.still) fast = clamp(-vx * 0.006, -0.012, 0.012); },
+    pinch(by: number) { touch(); zoom = clamp(zoom / by, 0.35, 1.5); },
+    pan() {}, fling() {},
+    dispose() { gone = true; void renderer.setAnimationLoop(null); model.dispose(); sheet.dispose(); closeRenderer(renderer); },
+  };
+}

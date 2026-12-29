@@ -66,7 +66,7 @@ export function Button({ title, icon, onPress, busy, ghost, danger, disabled, gr
       style={({ pressed }) => ({
         backgroundColor: ghost ? 'transparent' : fill,
         borderColor: ghost ? c.line : fill, borderWidth: 1,
-        borderRadius: radius.pill, minHeight: small ? 44 : 52, paddingHorizontal: small ? 10 : 22,
+        borderRadius: radius.pill, minHeight: small ? 44 : 52, paddingHorizontal: small || grow ? 10 : 22, // one that grows has its room from the others beside it
         flexDirection: 'row', gap: 10, alignItems: 'center', justifyContent: 'center',
         opacity: off ? 0.55 : 1, flexGrow: grow, flexBasis: grow ? 0 : undefined,
         transform: [{ scale: pressed ? 0.97 : 1 }],

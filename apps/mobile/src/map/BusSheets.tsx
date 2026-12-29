@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import { Linking, Pressable, ScrollView, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import Svg, { Path } from 'react-native-svg';
@@ -7,9 +7,14 @@ import { coming, fresh, nearest, note, rowOf, sorted, STALE, towards, walk, when
 import { bus, useBus } from '../bus/store';
 import { byBus, clock, far, plate, upper } from '../family/say';
 import { useNow } from '../family/store';
+import { P } from '../paths';
+import { near as stationsNear, type Station } from '../rails/rails';
+import { Badges } from '../rails/Station';
+import { useRails } from '../rails/store';
+import { Ic } from '../sos/parts';
 import { useTheme } from '../theme';
 import { Button } from '../ui';
-import { Panel } from './FamilySheets';
+import { Panel, Star } from './FamilySheets';
 
 export const BUS_PATH = 'M7 4h10a3 3 0 013 3v7a3 3 0 01-3 3H7a3 3 0 01-3-3V7a3 3 0 013-3zM4 11h16M8 17v2.5M16 17v2.5M8 14.2h.01M16 14.2h.01';
 const CREDIT: Record<string, [from: string, licence: string, url: string]> = {
@@ -67,23 +72,37 @@ function Credit() {
 }
 
 // The stops around someone, with the buses that come next
-export function NearSheet({ around, here, room, onPick, onClose }: { around: LonLat | null; here: boolean; room: number; onPick: (s: BusStop) => void; onClose: () => void }) {
+export function NearSheet({ around, here, room, buses, onPick, onStation, onClose }: { around: LonLat | null; here: boolean; room: number; buses: boolean; onPick: (s: BusStop) => void; onStation: (s: Station) => void; onClose: () => void }) {
   const { c, fonts } = useTheme();
   const s = useBus();
   const now = useNow(10_000);
-  const near = around ? nearest(s.stops, around, 3) : [];
-  const title = here ? 'Buses near you' : 'Buses around here';
-  const under = !s.stops.length ? s.stopsFailed ?? 'Getting the bus stops.' : !near.length ? 'No bus stop within 1 km. Move the map to look elsewhere.' : s.failed ?? 'Tap a stop for its times';
+  const { rails: r } = useRails();
+  const trains = useMemo(() => (r && around ? stationsNear(r, around, buses ? 2 : 4) : []), [r, around?.lon, around?.lat, buses]);
+  const near = around && buses ? nearest(s.stops, around, 3) : [];
+  const what = !r ? 'Buses' : buses ? 'Trains and buses' : 'Trains';
+  const title = here ? `${what} near you` : `${what} around here`;
+  const under = trains.length ? 'Tap one for its times' : !buses ? 'No station within 1.5 km. Move the map to look elsewhere.' : !s.stops.length ? s.stopsFailed ?? 'Getting the bus stops.' : !near.length ? 'No bus stop within 1 km. Move the map to look elsewhere.' : s.failed ?? 'Tap a stop for its times';
   return (
     <Panel onClose={onClose}>
       <Head title={title} note={under} />
-      {near.length > 0 && (
+      {near.length + trains.length > 0 && (
         <ScrollView style={{ maxHeight: room, flexGrow: 0 }}>
+          {trains.map((t, i) => (
+            <Pressable key={`train ${t.i}`} accessibilityRole="button" accessibilityLabel={`${t.name} station, ${here ? walk(t.km) : ''}. ${t.marks.map((m) => m.no || m.name).join(', ')}`} onPress={() => onStation(t)}
+              style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 60, paddingVertical: 8, borderTopWidth: i ? 1 : 0, borderColor: c.line, opacity: pressed ? 0.6 : 1 })}>
+              <Ic path={P.train} color={c.accentText} size={24} />
+              <View style={{ flex: 1, gap: 2 }}>
+                <Text numberOfLines={1} style={{ color: c.ink, fontFamily: fonts.bold, fontSize: 15 }}>{t.name}</Text>
+                <Text numberOfLines={1} style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 13 }}>{here && around ? `${far(around, t)}, ${walk(t.km)}` : 'Station'}</Text>
+              </View>
+              <Badges marks={t.marks} />
+            </Pressable>
+          ))}
           {near.map(({ stop, km }, i) => {
             const lines = sorted(s.times[stop.code]?.lines ?? [], now);
             return (
               <Pressable key={stop.code} accessibilityRole="button" accessibilityLabel={`${stop.name}, ${here ? walk(km) : stop.road || 'bus stop'}. ${lines.length ? upper(lines.map((l) => byBus(l.no)).join(', ')) : ''}`} onPress={() => onPick(stop)}
-                style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 60, paddingVertical: 8, borderTopWidth: i ? 1 : 0, borderColor: c.line, opacity: pressed ? 0.6 : 1 })}>
+                style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 60, paddingVertical: 8, borderTopWidth: i || trains.length ? 1 : 0, borderColor: c.line, opacity: pressed ? 0.6 : 1 })}>
                 <Svg width={24} height={24} viewBox="0 0 24 24"><Path d={BUS_PATH} stroke={c.accentText} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" fill="none" /></Svg>
                 <View style={{ flex: 1, gap: 2 }}>
                   <Text numberOfLines={1} style={{ color: c.ink, fontFamily: fonts.bold, fontSize: 15 }}>{stop.name}</Text>
@@ -99,10 +118,11 @@ export function NearSheet({ around, here, room, onPick, onClose }: { around: Lon
         </ScrollView>
       )}
       <View style={{ flexDirection: 'row', gap: 10 }}>
-        {!!s.stopsFailed && !!s.cc && <Button ghost grow={1} title="Try again" onPress={() => void bus.open(s.cc!)} />}
-        {s.stops.length > 0 && <Button ghost grow={1} title={s.saved.length ? 'Saved and search' : 'Find a stop'} onPress={() => router.push('/stops')} />}
+        {buses && !!s.stopsFailed && !!s.cc && <Button ghost grow={1} title="Try again" onPress={() => void bus.open(s.cc!)} />}
+        {(s.stops.length > 0 || !!r) && <Button ghost grow={1} title="Find a stop" onPress={() => router.push('/stops')} />}
+        {!!r && around && <Button ghost grow={1} title="All train lines" onPress={() => router.push(`/trains?lon=${around.lon.toFixed(3)}&lat=${around.lat.toFixed(3)}`)} />}
       </View>
-      <Credit />
+      {buses && <Credit />}
     </Panel>
   );
 }
@@ -146,12 +166,13 @@ export function StopSheet({ stop, now, room, line, onLine, onBoard, onClose }: {
   const says = !t ? s.failed ?? 'Getting the times.' : s.failed && !live ? `Can’t get new times. These are from ${clock(t.at)}.` : planned && !anyLive ? 'Timetable, works offline' : `${fresh(t.at, now)}${hidden ? '. Bus positions aren’t published here.' : ''}`;
   return (
     <Panel onClose={onClose}>
-      <Head title={stop.name} note={!stop.road ? says : `${stop.road}${s.planned ? '' : `, stop ${stop.code}`}\n${says}`} end={anyLive ? (
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-          <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: c.accent }} />
-          <Text style={{ color: c.accentText, fontFamily: fonts.bold, fontSize: 13 }}>Live</Text>
+      <Head title={stop.name} note={!stop.road ? says : `${stop.road}${s.planned ? '' : `, stop ${stop.code}`}\n${says}`} end={(
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginRight: -8 }}>
+          {anyLive && <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: c.accent }} />}
+          {anyLive && <Text style={{ color: c.accentText, fontFamily: fonts.bold, fontSize: 13 }}>Live</Text>}
+          <Star on={saved} label="stops" onPress={() => bus.save(stop.code)} />
         </View>
-      ) : undefined} />
+      )} />
       {planned && !anyLive && lines.length > 0 && (
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, borderRadius: 14, backgroundColor: c.bg }}>
           <Svg width={22} height={22} viewBox="0 0 24 24"><Path d="M12 3a9 9 0 100 18 9 9 0 000-18zM12 7.5V12l3 2" stroke={c.ink} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" fill="none" /></Svg>
@@ -163,11 +184,10 @@ export function StopSheet({ stop, now, room, line, onLine, onBoard, onClose }: {
           {lines.map((l, i) => <Line key={rowOf(l)} line={l} picked={!!line && rowOf(l) === rowOf(line)} onPress={() => onLine(l)} now={now} to={l.says ?? towards(name.get(l.to) ?? '')} first={!i} live={live} planned={planned} />)}
         </ScrollView>
       ) : !!t && <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 15, lineHeight: 22 }}>{planned ? 'No bus is planned here in the next 6 hours.' : 'No bus is on its way here right now.'}</Text>}
-      <View style={{ flexDirection: 'row', gap: 10 }}>
-        <Button ghost grow={1} title={saved ? 'Saved' : 'Save stop'} onPress={() => bus.save(stop.code)} />
+      {(!!s.failed || (!!line && !!onBoard)) && <View style={{ flexDirection: 'row', gap: 10 }}>
         {!!s.failed && <Button grow={1} title="Try again" onPress={() => bus.again()} />}
         {!s.failed && line && onBoard && <Button grow={1.4} title={`I’m on ${byBus(line.no)}`} onPress={() => onBoard(line)} />}
-      </View>
+      </View>}
       <Credit />
     </Panel>
   );

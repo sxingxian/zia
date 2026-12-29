@@ -19,15 +19,15 @@ import { useTheme } from '../theme';
 import { ShareLine } from '../trips/Sharing';
 import { Button, ErrorText, TextButton } from '../ui';
 import { inkOn } from './labels';
+import { P } from '../paths';
 import { BUS_PATH, Number as BusNumber } from './BusSheets';
-import { Panel } from './FamilySheets';
+import { Panel, Star } from './FamilySheets';
 
-const TRAIN_PATH = 'M7 4h10a2.5 2.5 0 012.5 2.5V15a2.5 2.5 0 01-2.5 2.5H7A2.5 2.5 0 014.5 15V6.5A2.5 2.5 0 017 4zM4.5 11.5h15M12 4v7.5M8.5 14.5h.01M15.5 14.5h.01M8 17.5L6 21M16 17.5l2 3.5';
 const ICONS = {
   walk: 'M13 2.7a1.8 1.8 0 100 3.6 1.8 1.8 0 000-3.6M9 21l3-6-2.5-3L11 7.5l3 2.5 3 1M12 15l3 2 1 4M11 7.5L8 9l-1 3',
   drive: 'M5 12l1.6-5h10.8L19 12M4 12h16v5H4zM7 17v2M17 17v2M7.5 14.5h.01M16.5 14.5h.01',
   bus: BUS_PATH,
-  train: TRAIN_PATH,
+  train: P.train,
   steps: 'M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01',
   loud: 'M4 9.5v5h3.5L12 18V6L7.5 9.5zM15.5 9a4 4 0 010 6M18 6.5a8 8 0 010 11',
   quiet: 'M4 9.5v5h3.5L12 18V6L7.5 9.5zM16 9.5l5 5M21 9.5l-5 5',
@@ -49,7 +49,7 @@ const TURNS: Record<string, string> = {
   stairs: 'M4 19h4v-4h4v-4h4V7h4',
   lift: 'M6 4h12v16H6zM9.5 10L12 7.5l2.5 2.5M9.5 14l2.5 2.5 2.5-2.5',
   on: BUS_PATH,
-  train: TRAIN_PATH,
+  train: P.train,
   off: BUS_PATH,
   change: 'M4 8.5h15M15 4.5l4 4-4 4M20 15.5H5M9 11.5l-4 4 4 4',
   end: ICONS.pin,
@@ -69,7 +69,7 @@ export function Dot({ name, size = 54 }: { name: keyof typeof ICONS; size?: numb
   const { c } = useTheme();
   return <View style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: c.bg, alignItems: 'center', justifyContent: 'center' }}><Icon name={name} color={c.accentText} /></View>;
 }
-function Head({ face, title, note, end }: { face: ReactNode; title: string; note: string; end?: ReactNode }) {
+export function Head({ face, title, note, end }: { face: ReactNode; title: string; note: string; end?: ReactNode }) {
   const { c, fonts } = useTheme();
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
@@ -80,6 +80,16 @@ function Head({ face, title, note, end }: { face: ReactNode; title: string; note
       </View>
       {end}
     </View>
+  );
+}
+// A round button beside the large ones
+export function Round({ label, on, onPress, off, children }: { label: string; on?: boolean; onPress: () => void; off?: boolean; children: ReactNode }) {
+  const { c } = useTheme();
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ selected: on, disabled: off }} disabled={off} onPress={onPress}
+      style={({ pressed }) => ({ width: 52, height: 52, borderRadius: 26, borderWidth: 1, borderColor: on ? c.accent : c.line, alignItems: 'center', justifyContent: 'center', opacity: pressed || off ? 0.6 : 1 })}>
+      {children}
+    </Pressable>
   );
 }
 export function Small({ children }: { children: ReactNode }) {
@@ -135,21 +145,15 @@ function Steps({ way, along, room }: { way: Way; along: number; room: number }) 
 }
 
 // The star beside a place: kept for the next time
-function Save({ place }: { place: Goal }) {
-  const { c } = useTheme();
+export function Save({ place }: { place: Goal }) {
   const on = usePlaces().some((p) => samePlace(p, place));
-  return (
-    <Pressable accessibilityRole="button" accessibilityLabel={on ? 'Remove from your places' : 'Save to your places'} accessibilityState={{ selected: on }} hitSlop={8}
-      onPress={() => void savePlace(place, !on).catch((e: Error) => console.warn('places:', e.message))} style={({ pressed }) => ({ width: 44, height: 44, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.5 : 1 })}>
-      <Icon name="star" color={on ? c.accentText : c.mute} full={on} />
-    </Pressable>
-  );
+  return <Star on={on} label="places" onPress={() => void savePlace(place, !on).catch((e: Error) => console.warn('places:', e.message))} />;
 }
 
 const MODES: { mode: Mode; name: string }[] = [{ mode: 'walk', name: 'Walk' }, { mode: 'drive', name: 'Drive' }, { mode: 'bus', name: 'Bus' }];
 
 // A bus or a train by what stands on its front; a train in the colour of its line
-function Badge({ ride, large }: { ride: Ride; large?: boolean }) {
+export function Badge({ ride, large }: { ride: Ride; large?: boolean }) {
   const { fonts } = useTheme();
   if (!ride.train) return <BusNumber no={ride.no} live small />;
   const { colour } = ride.train;
@@ -160,22 +164,23 @@ function Badge({ ride, large }: { ride: Ride; large?: boolean }) {
   );
 }
 const count = (n: number) => `${n} ${n === 1 ? 'stop' : 'stops'}`;
-const placeOf = (name: string, exit: string) => (exit ? `${name}, Exit ${exit}` : name);
+export const placeOf = (name: string, exit: string) => (exit ? `${name}, Exit ${exit}` : name);
 const direct = (way: Way) => way.rides?.length === 1 && !way.rides[0]!.train; // one bus all the way
 
+// Seconds and metres on foot in a leg of a way with rides
+export function onFoot(way: Way, leg: number) {
+  const [before, after] = [way.rides![(leg >> 1) - 1], way.rides![leg >> 1]];
+  const seconds = way.steps.filter((s) => (s.leg === leg && s.turn !== 'on' && s.turn !== 'train') || (s.leg === leg - 1 && s.turn === 'off')).reduce((n, s) => n + s.seconds, 0);
+  return { seconds, far: (after?.at[0] ?? way.metres) - (before?.at.at(-1) ?? 0) };
+}
 // All parts of a way with rides
 function Legs({ way, to, now, room }: { way: Way; to: string; now: number; room: number }) {
   const { c, fonts } = useTheme();
   const lines = useLines();
   const rides = way.rides!;
   const { leaves, starts } = timeLeft(way, 0, 0, lines, now);
-  const foot = (leg: number) => { // seconds and metres on foot
-    const [before, after] = [rides[(leg >> 1) - 1], rides[leg >> 1]];
-    const seconds = way.steps.filter((s) => (s.leg === leg && s.turn !== 'on' && s.turn !== 'train') || (s.leg === leg - 1 && s.turn === 'off')).reduce((n, s) => n + s.seconds, 0);
-    return { seconds, far: (after?.at[0] ?? way.metres) - (before?.at.at(-1) ?? 0) };
-  };
   const walk = (leg: number, name: string) => {
-    const { seconds, far } = foot(leg);
+    const { seconds, far } = onFoot(way, leg);
     return seconds >= 20 && far >= 20 ? [{ mark: <Icon name="walk" color={c.mute} />, text: `Walk to ${name}`, note: metres(far), end: minutes(seconds) }] : [];
   };
   const wait = leaves === null ? '' : leaves - now < 60_000 ? ', comes now' : `, comes in ${minutes((leaves - now) / 1000)}`;
@@ -183,12 +188,12 @@ function Legs({ way, to, now, room }: { way: Way; to: string; now: number; room:
     const [first, last, n] = [r.stops[0]!, r.stops.at(-1)!, r.stops.length - 1];
     const mark = <Badge ride={r} />;
     const on = starts.get(r)!;
-    const begin = r.change ? [{ mark: <TurnIcon turn="change" size={24} color={c.mute} />, text: `Change inside ${first.name}`, note: 'Usual walk and wait', end: minutes(r.wait) }]
+    const begin = r.change ? [{ mark: <TurnIcon turn="change" size={24} color={c.mute} />, text: `Change inside ${first.name}`, note: r.leaves === null ? 'Usual walk and wait' : 'Walk and wait', end: minutes(i ? (on - starts.get(rides[i - 1]!)!) / 1000 - rides[i - 1]!.secs.at(-1)! : r.wait) }]
       : walk(i * 2, r.train ? placeOf(first.name, r.train.exits[0]) : first.name);
     return [...begin, ...(direct(way) ? [
       { mark, text: `Get on at ${first.name}`, note: `${count(n)}${wait}`, end: leaves ? clock(on) : '' },
       { mark, text: `Get off at ${last.name}`, note: 'Zia tells you one stop before', end: leaves ? clock(on + r.secs.at(-1)! * 1000) : '' },
-    ] : [r.train ? { mark, text: `${r.train.name} to ${last.name}`, note: `${count(n)}, first ${r.stops[1]!.name}`, end: clock(on) }
+    ] : [r.train ? { mark, text: `${r.train.name} to ${last.name}`, note: `${count(n)}, first ${r.stops[1]!.name}${r.train.by ? `, ${r.train.by}` : ''}`, end: clock(on) }
       : { mark, text: `${upper(byBus(r.no))} to ${last.name}`, note: `${count(n)}${i ? ', live times later' : wait}`, end: clock(on) }])];
   });
   return (
@@ -251,8 +256,16 @@ function Trouble({ title, text }: { title: string; text: string }) {
     </View>
   );
 }
+// Under the name at the top: how far, or what Zia is doing
+export function wayNote(t: ReturnType<typeof useTrip>, person: Person | undefined, now: number): string {
+  const way = t.ways[t.mode];
+  return [
+    way?.rides ? 'From where you are' : way ? `${metres(way.metres)} ${t.mode === 'walk' ? 'on foot' : 'by car'}` : t.error ? 'From where you are' : t.here ? 'Looking for a way' : 'Finding out where you are',
+    person?.place ? `updated ${ago(now - person.place.at).toLowerCase()}` : '',
+  ].filter(Boolean).join(', ');
+}
 // tells: the family will see the ride by bus; undefined when nobody would
-export function ChooseWay({ person, now, room, tells, onTell, onClose }: { person?: Person; now: number; room: number; tells?: boolean; onTell: () => void; onClose: () => void }) {
+export function ChooseWay({ now, room, tells, onTell, onPlay, onClose }: { now: number; room: number; tells?: boolean; onTell: () => void; onPlay?: () => void; onClose: () => void }) {
   const t = useTrip();
   const lines = useLines();
   const { cc } = useBus();
@@ -263,17 +276,13 @@ export function ChooseWay({ person, now, room, tells, onTell, onClose }: { perso
   const plain = !!way && direct(way) && t.rides.length < 2; // one bus and nothing to choose: its parts are shown at once
   const bus = rides?.some((r) => !r.train);
   const trains = rides?.some((r) => r.train);
-  const note = [
-    way ? `${metres(way.metres)} away ${t.mode === 'walk' ? 'on foot' : 'by car'}.` : t.error ? '' : t.here ? 'Looking for a way.' : 'Finding out where you are.',
-    person?.place ? `Updated ${ago(now - person.place.at).toLowerCase()}.` : '',
-  ].filter(Boolean).join(' ');
-  const small = t.mode === 'drive' ? 'The time is for clear roads. Always follow the signs. Worked out on this phone. Zia tells nobody where you are going.'
-    : bus && tells ? 'Once you are on the bus, your family sees which one, the next stop and when you get off.'
-    : trains ? `${isLate(new Date(now)) ? 'It is late: check when the last train goes.' : 'Trains come every few minutes, so Zia adds the usual wait.'}${t.notice === undefined ? ' Zia could not check for disruptions.' : ''} Worked out on this phone.`
-    : rides ? 'Worked out on this phone. Zia only asks for the bus times near you.' : 'Worked out on this phone. Zia tells nobody where you are going.';
+  // only what they need to know now; how the times are found stands with the steps
+  const small = t.mode === 'drive' ? 'The time is for clear roads. Always follow the signs.'
+    : bus && tells ? 'Your family will see which bus, the next stop and when you get off.'
+    : trains ? [isLate(new Date(now)) && 'It is late: check when the last train goes.', t.notice === undefined && 'Zia could not check for disruptions.',
+      steps && (rides!.every((r) => !r.train || r.train.by) ? 'Trains can be late: look at the signs too.' : 'Trains come every few minutes, so Zia adds the usual wait.')].filter(Boolean).join(' ') : '';
   return (
     <Panel onClose={onClose}>
-      {!rides && <Head face={faceOf(person)} title={t.goal!.name} note={note} end={!t.goal!.person && t.goal!.name !== 'Home' && <Save place={t.goal!} />} />}
       <View accessibilityRole="radiogroup" style={{ flexDirection: 'row', gap: 8 }}>
         {MODES.map(({ mode, name: plainName }) => {
           const [on, w] = [mode === t.mode, t.ways[mode]];
@@ -296,12 +305,12 @@ export function ChooseWay({ person, now, room, tells, onTell, onClose }: { perso
       {way && rides && (plain || steps) && <Legs way={way} to={t.goal!.name} now={now} room={room * 1.4} />}
       {steps && way && !rides && <Steps way={way} along={0} room={room} />}
       <View style={{ flexDirection: 'row', gap: 10 }}>
-        {!plain && <Button ghost grow={1} title={steps ? 'Hide steps' : 'Steps'} disabled={!way} onPress={() => setSteps(!steps)} />}
-        {plain && tells !== undefined && <Button ghost grow={1.4} title={tells ? 'Don’t tell' : 'Tell my family'} onPress={onTell} />}
-        <Button grow={1.6} title="Start" disabled={!way} onPress={() => trip.start()} />
+        {!plain && <Round label={steps ? 'Hide steps' : 'Steps'} on={steps} off={!way} onPress={() => setSteps(!steps)}><Icon name="steps" color={c.ink} /></Round>}
+        <Button ghost grow={1} title="Full map" disabled={!way || !onPlay} onPress={() => onPlay?.()} />
+        <Button grow={1} title="Start" disabled={!way} onPress={() => trip.start()} />
       </View>
-      {!plain && bus && tells !== undefined && <View style={{ alignItems: 'center' }}><TextButton title={tells ? 'Don’t tell my family about the bus' : 'Tell my family once I’m on the bus'} onPress={onTell} /></View>}
-      <Small>{small}</Small>
+      {bus && tells !== undefined && <View style={{ alignItems: 'center' }}><TextButton title={tells ? 'Don’t tell my family about the bus' : 'Tell my family once I’m on the bus'} onPress={onTell} /></View>}
+      {!!small && <Small>{small}</Small>}
     </Panel>
   );
 }
@@ -326,7 +335,8 @@ export function NextTurn({ now }: { now: number }) {
     if (r!.change) { turn = 'change'; [big, text] = ['Change here', `Follow the signs to the ${r!.train!.name}`]; }
     else if (!there) { text = `Go to ${placeOf(r!.stops[0]!.name, r!.train!.exits[0])}`; }
     else big = r!.stops[0]!.name;
-    then = there ? `Take the train whose next stop is ${r!.stops[1]!.name}` : `Then take the ${r!.train!.name} to ${r!.stops.at(-1)!.name}`;
+    const { leaves } = timeLeft(way, t.along, t.leg, lines, now), soon = leaves !== null && leaves > now;
+    then = there ? `Take the train${soon ? ` at ${clock(leaves)}` : ''} whose next stop is ${r!.stops[1]!.name}` : `Then take the ${r!.train!.name} to ${r!.stops.at(-1)!.name}`;
   } else if (s.turn === 'on' && there) {
     const { leaves } = timeLeft(way, t.along, t.leg, lines, now);
     big = leaves === null ? upper(byBus(r!.no)) : leaves - now < 60_000 ? 'Now' : minutes((leaves - now) / 1000);
@@ -421,12 +431,6 @@ export function OnTheWay({ person, now, room, onEnd }: { person?: Person; now: n
   const time = timeLeft(way, t.along, t.leg, lines, now).seconds;
   const ride = rideOf(way, t.leg);
   const train = ride?.train && (t.leg % 2 || ride.change || t.along > ride.at[0]! - 60) ? ride : undefined;
-  const round = (name: 'steps' | 'loud' | 'quiet', label: string, on: boolean, onPress: () => void) => (
-    <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ selected: on }} onPress={onPress}
-      style={({ pressed }) => ({ width: 52, height: 52, borderRadius: 26, borderWidth: 1, borderColor: on && name === 'steps' ? c.accent : c.line, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.6 : 1 })}>
-      <Icon name={name} color={name === 'quiet' ? c.mute : c.ink} />
-    </Pressable>
-  );
   return (
     <Panel>
       {steps ? <Steps way={way} along={t.along} room={room} /> : train && <OnTrain ride={train} aboard={t.leg % 2 === 1} along={t.along} room={room} />}
@@ -436,8 +440,8 @@ export function OnTheWay({ person, now, room, onEnd }: { person?: Person; now: n
           <Text style={{ color: c.accentText, fontFamily: fonts.bold, fontSize: 24, letterSpacing: -0.4 }}>{minutes(time)}</Text>
           <Text numberOfLines={1} style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 14 }}>{metres(way.metres - t.along)}, {clock(now + time * 1000)}</Text>
         </View>
-        {round('steps', steps ? 'Hide steps' : 'Steps', steps, () => setSteps(!steps))}
-        {round(t.loud ? 'loud' : 'quiet', t.loud ? 'Turn the voice off' : 'Turn the voice on', t.loud, () => trip.sound(!t.loud))}
+        <Round label={steps ? 'Hide steps' : 'Steps'} on={steps} onPress={() => setSteps(!steps)}><Icon name="steps" color={c.ink} /></Round>
+        <Round label={t.loud ? 'Turn the voice off' : 'Turn the voice on'} onPress={() => trip.sound(!t.loud)}><Icon name={t.loud ? 'loud' : 'quiet'} color={t.loud ? c.ink : c.mute} /></Round>
         <Button ghost title="End" onPress={onEnd} />
       </View>
     </Panel>

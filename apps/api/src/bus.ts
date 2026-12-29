@@ -103,7 +103,8 @@ export function ltaSource(withKey: WithKey, keep: Keep, f: typeof fetch = fetch)
   };
 }
 
-// ---------- Hong Kong: KMB and Long Win (K), Citybus (C), New Lantao Bus (N), green minibuses (G) and MTR buses (M), by DATA.GOV.HK ----------
+// ---------- Hong Kong: KMB and Long Win (K), Citybus (C), New Lantao Bus (N), green minibuses (G) and MTR buses (M),
+// the trains of the MTR (T) and its Light Rail (L), by DATA.GOV.HK ----------
 // Open to all, without a key. Stops and lines come from zia-maps (bus/hongkong.py there names them the same way).
 type HkBus = { route: string; dir?: string | null; service_type?: number | string; eta?: string | null; rmk?: string | null; rmk_en?: string | null; noGPS?: number | string | null; departed?: number | string | null };
 const HK = {
@@ -116,6 +117,9 @@ type Minibus = { route_id: number; route_seq: number; stop_seq: number; eta?: { 
 type MtrBus = { lineRef: string; arrivalTimeInSecond: string; departureTimeInSecond: string; isScheduled: string; busLocation?: { latitude: number; longitude: number } | null };
 type MtrStop = { busStopId: string; bus: MtrBus[] };
 const MTR = 'https://rt.data.gov.hk/v1/transport/mtr/bus/getSchedule';
+const RAIL = 'https://rt.data.gov.hk/v1/transport/mtr';
+type MtrTrains = { status: number; data?: Record<string, Partial<Record<'UP' | 'DOWN', { dest: string; plat: string; time: string }[]>>> };
+type LightRail = { status: number; platform_list?: { platform_id: number; route_list?: { route_no: string; dest_en: string; time_en: string; stop: number }[] }[] };
 const NEVER = 100_000; // seconds: 108000 where a line starts, as no bus arrives there
 
 export function hkSource(keep: Keep, f: typeof fetch = fetch): BusSource {
@@ -165,9 +169,34 @@ export function hkSource(keep: Keep, f: typeof fetch = fetch): BusSource {
     }
     return sorted(lines);
   };
+  // Trains, by where they go and from which platform (`says`). Those that end here are of no use to who waits
+  const board = (all: { no: string; to: string; platform: string | number; at: number }[]) => {
+    const lines = new Map<string, BusLine>();
+    for (const t of all) {
+      if (Number.isNaN(t.at)) continue;
+      const key = `${t.no} ${t.to} ${t.platform}`, line = lines.get(key) ?? { no: t.no, to: t.to, says: `Platform ${t.platform}`, times: [] };
+      line.times.push({ at: t.at, live: true, load: null, place: null });
+      lines.set(key, line);
+    }
+    return sorted(lines);
+  };
+  const trains = async (id: string) => { // "ISL-ADM"
+    const [line, station] = id.split('-') as [string, string];
+    const { status, data } = await ask<MtrTrains>('T', `${RAIL}/getSchedule.php?line=${line}&sta=${station}`);
+    if (status !== 1 || !data?.[id]) throw new Error('hk T: no list'); // also when special trains run instead
+    return board([...(data[id].UP ?? []), ...(data[id].DOWN ?? [])].filter((t) => t.dest !== station).map((t) => ({ no: line, to: t.dest, platform: t.plat, at: Date.parse(`${t.time.replace(' ', 'T')}+08:00`) })));
+  };
+  const lightRail = async (id: string) => {
+    const { status, platform_list } = await ask<LightRail>('L', `${RAIL}/lrt/getSchedule?station_id=${id}`);
+    if (status !== 1 || !Array.isArray(platform_list)) throw new Error('hk L: no list');
+    const now = Date.now(); // it says "4 mins", and words or "-" for one that is about to come or go
+    return board(platform_list.flatMap((p) => (p.route_list ?? []).filter((r) => !r.stop).map((r) => ({ no: r.route_no, to: r.dest_en, platform: p.platform_id, at: now + (parseInt(r.time_en) || 0) * 60_000 }))));
+  };
   return {
     lines: (stop) => stop[0] === 'M' ? mtr(stop.slice(1).split('.')) : keep(`hk/lines/${stop}`, 20, async () => {
       if (stop[0] === 'G') return minibuses(stop.slice(1));
+      if (stop[0] === 'T') return trains(stop.slice(1));
+      if (stop[0] === 'L') return lightRail(stop.slice(1));
       const co = stop[0] as keyof typeof HK;
       const { data } = await ask<{ data?: HkBus[] }>(co, HK[co](stop.slice(1)));
       if (!Array.isArray(data)) throw new Error(`hk ${co}: no list`);
@@ -191,7 +220,7 @@ export function hkSource(keep: Keep, f: typeof fetch = fetch): BusSource {
 
 // ---------- London: Transport for London ----------
 // Stops and lines come from zia-maps too (bus/london.py), where one direction of a line can have several ways: "24:outbound:1"
-type TflBus = { lineId: string; lineName: string; direction?: string; vehicleId?: string; destinationName?: string; expectedArrival?: string };
+type TflBus = { destinationNaptanId?: string; platformName?: string; lineId: string; lineName: string; direction?: string; vehicleId?: string; destinationName?: string; expectedArrival?: string };
 
 export function tflSource(withKey: WithKey, keep: Keep, f: typeof fetch = fetch): BusSource {
   return {
@@ -208,8 +237,10 @@ export function tflSource(withKey: WithKey, keep: Keep, f: typeof fetch = fetch)
       for (const b of buses) {
         const at = Date.parse(b.expectedArrival ?? '');
         if (Number.isNaN(at)) continue;
-        const to = `${b.lineId}:${b.direction ? `${b.direction}:` : ''}`;
-        const says = b.destinationName?.trim().slice(0, 60); // some buses stop short of the end of the line
+        const train = stop.startsWith('940G'); // the Underground and the DLR, bus/rails_london.py there: where it goes and the platform
+        if (train && (b.destinationNaptanId === stop || !b.destinationName)) continue; // it ends here, or nobody knows where it goes
+        const to = train ? b.destinationName!.replace(/ (Underground|DLR) Station$/, '').slice(0, 60) : `${b.lineId}:${b.direction ? `${b.direction}:` : ''}`;
+        const says = (train ? b.platformName?.replace(' - ', ', ') : b.destinationName)?.trim().slice(0, 60); // some buses stop short of the end of the line
         const key = `${to}${says ?? ''}`;
         const line = lines.get(key) ?? { no: b.lineName, to, ...(says && { says }), times: [] };
         line.times.push({ at, live: !!b.vehicleId, load: null, place: null }); // it never says how full, nor where

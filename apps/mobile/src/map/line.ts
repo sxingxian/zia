@@ -1,7 +1,7 @@
 // A way on the 3D map: a band always as wide on the screen, with round bends and ends, under the signs. Where a building
 // or a tree stands before it, it shows through faintly. The stops of a bus are joined by straight lines, as the bus service gives no roads.
 import * as THREE from 'three/webgpu';
-import { attribute } from 'three/tsl';
+import { attribute, float, uniform } from 'three/tsl';
 import { asDrawn } from './drawn.ts';
 
 export type Point = { x: number; y: number; tint?: string }; // the pack's metres; tint: of the part that ends here, instead of the usual colour
@@ -13,6 +13,7 @@ const AHEAD = new THREE.Color(0x9db3ae);
 const EDGE = new THREE.Color(0xffffff);
 const BEND = 5; // metres before and after a corner where the band starts to turn
 const HIDDEN = 0.6;
+const PALE = 0.4; // what is still to come while a way is played
 const CAP = [[1, 0], [0.92, 0.39], [0.71, 0.71], [0.38, 0.92], [0, 1]] as const; // a quarter of a circle: how far beyond the end, how wide
 
 // Corners rounded, and what lies so close together that it would show as a kink left out
@@ -36,10 +37,12 @@ export function rounded(points: Point[]): Point[] {
 
 export function makeLine() {
   const root = new THREE.Group();
+  const upTo = uniform(1); // metres of the drawn line
+  let [long, share] = [0, 1];
   const make = (behind: boolean) => {
     const m = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, fog: false, side: THREE.DoubleSide, depthFunc: behind ? THREE.GreaterDepth : THREE.LessEqualDepth });
     m.colorNode = asDrawn(attribute<'vec3'>('tint', 'vec3'));
-    m.opacityNode = attribute<'float'>('seen', 'float').mul(behind ? HIDDEN : 1);
+    m.opacityNode = attribute<'float'>('seen', 'float').mul(behind ? HIDDEN : 1).mul(attribute<'float'>('far', 'float').lessThanEqual(upTo).select(float(1), float(PALE)));
     return m;
   };
   const [open, behind] = [make(false), make(true)];
@@ -83,12 +86,17 @@ export function makeLine() {
       });
       const [a, z] = [path[0]!, path.at(-1)!];
       path = [...CAP.slice(0, -1).map(([on, wide]) => ({ ...a, on: -on, wide })), ...path, ...CAP.slice(0, -1).reverse().map(([on, wide]) => ({ ...z, on, wide }))];
+      let far = 0;
+      const fars = path.map((p, i) => (far += i ? Math.hypot(p.x - path[i - 1]!.x, p.y - path[i - 1]!.y) : 0));
+      long = far;
+      upTo.value = share * long + 1;
       const index = path.slice(1).flatMap((_, i) => [2 * i, 2 * i + 1, 2 * i + 2, 2 * i + 1, 2 * i + 3, 2 * i + 2]);
       bands = WIDE.flatMap((_, n) => {
         const g = new THREE.BufferGeometry();
         g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(path.length * 6), 3).setUsage(THREE.DynamicDrawUsage));
         g.setAttribute('tint', new THREE.BufferAttribute(new Float32Array(path.flatMap((p) => { const c = n ? p.ink : EDGE; return [c.r, c.g, c.b, c.r, c.g, c.b]; })), 3));
         g.setAttribute('seen', new THREE.BufferAttribute(new Float32Array(path.length * 2).fill(1), 1).setUsage(THREE.DynamicDrawUsage));
+        g.setAttribute('far', new THREE.BufferAttribute(new Float32Array(fars.flatMap((f) => [f, f])), 1));
         g.setIndex(index);
         return [behind, open].map((material) => {
           const mesh = new THREE.Mesh(g, material);
@@ -100,6 +108,8 @@ export function makeLine() {
         });
       });
     },
+    // how much of it has been played, 0 to 1: the rest is pale
+    reach(f: number) { share = f; upTo.value = share * long + 1; },
     place(camera: THREE.PerspectiveCamera, origin: Point, height: number) {
       if (!bands.length) return;
       const onePoint = (2 * Math.tan((camera.fov / 2) * THREE.MathUtils.DEG2RAD)) / height; // at distance 1
