@@ -54,7 +54,7 @@ export function StationSheet({ i, flat, here, room, onWay, onClose }: { i: numbe
   const list = next?.length ? next.map(row) : [...table.map(row), ...byLine(all.filter((g) => !table.some((x) => x.mark.line === g.way.line)), (g) => (timed.has(g.way.line) ? 'Not now' : often(gap(g.way, new Date(now))))).map((g) => ({
     key: `${g.way.line} ${g.says}`, mark: g.way, to: g.way.name || g.to, note: g.way.name ? g.to : '', first: g.says, then: '', wayId: undefined as string | undefined,
   }))];
-  const deep = !!levelsOf(r, i);
+  const deep = !!levelsOf(r, i, cc);
   const at = { cc, name: s.name, lon: s.lon, lat: s.lat }, saved = rails.isSaved(at);
   return (
     <Panel onClose={onClose}>

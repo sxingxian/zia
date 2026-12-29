@@ -1,22 +1,24 @@
-// A station to look into: its levels one above the other, each with what one finds there. Which lines run on which level, their
-// platforms, colours and exits come from the map (levels.ts); halls, stairs and shops are typical, not a plan of the real ones.
+// A station to look into: its levels one above the other, each with what one finds there. Which platforms are on which level, if
+// they are in the middle or at the sides, and what they look like comes from levels.ts and looks.ts; where stairs, gates and lifts stand is typical.
 // Metres; x along the tracks, z across them.
 import * as THREE from 'three/webgpu';
 import { inkOn } from '../map/labels.ts';
 import { canWrite, contact, Kit, looks, slab, wide, type Hole, type Looks } from './kit.ts';
 import type { Exit, Level, Side } from './levels.ts';
+import type { Look } from './looks.ts';
 
 const L = 60, SLIM = 23.4, STREET = 34; // the length; the width of a platform with its tracks; of a street
 const PLAT = 6.15, TRACK = 7.95; // half a platform; from its middle to a track
+const PAIR = 1.95, BESIDE = 15, YARD = 7; // where the platforms are outside: from the middle to a track; a hall beside platforms; the street around a hall on the ground
 const CAR = 22.4, BED = -1.15;
 const RISE = Math.tan(Math.PI / 6);
-const SKIN = { white: '#f1eee8', wall: '#dcd8cf', stone: '#cbc6bc', cut: '#6d6861', dark: '#33363b', black: '#17181b', steel: '#b9bdc2', rubber: '#24262a', step: '#6f7378', glass: '#d3e8ec', yellow: '#efb91c', hall: '#d6d0c5', plat: '#c6c4bf', bed: '#77736d', rail: '#8f8981',
-  road: '#4d4f54', path: '#c6b9a6', soil: '#9a7452', bark: '#7a5c44', leaf: '#5f9150', leaf2: '#7aa85a', grass: '#7fa35c', wood: '#b98a5a', lamp: '#fff3df', screen: '#3fb3c4', shop: '#ffd9a0', teal: '#0e8f79', red: '#c8433c', blue: '#3b6fa8', amber: '#e79a3c', night: '#23282d' };
+const SKIN = { white: '#f1eee8', wall: '#dcd8cf', stone: '#cbc6bc', cut: '#6d6861', dark: '#33363b', black: '#17181b', steel: '#b9bdc2', rubber: '#24262a', step: '#6f7378', glass: '#d3e8ec', yellow: '#efb91c', sheet: '#c3c7c8', shell: '#e2dfd6', hall: '#d6d0c5', plat: '#c6c4bf', bed: '#77736d', rail: '#8f8981',
+  road: '#4d4f54', path: '#c6b9a6', soil: '#9a7452', bark: '#7a5c44', leaf: '#5f9150', leaf2: '#7aa85a', grass: '#7fa35c', wood: '#b98a5a', lamp: '#fff3df', screen: '#3fb3c4', shop: '#ffd9a0', teal: '#0e8f79', red: '#c8433c', blue: '#3b6fa8', night: '#23282d', board: '#17384d' };
 const SHOPS = ['Coffee', 'Books', 'Bakery', 'Flowers'];
 
 export type Train = { side: Side; root: THREE.Group; own: THREE.Material[]; e: number; way: 1 | -1; far: number };
 type Steps = { mesh: THREE.InstancedMesh; x0: number; y0: number; x1: number; y1: number; z: number; up: boolean };
-export type Floor = { level: Level; root: THREE.Group; y: number; half: number; walls: { root: THREE.Group; x: number; z: number }[]; trains: Train[]; steps: Steps[]; pit: THREE.Group };
+export type Floor = { level: Level; root: THREE.Group; y: number; half: number; walls: { root: THREE.Group; x: number; z: number }[]; trains: Train[]; steps: Steps[]; pit: THREE.Group; roof: THREE.Group }; // the roof, away while one looks at this level alone
 export type Model = { root: THREE.Group; floors: Floor[]; top: number; foot: number; half: number; step(t: number, where: (s: Side) => number | null): void; // t in seconds; where a train is on its way through, -1 to 1
    seen(camera: THREE.Vector3, on: number): void; dispose(): void };
 
@@ -27,34 +29,49 @@ export async function build(name: string, levels: Level[], sheet: THREE.Texture)
   let seed = 7;
   const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647, pick = <V,>(a: readonly V[]) => a[Math.floor(rnd() * a.length)]!;
   const all = looks(sheet), root = new THREE.Group(), trash: { dispose(): void }[] = Object.values(all);
-  const most = Math.max(1, ...levels.filter((l) => l.kind === 'plats').map((l) => l.rows.length)), W = Math.max(STREET, most * SLIM);
-  const width = (l: Level) => (l.kind === 'plats' ? l.rows.length * SLIM : W);
-  const middle = (l: Level, row: number) => (row - (l.rows.length - 1) / 2) * SLIM;
-  const falls = levels.map((l) => (l.kind === 'street' ? 8.5 : l.kind === 'hall' ? 10 : 9.6)); // from here to the next one below
+  // Where the rows of platforms lie across a level, and the hall beside them. Two rows can have a track between them that both use
+  const plans = new Map(levels.map((l) => {
+    let at = 0;
+    const z = l.rows.map((_, r) => (r ? (at += l.joined[r] ? TRACK * 2 : SLIM) : 0)), long = at + SLIM + (l.hall ? BESIDE : 0), off = (long - SLIM) / 2;
+    return [l, { rows: z.map((v) => v - off), wide: l.rows.length ? long : 0, hall: l.hall ? (long - BESIDE) / 2 : null }] as const;
+  }));
+  const plan = (l: Level) => plans.get(l)!;
+  const W = Math.max(STREET, ...levels.map((l) => plan(l).wide));
+  const small = levels.every((l) => l.rows.flat().every((s) => !s || s.kind === 'light')); // nobody sits in the hall of a light railway
+  const width = (l: Level) => plan(l).wide || (l.ground && l.kind === 'hall' ? W + YARD * 2 : W);
+  const middle = (l: Level, row: number) => plan(l).rows[row]!;
+  // The platforms themselves: one between the tracks, or one outside each. e: where its train stands, way: which side of the row
+  type Strip = { z: number; half: number; its: { s: Side; e: 1 | -1; drawn: boolean }[]; look: Look };
+  const strips = (l: Level): Strip[] => l.rows.flatMap(([a, b], r): Strip[] => {
+    const z = middle(l, r), look = l.looks[r]!, half = (SLIM / 2 - PAIR - 1.8) / 2, out = PAIR + 1.8 + half;
+    if (l.sides[r] && b) return [{ z: z + out, half, its: [{ s: a, e: -1, drawn: true }], look }, { z: z - out, half, its: [{ s: b, e: 1, drawn: true }], look }];
+    return [{ z, half: PLAT, its: [{ s: a, e: 1, drawn: true }, ...(b ? [{ s: b, e: -1 as const, drawn: !l.joined[r] }] : [])], look }];
+  });
+  const falls = levels.map((l) => (l.kind === 'street' ? 8.5 : l.kind === 'plats' ? 9.6 : 10)); // from here to the next one below
   const street = levels.findIndex((l) => l.kind === 'street');
   let y = 0;
   const floors = levels.map((level, i): Floor => {
-    const f: Floor = { level, root: new THREE.Group(), y, half: width(level) / 2, walls: [], trains: [], steps: [], pit: new THREE.Group() };
+    const f: Floor = { level, root: new THREE.Group(), y, half: width(level) / 2, walls: [], trains: [], steps: [], pit: new THREE.Group(), roof: new THREE.Group() };
     y -= falls[i]!;
-    root.add(f.root); f.root.position.y = f.y; f.root.add(f.pit);
+    root.add(f.root); f.root.position.y = f.y; f.root.add(f.pit, f.roof);
     return f;
   });
-  const [down, up] = [levels[street + 1], levels[street - 1]].map(Boolean) as [boolean, boolean];
+  const [down, up] = [levels[street + 1], levels[street - 1]].map((l) => street >= 0 && !!l && (l.kind !== 'plats' || l.hall)) as [boolean, boolean];
 
   // ---------- the ways between two levels ----------
-  const side = W / 2 - 4; // where the stairs to the street are
+  const lands = (l: Level | undefined) => { const z = l && plan(l).hall; return z === null || z === undefined ? [W / 2 - 4, 4 - W / 2] : [z + 4.6, z - 4.6]; }; // where the stairs to the street are
   type Stair = { x: number; z: number; s: 1 | -1 };
   const stairs = (sides: number[]): Stair[] => sides.flatMap((z) => [{ x: -24.5, z, s: 1 as const }, { x: 24.5, z, s: -1 as const }]);
-  const outside = { down: stairs(down && up ? [side] : [side, -side]), up: stairs(down && up ? [-side] : [side, -side]) }; // where both lead from the street, one pavement each
+  const outside = { down: down ? stairs(up ? lands(levels[street + 1]).slice(0, 1) : lands(levels[street + 1])) : [], up: up ? stairs(down ? lands(levels[street - 1]).slice(1) : lands(levels[street - 1])) : [] }; // where both lead from the street, one pavement each
   type Bank = { x0: number; x1: number; z: number };
   const lane = (i: number) => (i % 2 ? 1.9 : -1.9); // the ways down of two levels lie side by side
   const banks = levels.map((l, i): Bank[] => {
     const next = levels[i + 1];
     if (!next || l.kind === 'street' || next.kind === 'street') return [];
     const long = falls[i]! / RISE, at = i % 2 ? [[-25.4, -25.4 + long], [25.4, 25.4 - long]] : [[-7.4, -7.4 - long], [7.4, 7.4 + long]];
-    const rows = l.kind === 'plats' ? l.rows.map((_, r) => middle(l, r)) : next.rows.map((_, r) => middle(next, r));
-    const land = next.kind === 'plats' ? next.rows.map((_, r) => middle(next, r)) : null;
-    return rows.filter((z) => !land || land.some((q) => Math.abs(q - z) < 0.1)).flatMap((z) => at.map(([x0, x1]) => ({ x0: x0!, x1: x1!, z: z + lane(i) })));
+    const own = l.kind === 'plats' ? strips(l).map((p) => p.z) : null, land = next.kind === 'plats' ? strips(next).map((p) => p.z) : null, rows = own ?? land ?? [0];
+    const met = rows.filter((z) => !land || land.some((q) => Math.abs(q - z) < 4));
+    return (met.length ? met : rows.slice(0, 1)).flatMap((z) => at.map(([x0, x1]) => ({ x0: x0!, x1: x1!, z: z + lane(i) })));
   });
   const holeOf = ({ x0, x1, z }: Bank): Hole => { const s = Math.sign(x1 - x0), a = x0 - s * 0.1, b = x0 + (x1 - x0) * 0.74; return [Math.min(a, b), Math.max(a, b), z - 1.65, z + 1.65]; };
   const wellOf = ({ x, z, s }: Stair): Hole => [Math.min(x, x + s * 13.2), Math.max(x, x + s * 13.2), z - 1.75, z + 1.75];
@@ -98,10 +115,14 @@ export async function build(name: string, levels: Level[], sheet: THREE.Texture)
     k.box(Math.max(w, 0.04), 0.95, Math.max(d, 0.04), mx, 0.5, mz, 'glass', SKIN.glass).box(w + 0.08, 0.07, d + 0.09, mx, 1, mz, 'shiny', SKIN.steel);
     for (let q = 0; q <= posts; q++) k.box(0.06, 1, 0.06, x0 + (w * q) / posts, 0.5, z0 + (d * q) / posts, 'shiny', SKIN.steel);
   };
-  const column = (k: Kit, x: number, z: number, h: number, tint: string, r = 0.45) => { k.tube(r, h, x, 0, z, 'shiny', tint).tube(r + 0.05, 0.35, x, 0, z, 'shiny', SKIN.steel).add(new THREE.CylinderGeometry(r + 0.3, r, 0.5, 24), 'shiny', tint, x, h - 0.25, z); };
+  const column = (k: Kit, x: number, z: number, h: number, look: Look, r = 0.42) => {
+    const tint = look.post;
+    if (!look.round) { k.on(r * 2, h, r * 2, x, 0, z, 'wall', tint).box(r * 2 + 0.08, 0.22, r * 2 + 0.08, x, 0.11, z, 'shiny', SKIN.steel); return; }
+    k.tube(r, h, x, 0, z, 'shiny', tint).tube(r + 0.05, 0.35, x, 0, z, 'shiny', SKIN.steel).add(new THREE.CylinderGeometry(r + 0.3, r, 0.5, 24), 'shiny', tint, x, h - 0.25, z);
+  };
   // A dark sign across the way, on two posts. Each part: a number in its colour, then words
   function sign(k: Kit, x: number, z: number, w: number, parts: { side?: Side; words?: string }[]) {
-    k.box(0.14, 0.95, w, x, 3.45, z, 'matt', SKIN.black);
+    k.box(0.14, 0.95, w, x, 3.45, z, 'matt', SKIN.board);
     for (const e of [-1, 1]) k.on(0.1, 3, 0.1, x, 0, z + e * w * 0.36, 'shiny', SKIN.steel);
     const size = 0.42, items = parts.flatMap(({ side: s, words }) => [...(s && label(s) ? [{ text: label(s), tint: inkOn(s.marks[0]!.colour), on: s.marks[0]!.colour }] : []), ...(words && canWrite(words) ? [{ text: words, tint: '#ffffff', on: '' }] : [])]);
     const long = (t: { text: string; on: string }) => (t.on ? Math.max(wide(t.text) + 0.7, 1.6) + 0.35 : wide(t.text) + 0.9) * size, fit = Math.min(1, (w - 0.4) / items.reduce((n, t) => n + long(t), 0));
@@ -124,7 +145,7 @@ export async function build(name: string, levels: Level[], sheet: THREE.Texture)
   const board = (k: Kit, h: number, z: number, e: number) => { // the name of the station, large, on a wall
     if (!canWrite(name)) return;
     const size = Math.min(1.5, 11 / wide(name));
-    k.box(wide(name) * size + 1.2, size * 1.5, 0.06, 0, h, z, 'matt', SKIN.night).text(name, size, 0, h, z + e * 0.05, e > 0 ? 0 : Math.PI, '#ffffff');
+    k.box(wide(name) * size + 1.2, size * 1.5, 0.06, 0, h, z, 'matt', SKIN.board).text(name, size, 0, h, z + e * 0.05, e > 0 ? 0 : Math.PI, '#ffffff');
   };
   function people(f: Floor, places: [number, number, number][], keep: Kit['shade'], base = 0, sun = false) {
     const at = places.filter(([x, z]) => !keep.some(([a, b, w, d]) => Math.abs(x - a) < w / 2 + 0.35 && Math.abs(z - b) < d / 2 + 0.35));
@@ -146,11 +167,11 @@ export async function build(name: string, levels: Level[], sheet: THREE.Texture)
   const flat = new THREE.MeshStandardMaterial({ roughness: 0.8 });
   trash.push(flat);
 
-  function train(s: Side): Pick<Train, 'root' | 'own'> { // two whole cars with a cab at both ends; never cut anywhere
-    const own = looks(sheet), group = new THREE.Group(), k = new Kit(), tint = s.marks[0]!.colour;
+  function train(s: Side, stripe: string): Pick<Train, 'root' | 'own'> { // whole cars with a cab at both ends; never cut anywhere
+    const own = looks(sheet), group = new THREE.Group(), k = new Kit(), tint = stripe || s.marks[0]!.colour, cars = s.kind === 'light' ? [0] : [-CAR / 2, CAR / 2];
     const hull = new THREE.Shape(); hull.moveTo(-1.5, 0); hull.lineTo(-1.55, 1.2); hull.lineTo(-1.5, 2.6); hull.quadraticCurveTo(-1.42, 3.05, -0.9, 3.2); hull.lineTo(0.9, 3.2); hull.quadraticCurveTo(1.42, 3.05, 1.5, 2.6); hull.lineTo(1.55, 1.2); hull.lineTo(1.5, 0); hull.closePath();
     const along = (deep: number) => new THREE.ExtrudeGeometry(hull, { depth: deep, bevelEnabled: false, curveSegments: 6 }).rotateY(Math.PI / 2);
-    for (const c of [-CAR / 2, CAR / 2]) {
+    for (const c of cars) {
       k.smoothed(along(CAR - 0.5).translate(-(CAR - 0.5) / 2, 0, 0), 'shiny', '#c3c8cd', c, 0, 0);
       for (const x of [-6, 5]) k.soft(4.2, 0.28, 1.7, c + x, 3.18, 0, 'shiny', '#aab0b6', 0.05, 0);
       for (const x of [-7.4, 7.4]) k.box(3.6, 0.6, 2.2, c + x, -0.55, 0, 'matt', SKIN.black);
@@ -165,13 +186,13 @@ export async function build(name: string, levels: Level[], sheet: THREE.Texture)
         }
       }
     }
-    k.box(0.7, 2.7, 2.5, 0, 1.45, 0, 'matt', SKIN.black);
+    if (cars.length > 1) k.box(0.7, 2.7, 2.5, 0, 1.45, 0, 'matt', SKIN.black);
     for (const e of [-1, 1]) {
       const nose = along(0.7), p = nose.getAttribute('position');
       for (let i = 0; i < p.count; i++) if (p.getX(i) > 0.3) p.setXYZ(i, p.getX(i) - Math.max(0, p.getY(i) - 1) * 0.16, 0.12 + p.getY(i) * 0.9, p.getZ(i) * 0.9);
       if (e < 0) nose.rotateY(Math.PI);
-      const x = e * (CAR - 0.25);
-      k.smoothed(nose, 'shiny', tint, x, 0, 0).add(new THREE.PlaneGeometry(2.3, 1.15).rotateX(-0.177), 'shiny', '#14171b', x + e * 0.55, 2.08, 0, (e * Math.PI) / 2);
+      const x = e * ((cars.length * CAR) / 2 - 0.25);
+      k.smoothed(nose, 'shiny', stripe && cars.length > 1 ? '#23262b' : tint, x, 0, 0).add(new THREE.PlaneGeometry(2.3, 1.15).rotateX(-0.177), 'shiny', '#14171b', x + e * 0.55, 2.08, 0, (e * Math.PI) / 2);
       for (const z of [-0.95, 0.95]) k.add(new THREE.CircleGeometry(0.13, 18), 'lamp', '#ffffff', x + e * 0.712, 0.72, z, (e * Math.PI) / 2);
     }
     k.done(group, own);
@@ -182,40 +203,83 @@ export async function build(name: string, levels: Level[], sheet: THREE.Texture)
   // ---------- levels ----------
   const wall = (f: Floor, x: number, z: number) => { const g = new THREE.Group(); f.root.add(g); f.walls.push({ root: g, x, z }); return g; };
 
+  // What a ticket hall has: gates, someone to ask, machines, and shops where there are any. z: its middle, paid: from there to its gates
+  function fittings(k: Kit, l: Level, look: Look, z: number, half: number, lines: number[], at: [number, number][]) {
+    for (const g of lines) {
+      const e = Math.sign(g - z) || 1;
+      gates(k, g, at);
+      if (!small) {
+      const x = at.length > 2 ? 8.5 : 0; // the passenger service: a rounded box of glass, in the row of gates
+      k.soft(5, 1.05, 3.2, x, 0, g, 'matt', SKIN.white, 0.3, 1).soft(4.8, 1.25, 3, x, 1.05, g, 'shiny', '#8fa9b0', 0.3, 0).soft(5.1, 0.75, 3.3, x, 2.3, g, 'matt', SKIN.white, 0.3, 0);
+      for (const q of [-1, 1]) k.box(4, 0.4, 0.04, x, 2.68, g + q * 1.67, 'matt', SKIN.board).text('Passenger service', 0.26, x, 2.68, g + q * 1.7, q > 0 ? 0 : Math.PI, '#ffffff');
+      }
+      for (let n = 0; n < (small ? 2 : 5); n++) { const mx = (n - 2) * 1.3 - e * 22, mz = z + e * (half - 0.9); k.soft(1.1, 2, 0.8, mx, 0, mz, 'matt', n % 2 ? '#dfe3e6' : '#2d6a9f', 0.08, 0.9).box(0.7, 0.55, 0.04, mx, 1.45, mz - e * 0.41, 'lamp', SKIN.screen); }
+      if (l.shops) for (const [n, sx] of [-7, 7].entries()) {
+        const w = 8, sz = z + e * (half - 1.95), tint = [look.side, SKIN.white][n]!;
+        k.soft(w, 3.1, 3, sx, 0, sz, 'matt', tint, 0.1, 0.9);
+        for (const t of [-1, 1]) { // the wall behind it is away when one looks from there
+          const at = (d: number) => sz + e * t * (1.51 + d);
+          k.box(w - 0.8, 1.9, 0.04, sx, 1.35, at(0), 'lamp', SKIN.shop).box(w - 0.4, 0.62, 0.05, sx, 2.72, at(0), 'matt', SKIN.night).text(SHOPS[(n + (e > 0 ? 0 : 2)) % 4]!, 0.4, sx, 2.72, at(0.04), e * t > 0 ? 0 : Math.PI, '#ffe6bd');
+          for (let q = 1; q < 4; q++) k.box(0.08, 2, 0.1, sx - w / 2 + (q * w) / 4, 1.35, at(0.02), 'matt', SKIN.black);
+        }
+      }
+    }
+  }
   function hall(f: Floor, i: number, holes: Hole[], above: boolean) {
-    const k = new Kit(), h = (above ? falls[i - 1]! : falls[street]!) - 0.7, ways = [...(levels[i + 1]?.kind === 'street' ? outside.up : []), ...(levels[i - 1]?.kind === 'street' ? outside.down : [])];
-    slab(k, L, W, 0.7, 0, 0, [...holes, LIFT], ['tiles', SKIN.hall], ['grain', SKIN.cut]);
-    for (const x of [-26.5, -9, 9, 26.5]) for (const z of [-6.2, 6.2]) column(k, x, z, h, SKIN.white, 0.5);
+    const l = f.level, look = l.looks[0]!, plain = l.kind === 'link', open = above || l.ground;
+    const k = new Kit(), h = (falls[i - 1] ?? 5.4) - 0.7, ways = [...(levels[i + 1]?.kind === 'street' ? outside.up : []), ...(levels[i - 1]?.kind === 'street' ? outside.down : [])];
+    slab(k, L, W, 0.7, 0, 0, [...holes, LIFT], ['tiles', look.hall], ['grain', SKIN.cut]);
+    for (const z of [-4.6, 4.6]) k.box(L - 0.1, 0.012, 0.5, 0, 0.007, z, 'tiles', look.band);
+    for (const x of [-26.5, -9, 9, 26.5]) for (const z of [-6.2, 6.2]) column(k, x, z, h, look, 0.5);
     const paid = Math.max(8.4, W / 2 - 8.6);
-    for (const z of [-paid, paid]) gates(k, z, [[-17, 5], [0, 7], [17, 5]]);
-    for (const x of [-28.5, 28.5]) railing(k, x, x, -paid, paid, 6);
-    const back = W / 2 - 0.9;
-    for (const e of [-1, 1]) for (let n = 0; n < 6; n++) { const [x, z] = [(n - 2.5) * 1.35 - e * 4.5, e * back]; k.soft(1.1, 2, 0.8, x, 0, z, 'matt', n % 2 ? SKIN.teal : SKIN.white, 0.08, 0.9).box(0.7, 0.55, 0.04, x, 1.45, z - e * 0.41, 'lamp', SKIN.screen); }
-    ([[-6.5, -1, 8], [6.8, 1, 8], [-25.8, 1, 6.5], [25.8, -1, 6.5]] as const).forEach(([x, e, w], n) => {
-      const z = e * (W / 2 - 1.95), front = z - e * 1.51;
-      k.soft(w, 3.1, 3, x, 0, z, 'matt', SKIN.white, 0.1, 0.9).soft(w + 0.2, 0.22, 3.1, x, 3.1, z, 'matt', SKIN.dark, 0.05, 0).box(w - 0.8, 1.9, 0.04, x, 1.35, front, 'lamp', SKIN.shop).box(w - 0.4, 0.62, 0.05, x, 2.72, front, 'matt', SKIN.night).text(SHOPS[n]!, 0.4, x, 2.72, front - e * 0.04, e > 0 ? Math.PI : 0, '#ffe6bd');
-      for (let q = 1; q < 4; q++) k.box(0.08, 2, 0.1, x - w / 2 + (q * w) / 4, 1.35, front - e * 0.02, 'matt', SKIN.black);
-    });
-    k.soft(4.4, 1.1, 1.6, 0, 0, 5, 'matt', SKIN.teal, 0.1, 0.8).soft(4.7, 0.1, 1.9, 0, 1.1, 5, 'matt', SKIN.white, 0.04, 0);
+    if (!plain) {
+      fittings(k, l, look, 0, W / 2, [-paid, paid], [[-17, 5], [0, 7], [17, 5]]);
+      for (const x of [-28.5, 28.5]) railing(k, x, x, -paid, paid, 6);
+    }
     lift(k, 0, h);
-    const sides = levels.filter((l) => l.kind === 'plats' && l.high > 0 === f.level.high > 0).flatMap((l) => l.rows.flat()).filter((s): s is Side => !!s), said = [...new Map(sides.filter(label).map((s) => [label(s), { side: s }])).values()];
+    if (open && !i) roof(f, look.roof === 'none' ? { ...look, roof: 'flat' } : look, -W / 2, W / 2); // nothing lies over this hall but its roof
+    const sides = levels.filter((o) => o.kind === 'plats' && o.high > l.high === above).flatMap((o) => o.rows.flat()).filter((s): s is Side => !!s && !s.idle), said = [...new Map(sides.filter(label).map((s) => [`${label(s)} ${s.marks[0]!.colour}`, { side: s }])).values()];
     for (const [x, its] of [[-6, said.slice(0, 5)], [6, said.length > 5 ? said.slice(5, 10) : said]] as const) sign(k, x, 0, 7.4, [{ words: name }, ...its]);
+    const exits = l.exits.filter((e) => canWrite(e.id));
     for (const e of [-1, 1]) {
-      const n = new Kit(), z = e * (W / 2 - 0.25);
-      if (above) n.box(L, h, 0.1, 0, h / 2, z, 'glass', SKIN.glass); else n.box(L, h, 0.5, 0, h / 2, z, 'wall', SKIN.wall);
-      for (let q = 0; above && q <= 10; q++) n.box(0.16, h, 0.2, -L / 2 + 0.1 + (q * (L - 0.2)) / 10, h / 2, z, 'shiny', SKIN.steel);
-      n.box(L - 0.08, 0.3, 0.56, 0, 0.15, z, 'matt', SKIN.dark);
-      board(n, h / 2 + 0.3, z - e * 0.28, -e);
-      for (let q = 0; !above && q < 5; q++) if (q !== 2) poster(n, q, -14.5 + q * 7.2, 3.6, z - e * 0.28, -e);
+      const n = new Kit(), z = e * (W / 2 - 0.25), doors = l.ground ? [-16, 16] : [], parts = l.ground ? [[-30, -19.5], [-12.5, 12.5], [19.5, 30]] : [[-30, 30]];
+      for (const [a, b] of parts as [number, number][]) {
+        const [m, w] = [(a + b) / 2, b - a];
+        if (!open) { n.box(w, h, 0.5, m, h / 2, z, 'wall', look.side); continue; }
+        n.box(w, 0.9, 0.3, m, 0.45, z, 'matt', look.side).box(w, 2.3, 0.06, m, 2.05, z, 'glass', SKIN.glass);
+        for (let x = a; x <= b + 0.01; x += w / Math.round(w / 5)) n.box(0.16, 3.2, 0.2, Math.min(b - 0.08, Math.max(a + 0.08, x)), 1.6, z, 'shiny', SKIN.steel);
+      }
+      n.box(L - 0.08, 0.3, 0.56, 0, open ? 3.35 : 0.15, z, 'matt', open ? look.side : SKIN.dark);
+      doors.forEach((x, q) => {
+        const id = exits[(e > 0 ? 0 : 2) + q]?.id;
+        n.box(5.4, 0.7, 0.3, x, 3.4, z + e * 0.2, 'matt', SKIN.board);
+        for (const t of [-1, 1]) if (id) n.text(`Exit ${id}`, 0.42, x, 3.4, z + e * 0.2 + t * 0.17, t > 0 ? 0 : Math.PI, '#ffffff');
+      });
+      if (!open) board(n, h / 2 + 0.3, z - e * 0.28, -e);
+      for (let q = 0; !open && q < 5; q++) if (q !== 2 && !(l.shops && Math.abs(q - 2) === 1)) poster(n, q, -14.5 + q * 7.2, 3.6, z - e * 0.28, -e);
       n.done(wall(f, 0, e), all);
-      const w = new Kit();
-      if (above) w.box(0.1, h, W, e * (L / 2 - 0.25), h / 2, 0, 'glass', SKIN.glass).box(0.2, 0.3, W, e * (L / 2 - 0.25), h - 0.15, 0, 'shiny', SKIN.steel); else w.box(0.5, h, W, e * (L / 2 - 0.25), h / 2, 0, 'wall', SKIN.wall);
+      const w = new Kit(), x = e * (L / 2 - 0.25);
+      if (!open) w.box(0.5, h, W, x, h / 2, 0, 'wall', look.side); else w.box(0.3, 0.9, W, x, 0.45, 0, 'matt', look.side).box(0.06, 2.3, W, x, 2.05, 0, 'glass', SKIN.glass).box(0.3, 0.3, W, x, 3.35, 0, 'matt', look.side);
       w.done(wall(f, e, 0), all);
     }
+    if (l.ground) for (const e of [-1, 1]) { // the pavement around it
+      const z = e * (W / 2 + YARD / 2);
+      k.box(L, 0.7, YARD, 0, -0.36, z, 'tiles', SKIN.path);
+      for (const [x, r] of [[-26, 1.3], [-6, 1.5], [5, 1.3], [26, 1.4]] as const) tree(k, x, 0, z + e * 1.4, r);
+      for (const x of [-16, 16]) k.box(3.4, 0.02, YARD, x, 0, z, 'matt', SKIN.white);
+    }
     const busy = [...k.shade, ...clear(holes), ...ways.map((s): Kit['shade'][number] => [s.x + s.s * 9, s.z, 14, 3.6, 0])];
-    k.done(f.root, all); contact(f.root, L, W, 0, 0, k.shade);
-    people(f, Array.from({ length: 84 }, () => [(rnd() - 0.5) * 54, (rnd() > 0.5 ? 1 : -1) * (rnd() > 0.4 ? paid + 1.4 + rnd() * 3 : 3 + rnd() * (paid - 6)), rnd() * 7]), busy);
+    k.done(f.root, all, l.ground); contact(f.root, L, W, 0, 0, k.shade);
+    people(f, Array.from({ length: plain ? 44 : 84 }, () => [(rnd() - 0.5) * 54, (rnd() > 0.5 ? 1 : -1) * (rnd() > 0.4 ? paid + 1.4 + rnd() * 3 : 3 + rnd() * (paid - 6)), rnd() * 7]), busy);
   }
+  const tree = (k: Kit, x: number, y: number, z: number, r: number) => {
+    k.tube(0.16, 2.6, x, y, z, 'matt', SKIN.bark, 0.1, 8).on(1.5, 0.06, 1.5, x, y, z, 'matt', SKIN.grass, 0.3);
+    for (let i = 0; i < 7; i++) {
+      const a = i * 2.4, g = new THREE.IcosahedronGeometry(r * (0.55 + rnd() * 0.3), 2), p = g.getAttribute('position'), v = new THREE.Vector3();
+      for (let j = 0; j < p.count; j++) { v.fromBufferAttribute(p, j); const n = 1 + 0.13 * Math.sin(v.x * 7 + i) * Math.sin(v.y * 8) * Math.cos(v.z * 7 + i); p.setXYZ(j, v.x * n, v.y * n * 0.85, v.z * n); }
+      k.smooth(g, 'matt', i % 3 ? SKIN.leaf : SKIN.leaf2, x + (i ? Math.cos(a) * r * 0.5 : 0), y + 3.04 + r * 0.55 + (i % 3) * r * 0.3, z + (i ? Math.sin(a) * r * 0.5 : 0));
+    }
+  };
   const clear = (holes: Hole[]): Kit['shade'] => holes.map(([a, b, c, d]) => [(a + b) / 2, (c + d) / 2, b - a + 3, d - c, 0]);
   function gates(k: Kit, z: number, at: [number, number][]) {
     let x = -28.5;
@@ -228,75 +292,121 @@ export async function build(name: string, levels: Level[], sheet: THREE.Texture)
     }
   }
 
+  // The roof over platforms in the open, as its frame: a gable with ties, an arch of steel, or flat beams, and its cover
+  function roof(f: Floor, look: Look, lo: number, hi: number) {
+    const k = new Kit();
+    const [m, w] = [(lo + hi) / 2, (hi - lo) / 2 - 0.6], N = 10, xs = Array.from({ length: N + 1 }, (_, q) => -L / 2 + 0.6 + (q * (L - 1.2)) / N);
+    const beam = (x0: number, y0: number, z0: number, y1: number, z1: number, d: number, t: number, tint: string) => k.add(new THREE.BoxGeometry(d, t, Math.hypot(z1 - z0, y1 - y0)).rotateX(-Math.atan2(y1 - y0, z1 - z0)), 'shiny', tint, x0, (y0 + y1) / 2, (z0 + z1) / 2);
+    if (look.roof === 'gable') {
+      const [eave, top] = [5.1, 5.1 + Math.min(3, w * 0.28)];
+      for (const x of xs) {
+        for (const e of [-1, 1]) beam(x, eave, m + e * w, top, m, 0.2, 0.3, look.frame).add(new THREE.BoxGeometry(0.16, top - eave - 0.6, 0.16), 'shiny', look.frame, x, eave + 0.3 + (top - eave - 0.6) / 2, m + e * w * 0.14);
+        k.box(0.2, 0.26, w * 1.1, x, eave + 0.62, m, 'shiny', look.frame);
+      }
+      for (const e of [-1, 1]) { k.box(L - 1, 0.18, 0.18, 0, eave, m + e * w, 'shiny', look.frame).box(L - 1, 0.16, 0.16, 0, (eave + top) / 2 + 0.1, m + e * w * 0.5, 'shiny', look.frame); beam(0, eave + 0.32, m + e * w, top + 0.32, m, L - 0.6, 0.12, SKIN.sheet); }
+      k.box(L - 1, 0.24, 0.24, 0, top + 0.06, m, 'shiny', look.frame);
+    } else if (look.roof === 'vault') {
+      const S = 12, high = Math.min(5, w * 0.45), at = (q: number) => { const a = (q / S) * Math.PI; return [4.3 + Math.sin(a) * high, m - Math.cos(a) * w] as const; };
+      for (let q = 0; q < S; q++) { const [y0, z0] = at(q), [y1, z1] = at(q + 1); for (const x of xs) beam(x, y0, z0, y1, z1, 0.14, 0.2, look.frame); k.box(L - 1, 0.09, 0.09, 0, y1, z1, 'shiny', look.frame); beam(0, y0 + 0.08, z0, y1 + 0.08, z1, L - 1.4, 0.1, SKIN.shell); }
+      for (const e of [-1, 1]) for (const x of xs) k.box(0.18, 5.4, 0.24, x, 1.65, m + e * w, 'shiny', look.frame);
+    } else {
+      for (const x of xs) if (Math.abs(x) > 1) k.box(0.24, 0.3, w * 2, x, 5, m, 'shiny', look.trim);
+      for (let z = -w + 0.6; z <= w; z += 2.1) k.box(L - 1, 0.24, 0.12, 0, 5.26, m + z, 'shiny', look.frame);
+      k.box(L - 0.4, 0.22, w * 2 + 1, 0, 5.5, m, 'matt', SKIN.shell).box(L - 0.3, 0.5, w * 2 + 1.1, 0, 5.32, m, 'matt', look.trim);
+    }
+    k.done(f.roof, all);
+  }
+
   function platforms(f: Floor, i: number, holes: Hole[], landing: Bank[]) {
-    const { level: l } = f, up1 = l.high > 0, k = new Kit(), h = (i && !up1 ? falls[i - 1]! : 9.6) - 1.8, wideAll = l.rows.length * SLIM;
-    const shafts = l.rows.map((_, r): Hole => { const z = middle(l, r); return [-1.2, 1.2, z - 1.2, z + 1.2]; });
-    slab(k, L, wideAll, 0.55, BED, 0, [...holes, ...shafts], ['grain', SKIN.bed], ['grain', SKIN.cut]);
-    l.rows.forEach(([a, b], r) => {
-      const z0 = middle(l, r), open = b ? 0 : SLIM / 2 - PLAT; // where no train stops, the platform goes on to the wall
-      const mine = (p: Hole) => Math.abs((p[2] + p[3]) / 2 - z0) < PLAT, own = [...holes.filter(mine), shafts[r]!];
-      slab(k, L, PLAT * 2 + open, 1.14, 0, z0 - open / 2, own, ['tiles', SKIN.plat], ['grain', SKIN.stone]);
-      const free = (x: number) => !holes.some((p) => mine(p) && x > p[0] - 1.2 && x < p[1] + 1.2) && Math.abs(x) > 2.6 && !landing.some((p) => Math.abs(p.z - z0) < PLAT && x > Math.min(p.x0, p.x1) - 1 && x < Math.max(p.x0, p.x1) + 1);
-      const tint = b && a.marks[0]!.colour !== b.marks[0]!.colour ? SKIN.white : a.marks[0]!.colour;
-      for (const x of [-22, -15, -8.6, -4.6, 4.6, 8.6, 15, 22].filter(free)) column(k, x, z0, up1 ? 4.7 : h, tint);
-      for (const x of [-18.5, -12, 12, 18.5].filter(free)) { k.on(2.4, 0.08, 0.5, x, 0.42, z0, 'matt', SKIN.wood, 0.8); for (const s of [-0.9, 0.9]) k.box(0.07, 0.42, 0.4, x + s, 0.21, z0, 'shiny', SKIN.steel); }
-      lift(k, z0, up1 ? 4.7 : h);
-      for (const x of [-28.2, 28.2]) sign(k, x, z0, 5.6, [a, ...(b ? [b] : [])].map((s) => ({ side: s, words: s.to[0]?.replace(/^By /, '') ?? 'Arrivals' })));
-      ([[a, 1], [b, -1]] as const).forEach(([s, e]) => {
-        if (!s) return;
-        const z = z0 + e * TRACK, edge = z0 + e * (PLAT - 0.28), line = s.marks[0]!.colour;
-        k.box(L - 0.02, 0.03, 0.8, 0, 0.012, z0 + e * (PLAT - 1.15), 'tiles', SKIN.yellow).box(L, 0.22, 2.6, 0, BED + 0.11, z, 'grain', SKIN.stone);
-        for (const q of [-0.72, 0.72]) k.box(L, 0.17, 0.09, 0, BED + 0.3, z + q, 'shiny', SKIN.rail);
-        for (let x = -L / 2 + 0.5; x < L / 2; x += 1.1) k.box(0.28, 0.08, 2.3, x, BED + 0.25, z, 'matt', SKIN.dark);
-        for (const c of [-1.5, -0.5, 0.5, 1.5]) for (const d of [-8.4, -2.8, 2.8, 8.4]) {
+    const { level: l } = f, up1 = l.high > 0 || l.ground, k = new Kit(), h = (i && !up1 ? falls[i - 1]! : 9.6) - 1.8, all1 = strips(l), known = !!l.no;
+    const lo = middle(l, 0) - SLIM / 2, hi = middle(l, l.rows.length - 1) + SLIM / 2, tracks: number[] = [];
+    const shafts = all1.map(({ z }): Hole => [-1.2, 1.2, z - 1.2, z + 1.2]);
+    slab(k, L, hi - lo, 0.55, BED, (lo + hi) / 2, [...holes, ...shafts].filter((p) => p[2] < hi), ['grain', SKIN.bed], ['grain', SKIN.cut]);
+    all1.forEach(({ z: z0, half, its, look }, r) => {
+      const solo = its.length < 2 ? its[0]!.e : 0, more = solo && half === PLAT ? SLIM / 2 - PLAT : 0; // where no train stops, the platform goes on to the wall
+      const mine = (p: Hole) => Math.abs((p[2] + p[3]) / 2 - z0) < half, own = [...holes.filter(mine), shafts[r]!], posts = up1 ? 4.8 : h;
+      slab(k, L, half * 2 + more, 1.14, 0, z0 - (solo * more) / 2, own, ['tiles', look.floor], ['grain', SKIN.stone]);
+      const busyAt = (x: number, z = z0) => holes.some((p) => mine(p) && x > p[0] - 1.2 && x < p[1] + 1.2 && z > p[2] - 0.6 && z < p[3] + 0.6) || landing.some((p) => Math.abs(p.z - z) < 2.2 && x > Math.min(p.x0, p.x1) - 1 && x < Math.max(p.x0, p.x1) + 1);
+      const free = (x: number) => !busyAt(x, z0 - 1.9) && !busyAt(x, z0 + 1.9) && Math.abs(x) > 2.6;
+      // under a roof two rows of columns stand beside the stairs, below ground one row in the middle
+      const rows1 = up1 ? (solo && !more ? [z0 - solo * (half - 0.7)] : [z0 - 4, z0 + 4]) : [z0];
+      for (const z of rows1) for (const x of up1 ? [-25.6, -17.3, -9, 9, 17.3, 25.6] : [-22, -15, -8.6, -4.6, 4.6, 8.6, 15, 22].filter(free)) if (!busyAt(x, z)) column(k, x, z, posts, look, up1 ? 0.34 : 0.42);
+      if (up1) for (const z of rows1) k.box(L - 1, 0.42, 0.34, 0, 4.9, z, 'matt', look.trim);
+      for (const x of [-18.5, -12, 12, 18.5].filter(free)) { k.on(2.4, 0.12, 0.6, x, 0.36, z0, 'matt', '#a7a39b', 0.8); for (const s of [-0.9, 0.9]) k.box(0.16, 0.38, 0.5, x + s, 0.19, z0, 'matt', '#8d8a84'); }
+      lift(k, z0, posts);
+      for (const x of [-28.2, 28.2]) sign(k, x, z0, half === PLAT ? 5.6 : 4.4, [...its].filter((t) => !t.s.idle).map(({ s }) => ({ side: s, words: s.to[0]?.replace(/^By /, '') ?? 'Arrivals' })));
+      its.forEach(({ s, e, drawn }) => {
+        const z = z0 + e * (half + 1.8), edge = z0 + e * (half - 0.28), line = s.marks[0]!.colour, low = up1, doors = !known || s.kind !== 'light'; // the light railways here have none
+        k.box(L - 0.02, 0.012, 0.9, 0, 0.007, z0 + e * (half - 1.9), 'tiles', look.band).box(L - 0.02, 0.03, 0.34, 0, 0.012, z0 + e * (half - 0.9), 'tiles', SKIN.yellow);
+        const top = low ? 1.4 : 2.05, metal = low ? '#8f969b' : SKIN.steel;
+        for (const c of doors ? [-1.5, -0.5, 0.5, 1.5] : []) for (const d of [-8.4, -2.8, 2.8, 8.4]) {
           const x = c * CAR + d;
           if (Math.abs(x) > L / 2 - 1.5) continue;
-          for (const q of [-1, 1]) k.box(0.14, 2.15, 0.2, x + q * 1.06, 1.07, edge, 'shiny', SKIN.steel);
-          k.box(2.1, 2.05, 0.05, x, 1.03, edge, 'glass', SKIN.glass).box(0.03, 2.05, 0.07, x, 1.03, edge, 'shiny', SKIN.steel);
-          if (x + 4.7 < L / 2) k.box(3.5, 2.05, 0.05, x + 2.8, 1.03, edge, 'glass', SKIN.glass);
+          for (const q of [-1, 1]) k.box(low ? 0.3 : 0.16, top + 0.1, low ? 0.3 : 0.22, x + q * 1.1, (top + 0.1) / 2, edge, 'shiny', low ? '#3a3f44' : metal);
+          k.box(2.1, top, 0.05, x, top / 2, edge, 'glass', SKIN.glass).box(0.05, top, 0.08, x, top / 2, edge, 'shiny', metal);
+          if (x + 4.7 < L / 2) k.box(3.4, top, 0.05, x + 2.8, top / 2, edge, 'glass', SKIN.glass).box(3.4, 0.5, 0.1, x + 2.8, 0.25, edge, 'shiny', metal);
         }
-        for (const x of [-1, 1]) k.box(0.2, 2.6, 0.34, x * (L / 2 - 0.3), 1.3, edge, 'shiny', SKIN.steel);
-        k.box(L - 0.6, 0.5, 0.34, 0, 2.38, edge, 'shiny', SKIN.steel).box(L - 0.62, 0.13, 0.37, 0, 2.2, edge, 'matt', line);
-        const to = s.to[0] ?? 'Trains end here';
-        for (const x of [-20, 0, 20]) for (const q of [1, -1]) {
-          const face = edge + e * q * 0.18, turn = e * q > 0 ? 0 : Math.PI, from = x - 3 * Math.cos(turn);
-          k.box(6.4, 0.38, 0.02, x, 2.44, face, 'matt', '#f7f7f5');
-          if (label(s)) k.box(0.1 + Math.max(0.34, wide(label(s)) * 0.24 + 0.14), 0.32, 0.02, from + 0.25 * Math.cos(turn), 2.44, face + e * q * 0.008, 'matt', line).text(label(s), 0.22, from + 0.25 * Math.cos(turn), 2.44, face + e * q * 0.024, turn, inkOn(line));
-          if (canWrite(to)) k.text(to, Math.min(0.22, 5.2 / wide(to)), from + 0.7 * Math.cos(turn), 2.44, face + e * q * 0.016, turn, SKIN.black, 'left');
+        if (low) doors && k.box(L - 0.6, 0.1, 0.26, 0, top + 0.05, edge, 'matt', line);
+        else {
+          for (const x of [-1, 1]) k.box(0.2, 2.6, 0.34, x * (L / 2 - 0.3), 1.3, edge, 'shiny', SKIN.steel);
+          k.box(L - 0.6, 0.62, 0.34, 0, 2.38, edge, 'shiny', SKIN.steel).box(L - 0.62, 0.1, 0.37, 0, 2.13, edge, 'matt', line);
+          const to = s.to[0] ?? 'Trains end here', code = s.marks[0]!.no;
+          for (const x of [-20, 0, 20]) for (const q of [1, -1]) {
+            const face = edge + e * q * 0.18, turn = e * q > 0 ? 0 : Math.PI, from = x - 3 * Math.cos(turn);
+            k.box(6.4, 0.4, 0.02, x, 2.42, face, 'matt', '#f7f7f5');
+            if (label(s)) k.box(0.1 + Math.max(0.34, wide(label(s)) * 0.24 + 0.14), 0.32, 0.02, from + 0.25 * Math.cos(turn), 2.42, face + e * q * 0.008, 'matt', line).text(label(s), 0.22, from + 0.25 * Math.cos(turn), 2.42, face + e * q * 0.024, turn, inkOn(line));
+            if (canWrite(to)) k.text(to, Math.min(0.22, 5.2 / wide(to)), from + 0.7 * Math.cos(turn), 2.42, face + e * q * 0.016, turn, SKIN.black, 'left');
+          }
+          if (known && canWrite(name)) for (const x of [-10, 10]) for (const q of [1, -1]) { // the name between two doors
+            const face = edge + e * q * 0.18, turn = e * q > 0 ? 0 : Math.PI, size = Math.min(0.3, 4 / wide(`${code} ${name}`));
+            k.box(5, 0.46, 0.02, x, 2.42, face, 'matt', SKIN.board).text(name, size, x, 2.42, face + e * q * 0.016, turn, '#ffffff');
+          }
         }
-        const made = train(s);
+        if (!drawn) return; // the row before has this track
+        tracks.push(z);
+        k.box(L, 0.22, 2.6, 0, BED + 0.11, z, 'grain', SKIN.stone);
+        for (const q of [-0.72, 0.72]) k.box(L, 0.17, 0.09, 0, BED + 0.3, z + q, 'shiny', SKIN.rail);
+        for (let x = -L / 2 + 0.5; x < L / 2; x += 1.1) k.box(0.28, 0.08, 2.3, x, BED + 0.25, z, 'matt', SKIN.dark);
+        const pit = new THREE.Group(); f.root.add(pit); contact(pit, L - 0.5, 3.4, BED, z, [[0, z, L, 3, 0.9]], 0.25);
+        if (s.idle) return;
+        const made = train(s, look.train), way: 1 | -1 = half === PLAT ? e : e > 0 ? -1 : 1;
         made.root.position.set(0, 0.04, z); f.root.add(made.root);
-        f.trains.push({ ...made, side: s, e: z, way: e as 1 | -1, far: L / 2 - CAR - 1.4 });
-        const pit = new THREE.Group(); f.root.add(pit); contact(pit, L - 0.5, 5.2, BED, z0 + e * (PLAT + 2.6), [[0, z0 + e * (PLAT + 2.6), L, 3, 0.9]], 0.25);
+        f.trains.push({ ...made, side: s, e: z, way, far: L / 2 - (s.kind === 'light' ? CAR / 2 : CAR) - 1.4 });
       });
-      const shade = k.shade.filter((s) => Math.abs(s[1] - z0) < PLAT);
-      contact(f.root, L, PLAT * 2, 0, z0, shade);
-      people(f, Array.from({ length: 72 }, () => [(rnd() - 0.5) * 55, z0 + (rnd() > 0.5 ? 1 : -1) * (2.7 + rnd() * 1.7), rnd() * 7]), [...shade, ...clear(holes), ...landing.map((p): Kit['shade'][number] => [(p.x0 + p.x1) / 2, p.z, Math.abs(p.x1 - p.x0) + 3, 3.4, 0])]);
-      if (up1) { // a roof over the platform, on its own columns
-        for (const e of [-1, 1]) k.box(L - 1, 0.16, 0.16, 0, 4.85, z0 + e * 5.2, 'shiny', SKIN.steel);
-        for (let q = 0; q <= 10; q++) k.box(0.12, 0.14, 10.6, -L / 2 + 0.6 + (q * (L - 1.2)) / 10, 4.8, z0, 'shiny', SKIN.steel);
-        k.box(L - 1, 0.06, 10.8, 0, 4.96, z0, 'glass', SKIN.glass);
-      }
+      const shade = k.shade.filter((s) => Math.abs(s[1] - z0) < half);
+      contact(f.root, L, half * 2, 0, z0, shade);
+      people(f, Array.from({ length: half === PLAT ? 72 : 40 }, () => [(rnd() - 0.5) * 55, z0 + (rnd() > 0.5 ? 1 : -1) * (half === PLAT ? 2.7 + rnd() * 1.7 : rnd() * 2.4), rnd() * 7]), [...shade, ...clear(holes), ...landing.map((p): Kit['shade'][number] => [(p.x0 + p.x1) / 2, p.z, Math.abs(p.x1 - p.x0) + 3, 3.4, 0])]);
     });
-    // the walls behind the tracks, in the colour of the line; above the ground only a low one
+    if (up1 && !i) l.rows.length > 1 && l.looks.every((x) => x === l.looks[0] || x.roof === l.looks[0]!.roof) && l.joined.some(Boolean) ? roof(f, l.looks[0]!, lo, hi) : l.rows.forEach((_, r) => roof(f, l.looks[r]!, middle(l, r) - SLIM / 2, middle(l, r) + SLIM / 2));
+    // the walls behind the tracks; above the ground only a low one
     for (const e of [-1, 1]) {
-      const row = l.rows[e > 0 ? l.rows.length - 1 : 0]!, s = (e > 0 ? row[0] : row[1]) ?? row[0], line = s.marks[0]!.colour, z = e * (wideAll / 2 - 0.2), n = new Kit(), high = up1 ? 1.1 : h;
-      n.box(L, high - BED, 0.4, 0, (BED + high) / 2, z, up1 ? 'grain' : 'wall', up1 ? SKIN.stone : SKIN.wall).box(L - 0.08, 0.5, 0.5, 0, BED + 0.25, z, 'matt', SKIN.dark);
-      n.box(L - 0.08, up1 ? 0.3 : 1.1, 0.46, 0, up1 ? 0.6 : 1.75, z, 'matt', line);
+      const at = e > 0 ? l.rows.length - 1 : 0, row = l.rows[at]!, look = l.looks[at]!, s = (e > 0 ? row[0] : row[1]) ?? row[0], line = s.marks[0]!.colour, z = (e > 0 ? hi : lo) - e * 0.2, n = new Kit(), high = up1 ? 1.1 : h;
+      n.box(L, high - BED, 0.4, 0, (BED + high) / 2, z, up1 ? 'grain' : 'wall', up1 ? SKIN.stone : look.wall).box(L - 0.08, 0.5, 0.5, 0, BED + 0.25, z, 'matt', SKIN.dark);
+      if (!known || up1) n.box(L - 0.08, up1 ? 0.3 : 1.1, 0.46, 0, up1 ? 0.6 : 1.75, z, 'matt', known ? look.trim : line);
       board(n, 3.95, z - e * 0.23, -e); // above the trains that stand before it
       if (up1) for (const x of [-2.5, 2.5]) n.box(0.16, 3, 0.16, x, 2.4, z, 'shiny', SKIN.steel);
       if (!up1) for (const x of [-9.5, 9.5]) poster(n, (x > 0 ? 2 : 0) + (e > 0 ? 1 : 0), x, 3.7, z - e * 0.23, -e);
       n.done(wall(f, 0, e), all);
       if (up1) continue;
-      const shape = new THREE.Shape([[-wideAll / 2, BED], [wideAll / 2, BED], [wideAll / 2, h], [-wideAll / 2, h]].map(([a, b]) => new THREE.Vector2(a, b))), w = new Kit(); // the ends, with the mouths of the tunnels
-      l.rows.forEach((sides, r) => sides.forEach((s1, q) => {
-        if (!s1) return;
-        const m = -(middle(l, r) + (q ? -TRACK : TRACK)), arch = new THREE.Path();
-        arch.moveTo(m - 1.95, BED + 0.02); arch.lineTo(m + 1.95, BED + 0.02); arch.lineTo(m + 1.95, 2.3); arch.absarc(m, 2.3, 1.95, 0, Math.PI, false); arch.closePath(); shape.holes.push(arch);
-        w.box(0.05, 5.6, 4.2, e * (L / 2 - 0.02), 1.6, -m, 'matt', '#08080a');
-      }));
-      w.add(new THREE.ExtrudeGeometry(shape, { depth: 0.4, bevelEnabled: false, curveSegments: 12 }).rotateY(Math.PI / 2), 'wall', SKIN.wall, e > 0 ? L / 2 - 0.4 : -L / 2);
+      const shape = new THREE.Shape([[-hi, BED], [-lo, BED], [-lo, h], [-hi, h]].map(([a, b]) => new THREE.Vector2(a, b))), w = new Kit(); // the ends, with the mouths of the tunnels
+      for (const t of tracks) {
+        const m = -t, R1 = 1.85, arch = new THREE.Path();
+        arch.moveTo(m - R1, BED + 0.02); arch.lineTo(m + R1, BED + 0.02); arch.lineTo(m + R1, 2.3); arch.absarc(m, 2.3, R1, 0, Math.PI, false); arch.closePath(); shape.holes.push(arch);
+        w.box(0.05, 5.5, 3.85, e * (L / 2 - 0.02), 1.6, t, 'matt', '#08080a');
+      }
+      w.add(new THREE.ExtrudeGeometry(shape, { depth: 0.4, bevelEnabled: false, curveSegments: 12 }).rotateY(Math.PI / 2), 'wall', l.looks[0]!.wall, e > 0 ? L / 2 - 0.4 : -L / 2);
       w.done(wall(f, e, 0), all);
+    }
+    const zh = plan(l).hall;
+    if (zh !== null) { // the ticket hall of a line on this floor, beside the platforms
+      const look = l.looks.at(-1)!, half = BESIDE / 2, q = new Kit(), n = new Kit(), z = zh + half - 0.25;
+      slab(q, L, BESIDE, 0.7, 0, zh, holes.filter((p) => p[2] > hi - 1), ['tiles', look.hall], ['grain', SKIN.cut]);
+      fittings(q, l, look, zh - 4, half + 4, [zh + 0.4], [[-14, 7], [14, 7]]);
+      for (const x of [-26.5, -7.5, 7.5, 26.5]) column(q, x, zh - 3.4, h, look, 0.45);
+      n.box(L, h, 0.5, 0, h / 2, z, 'wall', look.side).box(L - 0.08, 0.3, 0.56, 0, 0.15, z, 'matt', SKIN.dark); board(n, h / 2 + 0.6, z - 0.28, -1);
+      n.done(wall(f, 0, 1), all);
+      q.done(f.root, all); contact(f.root, L, BESIDE, 0, zh, q.shade);
+      people(f, Array.from({ length: 34 }, () => [(rnd() - 0.5) * 54, zh + (rnd() - 0.5) * 11, rnd() * 7]), [...q.shade, ...clear(holes)]);
     }
     k.done(f.root, all);
   }
@@ -320,17 +430,10 @@ export async function build(name: string, levels: Level[], sheet: THREE.Texture)
       if (id) k.box(0.02, 0.56, Math.max(0.6, wide(id) * 0.42 + 0.3), face, 2.55, z - s * 1.35, 'lamp', '#ffb86b').text(id, 0.4, face - s * 0.03, 2.55, z - s * 1.35, turn, '#231500');
       if (canWrite(entry)) k.text(entry, Math.min(0.34, 2.4 / wide(entry)), face, 2.55, z - s * 0.85, turn, '#ffffff', 'left');
     });
-    if (up) for (const x of [-26, -13, 13, 26]) for (const z of [-7.2, 7.2]) k.soft(1.2, falls[street - 1]! - 0.7 - G, 1.2, x, G, z, 'grain', SKIN.stone, 0.12); // what the hall above stands on
+    const over = levels[street - 1];
+    if (over) for (const x of [-26, -13, 13, 26]) for (const z of [-7.2, 7.2]) k.soft(1.2, falls[street - 1]! - (over.kind === 'plats' ? 1.7 : 0.7) - G, 1.2, x, G, z, 'grain', SKIN.stone, 0.12); // what is above stands on them
     const kerb = W / 2 - 2;
-    const tree = (x: number, z: number, r: number) => {
-      k.tube(0.16, 2.6, x, G, z, 'matt', SKIN.bark, 0.1, 8).on(1.5, 0.06, 1.5, x, G, z, 'matt', SKIN.grass, 0.3);
-      for (let i = 0; i < 7; i++) {
-        const a = i * 2.4, g = new THREE.IcosahedronGeometry(r * (0.55 + rnd() * 0.3), 2), p = g.getAttribute('position'), v = new THREE.Vector3();
-        for (let j = 0; j < p.count; j++) { v.fromBufferAttribute(p, j); const n = 1 + 0.13 * Math.sin(v.x * 7 + i) * Math.sin(v.y * 8) * Math.cos(v.z * 7 + i); p.setXYZ(j, v.x * n, v.y * n * 0.85, v.z * n); }
-        k.smooth(g, 'matt', i % 3 ? SKIN.leaf : SKIN.leaf2, x + (i ? Math.cos(a) * r * 0.5 : 0), 3.2 + r * 0.55 + (i % 3) * r * 0.3, z + (i ? Math.sin(a) * r * 0.5 : 0));
-      }
-    };
-    if (!up) for (const [x, e, r] of [[-27.8, 1, 1.5], [-6, 1, 1.9], [0, 1, 1.5], [6.5, 1, 1.8], [-27.8, -1, 1.4], [-6, -1, 1.8], [1, -1, 1.6], [7.5, -1, 1.8], [27.8, -1, 1.6], [27.8, 1, 1.5]] as const) tree(x, e * kerb, r);
+    if (!up) for (const [x, e, r] of [[-27.8, 1, 1.5], [-6, 1, 1.9], [0, 1, 1.5], [6.5, 1, 1.8], [-27.8, -1, 1.4], [-6, -1, 1.8], [1, -1, 1.6], [7.5, -1, 1.8], [27.8, -1, 1.6], [27.8, 1, 1.5]] as const) tree(k, x, G, e * kerb, r);
     for (const x of [-20, -8, 8, 20]) for (const e of [-1, 1]) k.tube(0.09, 5.4, x, G, e * 6.5, 'matt', SKIN.dark, 0.06, 10).box(0.1, 0.1, 1.9, x, 5.5, e * 5.7, 'matt', SKIN.dark).box(0.28, 0.08, 0.8, x, 5.43, e * 5, 'lamp', SKIN.lamp);
     const wheel = (x: number, z: number, r: number) => k.add(new THREE.CylinderGeometry(r, r, 0.24, 24).rotateX(Math.PI / 2), 'matt', SKIN.black, x, 0.19 + r, z);
     const car = (x: number, z: number, tint: string, d: 1 | -1) => {
@@ -351,15 +454,15 @@ export async function build(name: string, levels: Level[], sheet: THREE.Texture)
 
   for (const [i, f] of floors.entries()) {
     await breath();
-    const l = f.level, next = levels[i + 1], holes = [...banks[i]!.map(holeOf), ...(l.kind === 'hall' && next?.kind === 'street' ? outside.up.map(wellOf) : [])];
-    if (l.kind === 'street') road(f, l.exits); else if (l.kind === 'hall') hall(f, i, holes, l.high > 0); else platforms(f, i, holes, i ? banks[i - 1]! : []);
+    const l = f.level, next = levels[i + 1], holes = [...banks[i]!.map(holeOf), ...(next?.kind === 'street' ? outside.up.map(wellOf) : [])];
+    if (l.kind === 'street') road(f, l.exits); else if (l.kind !== 'plats') hall(f, i, holes, l.high > 0); else platforms(f, i, holes, i ? banks[i - 1]! : []);
     const k = new Kit();
     if (l.kind !== 'street') for (const h of holes) { // glass around each way down, open where one steps on
       const b = [...banks[i]!.map((x) => ({ from: x.x0, to: x.x1 })), ...outside.up.map((x) => ({ from: x.x, to: x.x + x.s }))][holes.indexOf(h)]!, far = b.to > b.from ? h[1] : h[0];
       for (const z of [h[2], h[3]]) railing(k, h[0], h[1], z, z, 6);
       railing(k, far, far, h[2], h[3], 1);
     }
-    if (next) { const at = l.kind === 'plats' ? BED - 0.63 : l.kind === 'hall' ? -0.75 : -1.2, half = Math.min(width(l), width(next)) / 2; for (let x = -24; x <= 24; x += 12) for (let z = -half + 7; z < half; z += 9.4) k.box(9, 0.08, 0.24, x, at, z, 'lamp', SKIN.lamp); } // the lamps under this floor light the one below
+    if (next) { const at = l.kind === 'plats' ? BED - 0.63 : l.kind === 'street' ? -1.2 : -0.75, half = Math.min(width(l), width(next)) / 2; for (let x = -24; x <= 24; x += 12) for (let z = -half + 7; z < half; z += 9.4) k.box(9, 0.08, 0.24, x, at, z, 'lamp', SKIN.lamp); } // the lamps under this floor light the one below
     // The way up belongs to where it starts, so it stays when what is above is lifted away
     if (i) {
       const rise = falls[i - 1]!, above = levels[i - 1]!;
@@ -394,7 +497,7 @@ export async function build(name: string, levels: Level[], sheet: THREE.Texture)
       floors.forEach((f, i) => {
         for (const w of f.walls) w.root.visible = w.x * camera.x + w.z * camera.z < (w.x ? L * 0.42 : f.half * 0.6);
         if (on < 0) for (const o of f.trains) if (Math.sign(o.e) === Math.sign(camera.z) && Math.abs(camera.z) > 25 && Math.abs(o.e) > f.half - 6) o.root.visible = false;
-        f.pit.visible = i === on;
+        f.pit.visible = i === on; f.roof.visible = on < 0;
       });
     },
     dispose() { root.traverse((o) => { if (o instanceof THREE.Mesh) { o.geometry.dispose(); if (o.material instanceof THREE.MeshBasicMaterial) { o.material.map?.dispose(); o.material.dispose(); } } }); for (const x of trash) x.dispose(); },
