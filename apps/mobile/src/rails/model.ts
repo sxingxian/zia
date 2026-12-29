@@ -19,8 +19,9 @@ const SHOPS = ['Coffee', 'Books', 'Bakery', 'Flowers'];
 
 export type Train = { side: Side; root: THREE.Group; own: THREE.Material[]; e: number; way: 1 | -1; far: number };
 type Steps = { mesh: THREE.InstancedMesh; x0: number; y0: number; x1: number; y1: number; z: number; up: boolean };
-export type Floor = { level: Level; root: THREE.Group; y: number; half: number; walls: { root: THREE.Group; x: number; z: number; far?: number }[]; trains: Train[]; steps: Steps[]; pit: THREE.Group; roof: THREE.Group }; // the roof, away while one looks at this level alone
-export type Model = { root: THREE.Group; floors: Floor[]; long: number; top: number; foot: number; half: number; step(t: number, where: (s: Side) => number | null): void; // t in seconds; where a train is on its way through, -1 to 1
+export type Floor = { level: Level; root: THREE.Group; y: number; half: number; walls: { root: THREE.Group; x: number; z: number; far?: number }[]; trains: Train[]; steps: Steps[]; pit: THREE.Group; roof: THREE.Group; view: View }; // the roof, away while one looks at this level alone
+type View = { x: number; z: number; w: number; d: number }; // what of it one wants to see: its middle and size
+export type Model = { root: THREE.Group; floors: Floor[]; long: number; view: View; top: number; foot: number; half: number; step(t: number, where: (s: Side) => number | null): void; // t in seconds; where a train is on its way through, -1 to 1
    seen(camera: THREE.Vector3, on: number): void; dispose(): void };
 
 const breath = () => new Promise<void>((go) => setTimeout(go, 0));
@@ -30,6 +31,7 @@ export async function build(name: string, levels: Level[], sheet: THREE.Texture)
   // Where we know the hall, the station has its real length and the ways down are where they are; elsewhere a piece of 60 m stands for it
   const real = levels.find((l) => l.plan)?.plan, L = real?.long ?? 60, mid = real?.mid ?? 0, more = L / 60;
   const along = (usual: number[], step: number) => (real ? Array.from({ length: Math.floor((L - 8) / step) + 1 }, (_, i) => (i - Math.floor((L - 8) / step) / 2) * step) : usual);
+  const around = (all: readonly (readonly [number, number])[]): View => { const [xs, zs] = [all.map((p) => p[0]), all.map((p) => p[1])], [a, b, c, d] = [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)]; return { x: (a + b) / 2, z: (c + d) / 2, w: b - a, d: d - c }; };
   let seed = 7;
   const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647, pick = <V,>(a: readonly V[]) => a[Math.floor(rnd() * a.length)]!;
   const all = looks(sheet), root = new THREE.Group(), trash: { dispose(): void }[] = Object.values(all);
@@ -55,7 +57,7 @@ export async function build(name: string, levels: Level[], sheet: THREE.Texture)
   const street = levels.findIndex((l) => l.kind === 'street');
   let y = 0;
   const floors = levels.map((level, i): Floor => {
-    const f: Floor = { level, root: new THREE.Group(), y, half: (real && level.kind !== 'plats' ? Math.max(17, Math.max(...real.walls.map((w) => Math.abs(w[1]))) * 0.7) : width(level) / 2), walls: [], trains: [], steps: [], pit: new THREE.Group(), roof: new THREE.Group() };
+    const f: Floor = { level, root: new THREE.Group(), y, half: (real && level.kind !== 'plats' ? Math.max(17, Math.max(...real.walls.map((w) => Math.abs(w[1]))) * 0.7) : width(level) / 2), walls: [], trains: [], steps: [], pit: new THREE.Group(), roof: new THREE.Group(), view: level.plan ? around(level.plan.walls) : { x: 0, z: 0, w: L, d: level.kind === 'street' && real ? around(real.street).d : width(level) } };
     y -= falls[i]!;
     root.add(f.root); f.root.position.y = f.y; f.root.add(f.pit, f.roof);
     return f;
@@ -72,7 +74,7 @@ export async function build(name: string, levels: Level[], sheet: THREE.Texture)
   const one = !!real && levels.filter((l, i) => l.kind !== 'street' && levels[i + 1] && levels[i + 1]!.kind !== 'street').length === 1; // only one floor to go down to
   const banks = levels.map((l, i): Bank[] => {
     const next = levels[i + 1];
-    if (!next || l.kind === 'street' || next.kind === 'street') return [];
+    if (!next || l.kind === 'street' || next.kind === 'street' || (next.plan && l.kind !== 'plats')) return []; // from a real hall the ways out lead past the floors above it
     const long = falls[i]! / RISE, at = (one ? [[-4, -4 - long], [4, 4 + long]] : i % 2 ? [[-25.4, -25.4 + long], [25.4, 25.4 - long]] : [[-7.4, -7.4 - long], [7.4, 7.4 + long]]).map((x) => x.map((v) => v + mid));
     const own = l.kind === 'plats' ? strips(l).map((p) => p.z) : null, land = next.kind === 'plats' ? strips(next).map((p) => p.z) : null, rows = own ?? land ?? [0];
     const met = rows.filter((z) => !land || land.some((q) => Math.abs(q - z) < 4));
@@ -433,16 +435,30 @@ export async function build(name: string, levels: Level[], sheet: THREE.Texture)
   type Real = NonNullable<typeof real>;
   type Out = Real['out'][number];
   const turned = (f: Floor, o: Out) => { const g = new THREE.Group(); g.position.set(o.at[0], 0, o.at[1]); g.rotation.y = Math.PI - (o.to * Math.PI) / 180; f.root.add(g); return g; };
-  const wellUp = (o: Out) => { const t = (o.to * Math.PI) / 180, w = o.up === 2 ? 3 : 1.75; return ([[0, -w], [0, w], [13.2, w], [13.2, -w]] as const).map(([a, b]) => [o.at[0] - a * Math.cos(t) + b * Math.sin(t), o.at[1] - a * Math.sin(t) - b * Math.cos(t)] as const); };
+  const wellUp = (o: Out, from = 0, to = 13.2, more = 0) => { const t = (o.to * Math.PI) / 180, w = (o.up === 2 ? 3 : 1.75) + more; return ([[from, -w], [from, w], [to, w], [to, -w]] as const).map(([a, b]): [number, number] => [o.at[0] - a * Math.cos(t) + b * Math.sin(t), o.at[1] - a * Math.sin(t) - b * Math.cos(t)]); };
+  function waysOut(f: Floor, G: number) { // where the ways up of a real hall come out
+    for (const o of real?.out ?? []) if (o.up) {
+      const [g, q] = [turned(f, o), new Kit()];
+      if (f.level.kind !== 'street') { // a hall stands on the ground here: a piece of pavement around those beside it
+        if (Math.abs(o.at[0]) < L / 2 + 8 && Math.abs(o.at[1]) < width(f.level) / 2 + 8) continue;
+        const k = new Kit(); plate(k, wellUp(o, -6, 16, 3), 1.3, G, [wellUp(o)], ['tiles', SKIN.path], ['grain', SKIN.soil]); k.done(f.root, all, true);
+      }
+      entrance(q, 0, 0, 1, o.id, G, o.up === 2 ? 3.1 : 1.85); q.done(g, all, true);
+    }
+  }
   const within = (area: Real['walls'], x: number, z: number) => { let hit = false; area.forEach(([ax, az], q) => { const [bx, bz] = area[(q + 1) % area.length]!; if (az > z !== bz > z && x < ((bx - ax) * (z - az)) / (bz - az) + ax) hit = !hit; }); return hit; };
   // A ticket hall as it is there: its walls, exits, gates, office, lift and ways down, each at its place
   function realHall(f: Floor, i: number, holes: Hole[], p: Real) {
-    const look = f.level.looks[0]!, k = new Kit(), rise = falls[i - 1]!, h = 4.6;
+    const look = f.level.looks[0]!, k = new Kit(), rise = floors[levels.findIndex((l) => l.kind === 'street' || l.ground)]!.y - f.y, h = 4.6, run = rise > 12 ? rise * 1.42 : 14.2; // up to the street, past any floor between
     plate(k, p.walls, 0.7, 0, [...holes, LIFT], ['tiles', look.hall], ['grain', SKIN.cut]);
     for (const c of p.closed) plate(k, c, 1.5, 0.8, [], ['grain', '#a8a39a'], ['grain', '#a8a39a']);
     lift(k, 0, h);
     for (const [ax, az, bx, bz] of p.rails) railing(k, Math.min(ax, bx), Math.max(ax, bx), Math.min(az, bz), Math.max(az, bz), Math.max(1, Math.round((Math.abs(bx - ax) + Math.abs(bz - az)) / 1.7)));
-    for (const [x, z, n] of p.gates) gateRow(k, x, z, n);
+    for (const [x, z, n, across] of p.gates) {
+      if (!across) { gateRow(k, x, z, n); continue; }
+      const g = new THREE.Group(), q = new Kit(); g.position.set(x, 0, z); g.rotation.y = -Math.PI / 2; f.root.add(g);
+      gateRow(q, 0, 0, n); q.done(g, all); k.shade.push([x, z + n / 2, 1.9, n + 0.3, 0.8]);
+    }
     if (!small) { // the passenger service: eight sides, white above and below, glass between
       const [x, z] = p.office, ring = (r: number, tall: number, y: number, how: 'matt' | 'shiny', tint: string) => k.add(new THREE.CylinderGeometry(r, r, tall, 8).rotateY(Math.PI / 8), how, tint, x, y + tall / 2, z);
       ring(2.5, 0.25, 0, 'shiny', SKIN.steel); ring(2.45, 0.85, 0.25, 'matt', SKIN.white); ring(2.35, 1.2, 1.1, 'shiny', '#8fa9b0'); ring(2.55, 1.05, 2.3, 'matt', SKIN.white); k.shade.push([x, z, 5, 5, 1]);
@@ -474,11 +490,11 @@ export async function build(name: string, levels: Level[], sheet: THREE.Texture)
     });
     for (const o of p.out) if (o.up) { // up to the street, at the end of its passage
       const [g, q] = [turned(f, o), new Kit()], two = o.up === 2;
-      flight(q, 0.2, rise + 0.16, 14.2, 0, two ? -1.4 : 0, 3); if (two) escalator({ root: g, steps: f.steps }, q, 0.4, rise + 0.16, 14.8, 0, 1.4, true);
-      q.box(0.12, 0.8, two ? 5.4 : 3.4, 15.6, 3.5, 0, 'matt', SKIN.board).text(`Exit ${o.id}`, 0.5, 15.68, 3.5, 0, Math.PI / 2, '#ffffff');
+      flight(q, 0.2, rise + 0.16, run, 0, two ? -1.4 : 0, 3); if (two) escalator({ root: g, steps: f.steps }, q, 0.4, rise + 0.16, run + 0.6, 0, 1.4, true);
+      q.box(0.12, 0.8, two ? 5.4 : 3.4, run + 1.4, 3.5, 0, 'matt', SKIN.board).text(`Exit ${o.id}`, 0.5, run + 1.48, 3.5, 0, Math.PI / 2, '#ffffff');
       q.done(g, all);
     }
-    const busy = [...k.shade, ...clear(holes), ...p.out.filter((o) => o.up).map((o): Kit['shade'][number] => { const t = (o.to * Math.PI) / 180; return [o.at[0] - 8 * Math.cos(t), o.at[1] - 8 * Math.sin(t), 6 + 12 * Math.abs(Math.cos(t)), 6 + 12 * Math.abs(Math.sin(t)), 0]; })];
+    const busy = [...k.shade, ...clear(holes), ...p.out.filter((o) => o.up).map((o): Kit['shade'][number] => { const t = (o.to * Math.PI) / 180; return [o.at[0] - (run / 2) * Math.cos(t), o.at[1] - (run / 2) * Math.sin(t), 6 + run * Math.abs(Math.cos(t)), 6 + run * Math.abs(Math.sin(t)), 0]; })];
     const xs = p.walls.map((w) => Math.abs(w[0])), zs = p.walls.map((w) => Math.abs(w[1])), [w, d] = [Math.max(...xs) * 2, Math.max(...zs) * 2];
     k.done(f.root, all); contact(f.root, w, d, 0, 0, k.shade, 0, 0);
     const places: [number, number, number][] = [];
@@ -488,8 +504,8 @@ export async function build(name: string, levels: Level[], sheet: THREE.Texture)
 
   function road(f: Floor, exits: Exit[]) {
     const k = new Kit(), holes = down ? outside.down : [], doors = [...holes, ...(up ? outside.up : [])], G = 0.16;
-    if (real) plate(k, real.street, 1.3, G, real.out.filter((o) => o.up).map(wellUp), ['tiles', SKIN.path], ['grain', SKIN.soil]); else slab(k, L, W, 1.3, G, 0, holes.map(wellOf), ['tiles', SKIN.path], ['grain', SKIN.soil]);
-    for (const o of real?.out ?? []) if (o.up) { const [g, q] = [turned(f, o), new Kit()]; entrance(q, 0, 0, 1, o.id, G, o.up === 2 ? 3.1 : 1.85); q.done(g, all, true); }
+    if (real) plate(k, real.street, 1.3, G, real.out.filter((o) => o.up).map((o) => wellUp(o)), ['tiles', SKIN.path], ['grain', SKIN.soil]); else slab(k, L, W, 1.3, G, 0, holes.map(wellOf), ['tiles', SKIN.path], ['grain', SKIN.soil]);
+    waysOut(f, G);
     k.box(L, 0.03, 11.6, 0, 0.175, 0, 'grain', SKIN.road);
     for (const e of [-1, 1]) {
       k.box(L, 0.1, 0.25, 0, 0.2, e * 5.9, 'grain', SKIN.stone).box(L, 0.012, 0.12, 0, 0.197, e * 5.4, 'matt', SKIN.yellow).box(L / 2 - 5, 0.012, 0.1, e * (L / 4 + 2.5), 0.197, 0.12, 'matt', SKIN.yellow).box(L / 2 - 5, 0.012, 0.1, e * (L / 4 + 2.5), 0.197, -0.12, 'matt', SKIN.yellow);
@@ -523,6 +539,7 @@ export async function build(name: string, levels: Level[], sheet: THREE.Texture)
   for (const [i, f] of floors.entries()) {
     await breath();
     const l = f.level, next = levels[i + 1], holes = [...banks[i]!.map(holeOf), ...(next?.kind === 'street' ? outside.up.map(wellOf) : [])];
+    if (real && l.ground && l.kind !== 'street') waysOut(f, 0.16);
     if (l.kind === 'street') road(f, l.exits); else if (l.plan) realHall(f, i, holes, l.plan); else if (l.kind !== 'plats') hall(f, i, holes, l.high > 0); else platforms(f, i, holes, i ? banks[i - 1]! : []);
     const k = new Kit();
     if (l.kind !== 'street') for (const h of holes) { // glass around each way down, open where one steps on
@@ -546,7 +563,7 @@ export async function build(name: string, levels: Level[], sheet: THREE.Texture)
 
   const at = new THREE.Matrix4();
   return {
-    root, floors, long: real ? Math.max(L, 2 * Math.max(...real.walls.map((w) => Math.abs(w[0])))) : L, top: (floors[0]?.level.kind === 'plats' ? 5 : 6), foot: floors.at(-1)!.y, half: W / 2,
+    root, floors, view: real ? around([...real.street, ...real.walls]) : { x: 0, z: 0, w: L, d: W }, long: real ? Math.max(L, 2 * Math.max(...real.walls.map((w) => Math.abs(w[0])))) : L, top: (floors[0]?.level.kind === 'plats' ? 5 : 6), foot: floors.at(-1)!.y, half: W / 2,
     step(t, where) {
       for (const f of floors) {
         if (!f.root.visible) continue;

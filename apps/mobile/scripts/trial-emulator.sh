@@ -258,7 +258,7 @@ case "$ONLY" in chat | plans | calendar | notes | moments) adb shell am start -a
 # A station from inside: found by its name, opened, turned, and one level by itself. On the 2D map the same page is a list
 look_inside() { # what to type, its name
   page stops; tap 'Name, .*number|Name or number'; type_in $1; adb shell input keyevent 4; tap "$2.*"; sleep 10; shot
-  tap '3D view$|Levels$'; sees 'Street'; sleep 25; shot
+  tap '3D view$|Levels$'; sees '.*Street'; sleep 25; shot
   if [ "$ONLY" = flat ]; then sees 'Ticket hall'; tap 'Back'; sees 'Levels$'; adb shell input keyevent 4; sleep 5; return; fi # the card of the station closes too
   adb shell input swipe 300 1000 700 1050 900; sleep 6; shot
   adb shell input swipe 540 1000 540 700 900; sleep 6; shot

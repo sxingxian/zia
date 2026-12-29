@@ -10,6 +10,7 @@ import { build } from './model';
 
 const LIFT = 70, MOVE = 900; // metres a level moves out of the way, and ms
 const IDLE = 33; // ms between pictures while nobody touches it
+const NEAR = 170; // a hall longer than this starts around its gates
 const FOV = 26, LOW = 1.52, HIGH = 0.3; // how far down and up one may look, from straight above
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
@@ -36,12 +37,13 @@ export async function startStage(screen: RNCanvasContext, o: { name: string; lev
   let last = 0, drawn = 0, busy = 0, gone = false, shown = false;
 
   const wide = Math.hypot(model.long, model.half * 2);
+  const spot = () => { const f = model.floors[on], v = f?.view ?? model.view; return f?.level.plan && v.w > NEAR ? { x: f.level.plan.mid, z: 0, w: NEAR, d: Math.min(v.d, NEAR / 2) } : v; }, home = () => ({ x: spot().x, z: spot().z });
   const goal = () => (on < 0 ? (model.top + model.foot) / 2 : model.floors[on]!.y + 1.5);
   function fit() { // so that it fills the free part of the screen
     const free = Math.max(160, size.height - room.top - room.bottom), v = Math.tan((FOV / 2) * (Math.PI / 180)), f = model.floors[on];
     const tall = f ? f.half * 1.3 + 12 : model.top - model.foot + model.half + 12, across = f ? model.long + 2 : wide + 4;
     if (model.long > 60) { // a whole station is long: as it lies now, seen from here
-      const [w, d] = [model.long, f ? f.half * 2 : model.half * 2 + 20], [cos, sin] = [Math.abs(Math.cos(turn)), Math.abs(Math.sin(turn))], flat = Math.cos(on < 0 ? 1.18 : 0.95);
+      const { w, d } = spot(), [cos, sin] = [Math.abs(Math.cos(turn)), Math.abs(Math.sin(turn))], flat = Math.cos(on < 0 ? 1.18 : 0.95);
       return Math.max((((w * sin + d * cos) * flat + (f ? 6 : model.top - model.foot)) * size.height) / free / 2 / v, (w * cos + d * sin) / 2 / ((v * (size.width - room.right)) / size.height)) + w * 0.18 * sin;
     }
     return Math.max((tall * size.height) / free / 2 / v, across / 2 / ((v * (size.width - room.right)) / size.height) + (f ? f.half : 0)); // its front is nearer than its middle
@@ -75,7 +77,7 @@ export async function startStage(screen: RNCanvasContext, o: { name: string; lev
     if (!shown) { shown = true; o.onDrawn(); }
   }
   function go(level: number) {
-    on = level; zoom = 1; aside = { x: 0, z: 0 }; busy = performance.now();
+    on = level; zoom = 1; aside = home(); busy = performance.now();
     from = { t: performance.now(), up: model.floors.map((f) => f.root.position.y - f.y), y: aim.y, far: aim.far, tip };
   }
   const touch = () => { busy = performance.now(); spin = 0; };
@@ -87,6 +89,7 @@ export async function startStage(screen: RNCanvasContext, o: { name: string; lev
       const first = size.width === 1;
       size = to; room = over;
       renderer.setSize(to.width, to.height, false);
+      if (first && model.long > 60) { let least = Infinity, best = turn; for (const x of [0.75, 0.95, 1.15, 1.35]) { turn = x; const far = fit(); if (far < least) [least, best] = [far, x]; } turn = best; } // the side from which a long one fits best
       if (first) { aim = { y: goal(), far: fit() * (o.still ? 1 : 1.25) }; void renderer.setAnimationLoop(frame); }
       go(on);
     },

@@ -10,7 +10,7 @@ type At = [x: number, z: number];
 export type Plan = {
   no: string; long: number; street: At[]; walls: At[]; closed: At[][]; // its floor; the platforms' length; the ground above and the hall, corner by corner; rooms nobody may enter
   mid: number; office: At; // the lift, with a way down on both sides; the passenger service
-  rails: [x0: number, z0: number, x1: number, z1: number][]; gates: [...At, many: number][]; // between inside and outside the gates; each row from its first post, along the tracks
+  rails: [x0: number, z0: number, x1: number, z1: number][]; gates: [...At, many: number, across?: 1][]; // between inside and outside the gates; each row from its first post, along x or else along z
   out: { id: string; at: At; to: number; up?: 1 | 2 }[]; // the exits; to: degrees, 0 is along x and 90 along z. up: its stairs reach the street here (2: a wide one), else a door in the wall
   signs: [...At, words: string][]; ads: [...At, long: number][]; maps: At[]; machines: [...At, many: number][]; shops: [...At, long: number, words: string][]; // but for the signs, all on the nearest wall
 };

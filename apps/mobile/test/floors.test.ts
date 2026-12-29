@@ -60,3 +60,23 @@ test('the colours are colours, of stations that exist, on lines that stop there'
   expect(lookOf('SG', 'Toa Payoh', 'NS', false, '#d42e12')).toMatchObject({ roof: 'none', post: '#e6cf1d', round: false, train: '#c8232c' });
   expect(lookOf('MY', 'Toa Payoh', 'NS', true, '#d42e12')).toMatchObject({ roof: 'flat', train: '#d42e12' });
 });
+test('a real ticket hall: walls that never cross, and all that stands in it is inside', () => {
+  type P = readonly [number, number];
+  const inside = (area: readonly P[], [x, z]: P) => { let hit = false; area.forEach(([ax, az], i) => { const [bx, bz] = area[(i + 1) % area.length]!; if (az > z !== bz > z && x < ((bx - ax) * (z - az)) / (bz - az) + ax) hit = !hit; }); return hit; };
+  const near = (area: readonly P[], [x, z]: P) => Math.min(...area.map(([ax, az], i) => { const [bx, bz] = area[(i + 1) % area.length]!, [dx, dz] = [bx - ax, bz - az], t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1))); return Math.hypot(ax + dx * t - x, az + dz * t - z); }));
+  const side = (a: P, b: P, c: P) => Math.sign((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]));
+  const halls = Object.entries(real as unknown as Record<string, Real>).filter(([, s]) => s.plan);
+  expect(halls.length).toBeGreaterThan(60);
+  for (const [name, { plan: p, floors }] of halls) {
+    const w = p!.walls as readonly P[], n = w.length;
+    expect(floors.map((f) => f.no), name).toContain(p!.no);
+    expect(p!.out.length, name).toBeGreaterThan(0);
+    expect(inside(w, [p!.mid, 0]), `${name}: the lift`).toBe(true);
+    for (const g of p!.gates) expect(inside(w, [g[0], g[1]]), `${name}: gates`).toBe(true);
+    for (const o of p!.out) expect(near(w, o.at as P), `${name}: Exit ${o.id}`).toBeLessThan(2.5);
+    for (let i = 0; i < n; i++) for (let j = i + 2; j < n; j++) if (i || j < n - 1) {
+      const [a, b, c, d] = [w[i]!, w[i + 1]!, w[j]!, w[(j + 1) % n]!];
+      expect(side(a, b, c) * side(a, b, d) < 0 && side(c, d, a) * side(c, d, b) < 0, `${name}: walls ${i} and ${j}`).toBe(false);
+    }
+  }
+});

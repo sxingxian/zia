@@ -22,7 +22,7 @@ import { useTheme } from '../../../src/theme';
 import { Body } from '../../../src/ui';
 
 const WAITS = 6_000; // ms: until the real times are here no train comes, so that none has to go again
-const TYPICAL = 'Halls and stairs are typical, not the real plan.', BUILT = 'Floors and platforms are the real ones, colours are close. Stairs, lifts and gates are typical.';
+const TYPICAL = 'Halls and stairs are typical, not the real plan.', BUILT = 'Floors and platforms are the real ones, colours are close. Stairs, lifts and gates are typical.', DRAWN = 'Floors, platforms, the shape of the ticket hall and its exits are the real ones. Gates, stairs and colours are close.';
 const says = (s: Side) => s.no || s.marks[0]!.no;
 const numbers = (l: Level) => l.rows.flat().filter((s): s is Side => !!s && !s.idle);
 
@@ -113,7 +113,7 @@ export default function InsideStation() {
                 {!live && !!l?.rows.length && trains.some((n) => n.times.length) && <><Ic path={P.clock} color={c.mute} size={16} /><Text style={{ color: c.mute, fontFamily: fonts.bold, fontSize: 13 }}>Timetable</Text></>}
                 {live && !!l?.rows.length && <><View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: c.accent }} /><Text style={{ color: c.accentText, fontFamily: fonts.bold, fontSize: 13 }}>Live</Text></>}
               </View>
-              {l ? <ScrollView style={{ maxHeight: height * 0.26, flexGrow: 0 }}>{inside(l)}</ScrollView> : <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 14, lineHeight: 20 }}>Drag to turn, tap a level to look inside. {levels.some((x) => x.no) ? BUILT : TYPICAL}</Text>}
+              {l ? <ScrollView style={{ maxHeight: height * 0.26, flexGrow: 0 }}>{inside(l)}</ScrollView> : <Text style={{ color: c.mute, fontFamily: fonts.regular, fontSize: 14, lineHeight: 20 }}>Drag to turn, tap a level to look inside. {levels.some((x) => x.plan) ? DRAWN : levels.some((x) => x.no) ? BUILT : TYPICAL}</Text>}
               {!!l?.rows.length && (live ? <Source cc={cc} /> : <Planners all={credits(plan, trains)} />)}
             </View>
           </Panel>
