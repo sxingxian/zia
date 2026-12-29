@@ -11,7 +11,10 @@ const GROUND: Record<string, [number, number, number]> = {
   green: [0.24, 0.4, 0.17], water: [0.09, 0.3, 0.4], tree: [0.2, 0.38, 0.15], plant: [0.6, 0.6, 0.59],
 };
 const BLUE = vec3(0.34, 0.38, 0.5); // what the night leaves of a colour
+const GREY = vec3(0.3, 0.5, 0.2); // how bright a colour is
 const dim = (c: THREE.Node<'vec3'>) => c.mul(mix(vec3(1), BLUE, night));
+// by night the colours of roofs and walls fade: a red roof under blue light would be black
+const faded = (c: THREE.Node<'vec3'>) => dim(mix(c, vec3(c.dot(GREY)).add(0.05), night.mul(0.6)));
 const lift = (c: THREE.Node<'vec3'>) => c.mul(0.9).add(0.035); // no roof or wall is black, and none cries out
 
 export function plainly(name: string) {
@@ -26,15 +29,15 @@ export function plainly(name: string) {
     return m;
   }
   const p = positionLocal.mul(modelScale); // metres inside the tile, so windows stay put when the scene's origin moves
-  if (name.startsWith('roof')) { m.colorNode = dim(lift(color())); return m; }
+  if (name.startsWith('roof')) { m.colorNode = faded(lift(color())); return m; }
   const foot = smoothstep(-8, 45, p.y);
   const body = lift(color());
-  if (!windows) { m.colorNode = dim(body.mul(foot.mul(0.35).add(0.65))); return m; }
+  if (!windows) { m.colorNode = faded(body.mul(foot.mul(0.35).add(0.65))); return m; }
   const [pu, u0, u1, ph, h0, h1, glass] = windows;
   const along = p.dot(normalize(cross(normalWorld, vec3(0, 1, 0))));
   const pane = band(along, pu, u0, u1).mul(band(p.y, ph, h0, h1));
   const pale = vec3(glass[0]!, glass[1]!, glass[2]!).add(skyLow.mul(float(1).sub(night)).mul(0.2)); // the sky in the glass
-  m.colorNode = dim(mix(body, pale, pane.mul(0.8)).mul(foot.mul(0.35).add(0.65)));
+  m.colorNode = faded(mix(body, pale, pane.mul(0.8)).mul(foot.mul(0.35).add(0.65)));
   glow(m, lamplight(along, p.y, pu, ph).mul(pane).mul(1.3).add(WARM.mul(float(1).sub(foot)).mul(0.04)).mul(night));
   return m;
 }
