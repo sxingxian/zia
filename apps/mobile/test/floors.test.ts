@@ -71,7 +71,8 @@ test('a real ticket hall: walls that never cross, and all that stands in it is i
     const w = p!.walls as readonly P[], n = w.length;
     expect(floors.map((f) => f.no), name).toContain(p!.no);
     expect(p!.out.length, name).toBeGreaterThan(0);
-    expect(inside(w, [p!.mid, 0]), `${name}: the lift`).toBe(true);
+    const beside = floors.find((f) => f.no === p!.no)!.rows?.length; // then the lift stands on the platforms, not in the hall
+    expect(inside(w, [p!.mid, beside ? p!.office[1] : 0]), `${name}: the lift`).toBe(true);
     for (const g of p!.gates) expect(inside(w, [g[0], g[1]]), `${name}: gates`).toBe(true);
     for (const o of p!.out) expect(near(w, o.at as P), `${name}: Exit ${o.id}`).toBeLessThan(2.5);
     for (let i = 0; i < n; i++) for (let j = i + 2; j < n; j++) if (i || j < n - 1) {
