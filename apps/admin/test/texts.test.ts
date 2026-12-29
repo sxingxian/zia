@@ -71,11 +71,16 @@ describe('the pages', () => {
     await send('/admin/texts/privacy', { text: ready.replaceAll('\n', '\r\n') });
     expect(await text('/admin/texts/privacy/check')).toMatch(/<ins>hello/);
     const first = await mark();
+    expect(await text('/admin/texts/privacy/check')).not.toContain('name="news"'); // nobody has agreed to anything yet
     expect((await send('/admin/texts/privacy/publish', { mark: first, starts: '2020-01-01' })).status).toBe(422);
     expect((await send('/admin/texts/privacy/publish', { mark: first, starts: today() }, 'https://evil.example')).status).toBe(403);
     expect((await send('/admin/texts/privacy/publish', { mark: first, starts: today() })).headers.get('location')).toBe('/admin/texts?published=privacy');
     await send('/admin/texts/privacy', { text: ready + '\n\nAnd more.' });
-    await send('/admin/texts/privacy/publish', { mark: await mark(), starts: today(Date.now(), 30) });
+    expect((await send('/admin/texts/privacy/publish', { mark: await mark(), starts: today(), news: 'x'.repeat(401) })).status).toBe(422);
+    const wrong = await (await send('/admin/texts/privacy/publish', { mark: await mark(), starts: 'soon', news: 'We added <polls>.' })).text();
+    expect(wrong).toContain('We added &lt;polls&gt;.'); // what was typed stays
+    await send('/admin/texts/privacy/publish', { mark: await mark(), starts: today(Date.now(), 30), news: 'We added <polls>.' });
+    expect(await text('/admin/texts/privacy/2')).toContain('We added &lt;polls&gt;.');
     const t = await text('/admin/texts');
     for (const says of ['In force since', 'A new version applies from', 'Privacy policy, version 1', 'Privacy policy, version 2']) expect(t).toContain(says);
     expect(await text('/admin/texts/privacy/1')).not.toContain('And more.');

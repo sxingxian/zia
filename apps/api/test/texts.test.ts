@@ -6,12 +6,12 @@ import { convertV4MiniflareOptions, Miniflare, Response as MfResponse } from 'mi
 import { freshDb } from '../../../db/test/helpers';
 import { createApp } from '../src/app';
 import type { Db } from '../src/db';
-import { siteTexts } from '../src/texts';
+import { siteTexts, textNews } from '../src/texts';
 
 let pg: PGlite, mf: Miniflare, away = false;
 const db: Db = { run: (_, text, params = []) => { if (away) throw new Error('away'); return pg.transaction(async (tx) => { await tx.query('set local role app_user'); return (await tx.query(text, params)).rows as never; }); } };
 let texts = siteTexts(db, async (_key, _seconds, make) => make());
-const app = createApp(() => ({ db, mail: async () => {}, pepper: 'p'.repeat(32), texts: (n) => texts(n) }));
+const app = createApp(() => ({ db, mail: async () => {}, pepper: 'p'.repeat(32), texts: (n) => texts(n), textNews: textNews(db, async (_key, _seconds, make) => make()) }));
 const DRAFT = '<html><head><meta name="robots" content="noindex"></head><body><a href="/">Zia</a><article id="text"><p>our draft</p></article></body></html>';
 
 beforeAll(async () => {
@@ -54,6 +54,10 @@ describe('the texts on the website', () => {
     expect(r.text).toContain('Please try again');
     expect(r.text).not.toContain('our draft');
     away = false;
+  });
+  it('are told to the app without a sign-in', async () => {
+    await pg.query("update app.text_versions set news = 'We added polls.' where n = 2");
+    expect(await (await app.request('/api/v1/texts')).json()).toEqual({ news: [{ name: 'privacy', n: 2, starts: expect.stringMatching(/^\d{4}-\d\d-\d\d$/), now: false, news: 'We added polls.' }] });
   });
   it('knows only the two', async () => {
     expect((await app.request('/api/v1/texts/other')).status).toBe(404);

@@ -42,4 +42,17 @@ describe('texts', () => {
     for (const sql of ['select * from app.text_versions', 'select * from app.text_drafts', "select app.save_text_draft('terms', 'x')", "select app.publish_text('terms', '', now()::date, '', 'me')"]) await expect(asUser(db, null, sql), sql).rejects.toThrow(/permission denied/);
     await expect(admin("select app.save_text_draft('other', 'x')")).rejects.toThrow(/check constraint/);
   });
+  it('tells the app only what has words, and never what was overtaken', async () => {
+    const tell = async (text: string, ahead: number, news: string | null) => { await admin("select app.save_text_draft('privacy', $1)", [text]); return (await admin("select app.publish_text('privacy', $1, $2::date, '', 'a', $3) ok", [md5(text), day(ahead), news]))[0].ok; };
+    const news = async () => (await asUser(db, null, 'select n, now, news from app.text_news()'));
+    expect(await tell('one', 0, ' ')).toBe(true);
+    await tell('two', 9, ' We added polls. ');
+    expect(await news()).toEqual([{ n: 2, now: false, news: 'We added polls.' }]);
+    await tell('two, typo', 9, null);
+    expect(await news()).toHaveLength(1);
+    await tell('three', 0, 'Now');
+    expect(await news()).toEqual([{ n: 4, now: true, news: 'Now' }]);
+    await expect(tell('four', 0, 'x'.repeat(401))).rejects.toThrow(/check constraint/);
+    await expect(admin('select * from app.text_news()')).rejects.toThrow(/permission denied/);
+  });
 });
