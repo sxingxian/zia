@@ -1,34 +1,34 @@
 ---
-import { ahead, apps, checked, gaps, sources, type Has } from '../data/compare';
+// Side by side: all apps at once where there is room, Zia and one other on a phone
+import { apps, gaps, type Has } from '../data/compare';
 const says: Record<Has, string> = { yes: 'Yes', part: 'Partly', no: 'No' };
+const mark: Record<Has, string> = { yes: 'M5.5 12.5l4.2 4.2 8.8-9', part: 'M12 3.5a8.5 8.5 0 0 1 0 17Z', no: 'M8 12h8' };
+// one for each row, in the colours of the rooms
+const icons: [paint: string, d: string][] = [
+  ['#0E7C6B', 'M12 21s7-6.2 7-11.5a7 7 0 0 0-14 0C5 14.8 12 21 12 21ZM12 12a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Z'],
+  ['#C8262A', 'M6 16v-5a6 6 0 0 1 12 0v5l1.5 2h-15ZM10 21h4'],
+  ['#B8432F', 'M6 11h12v9H6ZM8.5 11V8a3.5 3.5 0 0 1 7 0v3'],
+  ['#2467A6', 'M4 6h16v14H4ZM4 10.500h16M8.5 3.500v4M15.5 3.500v4'],
+  ['#9A3F63', 'M4 5h16v14H4ZM4 16l5-5 4 4 2.5-2.500L20 17M15.5 9h.01'],
+  ['#8A5A00', 'M5 4h14v10l-5 6H5ZM14 20v-6h5M8.5 8.500h7M8.5 12h3'],
+  ['#C04A2C', 'M5 5h14v12H5ZM5 11.500h14M8 17v2.500M16 17v2.500M8.5 14.300h.01M15.5 14.300h.01'],
+  ['#12635C', 'M12 3.500l7 2.500v5.500c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6Z'],
+];
 ---
 <section class="compare" id="compare" data-with="1">
   <div class="wrap">
-    <h2>The gaps we’re filling.</h2>
-    <p class="lead">Families juggle a tracker, a chat, a calendar and an album. Each does its part well. Here is what falls between them.</p>
-    <p class="key" aria-hidden="true"><span><i class="stone yes"></i>Has it</span><span><i class="stone part"></i>In part</span><span><i class="stone no"></i>The gap</span></p>
-    <div class="versus" role="group" aria-label="Compare Zia with">
-      {apps.slice(1).map((a, i) => <button type="button" data-app={i + 1} aria-pressed={i === 0 ? 'true' : 'false'}>{a}</button>)}
-    </div>
+    <h2>One app instead of four.</h2>
+    <p class="lead">No more juggling a tracker, a chat, a calendar and an album.</p>
     <table>
-      <caption class="unseen">Zia compared with {apps.slice(1).join(', ')}, checked {checked}</caption>
-      <thead><tr><td></td>{apps.map((a, i) => <th scope="col" class={`c${i}`}>{a}</th>)}</tr></thead>
-      {[gaps, ahead].map((rows, part) => (
-        <tbody>
-          {part === 1 && <tr class="turn"><th scope="colgroup" colspan={apps.length + 1}>Where others are ahead today</th></tr>}
-          {rows.map(([what, ...cells]) => (
-            <tr><th scope="row">{what}</th>{cells.map(([has, words], i) => (
-              <td class={`c${i}`}><i class={`stone ${has}`} aria-hidden="true"></i><span><span class="unseen">{says[has]}: </span>{words}</span></td>
-            ))}</tr>
-          ))}
-        </tbody>
-      ))}
+      <caption class="unseen">Zia compared with {apps.slice(1).join(', ')}</caption>
+      <thead><tr><td></td>{apps.map((a, i) => <th scope="col" class={`c${i}`}>{i === 0 && <img src="/zia-mark.webp" width="40" height="40" alt="" />}{i ? <button type="button" data-app={i} aria-pressed={i === 1 ? 'true' : 'false'}>{a}</button> : a}</th>)}</tr></thead>
+      <tbody>
+        {gaps.map(([what, ...cells], row) => (
+          <tr><th scope="row"><span class="what"><svg viewBox="0 0 24 24" style={`--paint:${icons[row][0]}`} aria-hidden="true"><path d={icons[row][1]} /></svg>{what}</span></th>{cells.map(([has, words], i) => (
+            <td class={`c${i}`}><svg class={`mark ${has}`} viewBox="0 0 24 24" aria-hidden="true"><path d={mark[has]} /></svg><b class="who" aria-hidden="true">{apps[i]}</b><span class="unseen">{says[has]}: </span><span class="words-of">{words}</span></td>
+          ))}</tr>
+        ))}
+      </tbody>
     </table>
-    <div class="fine">
-      <p>Checked on {checked}, on each company’s own pages where we could open them, and in the press where named. “Not listed” means we didn’t find it there. Apps change, so look again before you choose. The names belong to their owners, who have nothing to do with Zia.</p>
-      <details><summary>Where we looked</summary><ul>
-        {sources.map(([app, ...pages]) => <li><b>{app}</b> {pages.map(([name, url]) => <a href={url} rel="noopener nofollow">{name}</a>)}</li>)}
-      </ul></details>
-    </div>
   </div>
 </section>
