@@ -279,7 +279,12 @@ look_inside() { # what to type, its name
   tap '3D view$'; sleep 20; shot; tap 'Back' # and it opens again
   # its name on the map opens it as well, and never the directions. It is part of the picture, in the middle, so a finger has to find it
   tap 'Close'; sleep 8; shot
-  local y; for y in 1240 1160 1320 1080 1400; do adb shell input tap 540 $y; sleep 5; [ -z "$(where '3D view$')" ] || break; done
+  # The next try comes only once the screen said that nothing opened: while it is busy it says nothing, and a second finger would land on the card
+  local y at; for y in 1240 1160 1320 1080 1400; do
+    adb shell input tap 540 $y; sleep 8; at=''
+    for _ in $(seq 20); do at=$(where '3D view$' or); [ -z "$at" ] || break; sleep 2; done
+    [ "$at" = gone ] || break
+  done
   sees '3D view$'; shot
 }
 # The names of the stations stay with their signs while the map moves and from further up
