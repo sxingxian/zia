@@ -4,9 +4,12 @@ import { cpSync, readFileSync, writeFileSync } from 'node:fs';
 const dist = new URL('../dist/', import.meta.url);
 cpSync(new URL('../../trip/dist/', import.meta.url), new URL('trip/', dist), { recursive: true });
 
-const page = readFileSync(new URL('index.html', dist), 'utf8');
+const plain = readFileSync(new URL('index.html', dist), 'utf8');
+if (!plain.includes('</head>')) throw new Error('index.html has no head');
+// For when the app is open inside Superior Niko (public/niko-frame.js)
+const page = plain.replace('</head>', '<script src="/niko-frame.js" defer></script></head>');
+writeFileSync(new URL('index.html', dist), page);
 const meta = [['og:type', 'website'], ['og:site_name', 'Zia'], ['og:title', 'You are invited to Zia'], ['og:description', 'See each other on a live 3D map.'],
   ['og:image', 'https://ziaapp.midnightpoetry.studio/trip/preview.jpg'], ['og:image:width', '1200'], ['og:image:height', '630']]
   .map(([p, c]) => `<meta property="${p}" content="${c}">`).join('');
-if (!page.includes('</head>')) throw new Error('index.html has no head');
 writeFileSync(new URL('join.html', dist), page.replace('</head>', `<meta name="robots" content="noindex"><meta name="referrer" content="no-referrer"><meta name="twitter:card" content="summary_large_image">${meta}</head>`));
