@@ -251,7 +251,7 @@ open_map() {
   sleep 60; shot
   # whether this phone rings for an SOS: the question covers the family. A busy screen gives no answer at first
   # and may drop the touch: it is over once the question was seen and then is gone twice in a row
-  local at gone=-9
+  local at gone=-28 # until it was seen, a list without it may be an old one
   for _ in $(seq 30); do
     at=$(where 'Not now$' or)
     if [ "$at" = gone ]; then [ $((++gone)) -lt 2 ] || break
