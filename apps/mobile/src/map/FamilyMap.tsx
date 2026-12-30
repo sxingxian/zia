@@ -203,7 +203,7 @@ export default function FamilyMap() {
       onLand: () => landRef.current(),
       onGlobe: (at) => { middle.current = at; setUnder(countryAt(at)); },
       sharp: earthPictures,
-      onMoved: (p) => moved.current?.(p),
+      onMoved: (...all) => moved.current?.(...all),
       onSpeed: (n, work) => { speed(n); if (TRIAL) setFps(`${Math.round(n)} frames a second, ${work.toFixed(1)} ms code`); },
     }));
     began.then(
@@ -762,7 +762,7 @@ export default function FamilyMap() {
       {!flat && <View ref={area} style={[StyleSheet.absoluteFill, Platform.OS === 'web' && ({ touchAction: 'none', cursor: 'grab' } as object)]} {...touch.panHandlers} onTouchStart={() => { hands.current = Date.now(); }} onTouchEnd={() => { hands.current = Date.now(); }}
         accessible accessibilityLabel={`3D map of ${place ?? country?.name}. One finger looks around, two fingers move and zoom. There are buttons to zoom and to face north.`} />}
 
-      {!flat && !space && !quietMap && <Names moved={moved} under={nameAt} naming={naming} area={freeArea} />}
+      {!flat && !space && !quietMap && <Names again={() => scene?.redraw()} moved={moved} under={nameAt} naming={naming} area={freeArea} />}
 
       {placing && !space && !!covered && (
         <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, top: middleY() - 88, alignItems: 'center' }}>

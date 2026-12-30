@@ -18,7 +18,9 @@ import { fixedOf, shown as withSigns, type Fixed } from './fixed.ts';
 import { makeShots, type ShotAt } from './shots.ts';
 import { makeBuses, type BusSign } from './buses.ts';
 import { makeSigns, type Sign, type Signs } from './signs.ts';
-import { type Look } from './tags.ts';
+import type { Card } from './cards.ts';
+import type { Box } from './labels.ts';
+import { across, type Look, type Words } from './tags.ts';
 import { Recorded } from './record.ts';
 import { litPart, moonAt, sunAt, toward, type Spot } from './sky.ts';
 import { detailed, farTree, grove, nearTree, skyLow, skyTop, sunGlow, toLight } from './surfaces.ts';
@@ -40,7 +42,7 @@ export type Deps = {
   onDark(dark: boolean): void; // whether it is dark at this place
   onGlobe(at: Spot): void; // what the globe shows in the middle
   bare?: boolean; // for a picture or a film: without the map's own stops and stations
-  onMoved(p: Placed[]): void; // the same with every picture drawn, so that the names go along
+  onMoved(p: Placed[], across: (w: Words) => number | null, stations: Box[]): Card[] | void; // with every picture drawn: the names for it. across: how wide one is, null if the map cannot write it
   onPlaced(p: Placed[] | null): void; // where people and buses stand on the screen while the map rests; null while it moves
   onSpeed?(fps: number, work: number): void; // and how many ms of each picture go to this code
   sharp?: Sharp; // close pictures of the Earth
@@ -150,7 +152,7 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
   let people: People | null = null;
   let crowd: Marker[] = [];
   let signs: Signs | null = null;
-  let paint: Look = { card: '#ffffff', line: '#e6e2da', ink: '#1a1a2e' };
+  let paint: Look = { card: '#ffffff', line: '#e6e2da', ink: '#1a1a2e', mute: '#6b6b7b' };
   const shots = makeShots(() => { dirty = true; });
   shots.root.renderOrder = 1.5;
   let posts: Sign[] = [];
@@ -653,8 +655,8 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
     rails.place(camera, origin, canvas.clientHeight);
     const faces = people?.place(camera, origin, canvas.clientHeight) ?? [];
     const placed = [...faces, ...shots.place(camera, origin, canvas.clientHeight, faces), ...(signs?.place(camera, origin, canvas.clientHeight, dt) ?? []), ...buses.place(camera, origin, canvas.clientHeight, Date.now())];
-    if (signs?.fading()) dirty = true;
-    deps.onMoved(placed);
+    const names = deps.onMoved(placed, signs ? across : () => null, signs?.boxes() ?? []) ?? [];
+    if (signs?.cards.place(space ? [] : names, paint, camera, canvas.clientHeight, dt) || signs?.fading()) dirty = true;
     // the app hears of people who walk, and buses that drive, on a map that rests ten times a second
     if (moving) { if (resting) deps.onPlaced(null); } else if (!walking || time - told > 100) { told = time; deps.onPlaced(placed); }
     resting = !moving;
@@ -837,6 +839,7 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
       stopsToo = stops;
       post();
     },
+    redraw() { dirty = true; },
     fixed: (id: string) => fixed.find((f) => f.id === id),
     // the family's photos, the newest first
     shots(list: ShotAt[]) { shots.set(list); dirty = true; },
@@ -953,7 +956,8 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
     if (stopped) return p.dispose();
     signs = p;
     p.root.renderOrder = 1;
-    above.add(p.root);
+    p.cards.root.renderOrder = 1.8; // under the family, over all else
+    above.add(p.root, p.cards.root);
     post();
     dirty = true;
   }, (e) => console.warn('map: no bus signs', e));
@@ -962,5 +966,5 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
 export type Scene = Awaited<ReturnType<typeof startScene>>;
 // What the map of the family needs of it: the 2D map (../flat/FlatMap.tsx) can do the same
 export type Playing = { id: string; x: number; y: number; share: number; trail: () => Point[] }; // trail: what is behind them, for the 2D map
-export type MapScene = Pick<Scene, 'play' | 'open' | 'beside' | 'have' | 'people' | 'signs' | 'shots' | 'route' | 'rails' | 'fly' | 'zoom' | 'land' | 'toSpace' | 'cover' | 'at' | 'hit' | 'hitShot' | 'hitStop' | 'fixed'
+export type MapScene = Pick<Scene, 'play' | 'open' | 'beside' | 'have' | 'people' | 'signs' | 'shots' | 'route' | 'rails' | 'fly' | 'zoom' | 'land' | 'toSpace' | 'cover' | 'at' | 'hit' | 'hitShot' | 'hitStop' | 'fixed' | 'redraw'
   | 'turned' | 'north' | 'turnTo' | 'under' | 'pins' | 'pan' | 'drive' | 'look' | 'fling' | 'swing' | 'pinch' | 'rest' | 'resize' | 'stop'>;

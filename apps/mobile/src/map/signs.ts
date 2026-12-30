@@ -7,6 +7,7 @@ import type { Fixed } from './fixed.ts';
 import type { Placed } from './people.ts';
 import { picture } from './picture.ts';
 import { room } from './room.ts';
+import { makeCards, type Card } from './cards.ts';
 import { makeTags, writes, type Look } from './tags.ts';
 
 export type Sign = { id: string; x: number; y: number; says?: { title: string; note: string } } & ({ kind: 'halt' | 'stop' | 'open' | 'place' } | { kind: 'station'; name: string; codes: Fixed['codes'] } | { kind: 'bus'; road: XY[]; deck: 1 | 2; paint: number }); // x, y: the pack's metres; halt: a bus stop while the buses are not looked at; says: written beside it. A bus is no sign: buses.ts
@@ -30,11 +31,12 @@ export async function makeSigns() {
     return m;
   });
   const tags = await makeTags(sheet, SHEET.indexOf('station'), SHEET.length);
+  const cards = makeCards(tags);
   let all: One[] = [], painted = '', fading = false;
   const drop = (o: One) => { root.remove(o.mesh); o.tag?.g.dispose(); };
 
   return {
-    root,
+    root, cards,
     set(list: Post[], look: Look) {
       const paint = look.card + look.line + look.ink;
       if (paint !== painted) { painted = paint; for (const o of all) if (o.tag) drop(o); all = all.filter((o) => !o.tag); } // light or dark
@@ -91,6 +93,8 @@ export async function makeSigns() {
       return out;
     },
     fading: () => fading,
+    // where the stations' signs and names are
+    boxes: () => all.flatMap((o) => (o.tag && o.on ? [{ x0: o.at.x - o.tag.half, x1: o.at.x + o.tag.half, y0: o.at.y - 15, y1: o.at.y + o.tag.foot }] : [])),
     // the stop or station under a finger, or its name
     hit(x: number, y: number) {
       let best: { id: string; d: number } | undefined;
@@ -100,7 +104,7 @@ export async function makeSigns() {
       }
       return best?.id ?? all.find((o) => o.tag && o.on && Math.abs(x - o.at.x) < o.tag.half && y > o.at.y && y < o.at.y + o.tag.foot)?.id;
     },
-    dispose() { for (const o of all) o.tag?.g.dispose(); tags.dispose(); plane.dispose(); sheet.dispose(); for (const m of materials) m.dispose(); },
+    dispose() { cards.dispose(); for (const o of all) o.tag?.g.dispose(); tags.dispose(); plane.dispose(); sheet.dispose(); for (const m of materials) m.dispose(); },
   };
 }
 export type Signs = Awaited<ReturnType<typeof makeSigns>>;
