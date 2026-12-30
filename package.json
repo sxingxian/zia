@@ -8,7 +8,13 @@
     "typecheck": "turbo run typecheck",
     "test": "turbo run test",
     "db:migrate": "node db/migrate.mjs",
-    "db:test": "vitest run --root db"
+    "db:test": "vitest run --root db",
+    "app:build": "pnpm db:test && pnpm --filter @zia/mobile build",
+    "app:deploy": "pnpm db:migrate && pnpm --filter @zia/api exec wrangler deploy --env=\"\"",
+    "site:build": "pnpm --filter @zia/landing build",
+    "site:deploy": "pnpm --filter @zia/landing exec wrangler deploy",
+    "admin:build": "pnpm --filter @zia/admin typecheck",
+    "admin:deploy": "pnpm --filter @zia/admin exec wrangler deploy --env=\"\""
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.6.3",

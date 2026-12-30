@@ -37,27 +37,6 @@ For the API locally, copy `apps/api/.dev.vars.example` to `apps/api/.dev.vars`, 
 - Audit log is hash-chained and append-only.
 - Strict Content-Security-Policy on both sites, no inline scripts, fonts self-hosted.
 
-## Cloudflare setup (one time)
+## Deploy
 
-**Worker `zia-app`** (Workers Builds, root `/`, connected to this repo):
-
-- Build command: `pnpm install --frozen-lockfile && pnpm db:migrate && pnpm --filter @zia/mobile build`
-- Deploy command: `cd apps/api && npx wrangler deploy --env=""`
-- Build variable (secret): `DATABASE_URL_MIGRATE` = Neon owner connection string. Migrations only run when the branch is `main`.
-- Worker secrets (Settings → Variables and secrets): `DATABASE_URL` (the `zia_api` connection string from the Neon console, pooled host), `AUTH_PEPPER` (`openssl rand -hex 32`), and `KEYS_SECRET` (another `openssl rand -hex 32`).
-
-**Worker `zia-landing`** (deploy it after `zia-app`, which it asks for the published texts): build `pnpm install --frozen-lockfile && pnpm --filter @zia/landing build`, deploy `cd apps/landing && npx wrangler deploy`.
-
-**Worker `zia-admin`** (deploy it after `zia-app`, which runs the migrations and holds the families' live rooms that it reaches into):
-
-1. In Neon's SQL editor, make its login: `create role zia_admin login password '...' in role app_admin;` with a long random password. It can only do what the portal's pages do: keys, bus switches, counts and names of spaces, and reports. It cannot read a table with people, places or codes.
-2. In Cloudflare Zero Trust, under Access controls, add a self-hosted application with the two addresses `zia.midnightpoetry.studio/admin` and `zia.midnightpoetry.studio/admin/*`, a policy that allows only your own email address, and multi-factor authentication required. Until this is there, the portal answers everyone with "Only for admins".
-3. Build `pnpm install --frozen-lockfile`, deploy `cd apps/admin && npx wrangler deploy --env=""`.
-4. Worker secrets: `DATABASE_URL` (the `zia_admin` connection string, pooled host) and `KEYS_SECRET` (the same value as in `zia-app`). If this secret is lost or changed, add the keys again. The photos of moments are locked with it too: if it is lost, so are they, so keep a copy in a safe place.
-5. Photos of moments: a private Backblaze B2 bucket, and an application key for that bucket only (read and write), added in the portal under Keys.
-6. Open the portal and add the keys for Resend (needed for sign-in) and [LTA DataMall](https://datamall.lta.gov.sg) (bus times in Singapore). London’s bus times need a free key from [TfL](https://api-portal.tfl.gov.uk). Its page “Bus times” turns them off and on for a country, a state or a city; the places are in `packages/shared/src/places.ts`.
-7. For Zia Plus: make the subscription `zia_plus` in Google Play Console with one monthly plan, give a Google Cloud service account the right to view orders and manage subscriptions there, and paste its key on the portal's Keys page. Until then the app says that Zia Plus can’t be bought right now.
-
-For links to open in the Android app instead of the browser, and for fingerprint sign-in, put the fingerprint of the Play signing key (Play Console, App integrity) on the portal's Keys page. The server makes `/.well-known/assetlinks.json` from it. Until then links open the website, where one can join too.
-
-Email is sent with Resend (free tier: 3,000 emails a month). Verify the `midnightpoetry.studio` domain in Resend first.
+A merge to `main` puts Zia live: Cloudflare builds it, brings the database up to date and publishes it. The set-up, the settings of each Worker and what to do when something goes wrong are in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
