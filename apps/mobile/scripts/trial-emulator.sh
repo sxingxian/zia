@@ -300,6 +300,10 @@ wander() {
 if [ "$ONLY" = station ]; then
   look_inside 'a d m i r a l t y' 'Admiralty'
   tap 'Close'; sleep 3; wander
+  # the names of the family go with their beacons, side by side and from further up
+  tap 'Grandpa, '; sleep 45; shot; tap 'Close'; sleep 5
+  for s in '700 1100 500 1000' '500 900 650 1050'; do adb shell input swipe $s 900; sleep 1; shot; done
+  zoom out; sleep 6; shot; zoom out; sleep 8; shot; wander
   adb shell pidof "$app"
   adb logcat -d > emulator/log.txt
   clean emulator/log.txt '|ReactNativeJS.*(map:|map tile|station:)'
