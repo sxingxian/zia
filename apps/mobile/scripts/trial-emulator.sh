@@ -249,13 +249,12 @@ open_map() {
   adb shell input keyevent 4
   tap 'Allow$' # the notice
   sleep 60; shot
-  # whether this phone rings for an SOS: the question covers the family. A busy screen gives no answer at first
-  # and may drop the touch: it is over once the question was seen and then is gone twice in a row
-  local at gone=-9
-  for _ in $(seq 30); do
-    at=$(where 'Not now$' or)
-    if [ "$at" = gone ]; then [ $((++gone)) -lt 2 ] || break
-    elif [ -n "$at" ]; then tap 'Not now$' || true; gone=0; sleep 3; fi # no answer says nothing either way
+  # whether this phone rings for an SOS: the question covers the family. Over only once the family is there: Android's list
+  # can lack both for minutes, and a busy screen gives none, or drops the touch
+  local i; for i in $(seq 60); do
+    if [ -n "$(where 'Not now$')" ]; then tap 'Not now$' || true; sleep 3
+    elif [ -n "$(where 'Grandpa, ')" ]; then break
+    elif [ $((i % 10)) = 0 ]; then echo "neither the question nor the family, but: $(adb exec-out 'cat /sdcard/ui.xml 2> /dev/null' | grep -oE '(package|text|content-desc)="[^"]+"' | sort -u | head -30 | tr '\n' ' ')"; fi
   done
 }
 # Ending an app that draws a map can take the emulator down, so the walks that end it do so before there is a map
@@ -279,7 +278,12 @@ look_inside() { # what to type, its name
   tap '3D view$'; sleep 20; shot; tap 'Back' # and it opens again
   # its name on the map opens it as well, and never the directions. It is part of the picture, in the middle, so a finger has to find it
   tap 'Close'; sleep 8; shot
-  local y; for y in 1240 1160 1320 1080 1400; do adb shell input tap 540 $y; sleep 5; [ -z "$(where '3D view$')" ] || break; done
+  # The next try comes only once the screen said that nothing opened: while it is busy it says nothing, and a second finger would land on the card
+  local y at; for y in 1240 1160 1320 1080 1400; do
+    adb shell input tap 540 $y; sleep 8; at=''
+    for _ in $(seq 20); do at=$(where '3D view$' or); [ -z "$at" ] || break; sleep 2; done
+    [ "$at" = gone ] || break
+  done
   sees '3D view$'; shot
 }
 # The names of the stations stay with their signs while the map moves and from further up
@@ -642,6 +646,11 @@ if [ "$ONLY" = flat ]; then
   adb shell pidof "$app"
   adb shell am start -a android.intent.action.VIEW -d "'zia://maps'" "$app" > /dev/null; tap 'Change map'; tap '3D, .*'; sleep 2; shot; tap 'Download, .*'; sleep 60
   adb shell am start -a android.intent.action.VIEW -d "'zia://map'" "$app" > /dev/null; sleep 60; shot
+  # the names of the family go with their beacons while the 3D map moves, side by side and from further up
+  tap 'Grandpa, '; sleep 45; shot; tap 'Close'; sleep 5
+  zoom out; sleep 6; shot; zoom out; sleep 8; shot
+  for at in '700 1100 500 1000' '500 900 650 1050' '540 800 540 1100'; do adb shell input swipe $at 3000 & sleep 1; shot; sleep 1; shot; wait $!; sleep 4; shot; done
+  zoom out; sleep 8; shot
   adb shell pidof "$app"
   adb logcat -d > emulator/log.txt
   clean emulator/log.txt '|ReactNativeJS.*(map:|map tile|way:)'

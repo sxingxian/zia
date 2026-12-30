@@ -18,7 +18,7 @@ const TIP = 0.993;
 const FACE = { x: 0.4904, y: 0.405, size: 0.596 };
 const APART = 0.72 * WIDTH; // people in the same spot stand side by side
 
-type One = Marker & { mesh: THREE.Mesh; ring: THREE.Mesh; now: { x: number; y: number; size: number; aside: number }; at: Spot2; cell: ReturnType<typeof uniform>; grid: ReturnType<typeof uniform>; face: { value: THREE.Texture }; shows: string; own?: THREE.Texture; grey: ReturnType<typeof uniform>; material: THREE.Material };
+type One = Marker & { mesh: THREE.Mesh; ring: THREE.Mesh; now: { x: number; y: number; size: number; aside: number }; beside: number; at: Spot2; cell: ReturnType<typeof uniform>; grid: ReturnType<typeof uniform>; face: { value: THREE.Texture }; shows: string; own?: THREE.Texture; grey: ReturnType<typeof uniform>; material: THREE.Material };
 
 export async function makePeople(changed: () => void) {
   const [faces, glass] = await Promise.all([
@@ -36,6 +36,7 @@ export async function makePeople(changed: () => void) {
   const red = new THREE.MeshBasicNodeMaterial({ color: 0xff3b3f, transparent: true, depthTest: false, depthWrite: false, fog: false });
   red.opacityNode = smoothstep(0.8, 0.84, out).mul(smoothstep(0.98, 0.94, out)).add(smoothstep(1, 0.96, out).mul(0.28));
   let all: One[] = [];
+  let rows: Spot2[][] = [];
   let held: { id: string; x: number; y: number } | null = null; // who is moved by hand, not by the news
 
   function make(m: Marker): One {
@@ -55,7 +56,7 @@ export async function makePeople(changed: () => void) {
     const ring = new THREE.Mesh(flat, amber);
     mesh.frustumCulled = ring.frustumCulled = false;
     root.add(ring, mesh);
-    return { ...m, mesh, ring, cell, grid, face, shows: '', grey, material, now: { x: m.x, y: m.y, size: 1, aside: 0 }, at: { id: m.id, x: 0, y: 0 } };
+    return { ...m, mesh, ring, cell, grid, face, shows: '', grey, material, now: { x: m.x, y: m.y, size: 1, aside: 0 }, beside: 0, at: { id: m.id, x: 0, y: 0 } };
   }
 
   // Put someone's picture in their marker. A photo has to come first; until then the marker shows what it showed.
@@ -105,10 +106,10 @@ export async function makePeople(changed: () => void) {
       for (const o of all) {
         const by = held?.id === o.id ? held : null;
         if (by) Object.assign(o.now, { x: by.x, y: by.y });
-        const to = { x: (by ?? o).x, y: (by ?? o).y, size: o.picked || o.sos ? 1.3 : 1, aside: o.now.aside };
-        const far = Math.hypot(to.x - o.now.x, to.y - o.now.y) > 0.3 || Math.abs(to.size - o.now.size) > 0.004;
+        const to = { x: (by ?? o).x, y: (by ?? o).y, size: o.picked || o.sos ? 1.3 : 1, aside: o.beside };
+        const far = Math.hypot(to.x - o.now.x, to.y - o.now.y) > 0.3 || Math.abs(to.size - o.now.size) > 0.004 || Math.abs(to.aside - o.now.aside) > 0.3;
         moving ||= far;
-        for (const p of ['x', 'y', 'size'] as const) o.now[p] = far ? o.now[p] + (to[p] - o.now[p]) * k : to[p];
+        for (const p of ['x', 'y', 'size', 'aside'] as const) o.now[p] = far ? o.now[p] + (to[p] - o.now[p]) * k : to[p];
       }
       return moving;
     },
@@ -129,8 +130,8 @@ export async function makePeople(changed: () => void) {
         o.at.x = (v.x * 0.5 + 0.5) * width;
         o.at.y = (0.5 - v.y * 0.5) * height;
       }
-      const rows = group(all.filter((o) => depth.get(o.id)! > camera.near).map((o) => o.at), 0.6 * WIDTH);
-      for (const row of rows) row.forEach((s, i) => { all.find((o) => o.id === s.id)!.now.aside = (i - (row.length - 1) / 2) * APART; });
+      rows = group(all.filter((o) => depth.get(o.id)! > camera.near).map((o) => o.at), 0.6 * WIDTH, rows);
+      for (const row of rows) row.forEach((s, i) => { all.find((o) => o.id === s.id)!.beside = (i - (row.length - 1) / 2) * APART; });
       for (const o of all) {
         const d = depth.get(o.id)!;
         const unit = d * onePoint;

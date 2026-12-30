@@ -109,6 +109,7 @@ export default function FlatMap({ hears, onStart, naming, area, quiet }: Props) 
       return best?.id;
     },
     hitShot: (x, y) => [...kept.shots].reverse().find((o) => Math.max(Math.abs(o.x - x), Math.abs(o.y - POINT - SIDE / 2 - y)) < SIDE / 2 + 3)?.ids,
+    redraw: () => undefined, // React draws its names
     hitStop(x, y) {
       const { now, base: m } = kept;
       if (!now || !m) return undefined;

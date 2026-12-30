@@ -1,13 +1,13 @@
 import { PanResponder, type GestureResponderEvent } from 'react-native';
 import type { MapScene } from './scene';
 
-const HOLD = 550; // ms
+const HOLD = 550, BEAT = 50; // ms
 
 // As in Zorix: one finger looks around, two fingers move and zoom in on the point between them. A flick lets the map
 // glide on, a tap picks, holding still asks for the way there. `slide`: one finger moves instead, for a mouse with Shift held.
 export function gestures(scene: () => Pick<MapScene, 'pan' | 'pinch' | 'look' | 'fling' | 'swing'> | null, size: () => { width: number; height: number }, onTap: (x: number, y: number) => void, onMoved: () => void, slide: () => boolean, onHold: (x: number, y: number) => void) {
   let began = { t: 0, x: 0, y: 0, still: false }; // to tell a tap from a move
-  let hold: ReturnType<typeof setTimeout> | undefined; // a finger that stays where it is for a moment
+  let hold: ReturnType<typeof setInterval> | undefined; // a finger that stays where it is for a moment
   let count = 0, x = 0, y = 0, span = 1;
   let lifted = -1_000; // when the second finger went: the last one leaves a little later, and must not turn the map
   let trail: { t: number; x: number; y: number }[] = [];
@@ -21,7 +21,7 @@ export function gestures(scene: () => Pick<MapScene, 'pan' | 'pinch' | 'look' | 
   const move = (e: GestureResponderEvent) => {
     const p = read(e);
     const t = e.nativeEvent.timestamp;
-    if (p.n > 1 || Math.hypot(p.x - began.x, p.y - began.y) > 8) { began.still = false; clearTimeout(hold); }
+    if (p.n > 1 || Math.hypot(p.x - began.x, p.y - began.y) > 8) { began.still = false; clearInterval(hold); }
     // a finger was added or lifted: start again from here, so the map never jumps
     if (p.n && p.n === count) {
       if (p.n === 2) {
@@ -46,14 +46,15 @@ export function gestures(scene: () => Pick<MapScene, 'pan' | 'pinch' | 'look' | 
     if (Math.hypot(vx, vy) > 0.15) then(vx, vy);
   }
   const up = (e: GestureResponderEvent) => {
-    clearTimeout(hold);
-    if (began.still && e.nativeEvent.timestamp - began.t < 400) onTap(began.x, began.y);
-    const t = e.nativeEvent.timestamp;
+    clearInterval(hold);
+    const t = e.nativeEvent.timestamp, left = e.nativeEvent.changedTouches[0];
+    if (left && Math.hypot(left.pageX - began.x, left.pageY - began.y) > 8) began.still = false; // its moves were skipped
+    if (began.still && t - began.t < 400) onTap(began.x, began.y);
+    else if (began.still && t - began.t >= HOLD) onHold(began.x, began.y);
     const one = count === 1 && t - lifted > 120;
     const go = (dx: number, dy: number) => (slide() ? scene()?.pan(dx, dy) : scene()?.look(dx, dy));
     // a busy phone skips the last moves, so go to where the finger left the screen
-    const end = e.nativeEvent.changedTouches[0];
-    if (one && end) go(end.pageX - x, end.pageY - y);
+    if (one && left) go(left.pageX - x, left.pageY - y);
     if (one) glide(t, (vx, vy) => (slide() ? scene()?.fling(vx, vy) : scene()?.swing(vx, vy)));
     if (count === 2) glide(t, (vx, vy) => scene()?.fling(vx, vy)); // both left at once
     count = 0; trail = [];
@@ -64,8 +65,10 @@ export function gestures(scene: () => Pick<MapScene, 'pan' | 'pinch' | 'look' | 
       const { pageX: x0, pageY: y0, timestamp: t } = e.nativeEvent;
       began = { t, x: x0, y: y0, still: true };
       count = 0; trail = [];
-      clearTimeout(hold);
-      hold = setTimeout(() => { if (began.still) { began.still = false; onHold(x0, y0); } }, HOLD);
+      clearInterval(hold);
+      // in short beats: a busy phone tells late that the finger moved or left, and one long wait would be over before that
+      let beats = 0;
+      hold = setInterval(() => { if (++beats * BEAT < HOLD) return; clearInterval(hold); if (began.still) { began.still = false; onHold(x0, y0); } }, BEAT);
       move(e);
     },
     onPanResponderStart: move,
