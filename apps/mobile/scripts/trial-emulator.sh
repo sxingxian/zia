@@ -28,6 +28,8 @@ finish() {
   local was=$?
   [ "$(timeout 20 adb get-state 2> /dev/null)" = device ] || { echo died > emulator/died; exit 3; }
   shot || true; adb logcat -d >> "emulator/${ONLY}log.txt" || true
+  # what the screen says, as a picture may show what the list does not have
+  [ "$was" = 0 ] || adb exec-out 'cat /sdcard/ui.xml 2> /dev/null' | grep -oE '(text|content-desc|bounds)="[^"]+"' | tail -300 > "emulator/${ONLY}list.txt" || true
   # another run may write over the pictures, so a walk that failed also says here what the app said last
   if [ "$was" != 0 ]; then adb logcat -d -b main,crash -s ReactNativeJS AndroidRuntime DEBUG libc ActivityManager:W | grep -v 'AndroidRuntime: \(>>>\|Using\|Leaving\|Calling\|Shutting\)' | tail -80 | cut -c1-300 || true; fi
   # it failed while the screen gave no answer, which says nothing about the app: one more try is allowed
@@ -101,7 +103,16 @@ leave() { tap 'End$|Done$'; sleep 5; [ -z "$(where 'Done$')" ] || tap 'Done$'; }
 
 # Letter by letter, once the keyboard is up: Android drops keys that a busy app does not take within seconds
 film() { tap 'Full map'; sleep 4; shot; sleep 12; shot; sees 'Play again'; shot; tap 'Back'; sleep 5; } # the way as a film
-zoom() { [ -n "$(where "Zoom $1")" ] || tap 'More buttons'; tap "Zoom $1"; }
+zoom() { # a busy screen gives no answer or one from a moment ago, so both buttons are looked for until one is there
+  local at; for _ in $(seq 40); do
+    [ -z "$(where "Zoom $1")" ] || break
+    at=$(where 'More buttons')
+    # shellcheck disable=SC2086
+    [ -z "$at" ] || adb shell input tap $at
+    sleep 2
+  done
+  tap "Zoom $1"
+}
 page() { adb shell am start -a android.intent.action.VIEW -d "'zia://$1'" "$app" > /dev/null; }
 type_in() { sleep 20; for k in "$@"; do adb shell input text "$k"; sleep 4; done; }
 
@@ -258,17 +269,32 @@ case "$ONLY" in chat | plans | calendar | notes | moments) adb shell am start -a
 # A station from inside: found by its name, opened, turned, and one level by itself. On the 2D map the same page is a list
 look_inside() { # what to type, its name
   page stops; tap 'Name, .*number|Name or number'; type_in $1; adb shell input keyevent 4; tap "$2.*"; sleep 10; shot
-  tap '3D view$|Levels$'; sees 'Street'; sleep 25; shot
-  if [ "$ONLY" = flat ]; then sees 'Ticket hall'; tap 'Back'; sees 'Levels$'; adb shell input keyevent 4; sleep 5; return; fi # the card of the station closes too
+  tap '3D view$|Levels$'; sees '.*Street'; sleep 25; shot
+  if [ "$ONLY" = flat ]; then sees '.*Ticket halls?'; tap 'Back'; sees 'Levels$'; adb shell input keyevent 4; sleep 5; return; fi # the card of the station closes too
   adb shell input swipe 300 1000 700 1050 900; sleep 6; shot
   adb shell input swipe 540 1000 540 700 900; sleep 6; shot
-  tap 'Ticket hall$'; sees 'Gates, tickets and shops'; sleep 6; shot
-  tap 'Platforms? .*|.* Line.*'; sees 'To .*|Trains end here'; sleep 6; shot; sleep 25; shot; sleep 25; shot # a train comes and goes
+  tap '.*Ticket hall$'; sees 'Gates.*tickets.*'; sleep 6; shot
+  tap '.*Platforms? .*|.* Line.*'; sees 'To .*|Trains end here'; sleep 6; shot; sleep 25; shot; sleep 25; shot # a train comes and goes
   tap 'Back'; sees '3D view$'; sleep 10; shot # the map is still there
   tap '3D view$'; sleep 20; shot; tap 'Back' # and it opens again
+  # its name on the map opens it as well, and never the directions. It is part of the picture, in the middle, so a finger has to find it
+  tap 'Close'; sleep 8; shot
+  local y; for y in 1240 1160 1320 1080 1400; do adb shell input tap 540 $y; sleep 5; [ -z "$(where '3D view$')" ] || break; done
+  sees '3D view$'; shot
+}
+# The names of the stations stay with their signs while the map moves and from further up
+wander() {
+  local s
+  zoom out; sleep 6; zoom out; sleep 8; shot
+  for s in '700 1100 400 1000' '700 900 400 1100' '540 800 540 1100'; do adb shell input swipe $s 900; sleep 1; shot; sleep 6; shot; done
+  zoom out; sleep 8; shot; zoom 'in'; sleep 8; shot
+  # and many of them coming and going at once, as with a hurried finger, do not close the app
+  for _ in $(seq 6); do for s in '800 1000 200 1300' '300 800 700 1500' '300 1300 900 900' '700 1500 300 800'; do adb shell input swipe $s 150; sleep 1; done; done
+  sleep 10; shot
 }
 if [ "$ONLY" = station ]; then
   look_inside 'a d m i r a l t y' 'Admiralty'
+  tap 'Close'; sleep 3; wander
   adb shell pidof "$app"
   adb logcat -d > emulator/log.txt
   clean emulator/log.txt '|ReactNativeJS.*(map:|map tile|station:)'
@@ -298,6 +324,7 @@ if [ -n "$abroad" ]; then
   type_in $far; sleep 20; shot
   tap "$station"; tap 'M?T.* and bus, [0-9].*'; sleep 30; shot # by train
   film; tap 'Steps$'; sleep 5; shot
+  look_inside 'c a u s e w a y %s b a y' 'Causeway Bay' # drawn from its whole plan
   adb shell pidof "$app"
   adb logcat -d > emulator/log.txt
   clean emulator/log.txt '|ReactNativeJS.*(map:|map tile|way:|places:|roads:)'
@@ -316,6 +343,10 @@ if [ "$ONLY" = chat ]; then
   adb logcat -d -s ReactNativeJS | grep 'trial: video works' || { adb logcat -d -s ReactNativeJS | grep 'trial: video' || echo 'the video check never ended'; exit 1; }
   tap 'Chicken rice, 2 votes'; sees 'Chicken rice, 3 votes'; shot # a poll
   tap 'Grandpa mentioned you.*'; sees 'Grandpa: @You.*'; sleep 3; [ -z "$(where 'Grandpa mentioned you.*')" ] || { echo 'the mention still counts as missed'; exit 1; }; shot
+  # a message is pulled to the left to answer it; let go early, nothing happens
+  pull() { local x y; read -r x y <<< "$(where 'Grandpa: @You.*')"; adb shell input motionevent DOWN "$x" "$y"; for d in 40 $2; do adb shell input motionevent MOVE $((x - d)) "$y"; done; [ -z "$3" ] || shot; adb shell input motionevent UP $((x - $1)) "$y"; sleep 3; }
+  pull 90 '60 90' ''; [ -z "$(where 'Do not answer this message')" ] || { echo 'a short pull answered'; exit 1; }
+  pull 260 '120 200 260' yes; sees 'Do not answer this message'; shot; tap 'Do not answer this message'; adb shell input keyevent 4; sleep 3
   tap 'Message to The Tans'; type_in h e l l o; shot # above the keyboard
   tap 'Send$'; adb shell input keyevent 4; sees 'You: hello.*'; sees 'Dad: .*'; shot
   # a mention, chosen from the list; what is typed next stands behind it
@@ -591,12 +622,14 @@ sleep 60; shot
 if [ "$ONLY" = flat ]; then
   tap 'Close'; sleep 20; shot
   look_inside 'd h o b y' 'Dhoby Ghaut'
+  wander
   zoom in; sleep 20; shot
   for _ in 1 2 3 4 5; do zoom out; done; sleep 30; shot
+  for _ in 1 2 3 4; do zoom out; done; sleep 30; shot; for _ in 1 2 3 4; do zoom in; done # all of Singapore: another level of the map
   adb shell input swipe 700 1100 300 900 1500; sleep 20; shot # one finger moves it
   tap 'Buses$|Trains and buses$'; sleep 45
   [ -z "$(where 'Not on it')" ] || tap 'Not on it'
-  if [ -z "$(where 'Buses near you|Trains and buses near you')" ]; then tap 'Buses$|Trains and buses$'; sleep 45; fi
+  if [ "$(where 'Buses near you|Trains and buses near you' or)" = gone ]; then tap 'Buses$|Trains and buses$'; sleep 45; fi
   shot
   tap 'Opposite High Street Centre'; sleep 45; shot
   tap 'Hide buses|Hide trains and buses'
@@ -657,7 +690,7 @@ tap 'Buses$|Trains and buses$' # the pretend ones: the nearest stops, then the t
 sleep 45
 [ -z "$(where 'Not on it')" ] || tap 'Not on it' # Zia may have noticed the pretend bus, and its question covers the list
 # the question whether you are on a bus leaves by itself, and the buttons move down with it: the tap may have missed
-if [ -z "$(where 'Buses near you|Trains and buses near you')" ]; then tap 'Buses$|Trains and buses$'; sleep 45; fi
+if [ "$(where 'Buses near you|Trains and buses near you' or)" = gone ]; then tap 'Buses$|Trains and buses$'; sleep 45; fi
 shot
 tap 'Opposite High Street Centre'
 sleep 45; shot

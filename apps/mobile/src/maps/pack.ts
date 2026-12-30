@@ -80,9 +80,10 @@ export const spot = (m: Manifest, p: { lon: number; lat: number }) => project(m.
 export function box(m: Manifest, { lod, size: n, block: [i, j] }: Archive<Lod | FlatLod>): [number, number, number, number] {
   if (lod !== 'wide' && lod !== 'near') { const side = n * m.lods[lod].tile; return [i * side, j * side, (i + 1) * side, (j + 1) * side]; }
   const all = 2 ** m.flat!.zooms[lod][0]; // web tiles count east from 180 W and south from the top
-  const [w, n1] = project(m.origin, (i * n / all) * 360 - 180, webLat(j * n / all));
-  const [e, s] = project(m.origin, ((i + 1) * n / all) * 360 - 180, webLat((j + 1) * n / all));
-  return [w, s, e, n1];
+  const [middle, north] = project(m.origin, ((i + 0.5) * n / all) * 360 - 180, webLat(j * n / all)), south = project(m.origin, m.origin[0], webLat((j + 1) * n / all))[1];
+  const half = project(m.origin, m.origin[0] + 90, m.origin[1])[0] * 2 * (n / all); // from its middle, as `project` goes the short way round
+  const x = n < all ? middle : 0; // a small country's block may be the whole world
+  return [x - half, south, x + half, north];
 }
 // The web's own Mercator, 0 to 1 from the top left of the world: MapLibre's
 const webLat = (y: number) => Math.atan(Math.sinh(Math.PI * (1 - 2 * y))) / rad;

@@ -59,10 +59,10 @@ describe('metro and tram lines', () => {
 });
 
 describe('the lines on this phone', () => {
-  const make = (more: { fail?: boolean; version?: string; disk?: Map<string, string> } = {}) => {
+  const make = (more: { fail?: boolean; version?: string; disk?: Map<string, string>; halls?: string[] } = {}) => {
     const disk = more.disk ?? new Map<string, string>(), asked: string[] = [], state = { fail: !!more.fail, now: 1e12 };
     const k = new Kept({
-      api: async (p) => { asked.push(p); if (state.fail) throw new Error('offline'); return { version: more.version ?? '2026.12.28-1', countries: ['SG', 'US'], timed: ['SG'] } as never; },
+      api: async (p) => { asked.push(p); if (state.fail) throw new Error('offline'); return { version: more.version ?? '2026.12.28-1', countries: ['SG', 'US'], timed: ['SG'], halls: more.halls } as never; },
       bytes: async (p) => { asked.push(p); if (state.fail) throw new Error('offline'); return new TextEncoder().encode(JSON.stringify(r)); },
       load: async (n) => disk.get(n) ?? null, save: async (n, t) => void disk.set(n, t), now: () => state.now,
     });
@@ -104,6 +104,12 @@ describe('the lines on this phone', () => {
     expect(newer.asked.at(-1)).toBe('/rails/2027.01.06-2/SG-times');
     const none = make(); await none.k.open('US'); await none.k.timed();
     expect([none.asked.length, none.k.get().times]).toEqual([2, null]);
+  });
+  it('fetches the plans of the stations with it, only where there are some', async () => {
+    const { k, asked } = make({ halls: ['US'] });
+    await k.open('SG'); await k.timed(); await k.open('US'); await k.timed();
+    expect(asked.filter((p) => p.endsWith('-halls'))).toEqual(['/rails/2026.12.28-1/US-halls']);
+    expect([k.get().halls !== null, k.get().times]).toEqual([true, null]);
   });
   it('remembers saved stations and whether lines are shown', async () => {
     const a = make(); await a.k.open('SG');

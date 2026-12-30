@@ -4,7 +4,7 @@ import { flatStyle, WAY_UNDER } from '../src/flat/style';
 import { makeTiles, type Folder } from '../src/flat/tiles';
 import { distanceAt, onScreen, pieces, under, zoomAt } from '../src/flat/view';
 import { suggest } from '../src/maps/fit';
-import { project, unweb, web, type Archive, type FlatLod, type Manifest } from '../src/maps/pack';
+import { around, project, unweb, web, type Archive, type FlatLod, type Manifest } from '../src/maps/pack';
 
 const at = { lon: 103.85, lat: 1.29 }, [x, y] = web(at), size = { width: 400, height: 800 };
 const tile = (z: number) => [Math.floor(x * 2 ** z), Math.floor(y * 2 ** z)] as [number, number];
@@ -33,6 +33,19 @@ describe('where things are on the 2D map', () => {
     expect(pieces(m, here, 15).map((p) => p.lod)).toEqual(['wide', 'near']);
     expect(pieces(m, here, 11.9).map((p) => p.lod)).toEqual(['wide']);
     expect(pieces({ ...m, flat: undefined }, here, 15)).toEqual([]);
+  });
+  it('knows the blocks that are half or all of the world, as small countries have, also beside the date line', () => {
+    const wide = (size: number, i: number): Archive<FlatLod> => ({ ...a('wide', [i, 0]), size, file: `${size}_${i}` });
+    const got = (lon: number, lat: number, seen: number) => {
+      const land = { ...m, origin: [lon, lat] as [number, number], flat: { ...m.flat!, archives: [wide(256, 0), wide(128, 0), wide(128, 1)] } }, [px, py] = project(land.origin, seen, lat);
+      const names = pieces(land, [px - 9, py - 9, px + 9, py + 9], 9).map((p) => p.file);
+      expect(around(land, [{ name: '', lon: seen, lat }]).map((p) => p.file)).toEqual(names);
+      return names;
+    };
+    expect(got(103.8, 10, 103.9)).toEqual(['256_0', '128_1']); // Singapore's side
+    expect(got(-150, 60, -140)).toEqual(['256_0', '128_0']); // Alaska
+    expect(got(-150, 60, 170)).toEqual(['256_0', '128_1']);
+    expect(got(178, 17, -179)).toEqual(['256_0', '128_0']); // Fiji's side
   });
 });
 

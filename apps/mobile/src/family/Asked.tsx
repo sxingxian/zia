@@ -1,5 +1,5 @@
 // The owner of a space asks this person to take it over. Shown over any screen, until answered or put off
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { View } from 'react-native';
 import { router } from 'expo-router';
 import { api, HttpError } from '../api';
@@ -11,11 +11,12 @@ import { Face } from './Face';
 import { nameOf } from './say';
 import { family, pickSpace, useFamily } from './store';
 
-export function Asked() {
+export function Asked({ children }: { children?: ReactNode }) { // children: what may come up when nobody is asked
   const f = useFamily(), help = useAlarms().some((a) => a.sos.ended === null);
   const [later, setLater] = useState<string[]>([]), [busy, setBusy] = useState(false), [error, setError] = useState<{ text: string; plus: boolean } | null>(null);
   const space = f.spaces.find((s) => f.me && s.offer === f.me && !later.includes(s.id));
-  if (!space || help) return null;
+  if (help) return null;
+  if (!space) return children;
   const by = f.people[space.id]?.find((p) => p.role === 'owner'), close = () => { setLater([...later, space.id]); setError(null); };
   async function answer(yes: boolean) {
     setBusy(true); setError(null);

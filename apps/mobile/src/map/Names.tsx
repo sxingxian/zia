@@ -5,14 +5,15 @@ import { Animated, StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../theme';
 import { inkOn, labels, type Label } from './labels';
 import type { Placed } from './people';
+import { labelAt } from './taps';
 
 export type Moved = (placed: Placed[]) => void;
 export type Said = { title: string; note: string; codes?: [code: string, colour: string][]; first?: boolean }; // codes: of the lines at a station; first: gets its room before the others, and is always written
 
-export function Names({ moved, naming, area }: { moved: RefObject<Moved | null>; naming: (ids: string[]) => Said | null; area: () => { width: number; top: number; bottom: number; tools: number } }) {
+export function Names({ moved, under, naming, area }: { moved: RefObject<Moved | null>; under: RefObject<((x: number, y: number) => string | undefined) | null>; naming: (ids: string[]) => Said | null; area: () => { width: number; top: number; bottom: number; tools: number } }) {
   const { c, radius } = useTheme();
   const [shown, setShown] = useState<(Said & { key: string })[]>([]);
-  const kept = useRef({ last: [] as Placed[], shows: '', at: new Map<string, Animated.ValueXY>(), side: new Map<string, Label['side']>(), wide: new Map<string, number>() }).current;
+  const kept = useRef({ last: [] as Placed[], now: [] as Label[], shows: '', at: new Map<string, Animated.ValueXY>(), side: new Map<string, Label['side']>(), wide: new Map<string, number>() }).current;
 
   function follow(placed: Placed[]) {
     kept.last = placed;
@@ -27,6 +28,7 @@ export function Names({ moved, naming, area }: { moved: RefObject<Moved | null>;
     });
     wants.sort((a, b) => Number(!!said.get(b.key)!.first) - Number(!!said.get(a.key)!.first));
     const now = labels(wants, area(), placed.filter((g) => !said.has(g.ids.join())), kept.side);
+    kept.now = now;
     kept.side = new Map(now.map((l) => [l.key, l.side]));
     for (const l of now) {
       const at = kept.at.get(l.key);
@@ -38,8 +40,10 @@ export function Names({ moved, naming, area }: { moved: RefObject<Moved | null>;
   }
   const latest = useRef(follow);
   latest.current = follow;
-  useEffect(() => { moved.current = (p) => latest.current(p); return () => { moved.current = null; }; }, [moved]);
-  useLayoutEffect(() => latest.current(kept.last)); // someone picked, a new note, or a card that opened below
+  useEffect(() => { moved.current = (p) => latest.current(p); under.current = (x, y) => labelAt(kept.now, x, y); return () => { moved.current = null; under.current = null; }; }, [moved, under]);
+  // Someone picked, a new note, or a card that opened below: when the map's own screen is drawn again. Never after a name came or went
+  // here, as one layout could then lead to another without an end, and that closes the app.
+  useLayoutEffect(() => latest.current(kept.last), [naming, area]);
 
   return (
     <View pointerEvents="none" style={StyleSheet.absoluteFill}>

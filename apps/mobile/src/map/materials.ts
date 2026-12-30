@@ -63,36 +63,12 @@ export class Cover {
   dispose() { this.map.dispose(); }
 }
 
-function wall(style: string) {
-  const [pu, u0, u1, ph, h0, h1, glass] = WINDOWS[style] ?? WINDOWS.residential!;
+export function flat(name: string) {
   const m = new THREE.MeshLambertNodeMaterial();
-  // measured inside the tile, so windows stay put when the scene's origin moves
-  const p = positionLocal.mul(modelScale);
-  const along = p.dot(normalize(cross(normalWorld, vec3(0, 1, 0))));
-  const pane = band(along, pu, u0, u1).mul(band(p.y, ph, h0, h1));
-  m.colorNode = mix(color(), vec3(glass[0]!, glass[1]!, glass[2]!), pane);
-  // at night about a third of the rooms have a light on; too far to tell rooms apart, all glow a little
-  const room = fract(sin(dot(vec2(floor(along.div(pu)), floor(p.y.div(ph))), vec2(12.9898, 78.233))).mul(43758.5453));
-  const on = mix(step(0.66, room), float(0.2), smoothstep(0.35, 0.9, fwidth(along.div(pu))));
-  glow(m, WARM.mul(pane).mul(on).mul(night));
-  return m;
-}
-
-export function flat(name: string, tints = FLAT) {
-  const m = new THREE.MeshLambertNodeMaterial();
-  const c = tints[name];
+  const c = FLAT[name];
   m.colorNode = c ? vec3(...c) : color();
   if (name.startsWith('road')) glow(m, WARM.mul(night).mul(name === 'road' ? 0.05 : 0.14)); // street lamps
   if (name === 'lamp') glow(m, color().mul(night).mul(1.6)); // shines by itself after dark
-  return m;
-}
-
-// Light 3D: one plain colour for each thing, and nothing in it that a slow phone would have to work out
-const PLAIN = { ...FLAT, land: [0.74, 0.7, 0.62], road: [0.27, 0.29, 0.33], road_major: [0.22, 0.24, 0.28], green: [0.3, 0.54, 0.22], water: [0.13, 0.42, 0.5] } as typeof FLAT;
-function simple(name: string) {
-  if (WINDOWS[name.slice(5)]) return wall(name.slice(5));
-  const m = flat(name, PLAIN);
-  if (name === 'land') m.colorNode = vec3(...PLAIN.land!).mul(float(1).sub(night.mul(0.7))); // the roads and windows shine out of it
   return m;
 }
 
@@ -106,7 +82,7 @@ export function still<M extends THREE.NodeMaterial>(m: M) {
 }
 
 // Materials by name; `cover` gives the version that leaves out what a finer level shows.
-export function makeMaterials(draw: (name: string, far?: boolean) => THREE.MeshLambertNodeMaterial = simple) {
+export function makeMaterials(draw: (name: string, far?: boolean) => THREE.MeshLambertNodeMaterial) {
   const made = new Map<string, THREE.Material>();
   // `far`: for a level that is only seen from afar
   const material = (name: string, far = false, cover?: Cover) => {

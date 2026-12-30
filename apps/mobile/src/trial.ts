@@ -204,7 +204,7 @@ const RAILS = 'DZ AR AM AU AT AZ BD BY BE BO BA BR BG CA CL CN CO HR CZ DK DO EC
 const keys: Passkey[] = [{ id: 'tab', name: 'Galaxy Tab', usedAt: Date.now() - 15 * 86_400_000, here: false }]; // may sign in with a fingerprint
 export function trialApi<T>(path: string, body?: unknown): T {
   if (path.startsWith('/trains/')) return { version: '0' } as T; // the real ones: the newest, see trialUrl
-  if (path === '/rails') return { version: new Date().toDateString(), countries: RAILS, timed: RAILS } as T; // the newest too, looked for once a day
+  if (path === '/rails') return { version: new Date().toDateString(), countries: RAILS, timed: RAILS, halls: ['HK'] } as T; // the newest too, looked for once a day
   if (path === '/me/plus') { const p = trialPlus(!!body); space.plus = hasPlus(p, Date.now()); return p as T; }
   if (path === '/bus/SG/plan') return { version: '0', areas: [] } as T; // the roads are in the routes already
   if (path === '/bus/SG/trains') return { alert: null } as T;
