@@ -6,11 +6,10 @@ import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 
-// Workers Builds also builds preview branches with the same build variables:
-// only main may touch the production database.
+// Only main may touch the production database. Failing also stops the deploy that comes after this (app:deploy).
 if (process.env.WORKERS_CI_BRANCH && process.env.WORKERS_CI_BRANCH !== 'main') {
-  console.log('migrate: not main, skipping');
-  process.exit(0);
+  console.error('migrate: not main, refusing');
+  process.exit(1);
 }
 const url = process.env.DATABASE_URL_MIGRATE;
 if (!url) {
