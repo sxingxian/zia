@@ -249,13 +249,12 @@ open_map() {
   adb shell input keyevent 4
   tap 'Allow$' # the notice
   sleep 60; shot
-  # whether this phone rings for an SOS: the question covers the family. A busy screen gives no answer at first
-  # and may drop the touch: it is over once the question was seen and then is gone twice in a row
-  local at gone=-28 # until it was seen, a list without it may be an old one
-  for _ in $(seq 30); do
-    at=$(where 'Not now$' or)
-    if [ "$at" = gone ]; then [ $((++gone)) -lt 2 ] || break
-    elif [ -n "$at" ]; then tap 'Not now$' || true; gone=0; sleep 3; fi # no answer says nothing either way
+  # whether this phone rings for an SOS: the question covers the family. Over only once the family is there: Android's list
+  # can lack both for minutes, and a busy screen gives none, or drops the touch
+  local i; for i in $(seq 60); do
+    if [ -n "$(where 'Not now$')" ]; then tap 'Not now$' || true; sleep 3
+    elif [ -n "$(where 'Grandpa, ')" ]; then break
+    elif [ $((i % 10)) = 0 ]; then echo "neither the question nor the family, but: $(adb exec-out 'cat /sdcard/ui.xml 2> /dev/null' | grep -oE '(package|text|content-desc)="[^"]+"' | sort -u | head -30 | tr '\n' ' ')"; fi
   done
 }
 # Ending an app that draws a map can take the emulator down, so the walks that end it do so before there is a map
