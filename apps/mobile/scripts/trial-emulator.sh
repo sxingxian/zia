@@ -300,10 +300,6 @@ wander() {
 if [ "$ONLY" = station ]; then
   look_inside 'a d m i r a l t y' 'Admiralty'
   tap 'Close'; sleep 3; wander
-  # the names of the family go with their beacons, side by side and from further up
-  tap 'Grandpa, '; sleep 45; shot; tap 'Close'; sleep 5
-  for s in '700 1100 500 1000' '500 900 650 1050'; do adb shell input swipe $s 900; sleep 1; shot; done
-  zoom out; sleep 6; shot; zoom out; sleep 8; shot; wander
   adb shell pidof "$app"
   adb logcat -d > emulator/log.txt
   clean emulator/log.txt '|ReactNativeJS.*(map:|map tile|station:)'
@@ -651,6 +647,11 @@ if [ "$ONLY" = flat ]; then
   adb shell pidof "$app"
   adb shell am start -a android.intent.action.VIEW -d "'zia://maps'" "$app" > /dev/null; tap 'Change map'; tap '3D, .*'; sleep 2; shot; tap 'Download, .*'; sleep 60
   adb shell am start -a android.intent.action.VIEW -d "'zia://map'" "$app" > /dev/null; sleep 60; shot
+  # the names of the family go with their beacons while the 3D map moves, side by side and from further up
+  tap 'Grandpa, '; sleep 45; shot; tap 'Close'; sleep 5
+  zoom out; sleep 6; shot; zoom out; sleep 8; shot
+  for at in '700 1100 500 1000' '500 900 650 1050' '540 800 540 1100'; do adb shell input swipe $at 3000 & sleep 1; shot; sleep 1; shot; wait $!; sleep 4; shot; done
+  zoom out; sleep 8; shot
   adb shell pidof "$app"
   adb logcat -d > emulator/log.txt
   clean emulator/log.txt '|ReactNativeJS.*(map:|map tile|way:)'
