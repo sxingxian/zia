@@ -1,4 +1,5 @@
-import { zipSync } from 'fflate';
+import { readFileSync } from 'node:fs';
+import { unzipSync, zipSync } from 'fflate';
 import { describe, expect, it } from 'vitest';
 import { flatStyle, WAY_UNDER } from '../src/flat/style';
 import { makeTiles, type Folder } from '../src/flat/tiles';
@@ -101,6 +102,13 @@ describe('the files of the 2D map', () => {
     const p = phone({ [w.sha256]: pack('../wide-8-1-1.pbf'), [n.sha256]: pack('near-12-2-2.pbf') });
     await p.start().lay([{ cc: 'SG', archives: [w, n] }], () => undefined);
     expect([...p.files.keys()]).toEqual(['SG-near-12-2-2.pbf']);
+  });
+});
+
+describe('the letters of the 2D map', () => {
+  it('are there for Greek, Russian, Armenian, Hebrew, Arabic, Thai, Lao and Georgian too, in both weights', () => {
+    const files = unzipSync(readFileSync('assets/map/letters.zip'));
+    for (const font of ['Zia', 'ZiaBold']) for (const start of [0x300, 0x400, 0x500, 0x600, 0xe00, 0x1000, 0xfe00]) expect(files[`${font}/${start}-${start + 255}.pbf`]!.length, `${font} ${start.toString(16)}`).toBeGreaterThan(20_000);
   });
 });
 
