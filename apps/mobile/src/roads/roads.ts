@@ -5,6 +5,7 @@
 // was cut short, and goes on where it stopped.
 import type { LonLat } from '@zia/shared';
 import { countryAt } from '../maps/countries';
+import type { Fetch } from '../maps/engine.ts';
 import { newer } from '../maps/pack.ts';
 
 export type Area = { code: string; name: string; countries: string[]; box: [number, number, number, number]; bytes: number }; // countries: whose roads are in it, as the box is wider; bytes: about
@@ -53,6 +54,7 @@ export type Deps = {
   sha256(b: Uint8Array): Promise<string>;
   checkSignature(manifest: Uint8Array, get: () => Promise<Uint8Array>): Promise<void>;
   free(): Promise<number>;
+  fetch?: Fetch; // straight into the folder, where a phone can (../maps/disk)
   wait(ms: number, signal: AbortSignal): Promise<void>; // resolves early when stopped
   files: { // names are paths such as SG/2026.12.25-3/manifest.json
     list(folder: string): Promise<string[]>;
@@ -86,6 +88,8 @@ function parse(body: Uint8Array, area: string, version: string): File[] {
     return { file, bytes, sha256 };
   });
 }
+
+class Damaged extends Error {} // the same would come again
 
 export class Roads {
   private s: Snapshot = { held: {}, getting: null, error: null, news: null };
@@ -124,11 +128,12 @@ export class Roads {
     return n;
   }
 
-  private async again(path: string, signal: AbortSignal, max: number, onBytes?: (n: number) => void) {
+  private again(path: string, signal: AbortSignal, max: number) { return this.retry(() => this.d.get(path, signal, max), signal); }
+  private async retry<T>(f: () => Promise<T>, signal: AbortSignal) {
     for (const ms of TRIES) {
-      try { return await this.d.get(path, signal, max, onBytes); } catch { await this.d.wait(ms, signal); signal.throwIfAborted(); }
+      try { return await f(); } catch (e) { if (e instanceof Damaged) throw e; await this.d.wait(ms, signal); signal.throwIfAborted(); }
     }
-    return this.d.get(path, signal, max, onBytes);
+    return f();
   }
 
   // Where the route finder finds them
@@ -167,18 +172,25 @@ export class Roads {
       const files = parse(body, area, version);
       const total = files.reduce((n, f) => n + f.bytes, 0);
       if ((await this.d.free()) < total + SPARE) throw Object.assign(new Error('Your phone is full. Make some room and try again.'), { told: true });
-      let got = 0;
+      let got = 0, told = 0;
       const tell = (n: number) => { if (!quiet) this.set({ getting: { area, got: got + n, total } }); };
       for (const f of files) {
         const name = `${at}/${pathOf(f.file)}`;
         const same = (b: Uint8Array) => this.d.sha256(b).then((h) => b.length === f.bytes && h === f.sha256);
         const here = (await this.d.files.size(name)) === f.bytes ? await this.d.files.read(name) : null; // from the time before
         if (!here || !(await same(here))) {
-          let told = 0;
-          const b = await this.again(`/roads/${at}/${f.file}`, signal, f.bytes, (n) => { if (n - told > 250_000) { told = n; tell(n); } });
-          if (!(await same(b))) throw new Error(`${f.file} arrived damaged`);
-          signal.throwIfAborted();
-          await this.d.files.write(name, b);
+          const path = `/roads/${at}/${f.file}`;
+          const part = (n: number) => { if (Date.now() - told > 500) { told = Date.now(); tell(n); } };
+          const check = async (b: Uint8Array) => {
+            if (!(await same(b))) throw new Damaged(`${f.file} arrived damaged`);
+            signal.throwIfAborted();
+          };
+          if (this.d.fetch) await this.retry(() => this.d.fetch!(path, name, signal, f.bytes, part, check), signal);
+          else {
+            const b = await this.retry(() => this.d.get(path, signal, f.bytes, part), signal);
+            await check(b);
+            await this.d.files.write(name, b);
+          }
         }
         got += f.bytes;
         tell(0);

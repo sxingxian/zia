@@ -13,7 +13,7 @@ import { letGo, whenFreed } from '../family/service';
 import { families, inFamilies } from '../events/events';
 import { family, useFamily } from '../family/store';
 import { countryAt } from '../maps/countries';
-import { useMaps } from '../maps/maps';
+import { useMapsHere } from '../maps/maps';
 import { TRIAL } from '../trial';
 import { where } from './numbers';
 import { startPush, stopPush } from './push';
@@ -144,7 +144,7 @@ export function useLate(from: number, ms: number) {
 
 // Whose emergency numbers to show
 export function useWhere() {
-  const f = useFamily(), { home } = useMaps();
+  const f = useFamily(), { home } = useMapsHere();
   const at = f.here ?? Object.values(f.people).flat().find((p) => p.id === f.me && p.place)?.place;
   const now = at && countryAt(at)?.code;
   return useMemo(() => where(home, now), [home, now]);

@@ -58,6 +58,8 @@ const KEEP = 160e6; // bytes of tiles kept ready, in and out of view, of all cou
 const AHEAD = 900; // ms: how far ahead of a moving map tiles are fetched
 const BLOCKS = 4; // opened files kept, up to 8 MB each
 const JOBS = 2;
+// While the map moves, tiles that arrive leave most pictures to the fingers: ms between two of them, and between two looks at what they cover
+const APART = 120, GATHER = 250;
 const TRIES = 3; // a phone short of memory cannot open a tile now, but a moment later it can
 const PATIENCE = 30_000; // ms for a file to be read or unpacked: what was cut off in the background may never answer
 const REBASE = 4_000;
@@ -144,6 +146,8 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
   let streets = 0; // tiles that cast shadows
   let dirty = true;
   let replan = false;
+  let came = false; // tiles are here that the plan has not shown yet
+  let [putAt, planAt] = [-Infinity, -Infinity];
   let stopped = false;
   let frameOf: { clientWidth: number; clientHeight: number } = canvas; // the screen, or the pictures of a film
   let last = 0;
@@ -307,9 +311,10 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
     if (lands.get(w.cc) !== from) { loading.delete(k); replan = true; return; }
     ready.push(() => {
       loading.delete(k);
-      replan = true;
+      came = true;
       if (lands.get(w.cc) !== from) return;
       try { put(); } catch (e) { if (!missed(all, k, w, e)) all.set(k, null); }
+      pump();
     });
   }
 
@@ -359,7 +364,8 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
 
   // Decide what to show, what to fetch and what to let go
   function plan() {
-    replan = false;
+    replan = came = false;
+    planAt = last;
     if (!base) return;
     planned = { x: goal.x, y: goal.y, distance: goal.distance, fine };
     wanted = pieces(lands.values(), planned).filter((w) => owns(lands.get(w.cc)!, w.lod, w.i, w.j));
@@ -659,9 +665,9 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
       goal.tip = tipped(goal.distance, 0, clearTip(goal.distance, clear.tip, goal.turn, (e, n) => roof(goal.x + e, goal.y + n, 0)));
     }
 
-    ready.shift()?.();
     const size = goal.distance;
     const moving = Math.hypot(goal.x - now.x, goal.y - now.y) > size / 5_000 || Math.abs(goal.distance - now.distance) > size / 5_000 || Math.abs(goal.turn - now.turn) > 1e-4 || Math.abs(goal.tip - now.tip) > 1e-4 || Math.abs(over.goal - over.now) > 0.2 || Math.abs(arm.goal - arm.now) > 1e-3 || Math.abs(lift.goal - lift.now) > 0.5;
+    if (ready.length && (!moving || time - putAt > APART)) { putAt = time; ready.shift()!(); }
     const k = moving ? 1 - Math.exp(-dt / ease) : 1;
     if (moving) for (const p of ['x', 'y', 'distance', 'turn', 'tip'] as const) now[p] += (goal[p] - now[p]) * k;
     else Object.assign(now, goal);
@@ -672,7 +678,7 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
     pace.x += ((goal.x - pace.fromX) / dt - pace.x) * p; pace.y += ((goal.y - pace.fromY) / dt - pace.y) * p;
     pace.fromX = goal.x; pace.fromY = goal.y;
     const off = Math.hypot(goal.x - planned.x, goal.y - planned.y);
-    if (replan || off > 60 + size / 12 || Math.abs(Math.log(size / planned.distance)) > 0.08) plan();
+    if (replan || (came && (!moving || time - planAt > GATHER)) || off > 60 + size / 12 || Math.abs(Math.log(size / planned.distance)) > 0.08) plan();
     const steps = !!people?.step(dt), walking = steps || buses.moving(Date.now());
     if (walking && !steps && !moving && !dirty && time - drew < DRIVE) return;
     if (!moving && !dirty && !walking) { speed = []; work = 0; return; }
@@ -892,7 +898,7 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
     // alpha, from the top. The canvas must be square. null: there is nothing to see here.
     async print(side: number, within: number, coming: boolean): Promise<Uint8Array | null> {
       const end = Date.now() + within;
-      const lacks = () => replan || !!ready.length || !resting || wanted.some((w) => !tiles.has(w.key) && (coming || have.has(w.archive.sha256)));
+      const lacks = () => replan || came || !!ready.length || !resting || wanted.some((w) => !tiles.has(w.key) && (coming || have.has(w.archive.sha256)));
       while (!stopped && lacks() && Date.now() < end) await new Promise((r) => setTimeout(r, 100));
       if (stopped || space || ![...tiles.values()].some((t) => t?.shown)) return null;
       paper = new THREE.RenderTarget(side, side, { samples: renderer.samples });

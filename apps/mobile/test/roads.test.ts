@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { expect, it } from 'vitest';
+import type { Fetch } from '../src/maps/engine.ts';
 import { areaOf, areaToSearch, cellOf, cellsAway, pathOf, Roads } from '../src/roads/roads.ts';
 
 const bytes = (s: string) => new TextEncoder().encode(s);
@@ -7,7 +8,8 @@ const sha = (b: Uint8Array) => createHash('sha256').update(b).digest('hex');
 const TILE = 'sg_roads_2_526735.gph.gz';
 function setup() {
   const w = { version: '2026.12.25-3', files: { [TILE]: 'roads', 'sg_names_526735.json.gz': 'names' } as Record<string, string>, bad: '', free: 1e9, asked: [] as string[], disk: new Map<string, Uint8Array>(), gone: 0, extra: {} as object };
-  const make = () => new Roads({
+  const make = (fetch?: Fetch) => new Roads({
+    fetch,
     get: async (path) => {
       w.asked.push(path);
       if (w.gone-- > 0) throw new Error('no connection');
@@ -103,6 +105,26 @@ it('refuses a damaged file, and goes on from there the next time', async () => {
   await r.fetch('SG');
   expect(r.get().held.SG).toBeTruthy();
   expect(w.asked.some((a) => a.endsWith(TILE))).toBe(false);
+});
+it('lets the phone put files straight into the folder, and does not ask again for a damaged one', async () => {
+  const { w, make } = setup();
+  let [spoil, lost] = [true, false];
+  const asked: string[] = [];
+  const r = make(async (path, name, _signal, _max, _on, check) => {
+    asked.push(name);
+    if (lost) { lost = false; throw new Error('no connection'); }
+    const b = bytes(spoil ? 'wrong' : w.files[path.split('/')[4]!]!);
+    await check(b);
+    w.disk.set(name, b);
+  });
+  await r.fetch('SG');
+  expect(r.get().held).toEqual({});
+  expect(asked).toEqual(['SG/2026.12.25-3/2/000/526/735.gph.gz']);
+  [spoil, lost] = [false, true];
+  await r.fetch('SG');
+  expect(r.get().held.SG).toBeTruthy();
+  expect(asked).toHaveLength(4);
+  expect(w.asked.some((a) => a.endsWith('.gz'))).toBe(false);
 });
 it('does not trust a folder with a file missing, or a manifest that names odd files', async () => {
   const { w, make } = setup();

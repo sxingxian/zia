@@ -39,6 +39,8 @@ export type Side = {
 };
 export type Snapshot = Saved & { side?: News | null; ready: boolean; broken: boolean; status: Status; got: number; total: number; short: number };
 
+// A file from the network into the folder, kept once `check` is content with it
+export type Fetch = (path: string, name: string, signal: AbortSignal, max: number, onBytes: (n: number) => void, check: (b: Uint8Array) => Promise<void>) => Promise<void>;
 export type Deps = {
   // `max` stops a server from sending more than expected
   get(path: string, signal: AbortSignal, max: number, onBytes?: (n: number) => void): Promise<Uint8Array>;
@@ -54,6 +56,7 @@ export type Deps = {
     write(name: string, b: Uint8Array): Promise<void>;
     remove(name: string): Promise<void>;
   };
+  fetch?: Fetch; // straight into the folder, where a phone can: nothing of it passes through the app
   now(): number;
   wait(ms: number, signal: AbortSignal): Promise<void>; // resolves early when stopped
 };
@@ -65,6 +68,7 @@ export const LIMITS = [500e6, 1e9, 2e9, 5e9];
 export const WHOLE_MAX = 500e6; // bigger countries are only fetched place by place
 const SPARE = 100e6; // always left free on the phone
 const WORKERS = 3;
+const BEAT = 500, NOTE = 1_000; // ms: how often a running download says how far it is, and writes down what came
 const MAX_MANIFEST = 20e6;
 const PATIENCE = 20_000; // ms to ask for newer maps: what is still missing waits for that
 
@@ -106,7 +110,11 @@ export class Maps {
   private loop?: Promise<void>;
   private mobileOk = false; // "Use mobile data", for this download only
   private listeners = new Set<() => void>();
+  private followers = new Set<() => void>();
   private snap!: Snapshot;
+  private far!: Snapshot;
+  private beat = 0;
+  private noted = 0;
   private starting?: Promise<void>;
   private opened = new Map<string, Manifest>(); // those read: a big country's takes a while to parse
   private saving: Promise<unknown> = Promise.resolve();
@@ -118,14 +126,18 @@ export class Maps {
 
   subscribe = (f: () => void) => { this.listeners.add(f); return () => void this.listeners.delete(f); };
   get = () => this.snap;
+  // The same, and also how far the download is, twice a second: only for what shows that. Whatever else is on the screen would be drawn again each time
+  follow = (f: () => void) => { this.followers.add(f); return () => void this.followers.delete(f); };
+  progress = () => this.far;
 
-  private emit() {
+  private emit(onlyBytes = false) {
     const q = this.s.queue;
     let got = 0;
     let total = 0;
     for (const i of q) { total += i.bytes; got += i.done ? i.bytes : (this.partial.get(i.sha) ?? 0); }
-    this.snap = { ...this.s, side: this.side?.news(), ready: this.ready, broken: this.broken, status: this.status, got, total, short: this.short };
-    for (const f of this.listeners) f();
+    this.far = { ...this.s, side: this.side?.news(), ready: this.ready, broken: this.broken, status: this.status, got, total, short: this.short };
+    if (!onlyBytes) { this.snap = this.far; for (const f of this.listeners) f(); }
+    for (const f of this.followers) f();
   }
 
   private save() {
@@ -505,10 +517,13 @@ export class Maps {
     await this.d.checkSignature(body, () => this.d.get(`/maps/${cc}/${version}/manifest.sig`, signal, 1000));
     return body;
   }
-  private async fetchArchive(cc: string, version: string, a: Pick<Archive, 'file' | 'bytes' | 'sha256'>, signal: AbortSignal, onBytes?: (n: number) => void) {
-    const b = await this.d.get(`/maps/${cc}/${version}/${a.file}`, signal, a.bytes, onBytes);
-    if (b.length !== a.bytes || (await this.d.sha256(b)) !== a.sha256) throw new Error(`${a.file} arrived damaged`);
+  private async fetchArchive(cc: string, version: string, a: Pick<Archive, 'file' | 'bytes' | 'sha256'>, signal: AbortSignal) {
+    const b = await this.d.get(`/maps/${cc}/${version}/${a.file}`, signal, a.bytes);
+    await this.proof(a, b);
     return b;
+  }
+  private async proof(a: Pick<Archive, 'file' | 'bytes' | 'sha256'>, b: Uint8Array) {
+    if (b.length !== a.bytes || (await this.d.sha256(b)) !== a.sha256) throw new Error(`${a.file} arrived damaged`);
   }
 
   // A pack that is nobody's country (the Earth from space): checked like the others, kept by whoever asks
@@ -576,6 +591,8 @@ export class Maps {
       if (code(e) === 'old_version') for (const c of Object.values(this.s.countries)) c.plan ||= this.s.queue.some((i) => !i.done && this.s.countries[i.cc] === c);
       await Promise.allSettled(workers);
       throw e;
+    } finally {
+      await this.save();
     }
   }
 
@@ -583,18 +600,26 @@ export class Maps {
     const c = this.s.countries[i.cc];
     if (!c) return;
     await this.retry(async () => {
-      let seen = 0;
-      const b = await this.fetchArchive(i.cc, (c.next ?? c.version)!, { file: i.file, bytes: i.bytes, sha256: i.sha }, signal, (n) => {
+      const [path, name, a] = [`/maps/${i.cc}/${(c.next ?? c.version)!}/${i.file}`, `${i.sha}.zip`, { file: i.file, bytes: i.bytes, sha256: i.sha }];
+      const tell = (n: number) => {
         this.partial.set(i.sha, n);
-        if (n - seen > 250_000) { seen = n; this.emit(); }
-      });
-      signal.throwIfAborted();
-      await this.d.files.write(`${i.sha}.zip`, b);
+        if (Math.abs(this.d.now() - this.beat) < BEAT) return;
+        this.beat = this.d.now();
+        this.emit(true);
+      };
+      const check = async (b: Uint8Array) => { await this.proof(a, b); signal.throwIfAborted(); };
+      if (this.d.fetch) return this.d.fetch(path, name, signal, i.bytes, tell, check);
+      const b = await this.d.get(path, signal, i.bytes, tell);
+      await check(b);
+      await this.d.files.write(name, b);
     }, signal);
     this.partial.delete(i.sha);
     i.done = true;
     this.s.blocks[i.sha] = { cc: i.cc, file: i.file, bytes: i.bytes, used: this.d.now(), pin: i.pin };
     await this.makeRoom();
+    // the rest is noted together, at the latest when the last one is here (`fetchAll`)
+    if (Math.abs(this.d.now() - this.noted) < NOTE) return;
+    this.noted = this.d.now();
     await this.save();
   }
 

@@ -77,8 +77,10 @@ export const sendHere = (pass: string, said: Said) =>
 
 const QUIET = 30_000; // ms without a single byte: the line is dead, as after a while in the background. Nothing else would say so
 
+// Another way for the bytes than through the app, piece by piece (maps/disk.ts)
+export type Into = (url: string, headers: Record<string, string>, signal: AbortSignal, onBytes: (n: number) => void) => Promise<Uint8Array>;
 // A file, with progress. Gives up as soon as more than `max` bytes arrive, or none any more.
-export async function download(path: string, signal: AbortSignal, max: number, onBytes?: (n: number) => void) {
+export async function download(path: string, signal: AbortSignal, max: number, onBytes?: (n: number) => void, into?: Into) {
   const stop = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined, give = (_: Error) => {};
   const over = new Promise<never>((_, no) => { give = no; });
@@ -87,19 +89,28 @@ export async function download(path: string, signal: AbortSignal, max: number, o
   signal.addEventListener('abort', end, { once: true });
   if (signal.aborted) end(); else alive();
   try {
-    return await Promise.race([over, fetchAll(path, stop.signal, max, (n) => { if (stop.signal.aborted) return; alive(); onBytes?.(n); })]);
+    return await Promise.race([over, fetchAll(path, stop, max, (n) => { if (stop.signal.aborted) return; alive(); onBytes?.(n); }, into)]);
   } finally {
     clearTimeout(timer);
     signal.removeEventListener('abort', end);
   }
 }
-async function fetchAll(path: string, signal: AbortSignal, max: number, onBytes: (n: number) => void) {
+async function fetchAll(path: string, stop: AbortController, max: number, onBytes: (n: number) => void, into?: Into) {
+  const { signal } = stop;
   let [url, headers] = [`${base}/api/v1${path}`, await auth()];
   if (TRIAL) {
     const t = await trialUrl(path, signal);
     if ('bytes' in t) return t.bytes;
     if ('json' in t) return new TextEncoder().encode(JSON.stringify(t.json));
     [url, headers] = [t.url, t.headers ?? {}];
+  }
+  if (into) {
+    try {
+      return await into(url, headers, signal, (n) => { if (n > max) stop.abort(); else onBytes(n); });
+    } catch (e) {
+      if (signal.aborted || !/status: \d/.test(String(e))) throw e;
+      // refused: asked once more below, as only the answer itself says why
+    }
   }
   const res = await streamingFetch(url, { headers, credentials: 'same-origin', signal });
   if (!res.ok || !res.body) throw refused(res.status, await res.json().catch(() => null));

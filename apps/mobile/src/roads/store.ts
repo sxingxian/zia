@@ -6,7 +6,7 @@ import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import * as Location from 'expo-location';
 import * as Speech from 'expo-speech';
 import { download } from '../api';
-import { free } from '../maps/disk';
+import { fetchTo, free } from '../maps/disk';
 import { bus } from '../bus/store';
 import { asks, leaves } from '../rails/live';
 import { codeOf } from '../rails/kept';
@@ -31,7 +31,7 @@ const native = requireOptionalNativeModule<{ route(config: string, question: str
 export const canRoute = !!native; // Android only so far (modules/zia-roads)
 
 export const roads = new Roads({
-  get: download, ...checks, free, wait,
+  get: download, fetch: fetchTo('roads'), ...checks, free, wait,
   files: { ...files, async remove(name) { await native?.close(); await files.remove(name); } },
 });
 
@@ -181,4 +181,6 @@ export async function spotName(p: LonLat) {
 }
 
 export const useRoads = () => useSyncExternalStore(roads.subscribe, roads.get, roads.get);
+const held = () => roads.get().held;
+export const useRoadsHeld = () => useSyncExternalStore(roads.subscribe, held, held); // without how far a download is
 export const useTrip = () => useSyncExternalStore(trip.subscribe, trip.get, trip.get);
