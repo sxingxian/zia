@@ -118,9 +118,9 @@ export default function FlatMap({ hears, onStart, naming, area, quiet }: Props) 
       return best?.id;
     },
     // always north up, without a globe, and MapLibre stops drawing by itself when nothing moves
-    turned: () => 0, north: none, fixed: none, toSpace: async () => undefined, turnTo: none, under: () => null, pins: none, pan: none, drive: none, look: none, fling: none, swing: none, pinch: none, rest: none, resize: none, stop: none,
+    turned: () => 0, north: none, fixed: none, toSpace: async () => undefined, turnTo: none, under: () => null, pins: none, pan: none, drive: none, look: none, fling: none, swing: none, pinch: none, rest: none, resize: none, again: none, empty: () => false, stop: none,
   }));
-  useEffect(() => { onStart(scene); return () => onStart(null); }, []);
+  useEffect(() => { tiles.recount(); onStart(scene); return () => onStart(null); }, []);
   useEffect(() => { letters().then(setFonts, (e) => { console.warn('map: no letters', e); setFonts(folder()); }); }, []); // then without names
   useEffect(() => tell.current.onDark(dark), [dark]);
 

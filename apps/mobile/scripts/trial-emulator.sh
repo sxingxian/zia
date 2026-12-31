@@ -12,6 +12,7 @@
 # with ONLY=sos it sends an SOS, without internet first, and answers a pretend one;
 # with ONLY=sharing it sends an invitation with its picture, starts an event and shares a trip;
 # with ONLY=over it is installed over an older app with an old map, which must become the new one;
+# with ONLY=reopen it is closed in the middle of the first download, without internet, and opened again: the map must not stay empty;
 # with ONLY=year it makes the film of the year;
 # with ONLY=malaysia or hongkong it finds a place there and drives to it.
 # Keeps screenshots and the log. Fails if the app crashed or the map did not open.
@@ -223,7 +224,7 @@ case "$ONLY" in
   malaysia) abroad='101.7117 3.1579' home=Malaysia first='Kuala Lumpur first' word='b a t u %s c a v e s' goal='Batu Caves.*' far='k l %s s e n t r a l' station='.*KL Sentral.*' ;; # from beside the Petronas towers
   hongkong) abroad='114.1582 22.2820' home='Hong%sKong' word='f e r r y' goal='.*Ferry.*' far='n e w %s t o w n %s p l a z a' station='.*New Town Plaza.*' ;; # from Central
 esac
-open_map() {
+choose_map() {
   tap 'Get the map'
   tap 'Choose your home country|Change home country'
   tap 'Country, state or city' # the hint in the search box
@@ -235,6 +236,9 @@ open_map() {
   sees '.*suits this phone'; shot # it was tried in the meantime
   if [ "$ONLY" = flat ]; then tap '2D, .*'; sleep 2; shot; else tap '3D, .*'; fi # the other walks look for what only the full map has
   tap 'Download, '
+}
+open_map() {
+  choose_map
   sleep 8; shot
   # still there twice, five seconds apart: a slow emulator may just have reported the screen before
   if [ -n "$(where 'Download, ')" ] && sleep 5 && [ -n "$(where 'Download, ')" ]; then echo 'the first tap on Download did nothing'; tap 'Download, ' || true; fi
@@ -257,6 +261,32 @@ open_map() {
     elif [ $((i % 10)) = 0 ]; then echo "neither the question nor the family, but: $(adb exec-out 'cat /sdcard/ui.xml 2> /dev/null' | grep -oE '(package|text|content-desc)="[^"]+"' | sort -u | head -30 | tr '\n' ' ')"; fi
   done
 }
+# --- Closed in the middle of the first download, and opened again: ONLY=reopen ---
+if [ "$ONLY" = reopen ]; then
+  adb root; sleep 5; adb wait-for-device
+  for p in ACCESS_FINE_LOCATION ACCESS_COARSE_LOCATION ACCESS_BACKGROUND_LOCATION POST_NOTIFICATIONS; do adb shell pm grant "$app" "android.permission.$p"; done
+  ask() { adb shell cat "/data/data/$app/files/maps.json" | python3 -c "import json,sys; s=json.load(sys.stdin); q=s['queue']; done=[i for i in q if i.get('done')]; print($1)" 2> /dev/null || true; }
+  net() { adb shell svc wifi "$1"; adb shell svc data "$1"; sleep 5; }
+  all_here() { for _ in $(seq 60); do [ "$(ask "len(q) > 0 and $(adb shell ls "/data/data/$app/cache/maps" | grep -c '\.zip' || true) >= len(s['blocks']) >= len(q) and len(done) == len(q) and not any(c.get('plan') for c in s['countries'].values())")" != True ] || return 0; sleep 5; done; echo "not all came: $(ask 'len(done), len(q)')"; return 1; }
+  choose_map
+  for _ in $(seq 120); do n1=$(ask 'len(done)'); [ "${n1:-0}" -lt 1 ] || break; done
+  adb shell svc wifi disable; adb shell svc data disable; sleep 3
+  echo "cut off after: $(ask 'len(done), len(q)')"
+  [ "$(ask 'len(done) < len(q)')" = True ] || { echo 'all of it was here already: nothing to test'; exit 1; }
+  adb shell am force-stop "$app"
+  page map; sleep 20; tap 'Keep sharing$' || true; sleep 10; shot
+  net enable; wifi; all_here; echo "after opening again: $(ask 'len(done), len(q)')"
+  sleep 60; shot
+  # put away; the phone clears its files, and Zia comes back
+  adb shell input keyevent 3; sleep 5
+  adb shell "rm /data/data/$app/cache/maps/*"
+  page map; sleep 20; all_here; sleep 60; shot
+  adb shell am force-stop "$app"; sleep 3; page map; sleep 90; shot
+  adb shell pidof "$app"
+  adb logcat -d > emulator/reopenlog.txt
+  clean emulator/reopenlog.txt '|ReactNativeJS.*(map: empty|map tile)'
+  exit
+fi
 # Ending an app that draws a map can take the emulator down, so the walks that end it do so before there is a map
 case "$ONLY" in
   chat | plans | calendar | notes) adb shell pm grant "$app" android.permission.POST_NOTIFICATIONS; sees 'Get the map' ;;

@@ -24,8 +24,16 @@ const folder = (name: string) => {
 };
 export const disk = folder('maps');
 export const spaceFiles = folder('space'); // the Earth's pictures (space.ts)
-const notes = () => new File(Paths.document, 'maps.json');
+const notes = () => new File(Paths.document, 'maps.json'), fresh = () => new File(Paths.document, 'maps.new.json');
 
 export const free = async () => Paths.availableDiskSpace;
-export const load = async () => (notes().exists ? notes().text() : null);
-export const save = (s: string) => notes().write(s);
+// Zia may be closed in the middle of writing: the new notes take the place of the old ones only once all of them are there
+export async function load() {
+  for (const f of [notes(), fresh()]) if (f.exists) { const s = await f.text(); try { JSON.parse(s); return s; } catch { /* cut off */ } }
+  return null;
+}
+export async function save(s: string) {
+  const f = fresh();
+  await f.write(s);
+  await f.move(notes(), { overwrite: true });
+}

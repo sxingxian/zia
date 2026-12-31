@@ -3,7 +3,7 @@ import { Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { firstTown, full, sizeOf, type Listed } from '../maps/countries';
 import { maps, useMaps } from '../maps/maps';
-import { updates } from '../maps/engine';
+import { awaited, updates } from '../maps/engine';
 import { amount, mb } from '../maps/pack';
 import { useTheme } from '../theme';
 import { Button, TextButton, Toggle } from '../ui';
@@ -32,19 +32,19 @@ export function Sheet({ title, note, end, share, hint }: { title: string; note: 
   );
 }
 
-// Going somewhere new: what is on its way for the place in view. Nothing when all is here.
-export function Arriving({ place, onStop }: { place: string; onStop: () => void }) {
+// Going somewhere new: what is on its way for the place in view. Nothing when all is here. `bare`: part of what is in view is missing.
+export function Arriving({ place, bare = false, onStop }: { place: string; bare?: boolean; onStop: () => void }) {
   const s = useMaps();
-  if (!s.queue.some((i) => !i.done && !i.fresh)) return null; // an update comes quietly
+  if (!awaited(s, bare)) return null;
   const share = s.total ? s.got / s.total : 0;
-  const of = amount(s.got, s.total);
+  const of = s.total ? amount(s.got, s.total) : 'Working out what you need.';
   const again = <TextButton plain title="Try again" onPress={() => void maps.resume()} />;
   switch (s.status) {
     case 'wifi': return <Sheet title={place} note="More map is waiting for Wi-Fi" end={<TextButton title="Use mobile data" onPress={() => void maps.resume(true)} />} share={share} />;
     case 'offline': return <Sheet title={place} note="You’re offline. The rest arrives when you’re back." end={again} share={share} />;
     case 'full': return <Sheet title="Your phone is full" note={`Free up ${mb(s.short)} to see more here.`} end={again} />;
     case 'error': return <Sheet title={place} note="The rest of this map didn’t arrive." end={again} share={share} />;
-    case 'paused': return <Sheet title={place} note={`Downloads are paused at ${of}`} end={<TextButton title="Resume" onPress={() => void maps.resume()} />} share={share} />;
+    case 'paused': return <Sheet title={place} note={s.total ? `Downloads are paused at ${of}` : 'Downloads are paused.'} end={<TextButton title="Resume" onPress={() => void maps.resume()} />} share={share} />;
     default: return s.queue.some((i) => i.seen && !i.done)
       ? <Sheet title={place} note={`Adding ${s.queue.some((i) => i.seen && i.lod === 'street') ? 'streets' : 'the map'}, ${of}`} end={<TextButton plain title="Stop" label="Stop adding this place" onPress={onStop} />} share={share} hint="Keep moving the map. Buildings appear as they arrive." />
       : <Sheet title="Getting your map" note={of} end={<TextButton plain title="See" label="See the download" onPress={() => router.push('/maps/progress')} />} share={share} />;
