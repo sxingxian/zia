@@ -10,7 +10,7 @@ import { NoLine } from '../../../src/family/NoLine';
 import { shown } from '../../../src/family/say';
 import { SpacesSheet } from '../../../src/family/Spaces';
 import { useFamily, useNow, useSpace } from '../../../src/family/store';
-import { useMaps } from '../../../src/maps/maps';
+import { useMaps, useMapsHere } from '../../../src/maps/maps';
 import { amount } from '../../../src/maps/pack';
 import { Head, Lines, Line } from '../../../src/parts';
 import { P } from '../../../src/paths';
@@ -22,7 +22,7 @@ import { useTheme } from '../../../src/theme';
 const FamilyMap = lazy(() => import('../../../src/map/FamilyMap'));
 
 export default function Home() {
-  const { ready, broken, home, prefs } = useMaps();
+  const { ready, broken, home, prefs } = useMapsHere();
   const all = useAlarms(), who = useLocalSearchParams<{ sos?: string }>().sos, space = useSpace(), over = useOver(space);
   const alarm = all.find((a) => a.person.id === who) ?? all[0];
   if (!ready && !broken) return null;

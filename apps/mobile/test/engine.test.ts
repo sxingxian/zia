@@ -67,18 +67,19 @@ function world() {
     now: () => w.now,
     wait: async () => {},
   };
-  return { w, app: () => new Maps(deps) };
+  return { w, deps, app: (more?: Partial<Deps>) => new Maps({ ...deps, ...more }) };
 }
 
 let w: ReturnType<typeof world>['w'];
-let app: () => Maps;
+let app: ReturnType<typeof world>['app'];
+let deps: Deps;
 let m: Maps;
 const until = (s: Status) => expect.poll(() => m.get().status, { timeout: 2000 }).toBe(s);
 const files = () => Object.values(m.get().blocks).map((b) => b.file).sort();
 const blocksOnDisk = () => [...w.disk.keys()].filter((k) => k.endsWith('.zip')).length;
 
 beforeEach(async () => {
-  ({ w, app } = world());
+  ({ w, deps, app } = world());
   w.releases.SG = { '2026.12.01-1': build('sg', 'one') };
   w.releases.MY = { '2026.12.01-1': build('my', 'one') };
   m = app();
@@ -141,6 +142,46 @@ describe('downloads', () => {
     await until('idle');
     off();
     expect(seen).not.toContain(true);
+  });
+
+  it('tells the big screens only what came, and how far it is only to what shows that', async () => {
+    // ten pieces a file, 100 ms apart
+    m = app({ get: async (path, signal, max, onBytes) => {
+      if (path.endsWith('.zip')) for (let i = 1; i <= 10; i++) { w.now += 100; onBytes?.(i); }
+      return deps.get(path, signal, max);
+    } });
+    await m.start();
+    await m.add('SG', 'Singapore', HOME, true);
+    const drawn = vi.fn(), bar = vi.fn(), seen: number[] = [];
+    m.subscribe(drawn);
+    m.follow(() => { bar(); seen.push(m.progress().got); });
+    await until('idle');
+    expect(files()).toHaveLength(3);
+    expect(bar.mock.calls.length - drawn.mock.calls.length).toBeGreaterThan(0);
+    expect(bar.mock.calls.length - drawn.mock.calls.length).toBeLessThanOrEqual(6); // 3 seconds, twice a second
+    expect(m.get().got).toBe(m.get().total);
+    expect(m.progress()).toBe(m.get());
+    expect(JSON.parse(w.state!).queue.every((i: { done?: boolean }) => i.done)).toBe(true); // all of it is written down
+  });
+
+  it('lets the phone put files straight into the folder, and keeps only what is right', async () => {
+    const asked: string[] = [];
+    let spoil = true;
+    m = app({ fetch: async (path, name, signal, max, onBytes, check) => {
+      asked.push(name);
+      const b = spoil ? enc('x'.repeat(max)) : await deps.get(path, signal, max, onBytes);
+      spoil = false;
+      await check(b);
+      w.disk.set(name, b);
+    } });
+    await m.start();
+    w.calls = [];
+    await m.add('SG', 'Singapore', HOME, true);
+    await until('idle');
+    expect(files()).toHaveLength(3);
+    expect(asked).toHaveLength(4); // the damaged one came again
+    expect(w.calls.filter((c) => c.endsWith('.zip'))).toHaveLength(3);
+    for (const [sha0] of Object.entries(m.get().blocks)) expect(sha(new TextDecoder().decode(w.disk.get(`${sha0}.zip`)!))).toBe(sha0);
   });
 
   it('waits for Wi-Fi, unless told to use mobile data, and only this once', async () => {

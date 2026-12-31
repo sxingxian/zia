@@ -24,6 +24,7 @@ const folder = (name: string) => {
   };
 };
 export const disk = folder('maps');
+export const fetchTo = (_folder: string) => undefined; // a browser has no such way
 export const spaceFiles = folder('space'); // the Earth's pictures (space.ts)
 export async function free() {
   const { quota, usage } = await navigator.storage.estimate();

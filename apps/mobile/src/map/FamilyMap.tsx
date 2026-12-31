@@ -26,13 +26,13 @@ import { making as event1, useMaking } from '../events/store';
 import { Mark, SpacesSheet } from '../family/Spaces';
 import { family, pickSpace, useFamily, useNow, useSpace } from '../family/store';
 import { byCode, countryAt, full, hasFlat, landing as landAt, type Listed } from '../maps/countries';
-import { maps, useMaps } from '../maps/maps';
+import { maps, useMapsHere } from '../maps/maps';
 import { stateAt } from '../maps/states';
 import { km, made, spot, unproject, type Manifest } from '../maps/pack';
 import { BUILD } from '../version';
 import { useTheme } from '../theme';
 import { areaToSearch, roadsFor, type Area } from '../roads/roads';
-import { canRoute, roads, spotName, trip, useRoads, useTrip } from '../roads/store';
+import { canRoute, roads, spotName, trip, useRoadsHeld, useTrip } from '../roads/store';
 import type { Goal } from '../roads/trip';
 import { drawn as drawnWay, rideOf } from '../roads/rides';
 import { heading, point } from '../roads/way';
@@ -95,7 +95,7 @@ function nearby(at: Spot) {
 }
 
 export default function FamilyMap() {
-  const s = useMaps();
+  const s = useMapsHere();
   const [flat] = useState(s.prefs.look === 'flat'); // the 2D map; with another one this starts anew (app/(app)/(tabs)/map.tsx)
   const { c, fonts, radius } = useTheme();
   const inset = useSafeAreaInsets();
@@ -273,7 +273,7 @@ export default function FamilyMap() {
     if (landing.current) arrive();
   }, [scene, manifest]);
 
-  useEffect(() => scene?.have(shas), [scene, shas.length, s.got]);
+  useEffect(() => scene?.have(shas), [scene, s]);
 
   // --- directions ---
   const b = useBus();
@@ -288,7 +288,7 @@ export default function FamilyMap() {
   const [pin, setPin] = useState<Spot | null>(null); // held under a finger, until its name is known
   const hands = useRef(0); // when a finger was last on the map
   useEffect(() => { void roads.open(); return () => { trip.close(); void maps.check(); }; }, []);
-  const roadsHeld = useRoads().held;
+  const roadsHeld = useRoadsHeld();
   const areaHere = (...places: Spot[]) => (canRoute ? roadsFor(places, roadsHeld) : undefined);
   // the card that asked for the way comes back when they change their mind
   const cameFrom = useRef<{ train: Saved | null; stop: string | null; halt: Goal | null; buses: boolean; tapped: boolean } | null>(null);
