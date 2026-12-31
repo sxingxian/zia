@@ -50,9 +50,10 @@ export const maps = new Maps({
 
 // Runs while someone is signed in. Returns how to stop listening.
 export function startMaps() {
-  maps.start().catch((e) => console.warn('maps:', e));
-  const sub = Network.addNetworkStateListener(() => void maps.netChanged());
-  const back = AppState.addEventListener('change', (now) => { if (now === 'active') void maps.check(); });
+  const says = (e: unknown) => console.warn('maps:', e);
+  maps.start().catch(says);
+  const sub = Network.addNetworkStateListener(() => void maps.netChanged().catch(says));
+  const back = AppState.addEventListener('change', (now) => { if (now === 'active') void maps.wake().catch(says); });
   return () => { sub.remove(); back.remove(); };
 }
 

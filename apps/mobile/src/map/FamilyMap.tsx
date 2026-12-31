@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
-import { Animated, BackHandler, Image, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Animated, AppState, BackHandler, Image, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { router, useIsFocused, useLocalSearchParams } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -55,7 +55,7 @@ import { ChooseWay, GetRoads, NextTurn, OnTheWay, Save, There, useReady, wayNote
 import { PlayWay } from './PlayWay';
 import { FindPlace, useKeyboard } from './FindPlace';
 import { Arriving, Below, Edge, NewMap, OnMyMap, Opening, PlaceSheet, Sheet, SlowMap, Update } from './Sheets';
-import { updates } from '../maps/engine';
+import { awaited, updates } from '../maps/engine';
 import { isSlow, watchSpeed } from '../maps/fit';
 import { HomeCard } from './HomeCard';
 import { ShareLine } from '../trips/Sharing';
@@ -76,6 +76,7 @@ import type { Spot } from './sky';
 import { unpack } from './unpack';
 
 const SETTLE = 700; // ms the view has to rest before anything downloads
+const LOOK = 5_000; // ms: how often to see whether the map stayed empty
 const AWAY = 1_500; // metres to move on before asking again after "Stop"
 const PAINT: Record<string, number> = { SG: 0x5aa82e, other: 0x0e8f79 }; // of the buses there
 const KEYS = new Set(['w', 'a', 's', 'd', 'q', 'e', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', '+', '=', '-', '_', 'shift']);
@@ -105,6 +106,8 @@ export default function FamilyMap() {
   const live = useRef<MapScene | null>(null);
   const [scene, setScene] = useState<MapScene | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
+  const [life, setLife] = useState(0); // counts up when the 3D map starts anew
+  const [empty, setEmpty] = useState(false); // nothing shows, and all that Zia can do about it was tried
   const [cc, setCc] = useState(s.home!); // the country in the middle
   const [base, setBase] = useState(s.home!); // the one opened first: its map is what places are measured on
   const [edge, setEdge] = useState<{ country: Listed; at: Spot } | null>(null); // the map ends at this country
@@ -195,8 +198,10 @@ export default function FamilyMap() {
     const began = import('./scene').then(({ startScene }) => startScene(context, { // three.js is big, and the 2D map does without
       light,
       read: (a) => maps.read(a.sha256),
+      spoiled: (a) => maps.spoiled(a.sha256),
       unpack,
       ...hears,
+      onLost: () => { if (!gone && lives.current++ < 3) restart(); else if (!gone) setFailed('The 3D map stopped on this phone. Everything else in Zia works.'); },
       // two states' maps both show the strip along their border
       owns: (code, at) => { const x = code.startsWith('US-') ? stateAt(at) : undefined; return !x || x === code || !onPhone.current[x]?.version; },
       onLeave: () => void leave(),
@@ -210,8 +215,28 @@ export default function FamilyMap() {
       (m) => { if (gone) m.stop(); else { live.current = m; setScene(m); } },
       (e) => { console.warn('map:', e); if (!gone) setFailed('The 3D map couldn’t start on this phone. Everything else in Zia works.'); },
     );
-    return () => { gone = true; clearTimeout(settling.current); live.current?.stop(); live.current = null; };
-  }, [laid, begun]);
+    return () => { gone = true; clearTimeout(settling.current); live.current?.stop(); live.current = null; setScene(null); };
+  }, [laid, begun, life]);
+  const lives = useRef(0);
+  function restart() { setFailed(null); setEmpty(false); setSpace(false); setLife((n) => n + 1); }
+  // Zia is in front again
+  const woke = useRef(() => {});
+  woke.current = () => { lives.current = 0; if (failed && !flat) restart(); else live.current?.again(); };
+  useEffect(() => { const sub = AppState.addEventListener('change', (to) => { if (to === 'active') woke.current(); }); return () => sub.remove(); }, []);
+  // The map must never stay empty without a word: look again at the files, then start it anew, then say so
+  const idle = useRef(false);
+  idle.current = front && !space && !stopped && !failed && !awaited(s, true);
+  useEffect(() => {
+    if (!scene) return;
+    let n = 0;
+    const t = setInterval(() => {
+      if (!idle.current || AppState.currentState !== 'active' || !scene.empty()) { n = 0; if (!scene.empty()) setEmpty(false); return; }
+      n++;
+      if (n === 2) { console.warn('map: empty'); scene.again(); void maps.wake().catch(() => undefined); setView((v) => v && { ...v }); }
+      if (n === 5) { if (life) setEmpty(true); else restart(); }
+    }, LOOK);
+    return () => clearInterval(t);
+  }, [scene]);
   const news = Object.entries(useUnread()).some(([id, n]) => n && id !== group?.id); // in another family
   useEffect(() => scene?.rest(!front), [scene, front]);
 
@@ -219,7 +244,7 @@ export default function FamilyMap() {
     let gone = false;
     maps.manifest(base).then((m) => { if (!gone) setManifest(m); }, (e) => { console.warn('map:', e); if (!gone) setFailed('This map couldn’t be opened. Remove it and download it again.'); });
     return () => { gone = true; };
-  }, [base, s.countries[base]?.version]);
+  }, [base, s.countries[base]?.version, life]);
 
   // the other countries on the phone lie beside it
   const held = Object.entries(s.countries).flatMap(([code, k]) => (k.version ? [`${code} ${k.version}`] : [])).join();
@@ -625,7 +650,8 @@ export default function FamilyMap() {
     else if (picked || hiding) show(null); else if (train) rails.pick(null); else if (halt || stop) dropStop();
   };
 
-  // Rested somewhere new: fetch what is missing there, and note what was looked at
+  // Rested somewhere new: fetch what is missing there, and note what was looked at. Again once a list of files or a newer map is here
+  const listing = Object.values(s.countries).filter((k) => k.plan).length, bare = !!view?.parts.some((p) => p.missing.length);
   useEffect(() => {
     if (!view) return;
     if (edge && !(nearby(looking!)?.code === edge.country.code || km(looking!, edge.at) * 1000 < view.distance)) setEdge(null);
@@ -633,7 +659,7 @@ export default function FamilyMap() {
     if (stopped && Math.hypot(stopped.x - view.x, stopped.y - view.y) < AWAY) return;
     setStopped(null);
     void (async () => { for (const p of view.parts) if (p.missing.length) await maps.look(p.cc, p.missing); })();
-  }, [view]);
+  }, [view, listing, arrived.length]);
 
   // A mouse has no second finger: the wheel zooms, and the right button (or Shift) moves. Keys as in Zorix:
   // W A S D or the arrows move, Q and E turn, + and - zoom.
@@ -757,7 +783,7 @@ export default function FamilyMap() {
     <View style={{ flex: 1, backgroundColor: c.bg }} onLayout={(e) => { if (!e.nativeEvent.layout.width) return; /* behind another tab */ size.current = e.nativeEvent.layout; setLaid(true); requestAnimationFrame(() => live.current?.resize()); }}>
       <StatusBar style={failed || !manifest ? 'auto' : space || dark ? 'light' : 'dark'} />
       {flat ? begun && <View style={StyleSheet.absoluteFill} accessible={false} onTouchStart={() => { hands.current = Date.now(); }}><FlatMap hears={hears} onStart={hears.onStart} naming={naming} area={freeArea} quiet={quietMap} /></View>
-        : <Canvas ref={canvas} style={StyleSheet.absoluteFill} />}
+        : <Canvas key={life} ref={canvas} style={StyleSheet.absoluteFill} />}
       <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: veil, backgroundColor: '#0B1220' }]} />
       {!flat && <View ref={area} style={[StyleSheet.absoluteFill, Platform.OS === 'web' && ({ touchAction: 'none', cursor: 'grab' } as object)]} {...touch.panHandlers} onTouchStart={() => { hands.current = Date.now(); }} onTouchEnd={() => { hands.current = Date.now(); }}
         accessible accessibilityLabel={`3D map of ${place ?? country?.name}. One finger looks around, two fingers move and zoom. There are buttons to zoom and to face north.`} />}
@@ -865,7 +891,8 @@ export default function FamilyMap() {
           : arrived.length && kept !== arrived.join() ? <NewMap names={arrived.map((x) => s.countries[x]!.name)} onLater={() => setKept(arrived.join())} />
           : isSlow(s.prefs.look, s.fit) ? <SlowMap />
           : <>
-              <Arriving place={place ?? country?.name ?? ''} onStop={() => { if (view) setStopped({ x: view.x, y: view.y }); void maps.stopLooking(); }} />
+              {empty && <Sheet title="The map didn’t open" note="Your family still shows where they are." end={<TextButton title="Try again" onPress={restart} />} />}
+              <Arriving bare={bare} place={place ?? country?.name ?? ''} onStop={() => { if (view) setStopped({ x: view.x, y: view.y }); void maps.stopLooking(); }} />
               <ShareLine card />
               {!!group && <HomeCard space={group} people={people} me={f.me} now={now} says={says} onPick={show} />}
             </>}

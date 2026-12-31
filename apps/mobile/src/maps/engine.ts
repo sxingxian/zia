@@ -66,6 +66,7 @@ export const WHOLE_MAX = 500e6; // bigger countries are only fetched place by pl
 const SPARE = 100e6; // always left free on the phone
 const WORKERS = 3;
 const MAX_MANIFEST = 20e6;
+const PATIENCE = 20_000; // ms to ask for newer maps: what is still missing waits for that
 
 const fresh = (): Saved => ({
   v: 1, checked: 0, prefs: { wifiOnly: true, autoUpdate: true, limit: 1e9 }, countries: {}, blocks: {}, queue: [],
@@ -87,6 +88,9 @@ export function updates(s: Snapshot) {
   const key = [...found.map(([cc, c]) => `${cc} ${c.update ?? c.next}`), ...(side ? [side.key] : [])].join();
   return { codes: [...new Set([...found.map(([cc]) => cc), ...(side?.codes ?? [])])], key, bytes, began, ask: (!began || s.status === 'wifi') && s.later !== key };
 }
+
+// Something is on its way for what is in view, or has to come first (`plan`). An update of what is here already comes quietly.
+export const awaited = (s: Snapshot, bare: boolean) => s.queue.some((i) => !i.done && (bare || !i.fresh)) || (bare && Object.values(s.countries).some((c) => c.plan));
 
 const manifestFile = (cc: string, version: string) => `${cc}.${version}.json`;
 
@@ -140,23 +144,14 @@ export class Maps {
       const saved = JSON.parse((await this.d.load()) ?? 'null') as Saved | null;
       if (saved?.v === 1) this.s = saved;
     } catch { /* unreadable: start again */ }
-    // The system may clear cached files when the phone runs low: believe the folder, not the notes.
-    const onDisk = new Map((await this.d.files.list()).map((f) => [f.name, f.bytes]));
+    const { names } = await this.recount();
     const manifests = new Set<string>();
     for (const [cc, c] of Object.entries(this.s.countries)) {
       for (const v of [c.version, c.next]) if (v) manifests.add(manifestFile(cc, v));
-      if (c.version && !onDisk.has(manifestFile(cc, c.version))) { delete c.version; c.plan = true; }
-      if (!c.version && c.next) { c.version = c.next; delete c.next; }
-      if (c.next && !onDisk.has(manifestFile(cc, c.next))) { delete c.next; c.plan = true; }
-      if (!c.next) delete c.whole;
-      else if (!c.whole && !this.s.queue.some((i) => i.cc === cc && !i.done)) c.plan = true; // cut off just before the end
+      // cut off just before the end, or a newer map is coming quietly behind one that was never complete
+      if (c.next && !c.whole && (!this.s.queue.some((i) => i.cc === cc && !i.done) || (await this.holes(cc, c)))) c.plan = true;
     }
-    for (const [sha, b] of Object.entries(this.s.blocks)) {
-      if (onDisk.get(`${sha}.zip`) === b.bytes) continue;
-      delete this.s.blocks[sha];
-      if (b.pin && this.s.countries[b.cc]) this.s.countries[b.cc]!.plan = true; // home is always kept
-    }
-    for (const name of onDisk.keys()) {
+    for (const name of names) {
       if (!manifests.has(name) && !this.s.blocks[name.replace(/\.zip$/, '')]) await this.d.files.remove(name);
     }
     for (const [cc, c] of Object.entries(this.s.countries)) {
@@ -168,7 +163,44 @@ export class Maps {
     await this.save();
     await this.show();
     if (this.s.paused) this.setStatus('paused');
-    void this.check().then(() => { if (!this.s.paused) return this.resume(); });
+    void this.check().catch((e: Error) => console.warn('map check:', e.message)).then(() => { if (!this.s.paused) return this.resume(); });
+  }
+
+  // The system may clear cached files when the phone runs low: believe the folder, not the notes.
+  private async recount() {
+    const known = Object.entries(this.s.blocks); // before looking: a file that arrives meanwhile is not in the list yet
+    const held = Object.entries(this.s.countries).map(([cc, c]) => [cc, c, c.version, c.next] as const);
+    const onDisk = new Map((await this.d.files.list()).map((f) => [f.name, f.bytes]));
+    let lost = false;
+    for (const [cc, c, version, next] of held) {
+      if (next && c.next === next && !onDisk.has(manifestFile(cc, next))) { delete c.next; c.plan = lost = true; }
+      if (version && c.version === version && !onDisk.has(manifestFile(cc, version))) { delete c.version; c.plan = lost = true; }
+      if (!c.version && c.next) { c.version = c.next; delete c.next; }
+      if (!c.next) delete c.whole;
+    }
+    for (const [sha, b] of known) {
+      if (this.s.blocks[sha] !== b || onDisk.get(`${sha}.zip`) === b.bytes) continue;
+      delete this.s.blocks[sha];
+      lost = true;
+      if (b.pin && this.s.countries[b.cc]) this.s.countries[b.cc]!.plan = true; // home is always kept
+    }
+    return { names: [...onDisk.keys()], lost };
+  }
+
+  // Zia is in front again. Meanwhile the system may have cut the download off, or cleared files
+  async wake() {
+    if (!this.ready) return this.start();
+    const { lost } = await this.recount();
+    if (lost && !this.s.paused) await this.restart(); // what is running now counts on them
+    else if (lost) await this.save();
+    else if (!this.s.paused) void this.resume();
+    await this.check();
+  }
+
+  // The ground near its first place is missing from the map in use: whoever opens it sees holes, or only sea
+  private async holes(cc: string, c: Country) {
+    const m = await this.manifest(cc).catch(() => null);
+    return !m || around(m, c.places.slice(0, 1)).some((a) => a.lod !== 'street' && a.lod !== 'near' && needs(this.s.prefs.look, a.lod) && !this.s.blocks[a.sha256]);
   }
 
   // Now and then, while Zia is open: is there a newer map? If so, get it when that is allowed.
@@ -182,8 +214,9 @@ export class Maps {
   private async update() {
     if (this.d.now() - this.s.checked < HOUR || !(await this.d.net()).online) return;
     try {
+      const signal = AbortSignal.timeout(PATIENCE);
       for (const [cc, c] of Object.entries(this.s.countries)) {
-        const version = await this.newest(cc, new AbortController().signal);
+        const version = await this.newest(cc, signal);
         if (c.version && newer(version, c.next ?? c.version)) c.update = version;
       }
       await this.side?.look();
@@ -257,26 +290,44 @@ export class Maps {
 
   // --- what the map screen uses ---
 
-  async manifest(cc: string): Promise<Manifest | null> {
-    const version = this.s.countries[cc]?.version;
+  async manifest(cc: string, next = false): Promise<Manifest | null> {
+    const version = this.s.countries[cc]?.[next ? 'next' : 'version'];
     if (!version) return null;
-    const had = this.opened.get(cc);
+    const key = next ? `${cc} next` : cc;
+    const had = this.opened.get(key);
     if (had?.version === version) return had;
     const b = await this.d.files.read(manifestFile(cc, version));
-    if (!b) return null;
-    const m = parseManifest(text(b), cc, version);
-    this.opened.set(cc, m);
+    const m = b && list(b, cc, version);
+    if (!m) { // gone, or cut off while it was written: get it again
+      if (b) await this.d.files.remove(manifestFile(cc, version));
+      if (this.ready) void this.wake().catch((e: Error) => console.warn('maps:', e.message));
+      return null;
+    }
+    this.opened.set(key, m);
     return m;
   }
 
-  read(sha: string) { return this.d.files.read(`${sha}.zip`); }
+  // null: the system cleared it. Then it counts as missing, and comes again when someone looks there
+  async read(sha: string) {
+    const b = await this.d.files.read(`${sha}.zip`);
+    if (!b && this.s.blocks[sha]) { delete this.s.blocks[sha]; await this.save(); }
+    return b;
+  }
+
+  // The map could not open this file. True: it is damaged, and gone, so that it comes again
+  async spoiled(sha: string) {
+    const b = await this.read(sha);
+    if (b && (await this.d.sha256(b)) === sha) return false;
+    if (b) { await this.forget(sha); await this.save(); }
+    return true;
+  }
 
   // Someone is looking at these files: fetch the missing ones
   async look(cc: string, files: string[]) {
     if (this.s.countries[cc]?.whole) return this.show(); // new parts come from the new map only
-    const m = await this.manifest(cc);
+    const m = await this.manifest(cc, !!this.s.countries[cc]?.next);
     const c = this.s.countries[cc];
-    if (!m || !c || c.next || c.plan) return; // an update or first download is on its way
+    if (!m || !c || c.plan) return; // whoever looks asks again after that
     const ask = new Set(files);
     const known = new Set(this.s.queue.filter((i) => !i.done).map((i) => i.sha));
     const more = everything(m).filter((a) => ask.has(a.file) && needs(this.s.prefs.look, a.lod) && !this.s.blocks[a.sha256] && !known.has(a.sha256));
@@ -378,12 +429,13 @@ export class Maps {
 
   // Called when Wi-Fi comes or goes
   async netChanged() {
+    if (!this.ready) return;
     if ((await this.blocked()) === 'wifi') this.side?.halt();
     if (this.status === 'running') {
       const why = await this.blocked();
       if (why) { await this.halt(); this.setStatus(why); }
-    } else if (this.status === 'wifi' || this.status === 'offline') await this.resume();
-    if (this.ready) await this.begin();
+    } else if (this.status === 'wifi' || this.status === 'offline' || this.status === 'error') await this.resume();
+    await this.begin();
   }
 
   // --- downloading ---
@@ -472,29 +524,33 @@ export class Maps {
     const held = c.next ?? c.version;
     const version = held && newer(held, found) ? held : found; // never go back to an older map
     let body = held === version ? await this.d.files.read(manifestFile(cc, version)) : null;
-    let m = body && parseManifest(text(body), cc, version);
+    let m = body && list(body, cc, version);
+    const lost = !m;
     // a 2D map may join a map that is already out (package.py --onto): then its list here is from before
     const old = !!m && !m.flat && this.s.prefs.look === 'flat';
     if (!body || !m || old) m = parseManifest(text((body = await this.fetchManifest(cc, version, signal))), cc, version);
-    if (old) { await this.d.files.write(manifestFile(cc, version), body); this.opened.delete(cc); }
-    if (held !== version) {
-      await this.d.files.write(manifestFile(cc, version), body);
-      if (c.next) await this.d.files.remove(manifestFile(cc, c.next));
-      if (c.version) c.next = version; else c.version = version;
-      delete c.whole;
-    }
-    const near = new Set(around(m, c.places));
+    if (old || lost) { await this.d.files.write(manifestFile(cc, version), body); this.opened.delete(cc); }
     // what this country already had, so an update refreshes that too
     const had = new Set(Object.values(this.s.blocks).filter((b) => b.cc === cc).map((b) => b.file));
+    if (version !== c.version) {
+      // behind a map that is all here the newer one comes quietly; one with holes makes way for it at once
+      const bare = !c.version || (await this.holes(cc, c));
+      const was = [c.version, c.next].filter((v) => v && v !== version && (bare || v !== c.version));
+      if (bare) { c.version = version; delete c.next; } else c.next = version;
+      if (bare || held !== version) delete c.whole;
+      for (const v of was) await this.d.files.remove(manifestFile(cc, v!));
+      if (bare) await this.shed(cc, m);
+    }
+    const near = new Set(around(m, c.places));
     const wanted = everything(m).filter((a) => needs(this.s.prefs.look, a.lod) && (c.all || near.has(a) || had.has(a.file)));
     if (this.s.queue.every((i) => i.done)) this.s.queue = [];
-    this.s.queue = this.s.queue.filter((i) => i.cc !== cc || i.done);
+    this.s.queue = this.s.queue.filter((i) => i.cc !== cc || (i.done && this.s.blocks[i.sha]));
     const queued = new Set(this.s.queue.map((i) => i.sha));
     for (const a of wanted) {
       const pin = cc === this.s.home && (!!c.all || near.has(a));
       const b = this.s.blocks[a.sha256];
       if (b) { b.pin = pin; continue; }
-      if (!queued.has(a.sha256)) this.s.queue.push(c.next ? { ...item(cc, a, pin), fresh: true } : item(cc, a, pin));
+      if (!queued.has(a.sha256)) this.s.queue.push(c.next && had.has(a.file) ? { ...item(cc, a, pin), fresh: true } : item(cc, a, pin));
       queued.add(a.sha256);
     }
     delete c.plan;
@@ -570,13 +626,19 @@ export class Maps {
       if (!c.next || !c.whole) continue;
       delete c.whole; // so that two calls at once do it once
       const m = parseManifest(text((await this.d.files.read(manifestFile(cc, c.next)))!), cc, c.next);
-      const now = new Set(everything(m).map((a) => a.sha256));
-      for (const [sha, b] of Object.entries(this.s.blocks)) if (b.cc === cc && !now.has(sha)) await this.forget(sha);
+      await this.shed(cc, m);
       await this.d.files.remove(manifestFile(cc, c.version!));
       c.version = c.next;
       delete c.next;
+      this.opened.delete(`${cc} next`);
     }
     await this.save();
+  }
+
+  // Drop the parts that this map does not have
+  private async shed(cc: string, m: Manifest) {
+    const now = new Set(everything(m).map((a) => a.sha256));
+    for (const [sha, b] of Object.entries(this.s.blocks)) if (b.cc === cc && !now.has(sha)) await this.forget(sha);
   }
 
   // Over the limit: the least recently seen parts go first. Not home, and not what is being fetched now.
@@ -609,5 +671,6 @@ export class Maps {
 }
 
 const item = (cc: string, a: Archive<Lod | FlatLod>, pin: boolean): Item => ({ cc, file: a.file, lod: a.lod, sha: a.sha256, bytes: a.bytes, pin });
+const list = (b: Uint8Array, cc: string, version: string) => { try { return parseManifest(text(b), cc, version); } catch (e) { console.warn('map list:', cc, (e as Error).message); return null; } };
 const lodOf = (file: string) => file.split('_')[1] as Lod | FlatLod; // sg_street_4_0_1.zip
 const text = (b: Uint8Array) => new TextDecoder().decode(b);

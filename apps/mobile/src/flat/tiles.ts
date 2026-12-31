@@ -30,7 +30,7 @@ export async function unpackInto(zip: Uint8Array, name: RegExp, put: (name: stri
 
 type Note = Record<string, Record<string, number>>; // country, file of the download, how many tiles came of it
 
-export function makeTiles(folder: Folder, read: (a: Archive<FlatLod>) => Promise<Uint8Array | null>) {
+export function makeTiles(folder: Folder, read: (a: Archive<FlatLod>) => Promise<Uint8Array | null>, spoiled: (a: Archive<FlatLod>) => Promise<unknown> = async () => undefined) {
   let note: Note | null = null;
   let turn = Promise.resolve();
 
@@ -58,7 +58,8 @@ export function makeTiles(folder: Folder, read: (a: Archive<FlatLod>) => Promise
     for (const { cc, a } of missing) {
       const zip = await read(a);
       if (!zip) continue;
-      const n = await unpackInto(zip, NAME, (name, b) => folder.write(`${cc}-${name}`, b)).catch((e) => { console.warn('map:', a.file, (e as Error).message); return 0; });
+      const n = await unpackInto(zip, NAME, (name, b) => folder.write(`${cc}-${name}`, b)).catch(async (e: Error) => { console.warn('map:', a.file, e.message); await spoiled(a); return null; });
+      if (n === null) continue; // not written down, so it is tried again
       (has[cc] ??= {})[a.sha256] = n;
       await folder.keep(JSON.stringify(has));
       onNew(false);
@@ -69,6 +70,7 @@ export function makeTiles(folder: Folder, read: (a: Archive<FlatLod>) => Promise
   return {
     // `onNew`: there is more to see; true with the last of it. One call after the other
     lay: (lands: Land[], onNew: (whole: boolean) => void) => (turn = turn.then(() => lay(lands, onNew)).catch((e) => console.warn('map:', e))),
+    recount() { note = null; }, // the map opens: the system may have cleared some since the last time
     forget: () => (turn = turn.then(async () => { if (!(await folder.note())) return; note = {}; for (const f of await folder.list()) await folder.remove(f); await folder.keep('{}'); }).catch((e) => console.warn('map:', e))),
   };
 }

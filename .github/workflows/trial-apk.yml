@@ -11,7 +11,7 @@ on:
       only:
         description: Try only this on the emulator
         type: choice
-        options: ['', look, flat, directions, malaysia, hongkong, trains, station, sos, chat, plans, calendar, moments, notes, sharing, year, chat+plans+moments+notes, station+flat, over]
+        options: ['', look, flat, directions, malaysia, hongkong, trains, station, sos, chat, plans, calendar, moments, notes, sharing, year, chat+plans+moments+notes, station+flat, over, reopen]
       share:
         description: For people. Once its tests have passed, put the app on the page test-app
         type: boolean

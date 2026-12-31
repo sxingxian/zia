@@ -17,7 +17,7 @@ export const tiles = makeTiles({
   remove: (name) => { const f = new File(tilesIn(), name); if (f.exists) f.delete(); },
   note: async () => (note().exists ? note().text() : null),
   keep: (text) => { made(base()); note().write(text); },
-}, (a) => maps.read(a.sha256));
+}, (a) => maps.read(a.sha256), (a) => maps.spoiled(a.sha256));
 
 // The shapes of the letters, the same as everywhere in Zia: they come with the app (scripts/make-letters.mjs)
 const FONTS = ['Zia', 'ZiaBold'], EACH = 256;
