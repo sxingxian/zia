@@ -267,7 +267,7 @@ if [ "$ONLY" = reopen ]; then
   for p in ACCESS_FINE_LOCATION ACCESS_COARSE_LOCATION ACCESS_BACKGROUND_LOCATION POST_NOTIFICATIONS; do adb shell pm grant "$app" "android.permission.$p"; done
   ask() { adb shell cat "/data/data/$app/files/maps.json" | python3 -c "import json,sys; s=json.load(sys.stdin); q=s['queue']; done=[i for i in q if i.get('done')]; print($1)" 2> /dev/null || true; }
   net() { adb shell svc wifi "$1"; adb shell svc data "$1"; sleep 5; }
-  all_here() { for _ in $(seq 60); do [ "$(ask 'len(s["blocks"]) > 20 and len(done) == len(q) and not any(c.get("plan") for c in s["countries"].values())')" != True ] || return 0; sleep 5; done; echo "not all came: $(ask 'len(done), len(q)')"; return 1; }
+  all_here() { for _ in $(seq 60); do [ "$(ask "len(q) > 0 and $(adb shell ls "/data/data/$app/cache/maps" | grep -c '\.zip' || true) >= len(s['blocks']) >= len(q) and len(done) == len(q) and not any(c.get('plan') for c in s['countries'].values())")" != True ] || return 0; sleep 5; done; echo "not all came: $(ask 'len(done), len(q)')"; return 1; }
   choose_map
   for _ in $(seq 120); do n1=$(ask 'len(done)'); [ "${n1:-0}" -lt 1 ] || break; done
   adb shell svc wifi disable; adb shell svc data disable; sleep 3
