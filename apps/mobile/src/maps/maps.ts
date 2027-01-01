@@ -6,7 +6,7 @@ import { CryptoDigestAlgorithm, digest } from 'expo-crypto';
 import * as Network from 'expo-network';
 import * as ed from '@noble/ed25519';
 import { download } from '../api';
-import { disk, free, load, save } from './disk';
+import { disk, fetchTo, free, load, save } from './disk';
 import { Maps } from './engine';
 
 // The public half of ZIA_MAP_SIGNING_KEY (zia-maps keys/manifest-public.pem, the line between the markers).
@@ -42,6 +42,7 @@ export const wait = (ms: number, signal: AbortSignal) => new Promise<void>((done
 
 export const maps = new Maps({
   get: download,
+  fetch: fetchTo('maps'),
   ...checks, net,
   free, load, save, files: disk,
   now: Date.now,
@@ -50,10 +51,13 @@ export const maps = new Maps({
 
 // Runs while someone is signed in. Returns how to stop listening.
 export function startMaps() {
-  maps.start().catch((e) => console.warn('maps:', e));
-  const sub = Network.addNetworkStateListener(() => void maps.netChanged());
-  const back = AppState.addEventListener('change', (now) => { if (now === 'active') void maps.check(); });
+  const says = (e: unknown) => console.warn('maps:', e);
+  maps.start().catch(says);
+  const sub = Network.addNetworkStateListener(() => void maps.netChanged().catch(says));
+  const back = AppState.addEventListener('change', (now) => { if (now === 'active') void maps.wake().catch(says); });
   return () => { sub.remove(); back.remove(); };
 }
 
-export const useMaps = () => useSyncExternalStore(maps.subscribe, maps.get, maps.get);
+export const useMaps = () => useSyncExternalStore(maps.follow, maps.progress, maps.progress);
+// Without how far a download is: for big screens and what is always there, as they would be drawn again twice a second
+export const useMapsHere = () => useSyncExternalStore(maps.subscribe, maps.get, maps.get);

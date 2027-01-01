@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { Maps, UNUSED_DAYS, nothingToGet, updates, type Deps, type Status } from '../src/maps/engine';
+import { awaited, Maps, UNUSED_DAYS, nothingToGet, updates, type Deps, type Status } from '../src/maps/engine';
 import { around, box, newer, parseManifest, project, unweb, web, type Lod } from '../src/maps/pack';
 
 const sha = (b: Uint8Array | string) => createHash('sha256').update(b).digest('hex');
@@ -67,18 +67,19 @@ function world() {
     now: () => w.now,
     wait: async () => {},
   };
-  return { w, app: () => new Maps(deps) };
+  return { w, deps, app: (more?: Partial<Deps>) => new Maps({ ...deps, ...more }) };
 }
 
 let w: ReturnType<typeof world>['w'];
-let app: () => Maps;
+let app: ReturnType<typeof world>['app'];
+let deps: Deps;
 let m: Maps;
 const until = (s: Status) => expect.poll(() => m.get().status, { timeout: 2000 }).toBe(s);
 const files = () => Object.values(m.get().blocks).map((b) => b.file).sort();
 const blocksOnDisk = () => [...w.disk.keys()].filter((k) => k.endsWith('.zip')).length;
 
 beforeEach(async () => {
-  ({ w, app } = world());
+  ({ w, deps, app } = world());
   w.releases.SG = { '2026.12.01-1': build('sg', 'one') };
   w.releases.MY = { '2026.12.01-1': build('my', 'one') };
   m = app();
@@ -141,6 +142,46 @@ describe('downloads', () => {
     await until('idle');
     off();
     expect(seen).not.toContain(true);
+  });
+
+  it('tells the big screens only what came, and how far it is only to what shows that', async () => {
+    // ten pieces a file, 100 ms apart
+    m = app({ get: async (path, signal, max, onBytes) => {
+      if (path.endsWith('.zip')) for (let i = 1; i <= 10; i++) { w.now += 100; onBytes?.(i); }
+      return deps.get(path, signal, max);
+    } });
+    await m.start();
+    await m.add('SG', 'Singapore', HOME, true);
+    const drawn = vi.fn(), bar = vi.fn(), seen: number[] = [];
+    m.subscribe(drawn);
+    m.follow(() => { bar(); seen.push(m.progress().got); });
+    await until('idle');
+    expect(files()).toHaveLength(3);
+    expect(bar.mock.calls.length - drawn.mock.calls.length).toBeGreaterThan(0);
+    expect(bar.mock.calls.length - drawn.mock.calls.length).toBeLessThanOrEqual(6); // 3 seconds, twice a second
+    expect(m.get().got).toBe(m.get().total);
+    expect(m.progress()).toBe(m.get());
+    expect(JSON.parse(w.state!).queue.every((i: { done?: boolean }) => i.done)).toBe(true); // all of it is written down
+  });
+
+  it('lets the phone put files straight into the folder, and keeps only what is right', async () => {
+    const asked: string[] = [];
+    let spoil = true;
+    m = app({ fetch: async (path, name, signal, max, onBytes, check) => {
+      asked.push(name);
+      const b = spoil ? enc('x'.repeat(max)) : await deps.get(path, signal, max, onBytes);
+      spoil = false;
+      await check(b);
+      w.disk.set(name, b);
+    } });
+    await m.start();
+    w.calls = [];
+    await m.add('SG', 'Singapore', HOME, true);
+    await until('idle');
+    expect(files()).toHaveLength(3);
+    expect(asked).toHaveLength(4); // the damaged one came again
+    expect(w.calls.filter((c) => c.endsWith('.zip'))).toHaveLength(3);
+    for (const [sha0] of Object.entries(m.get().blocks)) expect(sha(new TextDecoder().decode(w.disk.get(`${sha0}.zip`)!))).toBe(sha0);
   });
 
   it('waits for Wi-Fi, unless told to use mobile data, and only this once', async () => {
@@ -461,6 +502,130 @@ describe('looking around', () => {
     m = app();
     await m.start();
     expect(Object.keys(m.get().countries)).toEqual(['SG', 'MY']);
+  });
+});
+
+// The map stood empty after the first download was cut off and Zia was opened again
+describe('never leaves the map empty', () => {
+  const all = ['sg_area_1_0_0.zip', 'sg_island_1_0_0.zip', 'sg_street_1_0_0.zip'];
+  // closed in the middle of the first download, with one file here
+  const cut = async (first = 'island') => {
+    w.fail = (p) => { if (p.endsWith('.zip') && !p.includes(first)) throw new Error('cut off'); };
+    await m.add('SG', 'Singapore', HOME, true);
+    await until('error');
+    expect(files()).toHaveLength(1);
+    w.fail = null;
+  };
+
+  it('carries on by itself when Zia comes to the front again', async () => {
+    await cut();
+    await m.wake();
+    await until('idle');
+    expect(files()).toEqual(all);
+  });
+  it('carries on after a new start, also when asking for newer maps gets no answer', async () => {
+    await cut();
+    w.fail = (p) => { if (p === '/maps/SG') throw new Error('no answer'); };
+    m = app();
+    await m.start();
+    await expect.poll(files).toEqual(all);
+  });
+  it('lets go of the first map at once when a newer one is out, as the first has holes', async () => {
+    await cut();
+    w.releases.SG!['2026.12.09-3'] = build('sg', 'two');
+    await m.view(true); // they are looking at it
+    w.fail = (p) => { if (p.endsWith('.zip')) throw new Error('slow'); };
+    m = app();
+    await m.start();
+    await m.view(true);
+    await until('error');
+    expect(m.get().countries.SG).toMatchObject({ version: '2026.12.09-3' });
+    expect(m.get().countries.SG!.next).toBeUndefined();
+    expect(awaited(m.get(), false)).toBe(true); // and says that it is on its way
+    w.fail = null;
+    await m.wake();
+    await until('idle');
+    expect(files()).toEqual(all);
+    expect([...w.disk.keys()].filter((k) => k.endsWith('.json'))).toEqual(['SG.2026.12.09-3.json']);
+  });
+  it('helps a phone where that newer map already waits behind the empty one', async () => {
+    await cut('nothing').catch(() => undefined);
+    w.fail = null;
+    const NEW = '2026.12.09-3', old = JSON.parse(w.state!);
+    w.releases.SG![NEW] = build('sg', 'two');
+    old.countries.SG.next = NEW;
+    old.queue = old.queue.map((i: object) => ({ ...i, fresh: true }));
+    w.state = JSON.stringify(old);
+    w.disk.set(`SG.${NEW}.json`, enc(JSON.stringify({ ...JSON.parse(new TextDecoder().decode(w.disk.get('SG.2026.12.01-1.json')!)), version: NEW, archives: archives(build('sg', 'two'), false) })));
+    m = app();
+    await m.start();
+    await m.view(true);
+    await expect.poll(() => m.get().countries.SG!.version).toBe(NEW);
+    await expect.poll(files).toEqual(all);
+  });
+  it('notices files that the phone cleared while Zia was in the background', async () => {
+    await m.add('SG', 'Singapore', HOME, true);
+    await until('idle');
+    w.disk.clear();
+    await m.wake();
+    await until('idle');
+    await expect.poll(files).toEqual(all);
+    expect(await m.manifest('SG')).not.toBeNull();
+    expect(blocksOnDisk()).toBe(3);
+  });
+  it('gets the list of files again when it was cut off while it was written', async () => {
+    await m.add('SG', 'Singapore', HOME, true);
+    await until('idle');
+    w.disk.set('SG.2026.12.01-1.json', enc('{"format": 4, "cou'));
+    m = app();
+    await m.start();
+    expect(await m.manifest('SG')).toBeNull();
+    await expect.poll(() => m.manifest('SG')).not.toBeNull();
+    expect(files()).toEqual(all);
+  });
+  it('gets a file again that is gone or damaged when the map opens it', async () => {
+    await m.add('SG', 'Singapore', HOME, true);
+    await until('idle');
+    const [gone, bad, good] = Object.keys(m.get().blocks) as [string, string, string];
+    w.disk.delete(`${gone}.zip`);
+    w.disk.set(`${bad}.zip`, enc('x'));
+    expect(await m.read(gone)).toBeNull();
+    expect(await m.spoiled(bad)).toBe(true);
+    expect(await m.spoiled(good)).toBe(false);
+    expect(files()).toHaveLength(1);
+    await m.look('SG', all);
+    await until('idle');
+    expect(files()).toEqual(all);
+  });
+  it('fetches what is looked at also while a newer map is on its way', async () => {
+    await m.add('SG', 'Singapore', HOME, true);
+    await until('idle');
+    w.releases.SG!['2026.12.09-3'] = build('sg', 'two');
+    w.fail = (p) => { if (p.endsWith('.zip')) throw new Error('slow'); };
+    w.now += 2 * 86400_000;
+    await m.view(true);
+    await m.check();
+    await until('error');
+    expect(m.get().countries.SG).toMatchObject({ version: '2026.12.01-1', next: '2026.12.09-3' });
+    expect(awaited(m.get(), false)).toBe(false); // quietly, as what is in view is here
+    expect(awaited(m.get(), true)).toBe(true);
+    w.fail = null;
+    await m.look('SG', ['sg_street_1_10_0.zip']);
+    await expect.poll(files).toContain('sg_street_1_10_0.zip');
+  });
+  it('says so when the list of files itself cannot be had', async () => {
+    await m.add('SG', 'Singapore', HOME, true);
+    await until('idle');
+    for (const k of [...w.disk.keys()]) if (k.endsWith('.zip')) w.disk.delete(k);
+    w.online = false;
+    m = app();
+    await m.start();
+    await until('offline');
+    expect(m.get().queue.every((i) => i.done)).toBe(true);
+    expect(awaited(m.get(), true)).toBe(true);
+    w.online = true;
+    await m.netChanged();
+    await expect.poll(files).toEqual(all);
   });
 });
 

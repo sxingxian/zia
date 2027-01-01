@@ -6,7 +6,7 @@ import { makeTiles, unpackInto } from './tiles';
 
 const base = () => new Directory(Paths.cache, 'flat');
 const tilesIn = () => new Directory(base(), 'tiles');
-const lettersIn = () => new Directory(base(), 'letters');
+const lettersIn = () => new Directory(base(), 'letters-2'); // another number when the letters change, as those of an older app lie there still
 const note = () => new File(base(), 'laid.json');
 const made = (d: Directory) => { if (!d.exists) d.create({ intermediates: true }); return d; };
 
@@ -17,13 +17,14 @@ export const tiles = makeTiles({
   remove: (name) => { const f = new File(tilesIn(), name); if (f.exists) f.delete(); },
   note: async () => (note().exists ? note().text() : null),
   keep: (text) => { made(base()); note().write(text); },
-}, (a) => maps.read(a.sha256));
+}, (a) => maps.read(a.sha256), (a) => maps.spoiled(a.sha256));
 
 // The shapes of the letters, the same as everywhere in Zia: they come with the app (scripts/make-letters.mjs)
 const FONTS = ['Zia', 'ZiaBold'], EACH = 256;
 let laid: Promise<string> | undefined;
 export const letters = () => (laid ??= (async () => {
-  const at = made(lettersIn());
+  const at = made(lettersIn()), old = new Directory(base(), 'letters');
+  if (old.exists) old.delete();
   if (FONTS.some((f) => { const d = new Directory(at, f); return !d.exists || d.list().length < EACH; })) {
     for (const f of FONTS) made(new Directory(at, f));
     const zip = (await asFile(require('../../assets/map/letters.zip') as number)) as Uint8Array;

@@ -33,6 +33,8 @@ export type Deps = {
   light?: boolean; // Light 3D: without the finest level, shadows and worked-out surfaces
   read(archive: Archive): Promise<Uint8Array | Block | null>;
   unpack(bin: Uint8Array, specs: number[], cx: number, cz: number): Promise<Uint8Array>;
+  spoiled?(archive: Archive): Promise<boolean>; // a file would not open. True: it was damaged and is gone, so that it comes again
+  onLost?(): void; // the system took the graphics chip away: nothing is drawn from here on
   onView(v: Seen): void; // after the view or the tiles changed
   onLeave(): void; // zoomed out as far as the map goes: call toSpace
   onLand(): void; // zoomed in on the globe: call open or land
@@ -56,6 +58,10 @@ const KEEP = 160e6; // bytes of tiles kept ready, in and out of view, of all cou
 const AHEAD = 900; // ms: how far ahead of a moving map tiles are fetched
 const BLOCKS = 4; // opened files kept, up to 8 MB each
 const JOBS = 2;
+// While the map moves, tiles that arrive leave most pictures to the fingers: ms between two of them, and between two looks at what they cover
+const APART = 120, GATHER = 250;
+const TRIES = 3; // a phone short of memory cannot open a tile now, but a moment later it can
+const PATIENCE = 30_000; // ms for a file to be read or unpacked: what was cut off in the background may never answer
 const REBASE = 4_000;
 const COARSEST = { full: 1.5, light: 1.25 };
 const LIGHT_KEEP = 80e6;
@@ -65,6 +71,10 @@ const PAINT = 1_100; // metres: from further away a painted line on a road is th
 const LEAFY = { within: 220, most: 800, from: 700 }; // around the middle, trees with a full crown, unless the camera is further `from` them
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 const once = <T>(make: () => T) => { let v: T | undefined; return () => (v ??= make()); };
+const within = <T>(p: Promise<T>) => {
+  let t: ReturnType<typeof setTimeout>;
+  return Promise.race([p, new Promise<never>((_, no) => { t = setTimeout(() => no(new Error('no answer')), PATIENCE); })]).finally(() => clearTimeout(t));
+};
 const TURN = 0.006; // radians a point, as in Zorix
 const TIP = 0.004;
 const AROUND = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]] as const;
@@ -76,6 +86,8 @@ export type Drive = { right: number; ahead: number; turn: number; zoom: number }
 export async function startScene(screen: RNCanvasContext, deps: Deps) {
   const canvas = screen.canvas as unknown as HTMLCanvasElement;
   const renderer = await openRenderer(screen);
+  const lost = renderer.onDeviceLost.bind(renderer);
+  renderer.onDeviceLost = (info) => { lost(info); if (!stopped) deps.onLost?.(); };
   const light3 = !!deps.light;
   const [coarsest, keep, tall] = light3 ? [COARSEST.light, LIGHT_KEEP, 'area' as const] : [COARSEST.full, KEEP, 'street' as const]; // tall: the level that knows how high the roofs are
   let dots = Math.min(PixelRatio.get(), 2); // of the screen to a point
@@ -126,6 +138,7 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
   let wanted: Piece[] = [];
   let tiles = new Map<string, Shown | null>(); // null: nothing there (open sea), or it is broken
   let loading = new Set<string>();
+  let failed = new Map<string, number>(); // tiles that would not open, and how often
   let blocks = new Map<string, Promise<Block | null>>();
   let ready: (() => void)[] = []; // unpacked tiles, put in the scene one a frame
   let planned: View = { x: Infinity, y: 0, distance: 1 };
@@ -133,6 +146,8 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
   let streets = 0; // tiles that cast shadows
   let dirty = true;
   let replan = false;
+  let came = false; // tiles are here that the plan has not shown yet
+  let [putAt, planAt] = [-Infinity, -Infinity];
   let stopped = false;
   let frameOf: { clientWidth: number; clientHeight: number } = canvas; // the screen, or the pictures of a film
   let last = 0;
@@ -181,7 +196,7 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
   function open(m: Manifest, x: number, y: number, blocksHere: Iterable<string>, fromSpace = false) {
     for (const t of tiles.values()) if (t) drop(t);
     for (const l of lands.values()) { l.covers.area.dispose(); l.covers.island.dispose(); }
-    tiles = new Map(); loading = new Set(); blocks = new Map(); ready = []; lands = new Map();
+    tiles = new Map(); loading = new Set(); failed = new Map(); blocks = new Map(); ready = []; lands = new Map();
     base = m;
     beside([]);
     have = new Set(blocksHere);
@@ -249,10 +264,19 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
   function block(a: Archive) {
     let b = blocks.get(a.file);
     if (b) blocks.delete(a.file); // to the end: the last used stays longest
-    else b = deps.read(a).then((zip) => (zip instanceof Uint8Array ? openBlock(zip) : zip));
+    else b = within(deps.read(a)).then((zip) => (zip instanceof Uint8Array ? openBlock(zip) : zip));
     blocks.set(a.file, b);
     if (blocks.size > BLOCKS) blocks.delete(blocks.keys().next().value!);
     return b;
+  }
+
+  // It would not open. Whether to try it again
+  function missed(all: typeof tiles, k: string, w: Piece, e: unknown) {
+    console.warn(`map tile ${w.archive.file} ${k}:`, e);
+    if (tiles !== all) return false;
+    const n = (failed.get(k) ?? 0) + 1;
+    failed.set(k, n);
+    return n < TRIES;
   }
 
   async function load(w: Piece) {
@@ -263,11 +287,11 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
     let put: () => void = () => all.set(k, null);
     try {
       const b = await block(w.archive);
-      if (!b) { have.delete(w.archive.sha256); put = () => undefined; } // cleared to make room: ask for it again
+      if (!b) { have.delete(w.archive.sha256); blocks.delete(w.archive.file); put = () => undefined; } // cleared to make room: ask for it again
       const tile = b?.tiles.find((e) => e.i === w.i && e.j === w.j);
       if (b && tile && lands.get(w.cc) === from) {
         const p = openTile(b.entry(tile.file));
-        const u = await deps.unpack(p.bin, p.specs, x, -y);
+        const u = await within(deps.unpack(p.bin, p.specs, x, -y));
         const { scale, meshes } = readUnpacked(u);
         const [px, py] = from.middle(w.lod, w.i, w.j);
         const trees = w.lod === 'street' && tile.trees ? tile.trees : [];
@@ -278,11 +302,20 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
           ...build(from, w.lod, scale, meshes, p.materials, trees, x, y, px, py) });
       }
     } catch (e) {
-      console.warn(`map tile ${w.archive.file} ${k}:`, e);
+      const again = missed(all, k, w, e);
+      if (again) put = () => undefined;
+      blocks.delete(w.archive.file);
+      if (again && (await deps.spoiled?.(w.archive).catch(() => false))) have.delete(w.archive.sha256);
     }
     if (stopped || tiles !== all) return;
-    if (lands.get(w.cc) !== from) { loading.delete(k); return; }
-    ready.push(() => { loading.delete(k); if (lands.get(w.cc) === from) put(); replan = true; });
+    if (lands.get(w.cc) !== from) { loading.delete(k); replan = true; return; }
+    ready.push(() => {
+      loading.delete(k);
+      came = true;
+      if (lands.get(w.cc) !== from) return;
+      try { put(); } catch (e) { if (!missed(all, k, w, e)) all.set(k, null); }
+      pump();
+    });
   }
 
   function build(from: Land, lod: Lod, scale: number, meshes: ReturnType<typeof readUnpacked>['meshes'], names: string[], trees: NonNullable<Tile['trees']>, x: number, y: number, px: number, py: number) {
@@ -331,7 +364,8 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
 
   // Decide what to show, what to fetch and what to let go
   function plan() {
-    replan = false;
+    replan = came = false;
+    planAt = last;
     if (!base) return;
     planned = { x: goal.x, y: goal.y, distance: goal.distance, fine };
     wanted = pieces(lands.values(), planned).filter((w) => owns(lands.get(w.cc)!, w.lod, w.i, w.j));
@@ -631,9 +665,9 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
       goal.tip = tipped(goal.distance, 0, clearTip(goal.distance, clear.tip, goal.turn, (e, n) => roof(goal.x + e, goal.y + n, 0)));
     }
 
-    ready.shift()?.();
     const size = goal.distance;
     const moving = Math.hypot(goal.x - now.x, goal.y - now.y) > size / 5_000 || Math.abs(goal.distance - now.distance) > size / 5_000 || Math.abs(goal.turn - now.turn) > 1e-4 || Math.abs(goal.tip - now.tip) > 1e-4 || Math.abs(over.goal - over.now) > 0.2 || Math.abs(arm.goal - arm.now) > 1e-3 || Math.abs(lift.goal - lift.now) > 0.5;
+    if (ready.length && (!moving || time - putAt > APART)) { putAt = time; ready.shift()!(); }
     const k = moving ? 1 - Math.exp(-dt / ease) : 1;
     if (moving) for (const p of ['x', 'y', 'distance', 'turn', 'tip'] as const) now[p] += (goal[p] - now[p]) * k;
     else Object.assign(now, goal);
@@ -644,7 +678,7 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
     pace.x += ((goal.x - pace.fromX) / dt - pace.x) * p; pace.y += ((goal.y - pace.fromY) / dt - pace.y) * p;
     pace.fromX = goal.x; pace.fromY = goal.y;
     const off = Math.hypot(goal.x - planned.x, goal.y - planned.y);
-    if (replan || off > 60 + size / 12 || Math.abs(Math.log(size / planned.distance)) > 0.08) plan();
+    if (replan || (came && (!moving || time - planAt > GATHER)) || off > 60 + size / 12 || Math.abs(Math.log(size / planned.distance)) > 0.08) plan();
     const steps = !!people?.step(dt), walking = steps || buses.moving(Date.now());
     if (walking && !steps && !moving && !dirty && time - drew < DRIVE) return;
     if (!moving && !dirty && !walking) { speed = []; work = 0; return; }
@@ -725,6 +759,14 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
       have = new Set(shas);
       replan = true;
     },
+    // Zia is in front again: what would not open before may now
+    again() {
+      for (const k of failed.keys()) if (tiles.get(k) === null) tiles.delete(k);
+      failed.clear();
+      dirty = replan = true;
+    },
+    // nothing is drawn although there is ground here. A tile that was opened and holds nothing is open sea
+    empty: () => !space && !!base && ![...tiles.values()].some((t) => t?.shown) && wanted.some((w) => !w.away && (tiles.get(w.key) !== null || failed.has(w.key))),
     resize() {
       const [w, h] = [canvas.clientWidth, canvas.clientHeight];
       if (!w || !h) return;
@@ -856,7 +898,7 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
     // alpha, from the top. The canvas must be square. null: there is nothing to see here.
     async print(side: number, within: number, coming: boolean): Promise<Uint8Array | null> {
       const end = Date.now() + within;
-      const lacks = () => replan || !!ready.length || !resting || wanted.some((w) => !tiles.has(w.key) && (coming || have.has(w.archive.sha256)));
+      const lacks = () => replan || came || !!ready.length || !resting || wanted.some((w) => !tiles.has(w.key) && (coming || have.has(w.archive.sha256)));
       while (!stopped && lacks() && Date.now() < end) await new Promise((r) => setTimeout(r, 100));
       if (stopped || space || ![...tiles.values()].some((t) => t?.shown)) return null;
       paper = new THREE.RenderTarget(side, side, { samples: renderer.samples });
@@ -966,5 +1008,5 @@ export async function startScene(screen: RNCanvasContext, deps: Deps) {
 export type Scene = Awaited<ReturnType<typeof startScene>>;
 // What the map of the family needs of it: the 2D map (../flat/FlatMap.tsx) can do the same
 export type Playing = { id: string; x: number; y: number; share: number; trail: () => Point[] }; // trail: what is behind them, for the 2D map
-export type MapScene = Pick<Scene, 'play' | 'open' | 'beside' | 'have' | 'people' | 'signs' | 'shots' | 'route' | 'rails' | 'fly' | 'zoom' | 'land' | 'toSpace' | 'cover' | 'at' | 'hit' | 'hitShot' | 'hitStop' | 'fixed' | 'redraw'
+export type MapScene = Pick<Scene, 'play' | 'open' | 'beside' | 'have' | 'again' | 'empty' | 'people' | 'signs' | 'shots' | 'route' | 'rails' | 'fly' | 'zoom' | 'land' | 'toSpace' | 'cover' | 'at' | 'hit' | 'hitShot' | 'hitStop' | 'fixed' | 'redraw'
   | 'turned' | 'north' | 'turnTo' | 'under' | 'pins' | 'pan' | 'drive' | 'look' | 'fling' | 'swing' | 'pinch' | 'rest' | 'resize' | 'stop'>;
