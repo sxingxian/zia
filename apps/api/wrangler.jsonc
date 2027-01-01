@@ -18,7 +18,7 @@
   },
   "vars": {
     "ENVIRONMENT": "production",
-    "EMAIL_FROM": "Zia <hello@midnightpoetry.studio>",
+    "EMAIL_FROM": "Zia <zia-support@app.midnightpoetry.studio>",
     "MAPS_REPO": "sxingxian/zia-maps"
   },
   // Live places: one object per family (src/room.ts). Live bus positions: one per country (src/feeds.ts). Trips shared by a link: one per link (src/trips.ts). The free plan has them with SQLite storage only.
