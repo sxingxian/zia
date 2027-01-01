@@ -1,7 +1,7 @@
 // ziaapp.midnightpoetry.studio: the Expo web build as static assets, and the API under /api/v1.
 // Secrets (set with `wrangler secret put`, never committed): DATABASE_URL, AUTH_PEPPER and KEYS_SECRET.
 // Keys for outside services (LTA, Resend, GitHub) are added in the admin portal (apps/admin).
-// R2 bucket `zia-maps` must exist before this deploys: map packs are cached there (9 GB cap, free tier is 10 GB).
+// No R2: map files pass through from the releases of MAPS_REPO (src/maps.ts).
 {
   "$schema": "../../node_modules/wrangler/config-schema.json",
   "name": "zia-app",
@@ -19,10 +19,8 @@
   "vars": {
     "ENVIRONMENT": "production",
     "EMAIL_FROM": "Zia <hello@midnightpoetry.studio>",
-    "MAPS_REPO": "sxingxian/zia-maps",
-    "MAPS_CACHE_LIMIT_BYTES": "9000000000"
+    "MAPS_REPO": "sxingxian/zia-maps"
   },
-  "r2_buckets": [{ "binding": "MAPS", "bucket_name": "zia-maps" }],
   // Live places: one object per family (src/room.ts). Live bus positions: one per country (src/feeds.ts). Trips shared by a link: one per link (src/trips.ts). The free plan has them with SQLite storage only.
   "durable_objects": { "bindings": [{ "name": "ROOMS", "class_name": "FamilyRoom" }, { "name": "FEEDS", "class_name": "LiveFeeds" }, { "name": "TRIPS", "class_name": "SharedTrip" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["FamilyRoom"] }, { "tag": "v2", "new_sqlite_classes": ["LiveFeeds"] }, { "tag": "v3", "new_sqlite_classes": ["SharedTrip"] }],
@@ -33,11 +31,9 @@
       "vars": {
         "ENVIRONMENT": "development",
         "EMAIL_FROM": "Zia <dev@localhost>",
-        "MAPS_REPO": "sxingxian/zia-maps",
-        "MAPS_CACHE_LIMIT_BYTES": "1000000000"
+        "MAPS_REPO": "sxingxian/zia-maps"
       },
-      "durable_objects": { "bindings": [{ "name": "ROOMS", "class_name": "FamilyRoom" }, { "name": "FEEDS", "class_name": "LiveFeeds" }, { "name": "TRIPS", "class_name": "SharedTrip" }] },
-      "r2_buckets": [{ "binding": "MAPS", "bucket_name": "zia-maps-dev" }]
+      "durable_objects": { "bindings": [{ "name": "ROOMS", "class_name": "FamilyRoom" }, { "name": "FEEDS", "class_name": "LiveFeeds" }, { "name": "TRIPS", "class_name": "SharedTrip" }] }
     }
   }
 }

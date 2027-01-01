@@ -12,16 +12,16 @@ import { limiter, type BusSource } from './bus';
 import type { AskFeed } from './feeds';
 import { goesNowhere, KeyMissing, open, seal } from './keys';
 import type { Bought, Shop } from './plus';
-import { PLAN_FILE, type Plans } from './plans';
+import { PLAN_FILE, shelved, type Plans, type Shelf } from './plans';
 import { ROAD_AREAS, ROAD_FILE, type Roads } from './roads';
 import { plainJpeg, plainWithin } from './jpeg';
 import { madeBy, signedBy, toAdd, toSignIn, unb64 } from './passkeys';
 import { inWords, named } from './niko';
-import { COUNTRY, FILE, RECHECK_MS, VERSION, archiveOf, key, openArchive, readEntry, readManifest, type MapSource, type MapStore, type Range, type Tiles } from './maps';
+import { COUNTRY, FILE, RECHECK_MS, VERSION, archiveOf, openArchive, readEntry, readManifest, type MapSource, type Part, type Range, type Tiles } from './maps';
 import type { Trips } from './trips';
 import { isText, type TextName, type TextNews, type TextVersion } from '@zia/shared/texts';
 
-export type Maps = { store: MapStore; source: MapSource; limitBytes: number };
+export type Maps = { source: MapSource; shelf: () => Shelf };
 export type Rooms = {
   sync(space: string, rules: s.Rules): Promise<void>;
   connect(space: string, user: string, session: string, req: Request): Promise<Response>;
@@ -453,30 +453,31 @@ export function createApp(getDeps: (env: unknown) => Deps) {
   const archives = new Map<string, Map<string, Range>>(); // what is in the archives read lately
   app.get('/trip/map/:country/:version/:lod{island|area}/:i/:j', async (c) => {
     if (!tiled(visitor(c))) throw slow();
-    const hash = await linked(c), cc = country(c), { version, lod, i, j } = c.req.param(), store = maps(c).store;
+    const hash = await linked(c), cc = country(c), { version, lod, i, j } = c.req.param(), { source, shelf } = maps(c);
     if (![i, j].every((n) => /^-?\d{1,5}$/.test(n)) || version !== (await versionNow(c, hash, cc))) throw new ApiError(404, 'old_version', 'This map has been updated.');
     const m = await manifest(c, cc, version);
     const file = m && archiveOf(m, cc, lod, Number(i), Number(j));
     c.header('cache-control', 'private, max-age=604800, immutable');
     if (!file) return c.body(null, 204); // open sea
-    const k = key(cc, version, file), tile = `${lod}_${i}_${j}.glb`;
-    const read = async () => {
-      const held = archives.get(k) ?? (await openArchive(store, k));
-      if (!held) return undefined; // not here yet
-      if (archives.size >= 200) archives.clear();
-      archives.set(k, held);
-      const at = held.get(tile);
-      return at ? await readEntry(store, k, at) ?? undefined : null;
+    const at = m.find(file)!, k = `${version}/${file}`, tile = `${lod}_${i}_${j}.glb`;
+    const part: Part = async ({ offset, bytes }) => {
+      const f = await source.download(cc, version, at.pack, { offset: at.offset + offset, bytes });
+      if (!f) throw new Error(`${at.pack} is gone`);
+      return new Uint8Array(await new Response(f.body).arrayBuffer());
     };
-    let got = await read();
-    if (got === undefined) { // copied from the release first, as for a phone
-      archives.delete(k);
-      await asOwner(c, hash);
-      await fetchMap(c, cc, version, file);
-      got = await read();
-    }
+    const got = await shelved(shelf(), `tile/${cc}/${version}/${tile}`, 'model/gltf-binary', async () => {
+      let held = archives.get(k);
+      if (!held) {
+        held = await openArchive(part, at.bytes);
+        if (archives.size >= 200) archives.clear();
+        archives.set(k, held);
+      }
+      const entry = held.get(tile);
+      const b = entry && await readEntry(part, at.bytes, entry);
+      return b ? { body: new Response(b as Uint8Array<ArrayBuffer>).body!, size: b.length } : null;
+    });
     if (!got) return c.body(null, 204);
-    return c.body(got as Uint8Array<ArrayBuffer>, 200, { 'content-type': 'model/gltf-binary' });
+    return c.body(got.body!, 200, { 'content-type': 'model/gltf-binary' });
   });
   // The phone of who shares it, with its key: where they are, and the end
   const mine = (c: Context<Env>) => tripOf(c, 'tell', /^Bearer ([\w-]+)$/.exec(c.req.header('authorization') ?? '')?.[1]);
@@ -1065,8 +1066,7 @@ export function createApp(getDeps: (env: unknown) => Deps) {
         throw e;
       });
       if (newest) {
-        const [r] = await run<{ old: string | null }>(c, 'select app.map_pack_set_version($1, $2) as old', [cc, newest]);
-        if (r?.old) await later(c, m.store.deletePrefix(key(cc, r.old)));
+        await run(c, 'select app.map_pack_set_version($1, $2)', [cc, newest]);
         version = newest;
       }
     }
@@ -1079,31 +1079,18 @@ export function createApp(getDeps: (env: unknown) => Deps) {
     const cc = country(c);
     const { version, file } = c.req.param();
     if (!VERSION.test(version) || !FILE.test(file)) throw new ApiError(404, 'not_found', 'No such map file.');
-    // only the current version, so nobody can pull old builds into the cache
+    // only the current version, so nobody can pull old builds through here
     const [row] = await run<PackRow>(c, 'select * from app.map_pack_get($1)', [cc]);
     if (row?.version !== version) throw new ApiError(404, 'old_version', 'This map has been updated. Check for the newest version.');
-    let f = await m.store.get(key(cc, version, file));
-    if (f) await run(c, 'select app.map_file_touch($1, $2, $3)', [cc, version, file]);
-    else {
-      await fetchMap(c, cc, version, file);
-      f = await m.store.get(key(cc, version, file));
-      if (!f) throw new Error('map file vanished after copy');
-    }
-    c.header('cache-control', 'private, max-age=31536000, immutable');
-    c.header('content-length', String(f.size));
-    c.header('content-type', file.endsWith('.zip') ? 'application/zip' : file.endsWith('.json') ? 'application/json' : 'text/plain');
-    return c.body(f.body);
+    const type = file.endsWith('.zip') ? 'application/zip' : file.endsWith('.json') ? 'application/json' : 'text/plain';
+    const f = await shelved(m.shelf(), `maps/${cc}/${version}/${file}`, type, async () => {
+      if (!file.endsWith('.zip')) return m.source.download(cc, version, file);
+      const at = (await manifest(c, cc, version))?.find(file);
+      return at ? m.source.download(cc, version, at.pack, at) : null;
+    });
+    if (!f) throw new ApiError(404, 'not_found', 'No such map file.');
+    return c.body(f.body!, 200, { 'content-type': type, 'content-length': f.headers.get('content-length')!, 'cache-control': 'private, max-age=31536000, immutable' });
   });
-  // From the release into our own store
-  async function fetchMap(c: Context<Env>, cc: string, version: string, file: string) {
-    const m = maps(c);
-    const at = file.endsWith('.zip') ? (await manifest(c, cc, version))?.find(file) : undefined;
-    const src = !file.endsWith('.zip') ? await m.source.download(cc, version, file) : at ? await m.source.download(cc, version, at.pack, at) : null;
-    if (!src) throw new ApiError(404, 'not_found', 'No such map file.');
-    await m.store.put(key(cc, version, file), src);
-    await run(c, 'select app.map_file_add($1, $2, $3, $4)', [cc, version, file, src.size]);
-    await later(c, evict(c, cc, version, file));
-  }
 
   // An archive is a byte range of a pack file; the manifest says where. The last few are kept per isolate.
   async function manifest(c: Context<Env>, cc: string, version: string) {
@@ -1111,22 +1098,13 @@ export function createApp(getDeps: (env: unknown) => Deps) {
     const id = `${cc}@${version}`;
     let read = indexes.get(id);
     if (!read) {
-      const src = (await m.store.get(key(cc, version, 'manifest.json'))) ?? (await m.source.download(cc, version, 'manifest.json'));
-      if (!src) return null;
-      read = readManifest(await new Response(src.body).text());
+      const f = await shelved(m.shelf(), `maps/${cc}/${version}/manifest.json`, 'application/json', () => m.source.download(cc, version, 'manifest.json'));
+      if (!f) return null;
+      read = readManifest(await f.text());
       if (indexes.size >= 4) indexes.delete(indexes.keys().next().value!);
       indexes.set(id, read);
     }
     return read;
-  }
-
-  // drop the least recently served files, any country, to keep R2 under the limit
-  async function evict(c: Context<Env>, cc: string, version: string, file: string) {
-    const m = maps(c);
-    const gone = await run<{ country: string; version: string; file: string }>(c, 'select * from app.map_file_evict($1, $2, $3, $4)', [
-      m.limitBytes, cc, version, file,
-    ]);
-    for (let i = 0; i < gone.length; i += 1000) await m.store.delete(gone.slice(i, i + 1000).map((g) => key(g.country, g.version, g.file)));
   }
 
   // ---------- roads for directions (see roads.ts) ----------

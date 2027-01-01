@@ -5,7 +5,7 @@ import type { Keep } from './bus';
 import type { MapFile, MapSource } from './maps';
 
 export const PLAN_FILE = /^[a-z0-9][a-z0-9-]{0,40}\.json$/;
-const MOST = 32 * 1024 * 1024;
+const MOST = 128 * 1024 * 1024; // passes through, never in memory as a whole; the largest map file so far has 29 MB, the cache takes 512
 type Kind = 'bus' | 'trains' | 'rails'; // rails: one release for every country, so its country is ''
 export type Plans = {
   index(country: string, kind?: Kind): Promise<{ version: string; areas: unknown[] } | null>;

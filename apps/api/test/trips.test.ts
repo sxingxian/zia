@@ -115,10 +115,10 @@ const archive = zip({ 'area_0_0.glb': Uint8Array.of(9, 9), 'area_1_2.glb': TILE 
 const manifest = new TextEncoder().encode(JSON.stringify({ format: 4, origin_lonlat: [103.8, 1.35], lods: { island: { tile: 16_000 }, area: { tile: 2_000 } }, archives: [{ file: 'sg_area_4_0_0.zip', pack: 'sg_1.pack', offset: 10, bytes: archive.length }] }));
 const pack = Uint8Array.from([...new Uint8Array(10), ...archive]);
 
-let pg: PGlite, app: ReturnType<typeof createApp>, mail: Record<string, string>, asked: number, held: Map<string, { user: string; view: TripView }>, r2: Map<string, Uint8Array>, down: number;
+let pg: PGlite, app: ReturnType<typeof createApp>, mail: Record<string, string>, asked: number, held: Map<string, { user: string; view: TripView }>, kept: Map<string, Response>, down: number;
 beforeEach(async () => {
   pg = await freshDb();
-  mail = {}; asked = 0; held = new Map(); r2 = new Map(); down = 0;
+  mail = {}; asked = 0; held = new Map(); kept = new Map(); down = 0;
   const db: Db = { run: (user, text, params = []) => { asked++; return pg.transaction(async (tx) => { await tx.query('set local role app_user'); await tx.query("select set_config('app.user_id', $1, true)", [user ?? '']); return (await tx.query(text, params)).rows as never; }); } };
   const trips: Trips = {
     start: async (h, { user, ...t }) => { held.set(h, { user, view: { ...t, state: 'going', cc: '', place: null, line: '', first: t.eta, until: 5 } }); return 5; },
@@ -129,13 +129,7 @@ beforeEach(async () => {
   };
   const file = (b: Uint8Array) => ({ body: new Response(b as Uint8Array<ArrayBuffer>).body!, size: b.length });
   const maps: Maps = {
-    limitBytes: 1e9,
-    store: {
-      get: async (k) => (r2.has(k) ? file(r2.get(k)!) : null),
-      part: async (k, at) => { const b = r2.get(k); return b ? { bytes: 'last' in at ? b.slice(-at.last) : b.slice(at.offset, at.offset + at.bytes), size: b.length } : null; },
-      put: async (k, f) => { r2.set(k, new Uint8Array(await new Response(f.body).arrayBuffer())); },
-      delete: async () => undefined, deletePrefix: async () => undefined,
-    },
+    shelf: () => ({ match: async (k) => kept.get(k)?.clone(), put: async (k, r) => void kept.set(k, new Response(await r.arrayBuffer(), r)) }),
     source: { latestVersion: async (cc) => (cc === 'SG' ? V : null), download: async (_cc, _v, name, at) => { const b = name === 'manifest.json' ? manifest : name === 'sg_1.pack' ? pack : EMPTY; return file(at ? b.slice(at.offset, at.offset + at.bytes) : b); } },
   };
   app = createApp(() => ({ db, pepper: 'p'.repeat(32), mail: async (to, code) => void (mail[to] = code), trips, maps }));

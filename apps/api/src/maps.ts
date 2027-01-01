@@ -3,22 +3,14 @@
 // GET /maps/:country            -> { version } (the newest build, checked on GitHub every 6 hours)
 // GET /maps/:country/:version/:file -> manifest.json, manifest.sig or a tile archive
 //
-// Files are served from R2. On a miss the Worker copies the file from the GitHub Release into R2
-// first, then serves it. A release holds manifest.json, manifest.sig and a few big pack files: each
-// archive sits in a pack at the offset the manifest gives, and is fetched with a Range request. The least recently served files are dropped to keep R2 under the limit.
+// The files lie in the releases on GitHub and pass through here; Cloudflare's own free cache keeps copies for a while
+// (`shelved` in plans.ts), so there is no storage of ours. A release holds manifest.json, manifest.sig and a few big pack files: each
+// archive sits in a pack at the offset the manifest gives, and is fetched with a Range request.
 // The phone checks manifest.sig with the public key it ships with, then every file's SHA-256.
 
 import { KeyMissing, KeyRefused, type WithKey } from './keys';
 
 export type MapFile = { body: ReadableStream; size: number };
-
-export type MapStore = {
-  get(key: string): Promise<MapFile | null>;
-  part(key: string, at: Range | { last: number }): Promise<{ bytes: Uint8Array; size: number } | null>; // some bytes of a file, or its last ones; size: of the whole file
-  put(key: string, file: MapFile): Promise<void>;
-  delete(keys: string[]): Promise<void>; // at most 1,000
-  deletePrefix(prefix: string): Promise<void>;
-};
 
 export type Range = { offset: number; bytes: number };
 export type Archive = Range & { pack: string };
@@ -37,7 +29,6 @@ export const FILE = new RegExp(`^manifest\\.(json|sig)$|${ARCHIVE.source}`);
 export const PACK = /^[a-z]{2}(-[a-z]{2})?_\d{1,3}\.pack$/;
 const MAX_ARCHIVE = 256 * 1024 * 1024;
 export const RECHECK_MS = 6 * 3600 * 1000;
-export const key = (country: string, version: string, file = '') => `packs/${country}/${version}/${file}`;
 
 const tag = (country: string, version: string) => `${country.toLowerCase()}-${version}`;
 
@@ -92,15 +83,16 @@ export function archiveOf({ find }: Tiles, cc: string, lod: string, i: number, j
 }
 // What an archive (a zip without compression) holds and where, from its last bytes
 const TAIL = 64 * 1024;
-export async function openArchive(store: MapStore, k: string): Promise<Map<string, Range> | null> {
-  let end = await store.part(k, { last: TAIL });
-  if (!end) return null;
-  const { size } = end, v = (b: Uint8Array) => new DataView(b.buffer, b.byteOffset, b.byteLength);
-  const e = end.bytes.length - 22; // the packer writes no comment, so this record is always last
-  if (e < 0 || v(end.bytes).getUint32(e, true) !== 0x06054b50) throw new Error('not a map archive');
-  const n = v(end.bytes).getUint16(e + 10, true), from = v(end.bytes).getUint32(e + 16, true);
-  if (size - from > end.bytes.length) end = (await store.part(k, { offset: from, bytes: size - from }))!;
-  const b = end.bytes, d = v(b), out = new Map<string, Range>();
+export type Part = (at: Range) => Promise<Uint8Array>; // some bytes of an archive
+export async function openArchive(part: Part, size: number): Promise<Map<string, Range>> {
+  const last = (bytes: number) => part({ offset: size - bytes, bytes });
+  let b = await last(Math.min(TAIL, size));
+  const v = (b: Uint8Array) => new DataView(b.buffer, b.byteOffset, b.byteLength);
+  const e = b.length - 22; // the packer writes no comment, so this record is always last
+  if (e < 0 || v(b).getUint32(e, true) !== 0x06054b50) throw new Error('not a map archive');
+  const n = v(b).getUint16(e + 10, true), from = v(b).getUint32(e + 16, true);
+  if (size - from > b.length) b = await last(size - from);
+  const d = v(b), out = new Map<string, Range>();
   for (let at = from - (size - b.length), c = 0; c < n; c++) {
     if (d.getUint32(at, true) !== 0x02014b50 || d.getUint16(at + 10, true) !== 0) throw new Error('bad map archive');
     const [name, more] = [d.getUint16(at + 28, true), d.getUint16(at + 30, true) + d.getUint16(at + 32, true)];
@@ -109,43 +101,12 @@ export async function openArchive(store: MapStore, k: string): Promise<Map<strin
   }
   return out;
 }
-export async function readEntry(store: MapStore, k: string, { offset, bytes }: Range) {
+export async function readEntry(part: Part, size: number, { offset, bytes }: Range) {
   const spare = 30 + 200; // the entry's own header comes first: 30 bytes and its name
-  const p = await store.part(k, { offset, bytes: bytes + spare });
-  if (!p) return null;
-  const d = new DataView(p.bytes.buffer, p.bytes.byteOffset), start = 30 + d.getUint16(26, true) + d.getUint16(28, true);
-  if (d.getUint32(0, true) !== 0x04034b50 || start > spare || start + bytes > p.bytes.length) throw new Error('bad map archive');
-  return p.bytes.subarray(start, start + bytes);
-}
-
-// R2 binding as a MapStore
-export function r2Store(b: R2Bucket): MapStore {
-  return {
-    async get(k) {
-      const o = await b.get(k);
-      return o ? { body: o.body, size: o.size } : null;
-    },
-    async part(k, at) {
-      const o = await b.get(k, { range: 'last' in at ? { suffix: at.last } : { offset: at.offset, length: at.bytes } });
-      return o ? { bytes: new Uint8Array(await o.arrayBuffer()), size: o.size } : null;
-    },
-    async put(k, f) {
-      // R2 needs the length up front when given a stream
-      const { readable, writable } = new FixedLengthStream(f.size);
-      await Promise.all([f.body.pipeTo(writable), b.put(k, readable)]);
-    },
-    async delete(keys) {
-      if (keys.length) await b.delete(keys);
-    },
-    async deletePrefix(prefix) {
-      let cursor: string | undefined;
-      do {
-        const page = await b.list({ prefix, cursor, limit: 1000 });
-        if (page.objects.length) await b.delete(page.objects.map((o) => o.key));
-        cursor = page.truncated ? page.cursor : undefined;
-      } while (cursor);
-    },
-  };
+  const p = await part({ offset, bytes: Math.min(bytes + spare, size - offset) });
+  const d = new DataView(p.buffer, p.byteOffset), start = 30 + d.getUint16(26, true) + d.getUint16(28, true);
+  if (d.getUint32(0, true) !== 0x04034b50 || start > spare || start + bytes > p.length) throw new Error('bad map archive');
+  return p.subarray(start, start + bytes);
 }
 
 // GitHub Releases of the (public) zia-maps repo. Files come from the release download address,

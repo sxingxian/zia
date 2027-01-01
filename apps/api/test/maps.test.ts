@@ -27,29 +27,13 @@ function release(cc: string, archives: Record<string, string>, extra: Record<str
 
 const file = (s: string): MapFile => ({ body: new Response(s).body!, size: new TextEncoder().encode(s).length });
 
-// in-memory R2 and GitHub
-function fakes(limitBytes = 1000) {
-  const r2 = new Map<string, string>();
+// Cloudflare's cache and GitHub, in memory
+function fakes() {
+  const kept = new Map<string, Response>();
   const releases: Record<string, Record<string, string>> = {}; // "SG@version" -> files
   const calls = { latest: 0, download: 0 };
   const maps: Maps = {
-    limitBytes,
-    store: {
-      async get(k) {
-        const v = r2.get(k);
-        return v === undefined ? null : file(v);
-      },
-      async part() { return null; }, // single tiles: trips.test.ts
-      async put(k, f) {
-        r2.set(k, await new Response(f.body).text());
-      },
-      async delete(keys) {
-        for (const k of keys) r2.delete(k);
-      },
-      async deletePrefix(p) {
-        for (const k of [...r2.keys()]) if (k.startsWith(p)) r2.delete(k);
-      },
-    },
+    shelf: () => ({ match: async (k) => kept.get(k)?.clone(), put: async (k, r) => void kept.set(k, new Response(await r.text(), r)) }),
     source: {
       async latestVersion(cc) {
         calls.latest++;
@@ -63,7 +47,7 @@ function fakes(limitBytes = 1000) {
       },
     },
   };
-  return { r2, releases, calls, maps };
+  return { kept, releases, calls, maps };
 }
 
 let pg: PGlite;
@@ -97,7 +81,7 @@ describe('map packs', () => {
     expect((await call('/maps/SG', false)).status).toBe(401);
   });
 
-  it('finds the newest version, copies a file into R2 once, then serves it from R2', async () => {
+  it('finds the newest version, fetches a file from its release once, then serves it from the cache', async () => {
     f.releases['SG@2026.12.03-7'] = release('sg', { 'sg_street_8_0_0.zip': 'ZIPDATA', 'sg_street_8_1_0.zip': 'OTHER' });
     const v = await call('/maps/SG');
     expect(v.body).toEqual({ country: 'SG', version: '2026.12.03-7' });
@@ -107,12 +91,21 @@ describe('map packs', () => {
     expect(a.body).toBe('ZIPDATA');
     expect(a.res.headers.get('content-type')).toBe('application/zip');
     expect(a.res.headers.get('cache-control')).toContain('immutable');
-    expect(f.r2.get('packs/SG/2026.12.03-7/sg_street_8_0_0.zip')).toBe('ZIPDATA');
+    expect(a.res.headers.get('content-length')).toBe('7');
 
-    await call('/maps/SG/2026.12.03-7/sg_street_8_0_0.zip');
-    expect(f.calls.download).toBe(2); // the manifest (to find the archive) and the archive; second time straight from R2
-    const rows = await pg.query<{ file: string; bytes: string }>(`select file, bytes from app.map_files`).then((r) => r.rows);
-    expect(rows.map((r) => [r.file, Number(r.bytes)])).toEqual([['sg_street_8_0_0.zip', 7]]);
+    expect((await call('/maps/SG/2026.12.03-7/sg_street_8_0_0.zip')).body).toBe('ZIPDATA');
+    expect(f.calls.download).toBe(2); // the manifest (to find the archive) and the archive
+
+    f.kept.clear(); // the cache may forget at any time
+    expect((await call('/maps/SG/2026.12.03-7/sg_street_8_0_0.zip')).body).toBe('ZIPDATA');
+    expect(f.calls.download).toBe(3);
+  });
+
+  it('serves a file also where nothing can be kept', async () => {
+    f.maps.shelf = () => ({ match: async () => undefined, put: async (_k, r) => void (await r.text()) });
+    f.releases['SG@2026.12.03-7'] = release('sg', { 'sg_street_8_0_0.zip': 'ZIPDATA' });
+    await call('/maps/SG');
+    expect((await call('/maps/SG/2026.12.03-7/sg_street_8_0_0.zip')).body).toBe('ZIPDATA');
   });
 
   it('serves a state of the United States, and no other made-up codes', async () => {
@@ -129,47 +122,14 @@ describe('map packs', () => {
     expect(f.calls.latest).toBe(1);
   });
 
-  it('moves to a new build and deletes the old one from R2', async () => {
+  it('moves to a new build and stops serving the old one', async () => {
     f.releases['SG@2026.11.03-1'] = { 'manifest.json': '{"v":"old"}' };
     await call('/maps/SG');
     await call('/maps/SG/2026.11.03-1/manifest.json');
     f.releases['SG@2026.12.03-2'] = { 'manifest.json': '{"v":"new"}' };
     await pg.query(`update app.map_packs set checked_at = now() - interval '7 hours'`);
     expect((await call('/maps/SG')).body.version).toBe('2026.12.03-2');
-    expect([...f.r2.keys()].some((k) => k.includes('2026.11.03-1'))).toBe(false);
-    expect((await pg.query(`select 1 from app.map_files`)).rows).toEqual([]);
     expect((await call('/maps/SG/2026.11.03-1/manifest.json')).body.error.code).toBe('old_version');
-  });
-
-  it('drops the least recently served files, from any country, when R2 is over the limit', async () => {
-    f = fakes(20);
-    app = createApp(() => ({ db: testDb(pg), pepper: 'p'.repeat(32), mail: async () => {}, maps: f.maps }));
-    f.releases['MY@2026.12.03-1'] = release('my', { 'my_area_8_0_0.zip': '12345678' });
-    f.releases['SG@2026.12.03-1'] = release('sg', { 'sg_area_8_0_0.zip': 'abcdefgh', 'sg_area_8_1_0.zip': 'ijklmnop' });
-    await call('/maps/MY');
-    await call('/maps/SG');
-    await call('/maps/SG/2026.12.03-1/sg_area_8_0_0.zip');
-    await call('/maps/MY/2026.12.03-1/my_area_8_0_0.zip');
-    await pg.query(`update app.map_files set last_used = now() - interval '2 days' where file = 'sg_area_8_0_0.zip'`);
-    await pg.query(`update app.map_files set last_used = now() - interval '1 day' where file = 'my_area_8_0_0.zip'`);
-    // a hit on the old SG file marks it used again: now MY is the oldest
-    await call('/maps/SG/2026.12.03-1/sg_area_8_0_0.zip');
-    await call('/maps/SG/2026.12.03-1/sg_area_8_1_0.zip'); // 24 bytes > 20: one file must go
-    expect([...f.r2.keys()].sort()).toEqual(['packs/SG/2026.12.03-1/sg_area_8_0_0.zip', 'packs/SG/2026.12.03-1/sg_area_8_1_0.zip']);
-    expect((await pg.query(`select file from app.map_files order by file`)).rows.map((r: any) => r.file)).toEqual([
-      'sg_area_8_0_0.zip', 'sg_area_8_1_0.zip',
-    ]);
-    // MY comes back from GitHub when someone needs it again
-    expect((await call('/maps/MY/2026.12.03-1/my_area_8_0_0.zip')).body).toBe('12345678');
-  });
-
-  it('never evicts the file it just copied in, even when it alone is over the limit', async () => {
-    f = fakes(4);
-    app = createApp(() => ({ db: testDb(pg), pepper: 'p'.repeat(32), mail: async () => {}, maps: f.maps }));
-    f.releases['SG@2026.12.03-1'] = release('sg', { 'sg_area_8_0_0.zip': 'abcdefgh' });
-    await call('/maps/SG');
-    expect((await call('/maps/SG/2026.12.03-1/sg_area_8_0_0.zip')).body).toBe('abcdefgh');
-    expect([...f.r2.keys()]).toEqual(['packs/SG/2026.12.03-1/sg_area_8_0_0.zip']);
   });
 
   it('rejects bad names, old versions and unknown countries', async () => {
@@ -201,14 +161,12 @@ describe('map packs', () => {
       });
     await expect(run(`select app.map_pack_set_version('SG', '2026.12.03-1')`)).rejects.toThrow('not_signed_in');
     await expect(run(`select * from app.map_packs`)).rejects.toThrow(/permission denied/);
-    await expect(run(`select * from app.map_files`)).rejects.toThrow(/permission denied/);
-    await expect(run(`select app.map_file_evict(0, 'SG', 'x', 'y')`)).rejects.toThrow('not_signed_in');
     const u = await dbSignIn(pg, 'kid@example.com');
     await expect(
       pg.transaction(async (tx) => {
         await tx.query('set local role app_user');
         await tx.query(`select set_config('app.user_id', $1, true)`, [u.id]);
-        return tx.query(`delete from app.map_files`);
+        return tx.query(`delete from app.map_packs`);
       }),
     ).rejects.toThrow(/permission denied/);
   });

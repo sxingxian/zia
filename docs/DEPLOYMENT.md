@@ -15,8 +15,7 @@ Everything fits Cloudflare's free plan and uses no cron triggers. Never put a ke
 ## 1. Before the first deploy
 
 1. **Two secrets.** Run `openssl rand -hex 32` twice and keep both results in your password manager as `AUTH_PEPPER` and `KEYS_SECRET`. Neither should change later (section 6). If `KEYS_SECRET` is lost, so are the photos of moments and the keys added in the portal.
-2. **R2 bucket.** Cloudflare → R2 → create `zia-maps`. The deploy fails without it.
-3. **Neon.** Project `zia` → Connect → database `zia`. You need two addresses: the one of `zia_owner` (direct, not pooled) and the one of `zia_api` (pooled).
+2. **Neon.** Project `zia` → Connect → database `zia`. You need two addresses: the one of `zia_owner` (direct, not pooled) and the one of `zia_api` (pooled).
 
 ## 2. The three Workers
 
@@ -93,7 +92,6 @@ Worth turning on once, so that nothing untested reaches `main`: GitHub → Setti
 - **The build failed:** read the log in Cloudflare → the Worker → Builds. The live version is untouched.
   - `DATABASE_URL_MIGRATE is not set`: add it as a **build** variable, not a Worker secret.
   - `was changed after it was applied`: put the old file back and write a new migration.
-  - R2 bucket not found: create `zia-maps`.
   - `zia-landing` or `zia-admin` can't find `zia-app`: deploy `zia-app` first, then retry.
 - **The new version is bad:** Cloudflare → the Worker → Deployments → an earlier version → Rollback. This does not undo the database, and it cannot go back past a deploy that added a kind of room (`migrations` in `apps/api/wrangler.jsonc`). Then revert the pull request, or the next merge brings the fault back.
 - **Data was damaged:** Neon → Restore. On the present plan it goes back 6 hours, so act at once.
